@@ -1,0 +1,40 @@
+# E5 — Autonomous epic compiler
+
+Status: planned. Tracking issue [#114](https://github.com/opsclawd/solutions-studio/issues/114) (not executable). Previous batch: [E4](./04-roadmap-planning.md); must be verified/promoted before this batch.
+
+## Objective
+
+Compile an approved initiative into one complete, independently reviewed, implementation-ready story set.
+
+## Ordered implementation stories
+
+| Issue                                                                                                                       | Outcome                                                                                               | Direct prerequisites                                            |
+| --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| [#139](https://github.com/opsclawd/solutions-studio/issues/139) — Durable epic compilation lifecycle                        | Orchestrate one selected initiative into a versioned engineering handoff candidate.                   | [#138](https://github.com/opsclawd/solutions-studio/issues/138) |
+| [#140](https://github.com/opsclawd/solutions-studio/issues/140) — Verified epic scope and behavioral specification          | Compile a complete source-grounded specification and identify missing product decisions.              | [#139](https://github.com/opsclawd/solutions-studio/issues/139) |
+| [#141](https://github.com/opsclawd/solutions-studio/issues/141) — Repository-aware shared solution design                   | Establish cross-story engineering constraints and shared contracts without duplicating SDLC planning. | [#140](https://github.com/opsclawd/solutions-studio/issues/140) |
+| [#142](https://github.com/opsclawd/solutions-studio/issues/142) — Conditional validated artifacts and design discoveries    | Generate only artifacts needed to resolve or communicate requirements.                                | [#141](https://github.com/opsclawd/solutions-studio/issues/141) |
+| [#143](https://github.com/opsclawd/solutions-studio/issues/143) — Whole-epic decomposition and story-set compilation        | Generate a coordinated implementation backlog in one workflow rather than one story at a time.        | [#142](https://github.com/opsclawd/solutions-studio/issues/142) |
+| [#144](https://github.com/opsclawd/solutions-studio/issues/144) — Rich acceptance criteria and executable dependency graph  | Make every story self-contained, objectively verifiable and correctly ordered.                        | [#143](https://github.com/opsclawd/solutions-studio/issues/143) |
+| [#145](https://github.com/opsclawd/solutions-studio/issues/145) — Independent epic review and bounded remediation           | Independently review the whole story set against requirements and constraints.                        | [#144](https://github.com/opsclawd/solutions-studio/issues/144) |
+| [#146](https://github.com/opsclawd/solutions-studio/issues/146) — Epic acceptance contract, integration story and readiness | Freeze execution-ready candidate only when whole-epic readiness is satisfied.                         | [#145](https://github.com/opsclawd/solutions-studio/issues/145) |
+
+The linked implementation issue bodies are authoritative for detailed scope, AC, validation, exclusions and exit gate. No parent or human-only task is an implementation prerequisite.
+
+## Exit gate
+
+Exact source/baseline/design, applicable validated artifacts, explicit scope and AC, complete mapped coverage, valid dependencies, independent review, final integration story and founder candidate approval; known blockers or stale evidence prevent readiness.
+
+## Exclusions
+
+Detailed file-level implementation plans, mandatory artifacts, unbounded reviews, GitHub mutation, fabricated approval.
+
+## Batch command
+
+From automation checkout (verify registered repo ID):
+
+```bash
+pnpm --filter @ai-sdlc/api dev releases start --repo-id opsclawd/solutions-studio --issues 139,140,141,142,143,144,145,146 --source-branch main
+```
+
+Verify exact candidate SHA, run cumulative regressions and relevant smoke tests; approve/promote only using SDLC operator policy. No automated agent may fabricate a human sign-off or real pilot evidence.
