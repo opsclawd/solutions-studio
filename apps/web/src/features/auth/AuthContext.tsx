@@ -108,6 +108,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [fetchActor]);
 
   const switchPersona = async (newPersonaId: string) => {
+    if (process.env.NEXT_PUBLIC_AUTH_MODE !== 'test') {
+      return;
+    }
     const target = PRESET_PERSONAS.find((p) => p.id === newPersonaId);
     if (!target) return;
 

@@ -201,7 +201,7 @@ export async function probeCliExecutableHealth(params: {
         clearTimeout(timer);
         if (code === 0) {
           done({
-            status: 'healthy',
+            status: auth.configured ? 'healthy' : 'degraded',
             provider: params.provider,
             available: true,
             model: params.model,

@@ -72,7 +72,7 @@ export function ActorIdentity({ actorId, onActorChange }: ActorIdentityProps) {
         </span>
       )}
 
-      {currentPersona && currentPersona.role && (
+      {isTestMode && currentPersona && currentPersona.role && (
         <span
           data-testid="actor-role-badge"
           className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-slate-100 text-slate-700 border border-slate-200"
