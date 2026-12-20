@@ -498,12 +498,74 @@ The built-in `ConfigurableClaimMapper` automatically translates Microsoft Entra 
 
 ## 10. CI/CD Pre-Deploy Validation & Exit Gate Checklist
 
-All Phase 1–3 exit gate verifications are preserved and must pass before deploying to pilot or production:
+### 10.1 Deterministic CI & Local Regression Gates
 
-1. `pnpm boundaries` — Architectural boundary check across domain, contracts, application, and infrastructure layers.
-2. `pnpm typecheck` — Strict TypeScript compiler verification.
-3. `pnpm lint` — ESLint rules.
-4. `pnpm format` — Prettier formatting validation.
-5. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase1` — Requirements kernel & evaluation harness.
-6. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase2` — Projections, sandboxes & cross-validation.
-7. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase3` — Story readiness, dependency graph & handoff bundles.
+All Phase 1–4 deterministic exit gates and repository quality checks run offline using `fake`/fixture providers with zero network calls or secrets, and must pass before candidate verification or deployment:
+
+1. `pnpm lint` — ESLint rules across workspaces.
+2. `pnpm format` — Prettier formatting validation.
+3. `pnpm boundaries` — Architectural boundary check across domain, contracts, application, and infrastructure layers.
+4. `pnpm -r --if-present build` — Workspace build (generates `.next/types/**/*.ts` required for typechecking).
+5. `pnpm typecheck` — Strict TypeScript compiler verification.
+6. `pnpm -r --if-present test` — Unit test suites across all packages and apps.
+7. `pnpm --filter @solutions-studio/orchestrator test:integration` — Deterministic orchestrator integration suites (`id-type-consistency`, `entity-field-naming-consistency`, `closed-requirements-discovery-loop`, `sql-schema-projection`, `openapi-projection`, `phase-2-exit-gate`, `phase-3-exit-gate`; excludes live-CLI `RealCliSpike.test.ts`).
+8. `pnpm --filter @solutions-studio/orchestrator test:integration:phase4` — Deterministic Phase 4 integration test suite.
+9. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase1` — Requirements kernel & evaluation harness.
+10. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase2` — Projections, sandboxes & cross-validation.
+11. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase3` — Story readiness, dependency graph & handoff bundles.
+12. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase4` — Production persistence, identity, authorization, governance, backup/restore & observability.
+13. `pnpm --filter @solutions-studio/web test:browser` — Playwright Chromium browser E2E suite (requirements-to-handoff flow).
+
+### 10.2 Candidate-Specific Real-Provider & Live Deployment Verification Procedure
+
+After deterministic CI passes for a locked release candidate, the human operator must bind verification to the exact candidate SHA and execute real-provider and deployment checks:
+
+```bash
+export CANDIDATE_SHA="$(git rev-parse HEAD)"
+echo "Verifying candidate SHA: ${CANDIDATE_SHA}"
+```
+
+1. **Real generation provider smoke** (requires local/configured `agy` or `opencode` provider CLI):
+   ```bash
+   pnpm smoke:generation --provider <agy|opencode> --model <model> --json
+   # Optional: verify against a running orchestrator instance:
+   # pnpm smoke:generation --provider <agy|opencode> --model <model> --server-url http://127.0.0.1:4000 --json
+   ```
+2. **Optional real-provider Phase 4 exit gate**:
+   ```bash
+   pnpm --filter @solutions-studio/orchestrator exit-gate:phase4 -- --provider <agy|opencode> --model <model> --candidate-sha "$CANDIDATE_SHA" --runs <N>
+   ```
+3. **Self-hosted deployment smoke with restart persistence** (logs `Candidate SHA` at startup):
+   ```bash
+   ./scripts/pilot-smoke.sh --env-file infra/pilot/.env --verify-restart
+   # Or for explicit local demo evaluation:
+   # ./scripts/pilot-smoke.sh --demo --verify-restart
+   ```
+4. **Manual authenticated browser/API & GitHub readiness check**:
+   - Sign in through the configured OIDC provider (Keycloak/Entra ID) and verify authenticated project/analysis/export workflows in the browser.
+   - Confirm `GET /api/health/ready` reports `database`, `objectStore`, `identity`, `generation`, and non-mutating `backlog` (GitHub) readiness without performing external tracker writes.
+
+### 10.3 Founder MVP E1 Candidate Readiness Evidence & Limitations
+
+- **Verified Implementation Baseline SHA (pre-#119 commit):** `ce14ea1b5b141ccdfcfc301d168cbdea984d1e7e` (release operator must lock and record the final release-candidate `HEAD` SHA via `git rev-parse HEAD` when executing operator verification).
+- **Automated Gate Provider:** `fake` / deterministic fixtures (zero network calls, zero secrets).
+- **Commands & Scope:**
+  - CI and full validation runner execute the complete deterministic gate checklist in Section 10.1 (`lint`, `format`, `boundaries`, `build`, `typecheck`, `test`, `test:integration`, `test:integration:phase4`, `exit-gate:phase1`–`4`, `test:browser`).
+  - `bash -n scripts/pilot-smoke.sh` validates smoke script syntax.
+- **Explicit Limitations:**
+  - No live LLM provider execution (`agy` / `opencode`) was performed by automated implementation.
+  - No live PostgreSQL/Keycloak/Docker deployment smoke (`./scripts/pilot-smoke.sh`) was performed by automated implementation.
+  - No live GitHub API call or external repository mutation was performed by automated implementation.
+- **Historical Provenance Note:**
+  - Historical Phase 4 `GO` recorded in [`docs/phase-4-candidate-validation-report.md`](phase-4-candidate-validation-report.md) and reconciled in [`docs/phase-4-audit-closeout.json`](phase-4-audit-closeout.json) applies strictly to historical candidate SHA `1d3cd8cffb42f97841f64a66443e6920ca4aeb18` (signed `2026-09-21` by `opsclawd`). It does **not** authorize Founder MVP E1 (`#116`–`#119`).
+  - Enterprise pilot `#99` remains `OPEN_DEFERRED` per [`docs/decision-register.md`](decision-register.md) (D-16).
+
+### 10.4 Human-Only Operator Sign-Off (Founder MVP E1)
+
+> **Authority Boundary:** No automated agent may mark approval or fabricate operator sign-off. The fields below remain unclaimed until executed and signed by the human operator against a locked candidate SHA.
+
+- [ ] **Candidate SHA Locked & Verified:** `<git-rev-parse-HEAD>`
+- [ ] **Real-Provider Smoke Executed (`pnpm smoke:generation`):** `<provider / model / actual outcome>`
+- [ ] **Deployment Smoke Executed (`./scripts/pilot-smoke.sh --verify-restart`):** `<actual outcome>`
+- [ ] **Authenticated Browser & GitHub Readiness Verified:** `<actual outcome>`
+- [ ] **Operator Disposition (Human-Only):** `[ ] APPROVED` / `[ ] REJECTED` — Operator: `<name>`, Date: `<YYYY-MM-DD>`

@@ -60,6 +60,12 @@ jobs:
       - name: Run Phase 3 Exit Gate Integration
         run: pnpm --filter @solutions-studio/orchestrator exit-gate:phase3
 
+      - name: Run Phase 4 Exit Gate Integration Test
+        run: pnpm --filter @solutions-studio/orchestrator test:integration:phase4
+
+      - name: Run Phase 4 Exit Gate CLI
+        run: pnpm --filter @solutions-studio/orchestrator exit-gate:phase4
+
       - name: Install Playwright Browsers
         run: pnpm --filter @solutions-studio/web exec playwright install --with-deps chromium
 

@@ -118,6 +118,9 @@ cleanup_on_exit() {
 }
 trap cleanup_on_exit EXIT
 
+CANDIDATE_SHA="$(git -C "${ROOT_DIR}" rev-parse HEAD 2>/dev/null || echo "unknown")"
+echo "Candidate SHA: ${CANDIDATE_SHA}"
+
 "${SCRIPT_DIR}/pilot-up.sh" "${UP_FLAGS[@]}"
 
 ORCH_HOST="${ORCHESTRATOR_BIND_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}"
