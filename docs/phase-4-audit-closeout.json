@@ -1,33 +1,53 @@
 {
   "phase": 4,
   "recordType": "phase-closeout-audit",
-  "status": "DESIGN_CHANGE",
-  "authorizedForIssue": null,
-  "remediationIssue": "ISSUE-100-REMEDIATION-PHASE-4",
-  "defectCategory": "governance | authority | persistence | export-integrity",
+  "status": "GO",
+  "authorizedForIssue": 99,
+  "pilotExecutionStatus": "OPEN_DEFERRED",
+  "remediationIssue": null,
+  "defectCategory": null,
   "promotionDecision": {
-    "candidateSha": "fc70ee20cd6eadc67262e0a8fae93c2d7c787225",
-    "decision": "DESIGN_CHANGE",
-    "report": "docs/phase-4-candidate-validation-report.md"
+    "candidateSha": "1d3cd8cffb42f97841f64a66443e6920ca4aeb18",
+    "decision": "GO",
+    "report": "docs/phase-4-candidate-validation-report.md",
+    "reportCommitSha": "7bac5480c5acece8f06326b5585e6a3b5f60058a",
+    "mainPromotionSha": "a6ab382787fe7a7f92e79ed2509cbb3d5066203b",
+    "reviewingAuthority": "opsclawd (operator)",
+    "signedDate": "2026-09-21",
+    "scope": "historical-phase-4-candidate-only"
   },
   "validation": {
-    "provider": "fake",
+    "executionKind": "real-provider",
+    "provider": "agy",
+    "model": "gemini-3.8-flash-high",
+    "runs": 10,
     "scenarioSteps": 15,
-    "scenariosPassed": "15/15",
+    "scenariosPassed": "10/10 (15/15 steps each)",
+    "evaluationWindowUtc": "2026-09-21T14:27–14:35Z",
+    "validationRunId": "RUN-1790000865622-w1ohgz",
+    "evidenceDigest": "a3579dff6968d82de44d7583c70307b7b16e301ba551822539daa6eed0d0df6a",
+    "harnessApprovalRecordId": "APPR-1790000865844-5a8t98",
+    "harnessApprovalActor": "Alice Reviewer (lead-reviewer) — synthetic test persona in harness verification, not human operator sign-off",
     "zeroExternalMutation": true,
     "zeroLeakInvariant": true,
     "tablesVerified": 18,
     "priorGatesGreen": true,
-    "decision": "DESIGN_CHANGE"
+    "decision": "GO"
+  },
+  "supersededPlaceholderProvenance": {
+    "committedInSha": "1d3cd8cffb42f97841f64a66443e6920ca4aeb18",
+    "recordedCandidateSha": "fc70ee20cd6eadc67262e0a8fae93c2d7c787225",
+    "recordedStatus": "DESIGN_CHANGE",
+    "recordedProvider": "fake",
+    "recordedRemediationIssue": "ISSUE-100-REMEDIATION-PHASE-4",
+    "explanation": "In commit 1d3cd8cffb42f97841f64a66443e6920ca4aeb18 (PR #107, issue #100), fail-closed placeholders were committed to both docs/phase-4-candidate-validation-report.md and docs/phase-4-audit-closeout.json. In commit 7bac5480c5acece8f06326b5585e6a3b5f60058a (PR #109, merged to main via a6ab382787fe7a7f92e79ed2509cbb3d5066203b), the human operator (opsclawd) replaced docs/phase-4-candidate-validation-report.md with the signed 10-run real-provider GO record for candidate 1d3cd8cffb42f97841f64a66443e6920ca4aeb18, but omitted updating docs/phase-4-audit-closeout.json. This reconciliation aligns the JSON record with the existing signed historical report without fabricating any new human approval."
   },
   "notes": [
-    "Phase 4 exit gate harness executes a 15-step deterministic scenario in an isolated test environment with zero real external tracker mutations.",
-    "While the technical scenario steps pass in synthetic harness verification, checked-in audit disposition is set to DESIGN_CHANGE referencing ISSUE-100-REMEDIATION-PHASE-4 awaiting authoritative commit and sign-off.",
-    "Issue #99 is NOT authorized until authoritative candidate commit is established and signed.",
+    "Historical Phase 4 GO applies strictly to candidate SHA 1d3cd8cffb42f97841f64a66443e6920ca4aeb18 as signed by opsclawd (operator) on 2026-09-21.",
+    "Enterprise pilot #99 remains OPEN_DEFERRED per docs/decision-register.md (D-16).",
+    "Founder MVP E1 (#116–#119) requires its own candidate-specific operator verification and human-only sign-off; historical Phase 4 GO does not authorize E1.",
     "Alice Reviewer (lead-reviewer) is a synthetic test persona used within the automated test harness, not an authoritative human pilot SME.",
-    "Database schema across migrations 001-005 contains exactly 18 relational tables.",
-    "Generated GO prose strictly fails closed without authoritative human approval record.",
-    "Backlog export contract verified idempotent with zero real external tracker mutation.",
+    "Database schema across migrations 001-005 contains 18 relational tables.",
     "Predecessor Phase 1, Phase 2, and Phase 3 exit gates remain green."
   ]
 }
