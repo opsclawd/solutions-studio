@@ -222,4 +222,75 @@ exit 0
       await fs.unlink(tempScript).catch(() => {});
     }
   });
+
+  it('throws GenerationQuotaExceededError on 429 / RESOURCE_EXHAUSTED and parses retry-after', async () => {
+    const tempScript = path.join(os.tmpdir(), `mock-agy-quota-${Date.now()}.sh`);
+    const scriptContent = `#!/bin/sh
+echo "Error 429 RESOURCE_EXHAUSTED: quota exceeded. Retry-After: 45" >&2
+exit 1
+`;
+    await fs.writeFile(tempScript, scriptContent, { mode: 0o755 });
+
+    try {
+      const adapter = new AntigravityCliAdapter({ executablePath: tempScript });
+      await expect(adapter.generate({ prompt: 'test' })).rejects.toMatchObject({
+        name: 'GenerationQuotaExceededError',
+        retryAfterSeconds: 45,
+        provider: 'agy'
+      });
+    } finally {
+      await fs.unlink(tempScript).catch(() => {});
+    }
+  });
+
+  it('redacts leaked API keys in CLI stderr error messages', async () => {
+    const tempScript = path.join(os.tmpdir(), `mock-agy-secret-${Date.now()}.sh`);
+    const scriptContent = `#!/bin/sh
+echo "Auth failed for key AIzaSyDummySecretKeyValue1234567890" >&2
+exit 1
+`;
+    await fs.writeFile(tempScript, scriptContent, { mode: 0o755 });
+
+    try {
+      const adapter = new AntigravityCliAdapter({ executablePath: tempScript });
+      try {
+        await adapter.generate({ prompt: 'test' });
+        expect.unreachable('Expected AuthenticationOrConfigError');
+      } catch (err) {
+        expect(err).toBeInstanceOf(AuthenticationOrConfigError);
+        expect((err as Error).message).not.toContain('AIzaSyDummySecretKeyValue1234567890');
+        expect((err as Error).message).toContain('[REDACTED_KEY]');
+      }
+    } finally {
+      await fs.unlink(tempScript).catch(() => {});
+    }
+  });
+
+  it('reports healthy checkHealth with model and mode for valid executable and unhealthy for missing binary', async () => {
+    const tempScript = path.join(os.tmpdir(), `mock-agy-health-${Date.now()}.sh`);
+    await fs.writeFile(tempScript, '#!/bin/sh\necho "agy 1.0.0"\nexit 0\n', { mode: 0o755 });
+
+    try {
+      const healthyAdapter = new AntigravityCliAdapter({
+        executablePath: tempScript,
+        model: 'gemini-3.8-flash-high'
+      });
+      const healthy = await healthyAdapter.checkHealth();
+      expect(healthy.status).toBe('healthy');
+      expect(healthy.available).toBe(true);
+      expect(healthy.provider).toBe('agy');
+      expect(healthy.model).toBe('gemini-3.8-flash-high');
+      expect(healthy.mode).toBe('live');
+
+      const missingAdapter = new AntigravityCliAdapter({
+        executablePath: '/tmp/non-existent-agy-health-bin',
+        model: 'gemini-3.8-flash-high'
+      });
+      const unhealthy = await missingAdapter.checkHealth();
+      expect(unhealthy.status).toBe('unhealthy');
+      expect(unhealthy.available).toBe(false);
+    } finally {
+      await fs.unlink(tempScript).catch(() => {});
+    }
+  });
 });

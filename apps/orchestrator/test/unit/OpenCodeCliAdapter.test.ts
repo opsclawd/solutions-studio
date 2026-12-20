@@ -3,6 +3,7 @@ import { OpenCodeCliAdapter } from '../../src/infrastructure/generation/OpenCode
 import {
   ExecutableNotFoundError,
   AuthenticationOrConfigError,
+  GenerationQuotaExceededError,
   NonZeroExitError,
   MalformedOutputError,
   CliExecutionTimeoutError
@@ -268,6 +269,70 @@ exit 0
 
       const result = await adapter.generate({ prompt: 'generate diagram' });
       expect(result.metadata?.model).toBe('streamed-provider/streamed-model-v2');
+    } finally {
+      await fs.unlink(tempScript).catch(() => {});
+    }
+  });
+
+  it('classifies NDJSON type=error events into GenerationQuotaExceededError and AuthenticationOrConfigError', async () => {
+    const quotaScript = path.join(os.tmpdir(), `mock-opencode-ndjson-quota-${Date.now()}.sh`);
+    await fs.writeFile(
+      quotaScript,
+      `#!/bin/sh
+echo '{"type":"error","error":{"message":"429 insufficient_quota: rate limit reached"}}'
+exit 0
+`,
+      { mode: 0o755 }
+    );
+
+    const authScript = path.join(os.tmpdir(), `mock-opencode-ndjson-auth-${Date.now()}.sh`);
+    await fs.writeFile(
+      authScript,
+      `#!/bin/sh
+echo '{"type":"error","error":{"data":{"message":"401 unauthorized: invalid api key sk-test1234567890abcdef"}}}'
+exit 0
+`,
+      { mode: 0o755 }
+    );
+
+    try {
+      const quotaAdapter = new OpenCodeCliAdapter({ executablePath: quotaScript });
+      await expect(quotaAdapter.generate({ prompt: 'test' })).rejects.toThrow(
+        GenerationQuotaExceededError
+      );
+
+      const authAdapter = new OpenCodeCliAdapter({ executablePath: authScript });
+      try {
+        await authAdapter.generate({ prompt: 'test' });
+        expect.unreachable('Expected AuthenticationOrConfigError');
+      } catch (err) {
+        expect(err).toBeInstanceOf(AuthenticationOrConfigError);
+        expect((err as Error).message).not.toContain('sk-test1234567890abcdef');
+        expect((err as Error).message).toContain('[REDACTED_KEY]');
+      }
+    } finally {
+      await fs.unlink(quotaScript).catch(() => {});
+      await fs.unlink(authScript).catch(() => {});
+    }
+  });
+
+  it('reports checkHealth status, model, and mode for opencode executable', async () => {
+    const tempScript = path.join(os.tmpdir(), `mock-opencode-health-${Date.now()}.sh`);
+    await fs.writeFile(tempScript, '#!/bin/sh\necho "opencode 0.1.0"\nexit 0\n', {
+      mode: 0o755
+    });
+
+    try {
+      const adapter = new OpenCodeCliAdapter({
+        executablePath: tempScript,
+        model: 'minimax-coding-plan/MiniMax-M3'
+      });
+      const report = await adapter.checkHealth();
+      expect(report.status).toBe('healthy');
+      expect(report.available).toBe(true);
+      expect(report.provider).toBe('opencode');
+      expect(report.model).toBe('minimax-coding-plan/MiniMax-M3');
+      expect(report.mode).toBe('live');
     } finally {
       await fs.unlink(tempScript).catch(() => {});
     }

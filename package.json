@@ -16,6 +16,7 @@
     "dev:orchestrator": "pnpm --filter @solutions-studio/orchestrator exec tsx scripts/run-http-server.ts --port 4000",
     "tracer": "pnpm --filter @solutions-studio/orchestrator tracer",
     "project": "pnpm --filter @solutions-studio/orchestrator project",
+    "smoke:generation": "pnpm --filter @solutions-studio/orchestrator smoke:generation",
     "lint": "eslint .",
     "boundaries": "depcruise apps packages --config .dependency-cruiser.cjs",
     "typecheck": "pnpm -r --if-present typecheck",

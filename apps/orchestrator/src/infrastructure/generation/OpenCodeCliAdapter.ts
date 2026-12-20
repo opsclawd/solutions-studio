@@ -2,15 +2,21 @@ import { spawn } from 'node:child_process';
 import type {
   IGenerationGateway,
   GenerationRequest,
-  GenerationResult
+  GenerationResult,
+  GenerationHealthReport
 } from '../../application/ports/generation/IGenerationGateway.js';
 import {
   ExecutableNotFoundError,
-  AuthenticationOrConfigError,
   CliExecutionTimeoutError,
   NonZeroExitError,
-  MalformedOutputError
+  MalformedOutputError,
+  GenerationGatewayError
 } from '../../application/ports/generation/GenerationErrors.js';
+import {
+  classifyCliFailureMessage,
+  probeCliExecutableHealth,
+  sanitizeAndTruncateCliText
+} from './CliAdapterUtils.js';
 
 export interface OpenCodeCliAdapterOptions {
   executablePath?: string;
@@ -22,6 +28,8 @@ export interface OpenCodeCliAdapterOptions {
 interface OpenCodeEvent {
   type?: string;
   model?: string;
+  message?: string;
+  error?: string | { message?: string; data?: { message?: string } };
   part?: {
     type?: string;
     text?: string;
@@ -95,10 +103,17 @@ export class OpenCodeCliAdapter implements IGenerationGateway {
 
       child.on('error', (err: NodeJS.ErrnoException) => {
         clearTimeout(timer);
-        if (err.code === 'ENOENT') {
+        if (err.code === 'ENOENT' || err.code === 'EACCES') {
           reject(new ExecutableNotFoundError(this.executablePath, err));
         } else {
-          reject(new NonZeroExitError(null, err.message, stdoutData, err));
+          reject(
+            new NonZeroExitError(
+              null,
+              sanitizeAndTruncateCliText(err.message),
+              sanitizeAndTruncateCliText(stdoutData),
+              err
+            )
+          );
         }
       });
 
@@ -108,17 +123,29 @@ export class OpenCodeCliAdapter implements IGenerationGateway {
 
         if (code !== 0) {
           const combined = `${stderrData}\n${stdoutData}`.trim();
-          if (/auth|unauthorized|api[ _-]?key|login|credentials|token/i.test(combined)) {
-            return reject(new AuthenticationOrConfigError(combined));
-          }
-          return reject(new NonZeroExitError(code, stderrData, stdoutData));
+          const classified = classifyCliFailureMessage('opencode', combined, {
+            exitCode: code,
+            stderr: stderrData,
+            stdout: stdoutData
+          });
+          return reject(
+            classified ??
+              new NonZeroExitError(
+                code,
+                sanitizeAndTruncateCliText(stderrData),
+                sanitizeAndTruncateCliText(stdoutData)
+              )
+          );
         }
 
         try {
           const extracted = this.parseOpenCodeOutput(stdoutData);
           if (!extracted.text.trim()) {
             return reject(
-              new MalformedOutputError('opencode produced empty text output', stdoutData)
+              new MalformedOutputError(
+                'opencode produced empty text output',
+                sanitizeAndTruncateCliText(stdoutData)
+              )
             );
           }
 
@@ -131,19 +158,40 @@ export class OpenCodeCliAdapter implements IGenerationGateway {
             }
           });
         } catch (err) {
-          if (err instanceof MalformedOutputError) {
+          if (err instanceof GenerationGatewayError) {
             return reject(err);
           }
           reject(
             new MalformedOutputError(
               `Failed to parse opencode output: ${(err as Error).message}`,
-              stdoutData,
+              sanitizeAndTruncateCliText(stdoutData),
               err
             )
           );
         }
       });
     });
+  }
+
+  private extractErrorEventMessage(parsed: OpenCodeEvent): string {
+    if (typeof parsed.error === 'string' && parsed.error.trim()) {
+      return parsed.error;
+    }
+    if (parsed.error && typeof parsed.error === 'object') {
+      if (typeof parsed.error.data?.message === 'string' && parsed.error.data.message.trim()) {
+        return parsed.error.data.message;
+      }
+      if (typeof parsed.error.message === 'string' && parsed.error.message.trim()) {
+        return parsed.error.message;
+      }
+    }
+    if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      return parsed.message;
+    }
+    if (typeof parsed.part?.text === 'string' && parsed.part.text.trim()) {
+      return parsed.part.text;
+    }
+    return 'opencode reported an error event';
   }
 
   private parseOpenCodeOutput(rawOutput: string): {
@@ -160,6 +208,7 @@ export class OpenCodeCliAdapter implements IGenerationGateway {
     let collectedText = '';
     let structuredEventsDetected = false;
     let detectedModel: string | undefined;
+    let errorEventMessage: string | undefined;
     let totalTokens:
       | {
           input?: number;
@@ -183,6 +232,9 @@ export class OpenCodeCliAdapter implements IGenerationGateway {
         } else if (parsed.part?.model) {
           detectedModel = parsed.part.model;
         }
+        if (parsed.type === 'error') {
+          errorEventMessage = this.extractErrorEventMessage(parsed);
+        }
         if (parsed.type === 'text' && parsed.part?.text) {
           collectedText += parsed.part.text;
         }
@@ -201,12 +253,23 @@ export class OpenCodeCliAdapter implements IGenerationGateway {
       }
     }
 
+    if (errorEventMessage) {
+      const classified = classifyCliFailureMessage('opencode', errorEventMessage);
+      if (classified) {
+        throw classified;
+      }
+      throw new MalformedOutputError(
+        sanitizeAndTruncateCliText(errorEventMessage),
+        sanitizeAndTruncateCliText(rawOutput)
+      );
+    }
+
     if (structuredEventsDetected) {
       const cleaned = this.stripThinkingBlocks(collectedText);
       if (!cleaned) {
         throw new MalformedOutputError(
           'Structured NDJSON events were detected but no usable text event was produced',
-          rawOutput
+          sanitizeAndTruncateCliText(rawOutput)
         );
       }
       return {
@@ -218,7 +281,7 @@ export class OpenCodeCliAdapter implements IGenerationGateway {
 
     throw new MalformedOutputError(
       'No structured NDJSON events detected in opencode output',
-      rawOutput
+      sanitizeAndTruncateCliText(rawOutput)
     );
   }
 
@@ -226,85 +289,12 @@ export class OpenCodeCliAdapter implements IGenerationGateway {
     return text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   }
 
-  async checkHealth(): Promise<{
-    status: 'healthy' | 'unhealthy' | 'degraded';
-    provider: string;
-    available: boolean;
-    latencyMs?: number;
-    error?: string;
-  }> {
-    const start = Date.now();
-    return new Promise((resolve) => {
-      let resolved = false;
-      const done = (report: {
-        status: 'healthy' | 'unhealthy' | 'degraded';
-        provider: string;
-        available: boolean;
-        latencyMs?: number;
-        error?: string;
-      }) => {
-        if (!resolved) {
-          resolved = true;
-          resolve(report);
-        }
-      };
-
-      try {
-        const child = spawn(this.executablePath, ['--version'], {
-          cwd: this.cwd,
-          stdio: ['ignore', 'pipe', 'pipe']
-        });
-
-        const timer = setTimeout(() => {
-          child.kill();
-          done({
-            status: 'unhealthy',
-            provider: 'opencode',
-            available: false,
-            latencyMs: Date.now() - start,
-            error: `Timeout probing executable '${this.executablePath}'`
-          });
-        }, 3000);
-
-        child.on('error', (err) => {
-          clearTimeout(timer);
-          done({
-            status: 'unhealthy',
-            provider: 'opencode',
-            available: false,
-            latencyMs: Date.now() - start,
-            error: `Executable '${this.executablePath}' not found or cannot be spawned: ${err.message}`
-          });
-        });
-
-        child.on('close', (code) => {
-          clearTimeout(timer);
-          if (code === 0) {
-            done({
-              status: 'healthy',
-              provider: 'opencode',
-              available: true,
-              latencyMs: Date.now() - start
-            });
-          } else {
-            done({
-              status: 'unhealthy',
-              provider: 'opencode',
-              available: false,
-              latencyMs: Date.now() - start,
-              error: `Executable '${this.executablePath}' exited with code ${code}`
-            });
-          }
-        });
-      } catch (err) {
-        done({
-          status: 'unhealthy',
-          provider: 'opencode',
-          available: false,
-          latencyMs: Date.now() - start,
-          error: (err as Error).message
-        });
-      }
+  async checkHealth(): Promise<GenerationHealthReport> {
+    return probeCliExecutableHealth({
+      provider: 'opencode',
+      executablePath: this.executablePath,
+      model: this.model,
+      cwd: this.cwd
     });
   }
 }

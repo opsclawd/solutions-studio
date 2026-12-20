@@ -48,7 +48,8 @@ export class ProjectBaselineUseCase {
     private readonly generatePrototypeProjectionUseCase?: GeneratePrototypeProjectionUseCase,
     private readonly generateSqlSchemaProjectionUseCase?: GenerateSqlSchemaProjectionUseCase,
     private readonly generateOpenApiProjectionUseCase?: GenerateOpenApiProjectionUseCase,
-    private readonly generateStoriesProjectionUseCase?: GenerateStoriesProjectionUseCase
+    private readonly generateStoriesProjectionUseCase?: GenerateStoriesProjectionUseCase,
+    private readonly defaultModel?: string
   ) {}
 
   async project(input: ProjectBaselineInput): Promise<BaselineProjectionResult> {
@@ -150,6 +151,11 @@ export class ProjectBaselineUseCase {
       },
       configuredExecution: {
         provider: this.providerName,
+        model:
+          generationResult.generationMetadata?.model ??
+          generationResult.model ??
+          input.options?.model ??
+          this.defaultModel,
         artifactType: input.artifactType
       },
       measuredVerification: {

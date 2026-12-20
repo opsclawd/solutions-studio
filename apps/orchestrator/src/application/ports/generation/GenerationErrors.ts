@@ -53,3 +53,14 @@ export class MalformedOutputError extends GenerationGatewayError {
     super(`Malformed or unexpected CLI output: ${message}`, cause);
   }
 }
+
+export class GenerationQuotaExceededError extends GenerationGatewayError {
+  constructor(
+    message: string,
+    public readonly retryAfterSeconds?: number,
+    public readonly provider?: string,
+    cause?: unknown
+  ) {
+    super(`Generation quota or rate limit exceeded: ${message}`, cause);
+  }
+}

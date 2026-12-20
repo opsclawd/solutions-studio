@@ -52,7 +52,9 @@ import type { EvaluateCandidatePromotionStatusUseCase } from '../application/use
 import type { RevokeGovernanceApprovalUseCase } from '../application/use-cases/governance/RevokeGovernanceApprovalUseCase.js';
 import type { ExportGovernanceAuditUseCase } from '../application/use-cases/governance/ExportGovernanceAuditUseCase.js';
 import type { IGenerationGateway } from '../application/ports/generation/IGenerationGateway.js';
+import { GenerationGatewayError } from '../application/ports/generation/GenerationErrors.js';
 import type { IBacklogExportGateway } from '../application/ports/backlog/IBacklogExportGateway.js';
+import { redactErrorForLog } from '../application/ports/observability/RedactionUtils.js';
 import { CorrelationContext } from '../application/ports/observability/CorrelationContext.js';
 
 declare module 'fastify' {
@@ -174,7 +176,11 @@ export function buildServer(
   app.setErrorHandler((error, _request, reply) => {
     const mapped = mapErrorToResponse(error);
     if (mapped.statusCode >= 500) {
-      _request.log?.error?.(error);
+      if (error instanceof GenerationGatewayError) {
+        _request.log?.error?.(redactErrorForLog(error));
+      } else {
+        _request.log?.error?.(error);
+      }
     }
     return reply.status(mapped.statusCode).send(mapped.body);
   });

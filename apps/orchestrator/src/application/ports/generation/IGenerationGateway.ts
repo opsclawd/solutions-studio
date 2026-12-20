@@ -27,6 +27,12 @@ export interface GenerationHealthReport {
   readonly status: 'healthy' | 'unhealthy' | 'degraded';
   readonly provider: string;
   readonly available: boolean;
+  readonly model?: string;
+  readonly mode?: 'live' | 'fixture';
+  readonly auth?: {
+    readonly configured: boolean;
+    readonly detail?: string;
+  };
   readonly latencyMs?: number;
   readonly error?: string;
 }

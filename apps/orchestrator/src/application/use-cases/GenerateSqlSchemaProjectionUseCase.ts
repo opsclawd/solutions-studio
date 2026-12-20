@@ -75,7 +75,8 @@ export class GenerateSqlSchemaProjectionUseCase {
     private readonly generationGateway: IGenerationGateway,
     private readonly validatorGateway: ISqlValidatorGateway,
     private readonly repository: IRequirementsRepository,
-    private readonly providerName: string = 'fake'
+    private readonly providerName: string = 'fake',
+    private readonly defaultModel?: string
   ) {}
 
   async execute(input: GenerateSqlSchemaProjectionInput): Promise<SqlSchemaProjectionResult> {
@@ -193,7 +194,7 @@ export class GenerateSqlSchemaProjectionUseCase {
       },
       configuredExecution: {
         provider: this.providerName,
-        model: input.options?.model,
+        model: initialGeneration.metadata?.model ?? input.options?.model ?? this.defaultModel,
         artifactType: 'sql-schema'
       },
       measuredVerification: {

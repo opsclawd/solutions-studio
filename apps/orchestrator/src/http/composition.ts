@@ -53,6 +53,7 @@ import {
   type ProviderType,
   type GatewayConfig
 } from '../infrastructure/generation/GatewayFactory.js';
+import { resolveGenerationRuntimeConfig } from '../infrastructure/generation/GenerationRuntimeConfig.js';
 import { DeterministicFallbackGateway } from '../infrastructure/generation/DeterministicFallbackGateway.js';
 import { MermaidCliLinterAdapter } from '../infrastructure/validation/MermaidCliLinterAdapter.js';
 import { BabelTsxValidatorAdapter } from '../infrastructure/validation/BabelTsxValidatorAdapter.js';
@@ -96,6 +97,7 @@ export interface ComposeHttpServerOptions {
   readonly agyBinPath?: string;
   readonly opencodeBinPath?: string;
   readonly modelName?: string;
+  readonly allowFixtureProvider?: boolean;
   readonly repository?: IRequirementsRepository;
   readonly generationGateway?: IGenerationGateway;
   readonly linterGateway?: IMermaidLinterGateway;
@@ -144,6 +146,7 @@ export interface ComposedHttpServer {
   readonly storeDir: string;
   readonly repository: IRequirementsRepository;
   readonly provider: ProviderType;
+  readonly model?: string;
   readonly generationGateway: IGenerationGateway;
   readonly linterGateway: IMermaidLinterGateway;
   readonly prototypeValidatorGateway: IPrototypeValidatorGateway;
@@ -206,24 +209,44 @@ export function composeOrchestratorHttpServer(
   const telemetryRegistry = options.telemetryRegistry ?? TelemetryRegistry.default;
   const operationalLogger = options.operationalLogger ?? new StructuredOperationalLogger();
 
-  const provider = options.provider ?? (process.env.GENERATION_PROVIDER as ProviderType) ?? 'agy';
+  let provider: ProviderType;
+  let model: string | undefined;
+  let generationGateway: IGenerationGateway;
 
-  const gatewayConfig: GatewayConfig = {
-    provider,
-    timeoutMs: options.timeoutMs,
-    agyBinPath: options.agyBinPath,
-    opencodeBinPath: options.opencodeBinPath,
-    model: options.modelName,
-    cwd: process.cwd()
-  };
+  if (options.generationGateway) {
+    provider = options.provider ?? (process.env.GENERATION_PROVIDER as ProviderType) ?? 'fake';
+    model = options.modelName ?? process.env.GENERATION_MODEL?.trim();
+    generationGateway = options.generationGateway;
+  } else {
+    const runtimeConfig = resolveGenerationRuntimeConfig({
+      provider: options.provider,
+      defaultProvider: 'agy',
+      model: options.modelName,
+      timeoutMs: options.timeoutMs,
+      agyBinPath: options.agyBinPath,
+      opencodeBinPath: options.opencodeBinPath,
+      allowFixtureProvider: options.allowFixtureProvider
+    });
+    provider = runtimeConfig.provider;
+    model = runtimeConfig.model;
 
-  const fallbackGateway =
-    provider === 'fake' || provider === 'fixture-replay'
-      ? new DeterministicFallbackGateway()
-      : undefined;
+    const gatewayConfig: GatewayConfig = {
+      provider: runtimeConfig.provider,
+      timeoutMs: runtimeConfig.timeoutMs,
+      agyBinPath: runtimeConfig.agyBinPath,
+      opencodeBinPath: runtimeConfig.opencodeBinPath,
+      model: runtimeConfig.model,
+      allowFixtureProvider: runtimeConfig.allowFixtureProvider,
+      cwd: process.cwd()
+    };
 
-  const generationGateway =
-    options.generationGateway ?? GatewayFactory.createGateway(gatewayConfig, fallbackGateway);
+    const fallbackGateway =
+      provider === 'fake' || provider === 'fixture-replay'
+        ? new DeterministicFallbackGateway()
+        : undefined;
+
+    generationGateway = GatewayFactory.createGateway(gatewayConfig, fallbackGateway);
+  }
 
   const mmdcBinPath =
     process.env.MMDC_BIN_PATH ??
@@ -268,7 +291,8 @@ export function composeOrchestratorHttpServer(
       generationGateway,
       prototypeValidatorGateway,
       repository,
-      provider
+      provider,
+      model
     );
 
   const generateSqlSchemaProjectionUseCase =
@@ -277,7 +301,8 @@ export function composeOrchestratorHttpServer(
       generationGateway,
       sqlValidatorGateway,
       repository,
-      provider
+      provider,
+      model
     );
 
   const generateOpenApiProjectionUseCase =
@@ -286,7 +311,8 @@ export function composeOrchestratorHttpServer(
       generationGateway,
       openApiValidatorGateway,
       repository,
-      provider
+      provider,
+      model
     );
 
   const generateStoriesProjectionUseCase =
@@ -295,7 +321,8 @@ export function composeOrchestratorHttpServer(
       generationGateway,
       gherkinValidatorGateway,
       repository,
-      provider
+      provider,
+      model
     );
 
   const getStoriesUseCase = options.getStoriesUseCase ?? new GetStoriesUseCase(repository);
@@ -309,7 +336,8 @@ export function composeOrchestratorHttpServer(
       generatePrototypeProjectionUseCase,
       generateSqlSchemaProjectionUseCase,
       generateOpenApiProjectionUseCase,
-      generateStoriesProjectionUseCase
+      generateStoriesProjectionUseCase,
+      model
     );
 
   const reviewStateUseCase =
@@ -550,6 +578,7 @@ export function composeOrchestratorHttpServer(
     storeDir,
     repository,
     provider,
+    model,
     generationGateway,
     linterGateway,
     prototypeValidatorGateway,
