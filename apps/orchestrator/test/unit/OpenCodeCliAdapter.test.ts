@@ -321,6 +321,8 @@ exit 0
     await fs.writeFile(tempScript, '#!/bin/sh\necho "opencode 0.1.0"\nexit 0\n', {
       mode: 0o755
     });
+    const prevKey = process.env.OPENCODE_API_KEY;
+    process.env.OPENCODE_API_KEY = 'test-dummy-key-for-health-check';
 
     try {
       const adapter = new OpenCodeCliAdapter({
@@ -334,6 +336,11 @@ exit 0
       expect(report.model).toBe('minimax-coding-plan/MiniMax-M3');
       expect(report.mode).toBe('live');
     } finally {
+      if (prevKey === undefined) {
+        delete process.env.OPENCODE_API_KEY;
+      } else {
+        process.env.OPENCODE_API_KEY = prevKey;
+      }
       await fs.unlink(tempScript).catch(() => {});
     }
   });

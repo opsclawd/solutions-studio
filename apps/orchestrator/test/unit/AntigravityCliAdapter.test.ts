@@ -269,6 +269,8 @@ exit 1
   it('reports healthy checkHealth with model and mode for valid executable and unhealthy for missing binary', async () => {
     const tempScript = path.join(os.tmpdir(), `mock-agy-health-${Date.now()}.sh`);
     await fs.writeFile(tempScript, '#!/bin/sh\necho "agy 1.0.0"\nexit 0\n', { mode: 0o755 });
+    const prevKey = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = 'test-dummy-key-for-health-check';
 
     try {
       const healthyAdapter = new AntigravityCliAdapter({
@@ -290,6 +292,11 @@ exit 1
       expect(unhealthy.status).toBe('unhealthy');
       expect(unhealthy.available).toBe(false);
     } finally {
+      if (prevKey === undefined) {
+        delete process.env.GEMINI_API_KEY;
+      } else {
+        process.env.GEMINI_API_KEY = prevKey;
+      }
       await fs.unlink(tempScript).catch(() => {});
     }
   });
