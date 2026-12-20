@@ -16,7 +16,7 @@ For production and pilot deployments, Solutions Studio provides a self-contained
                         ▼                                     ▼
              ┌─────────────────────┐               ┌─────────────────────┐
              │    Web Frontend     │               │    Keycloak IdP     │
-             │   (Next.js 14 App)  │               │   (Port 8080)       │
+             │   (Next.js 15 App)  │               │   (Port 8080)       │
              └──────────┬──────────┘               └──────────┬──────────┘
                         │ HTTP 4000 (Bearer Token)            │
                         ▼                                     │ JWKS / OIDC
@@ -36,7 +36,7 @@ For production and pilot deployments, Solutions Studio provides a self-contained
 
 | Service            | Image / Tech                     | Port     | Role                                                             | Persistent Storage        |
 | :----------------- | :------------------------------- | :------- | :--------------------------------------------------------------- | :------------------------ |
-| **`web`**          | Node 22 / Next.js 14             | `3000`   | User review workspace, prototype sandbox                         | Ephemeral                 |
+| **`web`**          | Node 22 / Next.js 15             | `3000`   | User review workspace, prototype sandbox                         | Ephemeral                 |
 | **`orchestrator`** | Node 22 / Fastify 5              | `4000`   | Core control plane, validation, persistence, export              | Local volumes             |
 | **`postgres`**     | `postgres:16-alpine`             | `5432`   | Relational store for immutable baselines, stories, audit records | `solutions_studio_pgdata` |
 | **`object-store`** | `FilesystemObjectStore`          | Internal | Durable blob store for large source documents and projections    | `solutions_studio_blobs`  |
