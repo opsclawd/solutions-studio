@@ -104,6 +104,20 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     };
   }
 
+  // Fastify bodyLimit / payload too large
+  if (
+    (error as { code?: string; statusCode?: number }).code === 'FST_ERR_CTP_BODY_TOO_LARGE' ||
+    (error as { statusCode?: number }).statusCode === 413
+  ) {
+    return {
+      statusCode: 413,
+      body: {
+        code: 'VALIDATION_ERROR',
+        message: (error as { message?: string }).message || 'Request body is too large'
+      }
+    };
+  }
+
   if (error instanceof RationaleRequiredError || error instanceof FindingRationaleRequiredError) {
     return {
       statusCode: 400,
