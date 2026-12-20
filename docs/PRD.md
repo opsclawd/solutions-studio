@@ -28,30 +28,39 @@ Business requirements and material product decisions are established by the foun
 ## 3. Functional requirements
 
 ### FR-1 — Product and knowledge workspace
+
 Create/select/archive products and initiatives; isolate all persistence/API/job/export paths by scope, including legacy records. Intake Markdown, text and pasted content with source category, original content, immutable revisions, history and provenance. No required source checklist; use supplied context and identify gaps. A founder can start from empty storage without development scripts.
 
 ### FR-2 — Repository intelligence and context assembly
+
 Register approved GitHub repositories read-only; pin exact source commit and snapshot mutable tracker metadata separately. Inspect relevant docs, code, tests, schema, contracts and open work; distinguish observed implementation, intended behavior, planned work and unknowns. Assemble bounded context with explicit source/revision/locator manifest, hash, omissions and model metadata; never silently omit required evidence or expose secrets. Refresh explicitly or before planning; stale inputs block or trigger reconciliation, not silent rewrites. No execution of repository code.
 
 ### FR-3 — Autonomous discovery and decisions
+
 Persist durable scoped discovery sessions/jobs with progress, cancellation, recovery and bounded retries. Compile feature intent and product evidence into candidate requirements and findings; detect gaps, contradictions, missing rules, state/permission/data/failure/NFR ambiguity and capability overlap. Propose consolidated material questions, alternatives, recommendations and rationale; founder accepts/modifies/rejects/defers explicitly, including grouped approval of exact proposals. Capture decisions as evidence, reconcile affected requirements and freeze successor baselines. No known unresolved material finding at approval.
 
 ### FR-4 — Feature inventory and roadmap
+
 Extract/deduplicate features from wish lists; map against existing implementation and tracker work. Propose priorities, grouping, dependencies and coherent epic/release sequence based on stated goals, uncertainty and evidence. Validate dependency integrity; expose deferred/unassigned items. Founder can revise/approve roadmap and select a single-repo initiative. Direct one-off epic remains available; only selected epics receive full specification. No invented business metrics or calendar commitments.
 
 ### FR-5 — Epic compiler and design
+
 A persisted compilation lifecycle loads exact context and verified scope, generates a behavioral delta specification (outcome, actors, journeys, business rules, scope/exclusions, functional/NFR assessment, state/data/auth/error/recovery, risks), and proposes shared design/contracts grounded in repository constraints. Route material discoveries back to founder. Generate prototypes, diagrams, SQL/ERD and OpenAPI only where applicable, with rationale and existing sandbox/validators; validate structural consistency and bounded repair. Preserve canonical authority; no competing artifact truths or file-level implementation planning.
 
 ### FR-6 — Whole-epic backlog and verification
+
 Generate a coordinated versioned story set, reuse existing per-story Gherkin generation, ensure scope separation, full mapped coverage, explicit AC and relevant positive/negative paths, and stable acyclic dependency order. Independent review checks semantic coverage, conflicting behavior, duplicated scope, unsupported assumptions, prerequisites and contracts; structured findings and bounded fixes escalate nonconvergence. Produce measurable epic-level acceptance outcomes and final integration story that tests complete feature behavior. Require all relevant deterministic readiness checks and no known blocking finding; exact founder approval of candidate before export. Never claim semantic correctness merely from mapping coverage.
 
 ### FR-7 — GitHub export and SDLC handoff
+
 Render a self-contained versioned package with actual normative text and relevant shared artifacts, traceability and disclosure preview. Use existing GitHub adapter and current SDLC issue format (Objective, Context, Depends On, Scope, Architecture, Acceptance Criteria, validation, exclusions, exit gate). Only immediate implementation prerequisite issue numbers belong in dependencies. Operator authorizes exact target/candidate and external mutation; preflight whole epic, export in dependency order, persist and verify mappings, resume safely after partial failures, prevent duplicates and detect external edits/staleness. No silent overwrite. Emit ordered manifest and copyable existing SDLC release command only after complete verified export. Operator starts, monitors and promotes SDLC separately.
 
 ### FR-8 — Unified founder experience
+
 One coherent browser journey through product knowledge, discovery, decisions, roadmap/direct epic, compilation, approval, export and recovery. Progress, errors, known blockers, stale inputs and next available actions are visible. Preserve existing review/handoff as contextual detail with provenance on demand; avoid exposing internal phase machinery as mandatory UX. Browser refresh and service restart retain job/state. Support manual repository refresh after delivery; automated feedback is later.
 
 ## 4. Non-functional requirements
+
 - Provider-neutral typed ports, existing clean architecture, PostgreSQL/object store and OIDC capabilities; no mandatory cloud dependency. Initial Antigravity/OpenCode support, at least one configured real provider; other adapters only if justified.
 - Secrets stay server-side, explicit allowlists and minimal permissions; planning inputs are untrusted evidence, not executable instructions. Preserve prototype sandbox; no credential exposure to generation, logs, exports or client.
 - Deterministic validation and immutable provenance; bounded operations, typed failures, resumable checkpoints, idempotency, audit and migration/recovery. No fabricated approval, telemetry or business outcomes.
@@ -59,10 +68,13 @@ One coherent browser journey through product knowledge, discovery, decisions, ro
 - Accessible, coherent UI, useful progress and actionable failures; context budget and provider limitations visible. No arbitrary performance targets without measurement.
 
 ## 5. Mandatory vs conditional artifacts
+
 Mandatory: approved epic spec, scope/exclusions, applicable business rules and NFR assessment, exact provenance, story set and AC, dependency graph, epic AC/final integration story, candidate digest and export manifest. Shared solution design is required where relevant. Prototype, process/state diagrams, SQL/ERD and OpenAPI are conditional. Missing necessary artifact blocks readiness; an explicitly inapplicable one does not.
 
 ## 6. Non-goals
+
 No hosted multi-tenant SaaS, enterprise collaboration expansion, Azure dependency, native PDF/Office parsing, external web research, vector store, generic agent orchestration framework, automatic SDLC control or implementation, cross-repository batch, automatic roadmap changes after delivery, additional tracker providers, mandatory artifact checklist, or speculative model routing. Preserve existing enterprise infrastructure and #99 for later.
 
 ## 7. Success and delivery
+
 Implement the six [roadmap batches](mvp-roadmap.md), each with cumulative technical verification and exact candidate promotion. A passing synthetic gate establishes technical readiness only. The [human pilot #153](https://github.com/opsclawd/solutions-studio/issues/153) must use a real upcoming feature, real decisions, real authorized export, actual SDLC batch and independently verified epic behavior. Compare founder preparation/intervention time and requirement-driven rework to a comparable manual baseline when available. Record actual evidence, unavailable measurements and GO/DESIGN_CHANGE. Do not claim validated MVP until the real pilot succeeds.
