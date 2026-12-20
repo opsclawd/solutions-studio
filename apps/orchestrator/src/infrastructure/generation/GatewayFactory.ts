@@ -1,8 +1,10 @@
+import { AuthenticationOrConfigError } from '../../application/ports/generation/GenerationErrors.js';
 import type { IGenerationGateway } from '../../application/ports/generation/IGenerationGateway.js';
 import { AntigravityCliAdapter } from './AntigravityCliAdapter.js';
+import { resolveGenerationRuntimeConfig, type ProviderType } from './GenerationRuntimeConfig.js';
 import { OpenCodeCliAdapter } from './OpenCodeCliAdapter.js';
 
-export type ProviderType = 'fake' | 'agy' | 'opencode' | 'fixture-replay';
+export type { ProviderType };
 
 export interface GatewayConfig {
   provider?: ProviderType;
@@ -11,6 +13,7 @@ export interface GatewayConfig {
   timeoutMs?: number;
   cwd?: string;
   model?: string;
+  allowFixtureProvider?: boolean;
 }
 
 export class GatewayFactory {
@@ -18,25 +21,31 @@ export class GatewayFactory {
     config?: GatewayConfig,
     gatewayFallback?: IGenerationGateway
   ): IGenerationGateway {
-    const provider = (config?.provider ??
-      process.env.GENERATION_PROVIDER ??
-      'fixture-replay') as ProviderType;
+    const resolved = resolveGenerationRuntimeConfig({
+      provider: config?.provider,
+      defaultProvider: 'fixture-replay',
+      model: config?.model,
+      timeoutMs: config?.timeoutMs,
+      agyBinPath: config?.agyBinPath,
+      opencodeBinPath: config?.opencodeBinPath,
+      allowFixtureProvider: config?.allowFixtureProvider
+    });
 
-    switch (provider) {
+    switch (resolved.provider) {
       case 'agy':
         return new AntigravityCliAdapter({
-          executablePath: config?.agyBinPath ?? process.env.AGY_BIN_PATH,
-          defaultTimeoutMs: config?.timeoutMs,
+          executablePath: resolved.agyBinPath,
+          defaultTimeoutMs: resolved.timeoutMs,
           cwd: config?.cwd,
-          model: config?.model
+          model: resolved.model
         });
 
       case 'opencode':
         return new OpenCodeCliAdapter({
-          executablePath: config?.opencodeBinPath ?? process.env.OPENCODE_BIN_PATH,
-          defaultTimeoutMs: config?.timeoutMs,
+          executablePath: resolved.opencodeBinPath,
+          defaultTimeoutMs: resolved.timeoutMs,
           cwd: config?.cwd,
-          model: config?.model
+          model: resolved.model
         });
 
       case 'fixture-replay':
@@ -44,12 +53,9 @@ export class GatewayFactory {
         if (gatewayFallback) {
           return gatewayFallback;
         }
-        throw new Error(
-          `Provider '${provider}' requested but no gateway instance was provided to factory.`
+        throw new AuthenticationOrConfigError(
+          `Provider '${resolved.provider}' requested but no gateway instance was provided to factory.`
         );
-
-      default:
-        throw new Error(`Unsupported generation provider: '${provider}'`);
     }
   }
 }

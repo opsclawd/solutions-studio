@@ -204,11 +204,19 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
     };
   }
 
-  async checkHealth(): Promise<{ status: 'healthy'; provider: string; available: boolean }> {
+  async checkHealth(): Promise<{
+    status: 'healthy';
+    provider: string;
+    available: boolean;
+    mode: 'fixture';
+    model: string;
+  }> {
     return {
       status: 'healthy',
       provider: 'fake',
-      available: true
+      available: true,
+      mode: 'fixture',
+      model: 'deterministic-fallback'
     };
   }
 }

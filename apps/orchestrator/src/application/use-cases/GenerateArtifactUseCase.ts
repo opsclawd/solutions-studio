@@ -1,4 +1,7 @@
-import type { IGenerationGateway } from '../ports/generation/IGenerationGateway.js';
+import type {
+  IGenerationGateway,
+  GenerationMetadata
+} from '../ports/generation/IGenerationGateway.js';
 import type { IMermaidLinterGateway } from '../ports/validation/IMermaidLinterGateway.js';
 import {
   type ITelemetryRegistry,
@@ -13,6 +16,7 @@ export { RepairRetryExhaustionError } from './RepairErrors.js';
 export interface GenerateArtifactOptions {
   maxRepairAttempts?: number;
   artifactType?: string;
+  model?: string;
 }
 
 export interface RepairAttemptRecord {
@@ -25,6 +29,9 @@ export interface ArtifactGenerationResult {
   content: string;
   repairsNeeded: number;
   repairHistory: RepairAttemptRecord[];
+  provider?: string;
+  model?: string;
+  generationMetadata?: GenerationMetadata;
 }
 
 export class GenerateArtifactUseCase {
@@ -87,7 +94,12 @@ export class GenerateArtifactUseCase {
         );
       }
 
-      return result;
+      return {
+        ...result,
+        provider: initialGeneration.metadata?.provider,
+        model: initialGeneration.metadata?.model,
+        generationMetadata: initialGeneration.metadata
+      };
     } catch (err) {
       const durationMs = Date.now() - start;
       (this.operationalLogger ?? OperationalLogger).log(
@@ -97,6 +109,7 @@ export class GenerateArtifactUseCase {
           artifactType,
           promptLengthBytes: Buffer.byteLength(prompt, 'utf8'),
           durationMs,
+          errorType: err instanceof Error ? err.name : 'UnknownError',
           status: 'failed'
         },
         { level: 'error' }

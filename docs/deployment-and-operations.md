@@ -112,26 +112,31 @@ Solutions Studio enforces strict separation between public client configurations
 
 ### Environment Variable Matrix
 
-| Variable                       | Service      | Pilot Default                                                                | Production / Entra ID Delta                                         |
-| :----------------------------- | :----------- | :--------------------------------------------------------------------------- | :------------------------------------------------------------------ |
-| `PORT`                         | Orchestrator | `4000`                                                                       | Container port (e.g. `4000` or `8080`)                              |
-| `HOST`                         | Orchestrator | `0.0.0.0`                                                                    | `0.0.0.0`                                                           |
-| `NODE_ENV`                     | Both         | `production`                                                                 | `production`                                                        |
-| `CORS_ORIGINS`                 | Orchestrator | `http://localhost:3000`                                                      | `https://solutions-studio.enterprise.com`                           |
-| `STORAGE_TYPE`                 | Orchestrator | `postgres`                                                                   | `postgres`                                                          |
-| `DATABASE_URL`                 | Orchestrator | `postgresql://solutions_user:solutions_pass@postgres:5432/solutions_studio`  | Managed DB connection string with SSL                               |
-| `STORAGE_BACKEND`              | Orchestrator | `filesystem`                                                                 | `filesystem` or `azure`                                             |
-| `REQUIREMENTS_STORE_DIR`       | Orchestrator | `/data/blobs`                                                                | Persistent mount path                                               |
-| `AUTH_PROVIDER`                | Orchestrator | `oidc`                                                                       | `oidc`                                                              |
-| `OIDC_ISSUER`                  | Orchestrator | `http://keycloak:8080/realms/solutions-studio`                               | `https://login.microsoftonline.com/<TENANT_ID>/v2.0`                |
-| `OIDC_AUDIENCE`                | Orchestrator | `solutions-studio-api`                                                       | `api://solutions-studio`                                            |
-| `OIDC_JWKS_URI`                | Orchestrator | `http://keycloak:8080/realms/solutions-studio/protocol/openid-connect/certs` | `https://login.microsoftonline.com/<TENANT_ID>/discovery/v2.0/keys` |
-| `GENERATION_PROVIDER`          | Orchestrator | `fake`                                                                       | Private model seam / CLI adapter                                    |
-| `ALLOW_REAL_BACKLOG_MUTATION`  | Orchestrator | `false`                                                                      | `true` (when connected to target tracker)                           |
-| `GITHUB_TOKEN`                 | Orchestrator | (none)                                                                       | Secret tracker token                                                |
-| `NEXT_PUBLIC_ORCHESTRATOR_URL` | Web          | `http://localhost:4000`                                                      | Public API URL                                                      |
-| `NEXT_PUBLIC_OIDC_ISSUER`      | Web          | `http://localhost:8080/realms/solutions-studio`                              | Public IdP issuer for PKCE                                          |
-| `NEXT_PUBLIC_OIDC_CLIENT_ID`   | Web          | `solutions-studio-web`                                                       | Client ID registered in IdP                                         |
+| Variable                            | Service      | Pilot Default                                                                | Production / Entra ID Delta                                              |
+| :---------------------------------- | :----------- | :--------------------------------------------------------------------------- | :----------------------------------------------------------------------- |
+| `PORT`                              | Orchestrator | `4000`                                                                       | Container port (e.g. `4000` or `8080`)                                   |
+| `HOST`                              | Orchestrator | `0.0.0.0`                                                                    | `0.0.0.0`                                                                |
+| `NODE_ENV`                          | Both         | `production`                                                                 | `production`                                                             |
+| `CORS_ORIGINS`                      | Orchestrator | `http://localhost:3000`                                                      | `https://solutions-studio.enterprise.com`                                |
+| `STORAGE_TYPE`                      | Orchestrator | `postgres`                                                                   | `postgres`                                                               |
+| `DATABASE_URL`                      | Orchestrator | `postgresql://solutions_user:solutions_pass@postgres:5432/solutions_studio`  | Managed DB connection string with SSL                                    |
+| `STORAGE_BACKEND`                   | Orchestrator | `filesystem`                                                                 | `filesystem` or `azure`                                                  |
+| `REQUIREMENTS_STORE_DIR`            | Orchestrator | `/data/blobs`                                                                | Persistent mount path                                                    |
+| `AUTH_PROVIDER`                     | Orchestrator | `oidc`                                                                       | `oidc`                                                                   |
+| `OIDC_ISSUER`                       | Orchestrator | `http://keycloak:8080/realms/solutions-studio`                               | `https://login.microsoftonline.com/<TENANT_ID>/v2.0`                     |
+| `OIDC_AUDIENCE`                     | Orchestrator | `solutions-studio-api`                                                       | `api://solutions-studio`                                                 |
+| `OIDC_JWKS_URI`                     | Orchestrator | `http://keycloak:8080/realms/solutions-studio/protocol/openid-connect/certs` | `https://login.microsoftonline.com/<TENANT_ID>/discovery/v2.0/keys`      |
+| `GENERATION_PROVIDER`               | Orchestrator | `agy`                                                                        | Real CLI provider (`agy` or `opencode`); `fake` requires explicit opt-in |
+| `GENERATION_MODEL`                  | Orchestrator | (provider default)                                                           | Validated model identifier (e.g. `gemini-3.8-flash-high`)                |
+| `GENERATION_TIMEOUT_MS`             | Orchestrator | `90000`                                                                      | Subprocess timeout in ms (`1000`–`600000`)                               |
+| `AGY_BIN_PATH`                      | Orchestrator | `agy`                                                                        | Absolute path to `agy` binary when not on `PATH`                         |
+| `OPENCODE_BIN_PATH`                 | Orchestrator | `opencode`                                                                   | Absolute path to `opencode` binary when not on `PATH`                    |
+| `ALLOW_FIXTURE_GENERATION_PROVIDER` | Orchestrator | `false`                                                                      | Must be `true` to allow `fake`/`fixture-replay` outside `NODE_ENV=test`  |
+| `ALLOW_REAL_BACKLOG_MUTATION`       | Orchestrator | `false`                                                                      | `true` (when connected to target tracker)                                |
+| `GITHUB_TOKEN`                      | Orchestrator | (none)                                                                       | Secret tracker token                                                     |
+| `NEXT_PUBLIC_ORCHESTRATOR_URL`      | Web          | `http://localhost:4000`                                                      | Public API URL                                                           |
+| `NEXT_PUBLIC_OIDC_ISSUER`           | Web          | `http://localhost:8080/realms/solutions-studio`                              | Public IdP issuer for PKCE                                               |
+| `NEXT_PUBLIC_OIDC_CLIENT_ID`        | Web          | `solutions-studio-web`                                                       | Client ID registered in IdP                                              |
 
 ### Container Secrets & the `_FILE` Convention
 
@@ -141,8 +146,41 @@ Solutions Studio supports the `_FILE` convention across all secret settings:
 
 - `DATABASE_URL_FILE=/run/secrets/database_url`
 - `GITHUB_TOKEN_FILE=/run/secrets/github_token`
+- `GEMINI_API_KEY_FILE=/run/secrets/gemini_api_key`
+- `OPENAI_API_KEY_FILE=/run/secrets/openai_api_key`
+- `ANTHROPIC_API_KEY_FILE=/run/secrets/anthropic_api_key`
 
-When a variable ending with `_FILE` is detected, the server automatically reads the secret from the referenced disk path at startup.
+When a variable ending with `_FILE` is detected, the server (and `pnpm smoke:generation`) automatically reads the secret from the referenced disk path at startup.
+
+### Generation Provider Runtime Setup & Smoke Verification
+
+Solutions Studio supports two real generation CLI providers (`agy` and `opencode`) configured entirely via environment variables or CLI flags (`--provider`, `--model`, `--timeout-ms`, `--agy-bin`, `--opencode-bin`) without source edits.
+
+#### Live-Mode Fail-Closed Policy
+
+- In live mode (`NODE_ENV !== 'test'`), `GENERATION_PROVIDER=fake` and `GENERATION_PROVIDER=fixture-replay` fail closed at startup unless `ALLOW_FIXTURE_GENERATION_PROVIDER=true` is explicitly set for demo/evaluation use.
+- When `GENERATION_PROVIDER` is unset, the HTTP server defaults to `agy` and never silently falls back to a fixture provider.
+
+#### Host-Native Setup
+
+1. Install and authenticate either `agy` (Antigravity CLI) or `opencode` on the host, or provide provider API keys (e.g. `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`).
+2. Configure environment variables:
+   ```bash
+   export GENERATION_PROVIDER=agy
+   export GENERATION_MODEL=gemini-3.8-flash-high
+   export GENERATION_TIMEOUT_MS=90000
+   ```
+3. Verify readiness and generate a validated synthetic artifact using the non-sensitive smoke command:
+   ```bash
+   pnpm smoke:generation
+   ```
+   The smoke command checks executable availability and auth prerequisites, generates a Mermaid `process-diagram` from a synthetic 2-requirement baseline, validates it deterministically, and prints the recorded `provider`, `model`, `contentHash`, and `durationMs`.
+
+#### Container-Compatible Setup
+
+- Mount or bake the `agy` or `opencode` binary into the orchestrator container and set `AGY_BIN_PATH` / `OPENCODE_BIN_PATH` if not on `PATH`.
+- Mount credentials either via read-only CLI auth directories or `_FILE` secret variables (e.g. `GEMINI_API_KEY_FILE=/run/secrets/gemini_api_key`).
+- Run `GET /api/health/ready` to verify `dependencies.generation.available === true` and `dependencies.generation.auth.configured === true` without making billable LLM calls.
 
 ### Strict Redaction Invariant
 
@@ -274,13 +312,20 @@ Every request carries or generates an `X-Correlation-ID` header. Structured oper
 
 ### 5.2 LLM Generation Engine Degradation
 
-- **Symptom**: `POST /api/baselines/.../projections` returns `HTTP 502 ARTIFACT_GENERATION_FAILED`.
+- **Symptom**: `POST /api/baselines/.../projections` returns a typed generation error (`503 GENERATION_EXECUTABLE_NOT_FOUND`, `502 GENERATION_AUTH_OR_CONFIG_ERROR`, `429 GENERATION_QUOTA_EXCEEDED`, `504 GENERATION_TIMEOUT`, `502 GENERATION_MALFORMED_OUTPUT`, `502 GENERATION_PROVIDER_ERROR`, or `502 ARTIFACT_GENERATION_FAILED`).
 - **System State Safety**:
   - Canonical requirements, baselines, and engineering decisions are immutable and cannot be corrupted by generation failures.
-  - Transient errors trigger deterministic repair retry loops. If retries are exhausted, `generation_repairs_total` and `generation_calls_total{status="failed"}` are incremented.
-- **Remediation**:
-  1. Check generation provider configuration: `GENERATION_PROVIDER`.
-  2. Inspect CLI binary availability (`agy` / `opencode`) if using local CLI subprocesses.
+  - Error responses and default operational logs redact credentials and omit raw CLI stdout/stderr evidence.
+- **Failure Taxonomy & Remediation**:
+
+| Error Code                        | HTTP Status | Cause                                      | Remediation                                                                        |
+| :-------------------------------- | :---------- | :----------------------------------------- | :--------------------------------------------------------------------------------- |
+| `GENERATION_EXECUTABLE_NOT_FOUND` | `503`       | Missing or non-executable CLI binary       | Install `agy`/`opencode` or set `AGY_BIN_PATH` / `OPENCODE_BIN_PATH`.              |
+| `GENERATION_AUTH_OR_CONFIG_ERROR` | `502`       | Invalid credentials, model, or config      | Verify CLI login / `_FILE` API key and `GENERATION_PROVIDER` / `GENERATION_MODEL`. |
+| `GENERATION_QUOTA_EXCEEDED`       | `429`       | Provider rate limit or quota exhausted     | Wait for `retryAfterSeconds`, switch model, or check provider billing/quota.       |
+| `GENERATION_TIMEOUT`              | `504`       | CLI subprocess exceeded timeout            | Increase `GENERATION_TIMEOUT_MS` (up to `600000`) or retry.                        |
+| `GENERATION_MALFORMED_OUTPUT`     | `502`       | Non-JSON/NDJSON or empty provider response | Verify `GENERATION_MODEL` compatibility and run `pnpm smoke:generation`.           |
+| `GENERATION_PROVIDER_ERROR`       | `502`       | Unexpected non-zero CLI exit               | Run `pnpm smoke:generation` and check `GET /api/health/ready`.                     |
 
 ### 5.3 External Backlog Tracker (GitHub Issues) Rate Limiting & 5xx
 

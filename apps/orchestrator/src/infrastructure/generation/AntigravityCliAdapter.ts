@@ -2,15 +2,20 @@ import { spawn } from 'node:child_process';
 import type {
   IGenerationGateway,
   GenerationRequest,
-  GenerationResult
+  GenerationResult,
+  GenerationHealthReport
 } from '../../application/ports/generation/IGenerationGateway.js';
 import {
   ExecutableNotFoundError,
-  AuthenticationOrConfigError,
   CliExecutionTimeoutError,
   NonZeroExitError,
   MalformedOutputError
 } from '../../application/ports/generation/GenerationErrors.js';
+import {
+  classifyCliFailureMessage,
+  probeCliExecutableHealth,
+  sanitizeAndTruncateCliText
+} from './CliAdapterUtils.js';
 
 export interface AntigravityCliAdapterOptions {
   executablePath?: string;
@@ -90,10 +95,17 @@ export class AntigravityCliAdapter implements IGenerationGateway {
 
       child.on('error', (err: NodeJS.ErrnoException) => {
         clearTimeout(timer);
-        if (err.code === 'ENOENT') {
+        if (err.code === 'ENOENT' || err.code === 'EACCES') {
           reject(new ExecutableNotFoundError(this.executablePath, err));
         } else {
-          reject(new NonZeroExitError(null, err.message, stdoutData, err));
+          reject(
+            new NonZeroExitError(
+              null,
+              sanitizeAndTruncateCliText(err.message),
+              sanitizeAndTruncateCliText(stdoutData),
+              err
+            )
+          );
         }
       });
 
@@ -103,17 +115,26 @@ export class AntigravityCliAdapter implements IGenerationGateway {
 
         if (code !== 0) {
           const combinedErr = `${stderrData}\n${stdoutData}`.trim();
-          if (/auth|unauthorized|api[ _-]?key|login|credentials|token/i.test(combinedErr)) {
-            return reject(new AuthenticationOrConfigError(combinedErr));
-          }
-          return reject(new NonZeroExitError(code, stderrData, stdoutData));
+          const classified = classifyCliFailureMessage('agy', combinedErr, {
+            exitCode: code,
+            stderr: stderrData,
+            stdout: stdoutData
+          });
+          return reject(
+            classified ??
+              new NonZeroExitError(
+                code,
+                sanitizeAndTruncateCliText(stderrData),
+                sanitizeAndTruncateCliText(stdoutData)
+              )
+          );
         }
 
         try {
           // agy stdout might have leading/trailing newlines or diagnostic lines
           const trimmedStdout = stdoutData.trim();
           if (!trimmedStdout) {
-            return reject(new MalformedOutputError('agy produced empty stdout', stdoutData));
+            return reject(new MalformedOutputError('agy produced empty stdout', ''));
           }
 
           // In case of any leading warnings before the JSON object, extract JSON substring
@@ -121,7 +142,10 @@ export class AntigravityCliAdapter implements IGenerationGateway {
           const jsonEnd = trimmedStdout.lastIndexOf('}');
           if (jsonStart === -1 || jsonEnd === -1 || jsonEnd <= jsonStart) {
             return reject(
-              new MalformedOutputError('agy output contains no JSON object', stdoutData)
+              new MalformedOutputError(
+                'agy output contains no JSON object',
+                sanitizeAndTruncateCliText(stdoutData)
+              )
             );
           }
 
@@ -130,17 +154,23 @@ export class AntigravityCliAdapter implements IGenerationGateway {
 
           if (parsed.status && parsed.status !== 'SUCCESS') {
             const errMsg = parsed.error || `Status was ${parsed.status}`;
-            if (/auth|unauthorized|key|login/i.test(errMsg)) {
-              return reject(new AuthenticationOrConfigError(errMsg));
+            const classified = classifyCliFailureMessage('agy', errMsg);
+            if (classified) {
+              return reject(classified);
             }
-            return reject(new MalformedOutputError(errMsg, stdoutData));
+            return reject(
+              new MalformedOutputError(
+                sanitizeAndTruncateCliText(errMsg),
+                sanitizeAndTruncateCliText(stdoutData)
+              )
+            );
           }
 
           if (typeof parsed.response !== 'string') {
             return reject(
               new MalformedOutputError(
                 'Missing or non-string "response" property in JSON',
-                stdoutData
+                sanitizeAndTruncateCliText(stdoutData)
               )
             );
           }
@@ -168,7 +198,7 @@ export class AntigravityCliAdapter implements IGenerationGateway {
           reject(
             new MalformedOutputError(
               `Failed to parse agy JSON: ${(err as Error).message}`,
-              stdoutData,
+              sanitizeAndTruncateCliText(stdoutData),
               err
             )
           );
@@ -177,85 +207,12 @@ export class AntigravityCliAdapter implements IGenerationGateway {
     });
   }
 
-  async checkHealth(): Promise<{
-    status: 'healthy' | 'unhealthy' | 'degraded';
-    provider: string;
-    available: boolean;
-    latencyMs?: number;
-    error?: string;
-  }> {
-    const start = Date.now();
-    return new Promise((resolve) => {
-      let resolved = false;
-      const done = (report: {
-        status: 'healthy' | 'unhealthy' | 'degraded';
-        provider: string;
-        available: boolean;
-        latencyMs?: number;
-        error?: string;
-      }) => {
-        if (!resolved) {
-          resolved = true;
-          resolve(report);
-        }
-      };
-
-      try {
-        const child = spawn(this.executablePath, ['--version'], {
-          cwd: this.cwd,
-          stdio: ['ignore', 'pipe', 'pipe']
-        });
-
-        const timer = setTimeout(() => {
-          child.kill();
-          done({
-            status: 'unhealthy',
-            provider: 'agy',
-            available: false,
-            latencyMs: Date.now() - start,
-            error: `Timeout probing executable '${this.executablePath}'`
-          });
-        }, 3000);
-
-        child.on('error', (err) => {
-          clearTimeout(timer);
-          done({
-            status: 'unhealthy',
-            provider: 'agy',
-            available: false,
-            latencyMs: Date.now() - start,
-            error: `Executable '${this.executablePath}' not found or cannot be spawned: ${err.message}`
-          });
-        });
-
-        child.on('close', (code) => {
-          clearTimeout(timer);
-          if (code === 0) {
-            done({
-              status: 'healthy',
-              provider: 'agy',
-              available: true,
-              latencyMs: Date.now() - start
-            });
-          } else {
-            done({
-              status: 'unhealthy',
-              provider: 'agy',
-              available: false,
-              latencyMs: Date.now() - start,
-              error: `Executable '${this.executablePath}' exited with code ${code}`
-            });
-          }
-        });
-      } catch (err) {
-        done({
-          status: 'unhealthy',
-          provider: 'agy',
-          available: false,
-          latencyMs: Date.now() - start,
-          error: (err as Error).message
-        });
-      }
+  async checkHealth(): Promise<GenerationHealthReport> {
+    return probeCliExecutableHealth({
+      provider: 'agy',
+      executablePath: this.executablePath,
+      model: this.model,
+      cwd: this.cwd
     });
   }
 }

@@ -71,7 +71,12 @@ services:
       OIDC_ISSUER: http://keycloak:8080/realms/solutions-studio
       OIDC_AUDIENCE: solutions-studio-api
       OIDC_JWKS_URI: http://keycloak:8080/realms/solutions-studio/protocol/openid-connect/certs
-      GENERATION_PROVIDER: ${GENERATION_PROVIDER:-fake}
+      GENERATION_PROVIDER: ${GENERATION_PROVIDER:-agy}
+      GENERATION_MODEL: ${GENERATION_MODEL:-}
+      GENERATION_TIMEOUT_MS: ${GENERATION_TIMEOUT_MS:-90000}
+      AGY_BIN_PATH: ${AGY_BIN_PATH:-agy}
+      OPENCODE_BIN_PATH: ${OPENCODE_BIN_PATH:-opencode}
+      ALLOW_FIXTURE_GENERATION_PROVIDER: ${ALLOW_FIXTURE_GENERATION_PROVIDER:-false}
       ALLOW_REAL_BACKLOG_MUTATION: ${ALLOW_REAL_BACKLOG_MUTATION:-false}
     ports:
       - '${ORCHESTRATOR_PORT:-4000}:4000'
