@@ -9,7 +9,8 @@ export function redactSensitiveText(input: string): string {
   // Redact common LLM / VCS API keys
   sanitized = sanitized.replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, '[REDACTED_KEY]');
   sanitized = sanitized.replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[REDACTED_KEY]');
-  sanitized = sanitized.replace(/\bghp_[A-Za-z0-9]{20,}\b/g, '[REDACTED_KEY]');
+  sanitized = sanitized.replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, '[REDACTED_KEY]');
+  sanitized = sanitized.replace(/\bgh[opusr]_[A-Za-z0-9]{20,}\b/g, '[REDACTED_KEY]');
   sanitized = sanitized.replace(
     /\b((?:x-api-key|api[_-]?key)\s*[:=]\s*)([^\s"']+)/gi,
     '$1[REDACTED]'

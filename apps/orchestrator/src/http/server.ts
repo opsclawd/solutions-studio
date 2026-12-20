@@ -70,6 +70,7 @@ export interface OrchestratorServerDependencies {
   readonly authorizer?: IAuthorizationPolicy;
   readonly telemetryRegistry?: ITelemetryRegistry;
   readonly operationalLogger?: IOperationalLogger;
+  readonly deploymentMode?: 'live' | 'demo' | 'test';
   readonly pruneRetentionUseCase?: PruneRetentionUseCase;
   readonly generationGateway?: IGenerationGateway;
   readonly backlogExportGateway?: IBacklogExportGateway;
@@ -371,6 +372,7 @@ export function buildServer(
 
     let generationReport: Record<string, unknown> | undefined = undefined;
     let isGenerationHealthy = true;
+    let isGenerationDegraded = false;
 
     if (deps.generationGateway?.checkHealth) {
       try {
@@ -378,6 +380,8 @@ export function buildServer(
         generationReport = report as unknown as Record<string, unknown>;
         if (report.status === 'unhealthy') {
           isGenerationHealthy = false;
+        } else if (report.status === 'degraded') {
+          isGenerationDegraded = true;
         }
       } catch (err) {
         isGenerationHealthy = false;
@@ -442,13 +446,23 @@ export function buildServer(
     const isCriticalHealthy = isStorageHealthy && isIdentityHealthy && isGenerationHealthy;
     const overallStatus = !isCriticalHealthy
       ? 'unhealthy'
-      : isBacklogDegraded
+      : isBacklogDegraded || isGenerationDegraded
         ? 'degraded'
         : 'healthy';
     const statusCode = isCriticalHealthy ? 200 : 503;
 
+    const deploymentMode =
+      deps.deploymentMode ??
+      (process.env.NODE_ENV === 'test'
+        ? 'test'
+        : process.env.DEPLOYMENT_MODE?.trim().toLowerCase() === 'demo' ||
+            process.env.ALLOW_DEMO_CREDENTIALS?.trim().toLowerCase() === 'true'
+          ? 'demo'
+          : 'live');
+
     const responseBody = {
       status: overallStatus,
+      deploymentMode,
       timestamp: new Date().toISOString(),
       uptime: process.uptime(),
       version: '0.1.0',

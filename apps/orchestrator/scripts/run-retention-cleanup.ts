@@ -1,8 +1,10 @@
 #!/usr/bin/env tsx
+import { resolveSecretFileVariables } from '../src/infrastructure/config/secretFileLoader.js';
 import { RetentionLifecycleManager } from '../src/infrastructure/persistence/lifecycle/RetentionLifecycleManager.js';
 import { RepositoryFactory } from '../src/infrastructure/persistence/RepositoryFactory.js';
 
 async function main() {
+  resolveSecretFileVariables();
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
 

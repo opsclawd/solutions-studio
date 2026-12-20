@@ -5,6 +5,7 @@ import {
   type ExportWorkItemParams,
   type ExportWorkItemResult,
   type BacklogExportPayload,
+  type BacklogHealthReport,
   ProviderAuthenticationError,
   ProviderRateLimitError,
   ProviderResourceNotFoundError,
@@ -12,11 +13,15 @@ import {
   ProviderServerUnavailableError,
   ProviderNetworkError
 } from '../../application/ports/backlog/index.js';
+import { redactSensitiveText } from '../../application/ports/observability/RedactionUtils.js';
 import { assertSafeBacklogEndpoint } from './safeEndpoint.js';
 
 export interface GitHubIssuesAdapterOptions {
   readonly baseUrl?: string;
   readonly defaultToken?: string;
+  readonly readToken?: string;
+  readonly exportToken?: string;
+  readonly targetRepo?: string;
   readonly timeoutMs?: number;
   readonly maxRetries?: number;
   readonly allowRealExternalMutation?: boolean;
@@ -171,14 +176,23 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
   public readonly providerId = 'github-issues';
   private readonly baseUrl: string;
   private readonly defaultToken?: string;
+  private readonly readToken?: string;
+  private readonly exportToken?: string;
+  private readonly targetRepo?: string;
   private readonly timeoutMs: number;
   private readonly maxRetries: number;
   private readonly allowRealExternalMutation: boolean;
   private readonly fetchFn: typeof fetch;
 
   constructor(options: GitHubIssuesAdapterOptions = {}) {
-    this.baseUrl = (options.baseUrl ?? 'https://api.github.com').replace(/\/$/, '');
+    const configuredBaseUrl =
+      options.baseUrl ?? (process.env.GITHUB_API_BASE_URL?.trim() || 'https://api.github.com');
+    this.baseUrl = configuredBaseUrl.replace(/\/$/, '');
     this.defaultToken = options.defaultToken;
+    this.readToken = options.readToken;
+    this.exportToken = options.exportToken;
+    const configuredRepo = options.targetRepo ?? process.env.GITHUB_TARGET_REPO;
+    this.targetRepo = configuredRepo?.trim() ? configuredRepo.trim() : undefined;
     this.timeoutMs = options.timeoutMs ?? 10000;
     this.maxRetries = options.maxRetries ?? 3;
     this.allowRealExternalMutation =
@@ -190,14 +204,47 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
     assertSafeBacklogEndpoint(this.baseUrl, this.allowRealExternalMutation);
   }
 
-  private resolveToken(credentials?: { token?: string }): string {
-    const token = credentials?.token || this.defaultToken || process.env.GITHUB_TOKEN;
-    if (!token || token.trim().length === 0) {
+  private resolveOptionalReadToken(credentials?: { token?: string }): string | undefined {
+    const token =
+      credentials?.token ||
+      this.readToken ||
+      this.defaultToken ||
+      process.env.GITHUB_READ_TOKEN ||
+      process.env.GITHUB_TOKEN;
+    const trimmed = token?.trim();
+    return trimmed && trimmed.length > 0 ? trimmed : undefined;
+  }
+
+  private resolveOptionalExportToken(credentials?: { token?: string }): string | undefined {
+    // Export (write) operations never fall back to GITHUB_READ_TOKEN.
+    const token =
+      credentials?.token ||
+      this.exportToken ||
+      this.defaultToken ||
+      process.env.GITHUB_EXPORT_TOKEN ||
+      process.env.GITHUB_TOKEN;
+    const trimmed = token?.trim();
+    return trimmed && trimmed.length > 0 ? trimmed : undefined;
+  }
+
+  private resolveReadToken(credentials?: { token?: string }): string {
+    const token = this.resolveOptionalReadToken(credentials);
+    if (!token) {
       throw new ProviderAuthenticationError(
-        'GitHub personal access token is required for backlog export'
+        'GitHub read token (GITHUB_READ_TOKEN or GITHUB_TOKEN) is required for backlog lookup'
       );
     }
-    return token.trim();
+    return token;
+  }
+
+  private resolveExportToken(credentials?: { token?: string }): string {
+    const token = this.resolveOptionalExportToken(credentials);
+    if (!token) {
+      throw new ProviderAuthenticationError(
+        'GitHub export token (GITHUB_EXPORT_TOKEN or GITHUB_TOKEN) is required for backlog export'
+      );
+    }
+    return token;
   }
 
   private parseTargetContainer(targetContainer: string): { owner: string; repo: string } {
@@ -368,7 +415,7 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
 
   async findWorkItem(params: ExportWorkItemParams): Promise<ExportWorkItemResult | undefined> {
     this.assertSafeEndpoint();
-    const token = this.resolveToken(params.credentials);
+    const token = this.resolveReadToken(params.credentials);
     const { owner, repo } = this.parseTargetContainer(params.targetContainer);
 
     const url = `${this.baseUrl}/repos/${owner}/${repo}/issues?state=all`;
@@ -452,7 +499,7 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
 
   async createWorkItem(params: ExportWorkItemParams): Promise<ExportWorkItemResult> {
     this.assertSafeEndpoint();
-    const token = this.resolveToken(params.credentials);
+    const token = this.resolveExportToken(params.credentials);
     const { owner, repo } = this.parseTargetContainer(params.targetContainer);
 
     const title = `[${params.payload.story.id}] ${params.payload.story.title}`;
@@ -494,7 +541,7 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
     params: ExportWorkItemParams & { readonly existingMapping: BacklogExportMapping }
   ): Promise<ExportWorkItemResult> {
     this.assertSafeEndpoint();
-    const token = this.resolveToken(params.credentials);
+    const token = this.resolveExportToken(params.credentials);
     const { owner, repo } = this.parseTargetContainer(params.targetContainer);
 
     const title = `[${params.payload.story.id}] ${params.payload.story.title}`;
@@ -513,31 +560,62 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
     );
   }
 
-  async checkHealth(): Promise<{
-    status: 'healthy' | 'unhealthy' | 'degraded';
-    provider: string;
-    reachable?: boolean;
-    latencyMs?: number;
-    error?: string;
-  }> {
+  async checkHealth(): Promise<BacklogHealthReport> {
     const start = Date.now();
-    const token = this.defaultToken ?? process.env.GITHUB_TOKEN;
-    if (!token) {
+    const readToken = this.resolveOptionalReadToken();
+    const exportToken = this.resolveOptionalExportToken();
+    const credentials = {
+      readConfigured: Boolean(readToken),
+      exportConfigured: Boolean(exportToken),
+      separated: Boolean(readToken && exportToken && readToken !== exportToken)
+    };
+    const writeEnabled = this.allowRealExternalMutation;
+
+    if (!readToken) {
       return {
         status: 'degraded',
         provider: 'github-issues',
         reachable: false,
         latencyMs: 0,
-        error: 'Unconfigured: GITHUB_TOKEN not set'
+        writeEnabled,
+        credentials,
+        ...(this.targetRepo ? { targetRepo: this.targetRepo } : {}),
+        error: 'Unconfigured: GITHUB_READ_TOKEN or GITHUB_TOKEN not set'
       };
     }
+
+    let verifiedEndpoint = '/rate_limit';
+    if (this.targetRepo) {
+      try {
+        const { owner, repo } = this.parseTargetContainer(this.targetRepo);
+        verifiedEndpoint = `/repos/${owner}/${repo}`;
+      } catch (err) {
+        return {
+          status: 'degraded',
+          provider: 'github-issues',
+          reachable: false,
+          latencyMs: 0,
+          writeEnabled,
+          credentials,
+          targetRepo: this.targetRepo,
+          error: redactSensitiveText(err instanceof Error ? err.message : String(err))
+        };
+      }
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3000);
     try {
-      const res = await (this.fetchFn ?? fetch)(`${this.baseUrl}/zen`, {
+      const res = await (this.fetchFn ?? fetch)(`${this.baseUrl}${verifiedEndpoint}`, {
+        method: 'GET',
         headers: {
-          Authorization: `Bearer ${token}`,
-          'User-Agent': 'solutions-studio'
+          Authorization: `Bearer ${readToken}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'Solutions-Studio-Backlog-Export/1.0'
         },
-        signal: AbortSignal.timeout(3000)
+        redirect: 'manual',
+        signal: controller.signal
       });
       const latencyMs = Date.now() - start;
       if (res.ok) {
@@ -545,7 +623,11 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
           status: 'healthy',
           provider: 'github-issues',
           reachable: true,
-          latencyMs
+          latencyMs,
+          writeEnabled,
+          credentials,
+          ...(this.targetRepo ? { targetRepo: this.targetRepo } : {}),
+          verifiedEndpoint
         };
       }
       return {
@@ -553,6 +635,10 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
         provider: 'github-issues',
         reachable: false,
         latencyMs,
+        writeEnabled,
+        credentials,
+        ...(this.targetRepo ? { targetRepo: this.targetRepo } : {}),
+        verifiedEndpoint,
         error: `GitHub API returned HTTP ${res.status}`
       };
     } catch (err) {
@@ -561,8 +647,14 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
         provider: 'github-issues',
         reachable: false,
         latencyMs: Date.now() - start,
-        error: err instanceof Error ? err.message : String(err)
+        writeEnabled,
+        credentials,
+        ...(this.targetRepo ? { targetRepo: this.targetRepo } : {}),
+        verifiedEndpoint,
+        error: redactSensitiveText(err instanceof Error ? err.message : String(err))
       };
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 }

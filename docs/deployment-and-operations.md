@@ -40,7 +40,7 @@ For production and pilot deployments, Solutions Studio provides a self-contained
 | **`orchestrator`** | Node 22 / Fastify 5              | `4000`   | Core control plane, validation, persistence, export              | Local volumes             |
 | **`postgres`**     | `postgres:16-alpine`             | `5432`   | Relational store for immutable baselines, stories, audit records | `solutions_studio_pgdata` |
 | **`object-store`** | `FilesystemObjectStore`          | Internal | Durable blob store for large source documents and projections    | `solutions_studio_blobs`  |
-| **`keycloak`**     | `quay.io/keycloak/keycloak:24.0` | `8080`   | Reference OIDC identity provider with pre-imported realm         | Ephemeral/Volume          |
+| **`keycloak`**     | `quay.io/keycloak/keycloak:24.0` | `8080`   | Reference OIDC identity provider with persistent H2 volume       | `solutions_studio_keycloak_data` |
 
 ---
 
@@ -52,48 +52,58 @@ For production and pilot deployments, Solutions Studio provides a self-contained
 - At least 4GB of available RAM and 10GB of disk space
 - Host ports `3000`, `4000`, `5432`, and `8080` available
 
-### 1. Launching the Pilot Stack
+### 1. Live Single-Operator Setup (Local or Private Host)
 
-Run the automated deployment script from the repository root:
+1. Copy the environment template and replace all `CHANGE_ME_*` placeholders:
+
+   ```bash
+   cp infra/pilot/.env.pilot.example infra/pilot/.env
+   ```
+
+   Set strong unique values for `POSTGRES_PASSWORD` and `KEYCLOAK_ADMIN_PASSWORD`. Never commit `infra/pilot/.env` or files under `infra/pilot/secrets/` (both are gitignored).
+
+2. Mount provider and GitHub secrets as read-only files under `infra/pilot/secrets/` (mounted into containers at `/run/secrets:ro`), for example:
+   - `infra/pilot/secrets/gemini_api_key` -> `GEMINI_API_KEY_FILE=/run/secrets/gemini_api_key`
+   - `infra/pilot/secrets/github_read_token` -> `GITHUB_READ_TOKEN_FILE=/run/secrets/github_read_token` (least-privilege read-only PAT)
+   - `infra/pilot/secrets/github_export_token` -> `GITHUB_EXPORT_TOKEN_FILE=/run/secrets/github_export_token` (optional separate write PAT; `ALLOW_REAL_BACKLOG_MUTATION=false` by default)
+
+3. **Private-host / VPN binding**:
+   - By default, all services bind to `127.0.0.1`.
+   - To expose the UI, API, and Keycloak on a private host/VPN interface, set `BIND_ADDRESS=<private-ip>` while keeping `POSTGRES_BIND_ADDRESS=127.0.0.1`.
+   - Align `KEYCLOAK_PUBLIC_URL`, `OIDC_ISSUER`, `NEXT_PUBLIC_OIDC_ISSUER`, `NEXT_PUBLIC_ORCHESTRATOR_URL`, and `CORS_ORIGINS` to the private host URL, keeping `OIDC_JWKS_URI=http://keycloak:8080/realms/solutions-studio/protocol/openid-connect/certs` for internal Docker network key retrieval.
+   - Because `NEXT_PUBLIC_*` values are baked into the Next.js client bundle at build time, rebuild `web` (`./scripts/pilot-up.sh`) whenever those URLs change.
+
+4. Launch the live stack:
+
+   ```bash
+   ./scripts/pilot-up.sh
+   ```
+
+   Live mode uses `infra/keycloak/realm-export.live.json` (zero pre-seeded users, `directAccessGrantsEnabled: false`). Create your operator user(s) in the Keycloak Admin Console (`http://localhost:8080/admin`) and assign realm roles (`requirements-reviewer`, `lead-architect`, `solutions-studio-admin`, `delivery-lead`, `solutions-studio-viewer`).
+
+### 2. Explicit Demo Evaluation Mode
+
+For local evaluation with fixture generation and pre-seeded demo users, pass `--demo` explicitly:
 
 ```bash
-./scripts/pilot-up.sh
+./scripts/pilot-up.sh --demo
 ```
 
-The script builds container images, initializes database schemas, imports Keycloak realm definitions, and waits for all container healthchecks to turn green.
+Demo mode cannot masquerade as live mode: `scripts/pilot-up.sh` and `composeOrchestratorHttpServer` fail closed if demo credentials (`solutions_pass`) or fixture flags are present without explicit demo opt-in.
 
-Alternatively, use Docker Compose directly:
+### 3. Deployment Smoke Procedure
+
+Run the automated deployment smoke procedure (startup, Web/Orchestrator health, `/api/health/ready` issuer & credential checks, unauthenticated `401` check, `maintenance-scheduler` liveness, optional `--verify-restart`, and clean shutdown):
 
 ```bash
-docker compose -f infra/pilot/docker-compose.yml up -d --build
+./scripts/pilot-smoke.sh --env-file infra/pilot/.env --verify-restart
 ```
 
-### 2. Validating Services
+For demo mode smoke testing:
 
 ```bash
-# Verify container health
-docker compose -f infra/pilot/docker-compose.yml ps
-
-# Verify Orchestrator Readiness Probe
-curl -s http://localhost:4000/api/health/ready | jq .
-
-# Verify Web UI Health
-curl -s http://localhost:3000/api/health | jq .
+./scripts/pilot-smoke.sh --demo --verify-restart
 ```
-
-### 3. Access URLs & Test Credentials
-
-- **Web UI**: [http://localhost:3000](http://localhost:3000)
-- **Orchestrator API**: [http://localhost:4000](http://localhost:4000)
-- **Prometheus Metrics**: [http://localhost:4000/api/metrics](http://localhost:4000/api/metrics)
-- **Keycloak Admin**: [http://localhost:8080/admin](http://localhost:8080/admin) (admin / admin)
-
-**Pre-Seeded Test Personas** (Password: `solutions-studio-dev`):
-
-- `reviewer.alice`: Requirements Reviewer (`requirements:reconcile`, `candidate:approve`)
-- `architect.bob`: Lead Architect (`engineering-decision:author`, `engineering-decision:approve`, `baseline:create`, `policy-constraint:author`)
-- `admin.carol`: Platform Administrator (`operator:admin`)
-- `viewer.dave`: Read-only viewer
 
 ### 4. Stopping the Stack
 

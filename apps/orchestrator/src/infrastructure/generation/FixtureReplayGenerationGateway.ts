@@ -2,7 +2,8 @@ import type { EvaluationFixtureDto, SourceLineageMapEntryDto } from '@solutions-
 import type {
   IGenerationGateway,
   GenerationRequest,
-  GenerationResult
+  GenerationResult,
+  GenerationHealthReport
 } from '../../application/ports/generation/IGenerationGateway.js';
 
 export interface FixtureReplayRegistration {
@@ -152,6 +153,16 @@ export class FixtureReplayGenerationGateway implements IGenerationGateway {
           total: 200
         }
       }
+    };
+  }
+
+  async checkHealth(): Promise<GenerationHealthReport> {
+    return {
+      status: 'healthy',
+      provider: 'fixture-replay',
+      available: true,
+      mode: 'fixture',
+      model: 'fixture-replay-v1'
     };
   }
 }

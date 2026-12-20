@@ -23,7 +23,7 @@ import type { ProviderType } from '../src/infrastructure/generation/GatewayFacto
 import { TestAuthenticator } from '../src/infrastructure/identity/TestAuthenticator.js';
 import { SensitiveDataSanitizer } from '../src/infrastructure/observability/SensitiveDataSanitizer.js';
 import { FilesystemRequirementsRepository } from '../src/infrastructure/persistence/filesystem/FilesystemRequirementsRepository.js';
-import { resolveSecretFileVariables } from './run-http-server.js';
+import { resolveSecretFileVariables } from '../src/infrastructure/config/secretFileLoader.js';
 
 export interface GenerationSmokeOptions {
   readonly provider?: ProviderType;

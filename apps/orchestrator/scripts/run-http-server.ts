@@ -1,22 +1,9 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { composeOrchestratorHttpServerAsync } from '../src/http/composition.js';
+import { resolveSecretFileVariables } from '../src/infrastructure/config/secretFileLoader.js';
 import type { ProviderType } from '../src/infrastructure/generation/GatewayFactory.js';
 
-export function resolveSecretFileVariables(): void {
-  for (const [key, value] of Object.entries(process.env)) {
-    if (key.endsWith('_FILE') && value) {
-      const targetVar = key.slice(0, -5);
-      if (!process.env[targetVar] && fs.existsSync(value)) {
-        try {
-          process.env[targetVar] = fs.readFileSync(value, 'utf8').trim();
-        } catch {
-          // Ignore read errors or allow downstream verification
-        }
-      }
-    }
-  }
-}
+export { resolveSecretFileVariables };
 
 export interface HttpServerArgs {
   readonly port: number;

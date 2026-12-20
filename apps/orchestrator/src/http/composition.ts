@@ -75,6 +75,7 @@ import {
 } from '../infrastructure/observability/index.js';
 import { PruneRetentionUseCase } from '../application/use-cases/PruneRetentionUseCase.js';
 import { RetentionLifecyclePrunerAdapter } from '../infrastructure/persistence/lifecycle/RetentionLifecyclePrunerAdapter.js';
+import { assertLiveDeploymentCredentials } from '../infrastructure/config/deploymentMode.js';
 import { buildServer } from './server.js';
 
 export interface ComposeHttpServerOptions {
@@ -193,7 +194,11 @@ export interface ComposedHttpServer {
 export function composeOrchestratorHttpServer(
   options: ComposeHttpServerOptions = {}
 ): ComposedHttpServer {
-  const storeDir = options.storeDir ?? path.resolve(process.cwd(), '.requirements-store');
+  const { deploymentMode } = assertLiveDeploymentCredentials(process.env, options.connectionString);
+  const storeDir =
+    options.storeDir ??
+    (process.env.REQUIREMENTS_STORE_DIR?.trim() ||
+      path.resolve(process.cwd(), '.requirements-store'));
   const repository =
     options.repository ??
     RepositoryFactory.createFromEnvironment({
@@ -527,6 +532,7 @@ export function composeOrchestratorHttpServer(
       authorizer,
       telemetryRegistry,
       operationalLogger,
+      deploymentMode,
       generationGateway,
       backlogExportGateway: defaultBacklogGateway,
       pruneRetentionUseCase,
@@ -626,6 +632,7 @@ export function composeOrchestratorHttpServer(
 export async function composeOrchestratorHttpServerAsync(
   options: ComposeHttpServerOptions = {}
 ): Promise<ComposedHttpServer> {
+  assertLiveDeploymentCredentials(process.env, options.connectionString);
   let repository = options.repository;
   if (
     !repository &&

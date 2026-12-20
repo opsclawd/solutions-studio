@@ -47,6 +47,14 @@ export interface BacklogHealthReport {
   readonly provider?: string;
   readonly reachable?: boolean;
   readonly latencyMs?: number;
+  readonly writeEnabled?: boolean;
+  readonly credentials?: {
+    readonly readConfigured: boolean;
+    readonly exportConfigured: boolean;
+    readonly separated: boolean;
+  };
+  readonly targetRepo?: string;
+  readonly verifiedEndpoint?: string;
   readonly error?: string;
 }
 
