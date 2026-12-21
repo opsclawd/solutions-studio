@@ -2,8 +2,11 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   AnalyzeDiscoverySessionRequestDtoSchema,
+  BulkApproveDecisionsRequestDtoSchema,
+  BulkDecisionPreviewRequestDtoSchema,
   CompileDiscoverySessionRequestDtoSchema,
   DiscoverySessionStatusSchema,
+  RecordFounderDecisionRequestDtoSchema,
   StartDiscoverySessionRequestDtoSchema
 } from '@solutions-studio/contracts';
 import { InvalidScopeError } from '@solutions-studio/domain';
@@ -18,6 +21,12 @@ import type {
   ListDiscoverySessionsUseCase,
   StartDiscoverySessionUseCase
 } from '../../application/use-cases/discovery/DiscoverySessionUseCases.js';
+import type {
+  BulkApproveFounderDecisionsUseCase,
+  ListFounderDecisionsUseCase,
+  PreviewBulkFounderDecisionsUseCase,
+  RecordFounderDecisionUseCase
+} from '../../application/use-cases/discovery/FounderDecisionUseCases.js';
 import { mapCandidateFindingToDto } from '../dto-mappers.js';
 
 export interface DiscoverySessionsRoutesOptions {
@@ -29,6 +38,10 @@ export interface DiscoverySessionsRoutesOptions {
   readonly generateDiscoveryProposalsUseCase?: GenerateDiscoveryProposalsUseCase;
   readonly listDiscoveryProposalsUseCase?: ListDiscoveryProposalsUseCase;
   readonly getDiscoveryProposalUseCase?: GetDiscoveryProposalUseCase;
+  readonly recordFounderDecisionUseCase?: RecordFounderDecisionUseCase;
+  readonly previewBulkFounderDecisionsUseCase?: PreviewBulkFounderDecisionsUseCase;
+  readonly bulkApproveFounderDecisionsUseCase?: BulkApproveFounderDecisionsUseCase;
+  readonly listFounderDecisionsUseCase?: ListFounderDecisionsUseCase;
   readonly authorizer?: IAuthorizationPolicy;
 }
 
@@ -304,6 +317,113 @@ export async function discoverySessionsRoutes(
           productId: params.productId,
           sessionId: params.sessionId,
           proposalId: params.proposalId
+        });
+        return reply.status(200).send(result);
+      }
+    );
+  }
+
+  if (options.recordFounderDecisionUseCase) {
+    const recordDecisionUseCase = options.recordFounderDecisionUseCase;
+    app.post(
+      '/api/products/:productId/discovery-sessions/:sessionId/proposals/:proposalId/decide',
+      async (request, reply) => {
+        if (!request.actor) {
+          return reply.status(401).send({
+            code: 'UNAUTHENTICATED',
+            message: 'Authentication is required to record founder decisions'
+          });
+        }
+        const params = ProposalParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const body = RecordFounderDecisionRequestDtoSchema.parse(request.body ?? {});
+        const result = await recordDecisionUseCase.execute({
+          productId: params.productId,
+          sessionId: params.sessionId,
+          proposalId: params.proposalId,
+          action: body.action,
+          expectedVersion: body.expectedVersion,
+          expectedInputDigest: body.expectedInputDigest,
+          ...(body.selectedAlternativeId !== undefined
+            ? { selectedAlternativeId: body.selectedAlternativeId }
+            : {}),
+          ...(body.modifiedDecisionContent !== undefined
+            ? { modifiedDecisionContent: body.modifiedDecisionContent }
+            : {}),
+          rationale: body.rationale,
+          actor: request.actor
+        });
+        return reply.status(200).send(result);
+      }
+    );
+  }
+
+  if (options.previewBulkFounderDecisionsUseCase) {
+    const previewBulkUseCase = options.previewBulkFounderDecisionsUseCase;
+    app.post(
+      '/api/products/:productId/discovery-sessions/:sessionId/decisions/bulk-preview',
+      async (request, reply) => {
+        if (!request.actor) {
+          return reply.status(401).send({
+            code: 'UNAUTHENTICATED',
+            message: 'Authentication is required to preview bulk founder decisions'
+          });
+        }
+        const params = SessionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const body = BulkDecisionPreviewRequestDtoSchema.parse(request.body ?? {});
+        const result = await previewBulkUseCase.execute({
+          productId: params.productId,
+          sessionId: params.sessionId,
+          items: body.items,
+          actor: request.actor
+        });
+        return reply.status(200).send(result);
+      }
+    );
+  }
+
+  if (options.bulkApproveFounderDecisionsUseCase) {
+    const bulkApproveUseCase = options.bulkApproveFounderDecisionsUseCase;
+    app.post(
+      '/api/products/:productId/discovery-sessions/:sessionId/decisions/bulk-approve',
+      async (request, reply) => {
+        if (!request.actor) {
+          return reply.status(401).send({
+            code: 'UNAUTHENTICATED',
+            message: 'Authentication is required to approve bulk founder decisions'
+          });
+        }
+        const params = SessionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const body = BulkApproveDecisionsRequestDtoSchema.parse(request.body ?? {});
+        const result = await bulkApproveUseCase.execute({
+          productId: params.productId,
+          sessionId: params.sessionId,
+          items: body.items,
+          rationale: body.rationale,
+          ...(body.previewDigest !== undefined ? { previewDigest: body.previewDigest } : {}),
+          actor: request.actor
+        });
+        return reply.status(200).send(result);
+      }
+    );
+  }
+
+  if (options.listFounderDecisionsUseCase) {
+    const listDecisionsUseCase = options.listFounderDecisionsUseCase;
+    app.get(
+      '/api/products/:productId/discovery-sessions/:sessionId/decisions',
+      async (request, reply) => {
+        const params = SessionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const query = z
+          .object({ proposalId: z.string().min(1).optional() })
+          .parse(request.query ?? {});
+        const result = await listDecisionsUseCase.execute({
+          productId: params.productId,
+          sessionId: params.sessionId,
+          ...(query.proposalId !== undefined ? { proposalId: query.proposalId } : {})
         });
         return reply.status(200).send(result);
       }

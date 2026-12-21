@@ -20,6 +20,7 @@ import {
   createSourceId,
   CrossScopeOwnershipError,
   DomainError,
+  evaluateDecisionQueueReadiness,
   HumanActorRequiredForApprovalError,
   IdempotencyConflictError,
   isReservedLegacyProductId,
@@ -34,8 +35,10 @@ import {
   type ClarificationProposal,
   type ConfirmedDesignObservation,
   type ContextManifest,
+  type DecisionQueueReadinessSummary,
   type DiscoverySession,
   type DiscoverySessionStatus,
+  type FounderDecisionRecord,
   type Instant,
   type JobCompilationConfig,
   type JobKind,
@@ -874,6 +877,8 @@ export class GetDiscoverySessionUseCase {
     readonly clarificationProposals?: readonly ClarificationProposal[];
     readonly historicalProposals?: readonly ClarificationProposal[];
     readonly remediationPaths?: readonly NonDecisionRemediationPath[];
+    readonly decisionReadiness?: DecisionQueueReadinessSummary;
+    readonly founderDecisions?: readonly FounderDecisionRecord[];
   }> {
     const productId = createProductId(input.productId);
     const sessionId = createDiscoverySessionId(input.sessionId);
@@ -930,6 +935,11 @@ export class GetDiscoverySessionUseCase {
       await this.deps.requirementsRepository.listClarificationRemediationPaths(session.scope, {
         sessionId: session.id
       });
+    const founderDecisions = await this.deps.requirementsRepository.listFounderDecisionRecords(
+      session.scope,
+      { sessionId: session.id }
+    );
+    const decisionReadiness = evaluateDecisionQueueReadiness(allProposals, remediationPaths);
 
     return {
       session,
@@ -940,7 +950,9 @@ export class GetDiscoverySessionUseCase {
       supersededFindings,
       clarificationProposals,
       historicalProposals,
-      remediationPaths
+      remediationPaths,
+      decisionReadiness,
+      founderDecisions
     };
   }
 }
@@ -1078,6 +1090,8 @@ export class ListDiscoveryProposalsUseCase {
     readonly proposals: readonly ClarificationProposal[];
     readonly historicalProposals: readonly ClarificationProposal[];
     readonly remediationPaths: readonly NonDecisionRemediationPath[];
+    readonly decisionReadiness: DecisionQueueReadinessSummary;
+    readonly founderDecisions: readonly FounderDecisionRecord[];
   }> {
     const productId = createProductId(input.productId);
     const sessionId = createDiscoverySessionId(input.sessionId);
@@ -1099,6 +1113,11 @@ export class ListDiscoveryProposalsUseCase {
       await this.deps.requirementsRepository.listClarificationRemediationPaths(session.scope, {
         sessionId: session.id
       });
+    const founderDecisions = await this.deps.requirementsRepository.listFounderDecisionRecords(
+      session.scope,
+      { sessionId: session.id }
+    );
+    const decisionReadiness = evaluateDecisionQueueReadiness(allProposals, remediationPaths);
 
     return {
       sessionId: session.id,
@@ -1109,7 +1128,9 @@ export class ListDiscoveryProposalsUseCase {
       historicalProposals: rankClarificationProposals(
         allProposals.filter((p) => p.status === 'SUPERSEDED' || p.status === 'STALE')
       ),
-      remediationPaths
+      remediationPaths,
+      decisionReadiness,
+      founderDecisions
     };
   }
 }

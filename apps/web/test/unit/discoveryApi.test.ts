@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  bulkApproveFounderDecisions,
   cancelBackgroundJob,
   getBackgroundJob,
   getDiscoverySession,
   listBackgroundJobs,
   listDiscoverySessions,
+  listFounderDecisions,
+  previewBulkFounderDecisions,
+  recordFounderDecision,
   resumeBackgroundJob,
   startDiscoverySession
 } from '../../src/features/discovery/api/discoveryApi';
@@ -81,5 +85,78 @@ describe('discoveryApi', () => {
     expect(String(fetchMock.mock.calls[3]![0])).toContain('/api/products/prod-1/jobs/job-1');
     expect(String(fetchMock.mock.calls[4]![0])).toContain('/api/products/prod-1/jobs/job-1/cancel');
     expect(String(fetchMock.mock.calls[5]![0])).toContain('/api/products/prod-1/jobs/job-1/resume');
+  });
+
+  it('calls founder decision queue endpoints with scoped headers and payloads', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      )
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const digest = 'a'.repeat(64);
+    await recordFounderDecision(
+      'prod-1',
+      'ds-1',
+      'prop-1',
+      {
+        action: 'defer',
+        expectedVersion: 1,
+        expectedInputDigest: digest,
+        rationale: 'Wait for legal'
+      },
+      'init-1'
+    );
+    await previewBulkFounderDecisions(
+      'prod-1',
+      'ds-1',
+      {
+        items: [
+          {
+            proposalId: 'prop-1',
+            expectedVersion: 1,
+            expectedInputDigest: digest,
+            expectedRecommendedAlternativeId: 'alt-1'
+          }
+        ]
+      },
+      'init-1'
+    );
+    await bulkApproveFounderDecisions(
+      'prod-1',
+      'ds-1',
+      {
+        items: [
+          {
+            proposalId: 'prop-1',
+            expectedVersion: 1,
+            expectedInputDigest: digest,
+            expectedRecommendedAlternativeId: 'alt-1'
+          }
+        ],
+        rationale: 'Approved together',
+        previewDigest: digest
+      },
+      'init-1'
+    );
+    await listFounderDecisions('prod-1', 'ds-1', 'prop-1', 'init-1');
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(String(fetchMock.mock.calls[0]![0])).toContain(
+      '/api/products/prod-1/discovery-sessions/ds-1/proposals/prop-1/decide'
+    );
+    expect(String(fetchMock.mock.calls[1]![0])).toContain(
+      '/api/products/prod-1/discovery-sessions/ds-1/decisions/bulk-preview'
+    );
+    expect(String(fetchMock.mock.calls[2]![0])).toContain(
+      '/api/products/prod-1/discovery-sessions/ds-1/decisions/bulk-approve'
+    );
+    expect(String(fetchMock.mock.calls[3]![0])).toContain(
+      '/api/products/prod-1/discovery-sessions/ds-1/decisions?proposalId=prop-1'
+    );
   });
 });

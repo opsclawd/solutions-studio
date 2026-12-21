@@ -15,6 +15,7 @@ import {
   createSourceRevisionId,
   detectDuplicateOrConflictingProposals,
   groupBlockingFindingsForProposals,
+  isActionableClarificationProposalStatus,
   isBlockingCandidateFinding,
   markProposalStale,
   now,
@@ -250,7 +251,7 @@ export class GenerateClarificationProposalsUseCase {
       let staleCount = 0;
       const updatedProposals: ClarificationProposal[] = [];
       for (const existing of existingProposals) {
-        if (existing.status === 'OPEN') {
+        if (isActionableClarificationProposalStatus(existing.status)) {
           const staled = markProposalStale(
             existing,
             'No active blocking findings remain',

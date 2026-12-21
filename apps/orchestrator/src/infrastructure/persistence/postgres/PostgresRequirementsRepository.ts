@@ -101,13 +101,20 @@ import {
   createClarificationProposal,
   createNonDecisionRemediationPath,
   createClarificationProposalId,
+  createDecisionBulkBatchId,
   createDiscoverySessionId,
+  createFounderDecisionId,
+  createFounderDecisionRecord,
   createRemediationPathId,
   createContextManifestId,
   type Instant,
   type ClarificationProposal,
   type ClarificationProposalId,
   type ClarificationProposalStatus,
+  type DecisionBulkBatchId,
+  type FounderDecisionAction,
+  type FounderDecisionId,
+  type FounderDecisionRecord,
   type ProposalAuthorityClass,
   type DesignResolutionImpact,
   type ProposalAlternative,
@@ -165,6 +172,8 @@ import {
 import {
   ImmutableRecordConflictError,
   type IRequirementsRepository,
+  type FindingResolutionPersistenceItem,
+  type RecordFounderDecisionPersistenceParams,
   type SourceRecord,
   type SourceRevisionRecord,
   type CaptureSourceRevisionInput,
@@ -6939,6 +6948,8 @@ export class PostgresRequirementsRepository
     decision_rationale: string | null;
     answered_by: string | null;
     answered_at: string | Date | null;
+    latest_decision_id: string | null;
+    founder_evidence_source_revision_id: string | null;
     created_by: string;
     created_at: string | Date;
     updated_at: string | Date;
@@ -7006,6 +7017,16 @@ export class PostgresRequirementsRepository
       ...(row.decision_rationale !== null ? { decisionRationale: row.decision_rationale } : {}),
       ...(row.answered_by !== null ? { answeredBy: createActorId(row.answered_by) } : {}),
       ...(row.answered_at !== null ? { answeredAt: this.toIsoTimestamp(row.answered_at) } : {}),
+      ...(row.latest_decision_id !== null
+        ? { latestDecisionId: createFounderDecisionId(row.latest_decision_id) }
+        : {}),
+      ...(row.founder_evidence_source_revision_id !== null
+        ? {
+            founderEvidenceSourceRevisionId: createSourceRevisionId(
+              row.founder_evidence_source_revision_id
+            )
+          }
+        : {}),
       createdBy: createActorId(row.created_by),
       createdAt: this.toIsoTimestamp(row.created_at),
       updatedAt: this.toIsoTimestamp(row.updated_at)
@@ -7086,6 +7107,7 @@ export class PostgresRequirementsRepository
         generation_provenance, priority_rank, supersedes_proposal_id,
         superseded_by_proposal_id, stale_reason, selected_alternative_id,
         modified_decision_content, decision_rationale, answered_by, answered_at,
+        latest_decision_id, founder_evidence_source_revision_id,
         created_by, created_at, updated_at
       ) VALUES (
         $1, $2, $3, $4, $5,
@@ -7099,7 +7121,8 @@ export class PostgresRequirementsRepository
         $30::jsonb, $31, $32,
         $33, $34, $35,
         $36, $37, $38, $39,
-        $40, $41, $42
+        $40, $41,
+        $42, $43, $44
       );`,
       [
         proposal.id,
@@ -7141,6 +7164,8 @@ export class PostgresRequirementsRepository
         proposal.decisionRationale ?? null,
         proposal.answeredBy ?? null,
         proposal.answeredAt ?? null,
+        proposal.latestDecisionId ?? null,
+        proposal.founderEvidenceSourceRevisionId ?? null,
         proposal.createdBy,
         proposal.createdAt,
         proposal.updatedAt
@@ -7166,6 +7191,8 @@ export class PostgresRequirementsRepository
       proposal.decisionRationale ?? null,
       proposal.answeredBy ?? null,
       proposal.answeredAt ?? null,
+      proposal.latestDecisionId ?? null,
+      proposal.founderEvidenceSourceRevisionId ?? null,
       proposal.updatedAt,
       proposal.id,
       proposal.scope.productId,
@@ -7191,8 +7218,10 @@ export class PostgresRequirementsRepository
            decision_rationale = $10,
            answered_by = $11,
            answered_at = $12,
-           updated_at = $13
-       WHERE id = $14 AND product_id = $15 AND initiative_id = $16${whereExtra};`,
+           latest_decision_id = $13,
+           founder_evidence_source_revision_id = $14,
+           updated_at = $15
+       WHERE id = $16 AND product_id = $17 AND initiative_id = $18${whereExtra};`,
       params
     );
     if ((result.rowCount ?? 0) === 0) {
@@ -7359,5 +7388,356 @@ export class PostgresRequirementsRepository
       params
     );
     return Object.freeze(result.rows.map((r) => this.mapRemediationPathRow(r)));
+  }
+
+  private mapFounderDecisionRow(row: {
+    id: string;
+    decision_revision: number;
+    supersedes_decision_id: string | null;
+    proposal_id: string;
+    proposal_version_before: number;
+    proposal_version_after: number;
+    proposal_input_digest: string;
+    product_id: string;
+    initiative_id: string;
+    session_id: string | null;
+    context_manifest_id: string | null;
+    context_manifest_hash: string | null;
+    action: string;
+    authority_class: string;
+    selected_alternative_id: string | null;
+    decision_content: string;
+    rationale: string;
+    actor_id: string;
+    actor_name: string;
+    actor_type: string;
+    decided_at: string | Date;
+    finding_ids: unknown;
+    affected_requirement_revision_ids: unknown;
+    evidence: unknown;
+    design_references: unknown;
+    recorded_assumptions: unknown;
+    is_accepted_assumption: boolean;
+    bulk_batch_id: string | null;
+    founder_evidence_source_id: string | null;
+    founder_evidence_source_revision_id: string | null;
+    founder_evidence_ref: unknown;
+  }): FounderDecisionRecord {
+    return createFounderDecisionRecord({
+      id: createFounderDecisionId(row.id),
+      decisionRevision: Number(row.decision_revision),
+      ...(row.supersedes_decision_id
+        ? { supersedesDecisionId: createFounderDecisionId(row.supersedes_decision_id) }
+        : {}),
+      proposalId: createClarificationProposalId(row.proposal_id),
+      proposalVersionBefore: Number(row.proposal_version_before),
+      proposalVersionAfter: Number(row.proposal_version_after),
+      proposalInputDigest: row.proposal_input_digest,
+      scope: createInitiativeScope(row.product_id, row.initiative_id),
+      ...(row.session_id ? { sessionId: createDiscoverySessionId(row.session_id) } : {}),
+      ...(row.context_manifest_id && row.context_manifest_hash
+        ? {
+            contextManifestId: createContextManifestId(row.context_manifest_id),
+            contextManifestHash: row.context_manifest_hash
+          }
+        : {}),
+      action: row.action as FounderDecisionAction,
+      authorityClass: row.authority_class as ProposalAuthorityClass,
+      ...(row.selected_alternative_id !== null
+        ? { selectedAlternativeId: row.selected_alternative_id }
+        : {}),
+      decisionContent: row.decision_content,
+      rationale: row.rationale,
+      actorId: createActorId(row.actor_id),
+      actorName: row.actor_name,
+      actorType: row.actor_type as 'human',
+      decidedAt: this.toIsoTimestamp(row.decided_at),
+      findingIds: this.parseJsonValue<FindingId[]>(row.finding_ids),
+      affectedRequirementRevisionIds: this.parseJsonValue<RequirementRevisionId[]>(
+        row.affected_requirement_revision_ids
+      ),
+      evidence: this.parseJsonValue<EvidenceReference[]>(row.evidence),
+      designReferences: this.parseJsonValue<DesignProposalReference[]>(row.design_references),
+      recordedAssumptions: this.parseJsonValue<string[]>(row.recorded_assumptions),
+      isAcceptedAssumption: Boolean(row.is_accepted_assumption),
+      ...(row.bulk_batch_id ? { bulkBatchId: createDecisionBulkBatchId(row.bulk_batch_id) } : {}),
+      ...(row.founder_evidence_source_id
+        ? { founderEvidenceSourceId: createSourceId(row.founder_evidence_source_id) }
+        : {}),
+      ...(row.founder_evidence_source_revision_id
+        ? {
+            founderEvidenceSourceRevisionId: createSourceRevisionId(
+              row.founder_evidence_source_revision_id
+            )
+          }
+        : {}),
+      ...(row.founder_evidence_ref !== null
+        ? { founderEvidenceRef: this.parseJsonValue<EvidenceReference>(row.founder_evidence_ref) }
+        : {})
+    });
+  }
+
+  private async applyProposalAndDecisionInTx(
+    tx: ISqlDatabaseClient,
+    item: RecordFounderDecisionPersistenceParams
+  ): Promise<void> {
+    const { proposal, expectedProposalVersion, decision } = item;
+    assertSafeIdentifier(proposal.id, 'clarificationProposalId');
+    assertSafeIdentifier(decision.id, 'founderDecisionId');
+
+    const updateRes = await tx.query(
+      `UPDATE clarification_proposals
+       SET version = $1,
+           status = $2,
+           selected_alternative_id = $3,
+           modified_decision_content = $4,
+           decision_rationale = $5,
+           answered_by = $6,
+           answered_at = $7,
+           latest_decision_id = $8,
+           founder_evidence_source_revision_id = $9,
+           updated_at = $10
+       WHERE id = $11 AND product_id = $12 AND initiative_id = $13 AND version = $14;`,
+      [
+        proposal.version,
+        proposal.status,
+        proposal.selectedAlternativeId ?? null,
+        proposal.modifiedDecisionContent ?? null,
+        proposal.decisionRationale ?? null,
+        proposal.answeredBy ?? null,
+        proposal.answeredAt ?? null,
+        proposal.latestDecisionId ?? null,
+        proposal.founderEvidenceSourceRevisionId ?? null,
+        proposal.updatedAt,
+        proposal.id,
+        proposal.scope.productId,
+        proposal.scope.initiativeId,
+        expectedProposalVersion
+      ]
+    );
+
+    if ((updateRes.rowCount ?? 0) === 0) {
+      const existingRes = await tx.query<{ version: number }>(
+        `SELECT version FROM clarification_proposals WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`,
+        [proposal.id, proposal.scope.productId, proposal.scope.initiativeId]
+      );
+      if (existingRes.rows.length > 0) {
+        throw new OptimisticConcurrencyConflictError(
+          `ClarificationProposal '${proposal.id}' version conflict: expected ${expectedProposalVersion}, actual ${existingRes.rows[0].version}`
+        );
+      }
+      throw new Error(`ClarificationProposal '${proposal.id}' not found in scope`);
+    }
+
+    await tx.query(
+      `INSERT INTO founder_decision_records (
+        id, decision_revision, supersedes_decision_id, proposal_id,
+        proposal_version_before, proposal_version_after, proposal_input_digest,
+        product_id, initiative_id, session_id,
+        context_manifest_id, context_manifest_hash,
+        action, authority_class, selected_alternative_id,
+        decision_content, rationale,
+        actor_id, actor_name, actor_type, decided_at,
+        finding_ids, affected_requirement_revision_ids,
+        evidence, design_references, recorded_assumptions, is_accepted_assumption,
+        bulk_batch_id, founder_evidence_source_id, founder_evidence_source_revision_id, founder_evidence_ref
+      ) VALUES (
+        $1, $2, $3, $4,
+        $5, $6, $7,
+        $8, $9, $10,
+        $11, $12,
+        $13, $14, $15,
+        $16, $17,
+        $18, $19, $20, $21,
+        $22::jsonb, $23::jsonb,
+        $24::jsonb, $25::jsonb, $26::jsonb, $27,
+        $28, $29, $30, $31::jsonb
+      );`,
+      [
+        decision.id,
+        decision.decisionRevision,
+        decision.supersedesDecisionId ?? null,
+        decision.proposalId,
+        decision.proposalVersionBefore,
+        decision.proposalVersionAfter,
+        decision.proposalInputDigest,
+        decision.scope.productId,
+        decision.scope.initiativeId,
+        decision.sessionId ?? null,
+        decision.contextManifestId ?? null,
+        decision.contextManifestHash ?? null,
+        decision.action,
+        decision.authorityClass,
+        decision.selectedAlternativeId ?? null,
+        decision.decisionContent,
+        decision.rationale,
+        decision.actorId,
+        decision.actorName,
+        decision.actorType,
+        decision.decidedAt,
+        JSON.stringify(decision.findingIds),
+        JSON.stringify(decision.affectedRequirementRevisionIds),
+        JSON.stringify(decision.evidence),
+        JSON.stringify(decision.designReferences),
+        JSON.stringify(decision.recordedAssumptions),
+        decision.isAcceptedAssumption,
+        decision.bulkBatchId ?? null,
+        decision.founderEvidenceSourceId ?? null,
+        decision.founderEvidenceSourceRevisionId ?? null,
+        decision.founderEvidenceRef ? JSON.stringify(decision.founderEvidenceRef) : null
+      ]
+    );
+  }
+
+  private async applyFindingTransitionsInTx(
+    tx: ISqlDatabaseClient,
+    transitions: readonly FindingResolutionPersistenceItem[]
+  ): Promise<void> {
+    for (const transition of transitions) {
+      const { finding, expectedPreviousDisposition, reconciliationRecord } = transition;
+      assertSafeIdentifier(finding.id, 'findingId');
+      assertSafeIdentifier(reconciliationRecord.id, 'reconciliationRecordId');
+      const effectiveScope = resolveEffectiveInitiativeScope(
+        finding.scope ?? reconciliationRecord.scope
+      );
+      const current = await this.getCandidateFinding(finding.id, effectiveScope, tx);
+      if (!current) {
+        throw new Error(`Referenced finding '${finding.id}' does not exist`);
+      }
+      if (current.disposition !== expectedPreviousDisposition) {
+        throw new FindingDispositionConflictError(
+          finding.id,
+          expectedPreviousDisposition,
+          current.disposition,
+          `Concurrency conflict for finding '${finding.id}': current disposition '${current.disposition}' does not match expected '${expectedPreviousDisposition}'`
+        );
+      }
+      await this.validateFindingRecord(reconciliationRecord, current, tx);
+
+      const updateResult = await tx.query(
+        `UPDATE candidate_findings
+         SET disposition = $1, rationale = $2, superseded_by_finding_id = $3, version = version + 1, updated_at = NOW()
+         WHERE id = $4 AND disposition = $5 AND product_id = $6 AND initiative_id = $7;`,
+        [
+          finding.disposition,
+          finding.rationale ?? null,
+          finding.supersededByFindingId ?? null,
+          finding.id,
+          expectedPreviousDisposition,
+          effectiveScope.productId,
+          effectiveScope.initiativeId
+        ]
+      );
+      if ((updateResult.rowCount ?? 0) === 0) {
+        throw new FindingDispositionConflictError(
+          finding.id,
+          expectedPreviousDisposition,
+          current.disposition,
+          `Concurrency conflict for finding '${finding.id}': conditional update failed`
+        );
+      }
+
+      await tx.query(
+        `INSERT INTO reconciliation_records (
+           id, entity_type, entity_id, previous_disposition, new_disposition,
+           rationale, actor_id, recorded_at, product_id, initiative_id
+         ) VALUES ($1, 'finding', $2, $3, $4, $5, $6, $7, $8, $9);`,
+        [
+          reconciliationRecord.id,
+          reconciliationRecord.entityId,
+          reconciliationRecord.previousDisposition,
+          reconciliationRecord.newDisposition,
+          reconciliationRecord.rationale,
+          reconciliationRecord.actorId ?? null,
+          reconciliationRecord.recordedAt,
+          effectiveScope.productId,
+          effectiveScope.initiativeId
+        ]
+      );
+    }
+  }
+
+  async recordFounderDecision(params: RecordFounderDecisionPersistenceParams): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await this.applyProposalAndDecisionInTx(tx, params);
+      await this.applyFindingTransitionsInTx(tx, params.findingTransitions);
+    });
+  }
+
+  async recordBulkFounderDecisions(params: {
+    readonly items: readonly RecordFounderDecisionPersistenceParams[];
+    readonly deduplicatedFindingTransitions: readonly FindingResolutionPersistenceItem[];
+  }): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      for (const item of params.items) {
+        await this.applyProposalAndDecisionInTx(tx, item);
+      }
+      await this.applyFindingTransitionsInTx(tx, params.deduplicatedFindingTransitions);
+    });
+  }
+
+  async listFounderDecisionRecords(
+    scope: InitiativeScope,
+    options?: {
+      readonly sessionId?: DiscoverySessionId;
+      readonly proposalId?: ClarificationProposalId;
+      readonly bulkBatchId?: DecisionBulkBatchId;
+    }
+  ): Promise<readonly FounderDecisionRecord[]> {
+    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const params: unknown[] = [validatedScope.productId, validatedScope.initiativeId];
+    const clauses: string[] = ['product_id = $1', 'initiative_id = $2'];
+
+    if (options?.sessionId !== undefined) {
+      assertSafeIdentifier(options.sessionId, 'sessionId');
+      params.push(options.sessionId.trim());
+      clauses.push(`session_id = $${params.length}`);
+    }
+    if (options?.proposalId !== undefined) {
+      assertSafeIdentifier(options.proposalId, 'proposalId');
+      params.push(options.proposalId.trim());
+      clauses.push(`proposal_id = $${params.length}`);
+    }
+    if (options?.bulkBatchId !== undefined) {
+      assertSafeIdentifier(options.bulkBatchId, 'bulkBatchId');
+      params.push(options.bulkBatchId.trim());
+      clauses.push(`bulk_batch_id = $${params.length}`);
+    }
+
+    const result = await this.activeDb.query<
+      Parameters<PostgresRequirementsRepository['mapFounderDecisionRow']>[0]
+    >(
+      `SELECT * FROM founder_decision_records
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY decided_at DESC, decision_revision DESC, id ASC;`,
+      params
+    );
+    return Object.freeze(result.rows.map((r) => this.mapFounderDecisionRow(r)));
+  }
+
+  async getFounderDecisionRecord(
+    id: FounderDecisionId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<FounderDecisionRecord | undefined> {
+    assertSafeIdentifier(id, 'founderDecisionId');
+    const validatedScope = validatePlanningScope(scope);
+    const result =
+      validatedScope.kind === 'product'
+        ? await this.activeDb.query<
+            Parameters<PostgresRequirementsRepository['mapFounderDecisionRow']>[0]
+          >(`SELECT * FROM founder_decision_records WHERE id = $1 AND product_id = $2;`, [
+            id.trim(),
+            validatedScope.productId
+          ])
+        : await this.activeDb.query<
+            Parameters<PostgresRequirementsRepository['mapFounderDecisionRow']>[0]
+          >(
+            `SELECT * FROM founder_decision_records WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`,
+            [id.trim(), validatedScope.productId, validatedScope.initiativeId]
+          );
+    if (result.rows.length === 0) {
+      return undefined;
+    }
+    return this.mapFounderDecisionRow(result.rows[0]);
   }
 }

@@ -157,6 +157,12 @@ import {
   GetDiscoveryProposalUseCase,
   ListDiscoveryProposalsUseCase
 } from '../application/use-cases/discovery/DiscoverySessionUseCases.js';
+import {
+  BulkApproveFounderDecisionsUseCase,
+  ListFounderDecisionsUseCase,
+  PreviewBulkFounderDecisionsUseCase,
+  RecordFounderDecisionUseCase
+} from '../application/use-cases/discovery/FounderDecisionUseCases.js';
 import { AnalyzeDiscoveryGapsUseCase } from '../application/use-cases/AnalyzeDiscoveryGapsUseCase.js';
 import { GenerateClarificationProposalsUseCase } from '../application/use-cases/GenerateClarificationProposalsUseCase.js';
 import { buildServer } from './server.js';
@@ -288,6 +294,10 @@ export interface ComposedHttpServer {
   readonly generateDiscoveryProposalsUseCase: GenerateDiscoveryProposalsUseCase;
   readonly listDiscoveryProposalsUseCase: ListDiscoveryProposalsUseCase;
   readonly getDiscoveryProposalUseCase: GetDiscoveryProposalUseCase;
+  readonly recordFounderDecisionUseCase: RecordFounderDecisionUseCase;
+  readonly previewBulkFounderDecisionsUseCase: PreviewBulkFounderDecisionsUseCase;
+  readonly bulkApproveFounderDecisionsUseCase: BulkApproveFounderDecisionsUseCase;
+  readonly listFounderDecisionsUseCase: ListFounderDecisionsUseCase;
   readonly listBackgroundJobsUseCase: ListBackgroundJobsUseCase;
   readonly getBackgroundJobUseCase: GetBackgroundJobUseCase;
   readonly cancelBackgroundJobUseCase: CancelBackgroundJobUseCase;
@@ -767,6 +777,15 @@ export function composeOrchestratorHttpServer(
   });
   const listDiscoveryProposalsUseCase = new ListDiscoveryProposalsUseCase(discoveryUseCaseDeps);
   const getDiscoveryProposalUseCase = new GetDiscoveryProposalUseCase(discoveryUseCaseDeps);
+  const founderDecisionDeps = { ...discoveryUseCaseDeps, authorizer };
+  const recordFounderDecisionUseCase = new RecordFounderDecisionUseCase(founderDecisionDeps);
+  const previewBulkFounderDecisionsUseCase = new PreviewBulkFounderDecisionsUseCase(
+    founderDecisionDeps
+  );
+  const bulkApproveFounderDecisionsUseCase = new BulkApproveFounderDecisionsUseCase(
+    founderDecisionDeps
+  );
+  const listFounderDecisionsUseCase = new ListFounderDecisionsUseCase(founderDecisionDeps);
   const listBackgroundJobsUseCase = new ListBackgroundJobsUseCase(discoveryUseCaseDeps);
   const getBackgroundJobUseCase = new GetBackgroundJobUseCase(discoveryUseCaseDeps);
   const cancelBackgroundJobUseCase = new CancelBackgroundJobUseCase(discoveryUseCaseDeps);
@@ -866,6 +885,10 @@ export function composeOrchestratorHttpServer(
       generateDiscoveryProposalsUseCase,
       listDiscoveryProposalsUseCase,
       getDiscoveryProposalUseCase,
+      recordFounderDecisionUseCase,
+      previewBulkFounderDecisionsUseCase,
+      bulkApproveFounderDecisionsUseCase,
+      listFounderDecisionsUseCase,
       listBackgroundJobsUseCase,
       getBackgroundJobUseCase,
       cancelBackgroundJobUseCase,
@@ -954,6 +977,10 @@ export function composeOrchestratorHttpServer(
     generateDiscoveryProposalsUseCase,
     listDiscoveryProposalsUseCase,
     getDiscoveryProposalUseCase,
+    recordFounderDecisionUseCase,
+    previewBulkFounderDecisionsUseCase,
+    bulkApproveFounderDecisionsUseCase,
+    listFounderDecisionsUseCase,
     listBackgroundJobsUseCase,
     getBackgroundJobUseCase,
     cancelBackgroundJobUseCase,

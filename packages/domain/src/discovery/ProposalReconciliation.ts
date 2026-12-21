@@ -2,11 +2,12 @@ import type { FindingId, RequirementId, RequirementRevisionId } from '../require
 import type { EvidenceReference } from '../requirements/EvidenceReference.js';
 import type { CandidateFinding } from '../requirements/CandidateFinding.js';
 import { compareCandidateFindingsForPriority } from '../requirements/FindingAnalysis.js';
-import type {
-  ClarificationProposal,
-  DesignProposalReference,
-  NonDecisionRemediationPath,
-  RemediationPathKind
+import {
+  isActionableClarificationProposalStatus,
+  type ClarificationProposal,
+  type DesignProposalReference,
+  type NonDecisionRemediationPath,
+  type RemediationPathKind
 } from './ClarificationProposal.js';
 import type { ClarificationProposalId } from './ids.js';
 
@@ -220,7 +221,7 @@ export function reconcileClarificationProposals(
   const answeredByGroupKey = new Map<string, ClarificationProposal>();
 
   for (const proposal of existingProposals) {
-    if (proposal.status === 'OPEN') {
+    if (isActionableClarificationProposalStatus(proposal.status)) {
       const existing = openByGroupKey.get(proposal.groupKey);
       if (!existing || proposal.updatedAt > existing.updatedAt) {
         openByGroupKey.set(proposal.groupKey, proposal);
@@ -277,7 +278,10 @@ export function reconcileClarificationProposals(
 
   const proposalsToMarkStale: ClarificationProposal[] = [];
   for (const proposal of existingProposals) {
-    if (proposal.status === 'OPEN' && !matchedOpenKeys.has(proposal.groupKey)) {
+    if (
+      isActionableClarificationProposalStatus(proposal.status) &&
+      !matchedOpenKeys.has(proposal.groupKey)
+    ) {
       proposalsToMarkStale.push(proposal);
     }
   }
@@ -382,7 +386,7 @@ export function detectDuplicateOrConflictingProposals(
   const findingToProposalIds = new Map<FindingId, Set<string>>();
 
   for (const proposal of proposals) {
-    if (proposal.status !== 'OPEN') {
+    if (!isActionableClarificationProposalStatus(proposal.status)) {
       continue;
     }
 

@@ -167,6 +167,7 @@ export class RestoreService {
         DELETE FROM policy_constraints;
         DELETE FROM baselines;
         DELETE FROM reconciliation_records;
+        DELETE FROM founder_decision_records;
         DELETE FROM clarification_remediation_paths;
         DELETE FROM clarification_proposals;
         DELETE FROM candidate_findings;
@@ -752,6 +753,7 @@ export class RestoreService {
              generation_provenance, priority_rank, supersedes_proposal_id,
              superseded_by_proposal_id, stale_reason, selected_alternative_id,
              modified_decision_content, decision_rationale, answered_by, answered_at,
+             latest_decision_id, founder_evidence_source_revision_id,
              created_by, created_at, updated_at
            ) VALUES (
              $1, $2, $3, $4, $5,
@@ -765,7 +767,8 @@ export class RestoreService {
              $30, $31, $32,
              $33, $34, $35,
              $36, $37, $38, $39,
-             $40, $41, $42
+             $40, $41,
+             $42, $43, $44
            );`,
           [
             row.id,
@@ -811,9 +814,77 @@ export class RestoreService {
             row.decision_rationale ?? null,
             row.answered_by ?? null,
             row.answered_at ?? null,
+            row.latest_decision_id ?? null,
+            row.founder_evidence_source_revision_id ?? null,
             row.created_by,
             row.created_at,
             row.updated_at
+          ]
+        );
+      }
+
+      // 6b2. founder_decision_records
+      for (const row of await loadRows('founder_decision_records')) {
+        await tx.query(
+          `INSERT INTO founder_decision_records (
+             id, decision_revision, supersedes_decision_id, proposal_id,
+             proposal_version_before, proposal_version_after, proposal_input_digest,
+             product_id, initiative_id, session_id,
+             context_manifest_id, context_manifest_hash,
+             action, authority_class, selected_alternative_id,
+             decision_content, rationale,
+             actor_id, actor_name, actor_type, decided_at,
+             finding_ids, affected_requirement_revision_ids,
+             evidence, design_references, recorded_assumptions, is_accepted_assumption,
+             bulk_batch_id, founder_evidence_source_id, founder_evidence_source_revision_id,
+             founder_evidence_ref
+           ) VALUES (
+             $1, $2, $3, $4,
+             $5, $6, $7,
+             $8, $9, $10,
+             $11, $12,
+             $13, $14, $15,
+             $16, $17,
+             $18, $19, $20, $21,
+             $22, $23,
+             $24, $25, $26, $27,
+             $28, $29, $30,
+             $31
+           );`,
+          [
+            row.id,
+            row.decision_revision,
+            row.supersedes_decision_id ?? null,
+            row.proposal_id,
+            row.proposal_version_before,
+            row.proposal_version_after,
+            row.proposal_input_digest,
+            row.product_id,
+            row.initiative_id,
+            row.session_id ?? null,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            row.action,
+            row.authority_class,
+            row.selected_alternative_id ?? null,
+            row.decision_content,
+            row.rationale,
+            row.actor_id,
+            row.actor_name,
+            row.actor_type,
+            row.decided_at,
+            jsonCol(row.finding_ids),
+            jsonCol(row.affected_requirement_revision_ids),
+            jsonCol(row.evidence),
+            jsonCol(row.design_references),
+            jsonCol(row.recorded_assumptions),
+            row.is_accepted_assumption,
+            row.bulk_batch_id ?? null,
+            row.founder_evidence_source_id ?? null,
+            row.founder_evidence_source_revision_id ?? null,
+            row.founder_evidence_ref !== null && row.founder_evidence_ref !== undefined
+              ? jsonCol(row.founder_evidence_ref)
+              : null
           ]
         );
       }
