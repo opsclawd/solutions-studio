@@ -14,6 +14,10 @@ import {
   createRequirementRevision,
   createPolicyConstraintRevision,
   createEngineeringDecision,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
+  type InitiativeScope,
   now
 } from '@solutions-studio/domain';
 import {
@@ -36,10 +40,28 @@ describe('Integration: SQL Schema Projection & PGlite Validation (Phase 3.2)', (
   let fakeProtoValidator: FakePrototypeValidatorGateway;
   let realSqlValidator: PGliteSqlValidatorAdapter;
   let app: FastifyInstance;
+  let scope: InitiativeScope;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sql-schema-integration-test-'));
     repo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const product = createProduct({
+      id: 'PROD-SQL-INT-TEST',
+      name: 'SQL Integration Test Product',
+      slug: 'sql-integration-test-product',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveProduct(product);
+    const initiative = createInitiative({
+      id: 'INIT-SQL-INT-TEST',
+      productId: product.id,
+      name: 'SQL Integration Test Initiative',
+      slug: 'sql-integration-test-initiative',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveInitiative(initiative);
+    scope = createInitiativeScope(product.id, initiative.id);
+
     fakeGen = new FakeGenerationGateway();
     fakeLinter = new FakeMermaidLinterGateway();
     fakeProtoValidator = new FakePrototypeValidatorGateway();
@@ -54,6 +76,23 @@ describe('Integration: SQL Schema Projection & PGlite Validation (Phase 3.2)', (
     });
     app = composed.app;
     await app.ready();
+    const origInject = app.inject.bind(app);
+    app.inject = ((opts: Record<string, unknown> | string) => {
+      if (typeof opts === 'string') {
+        return origInject({
+          url: opts,
+          headers: { 'x-product-id': product.id, 'x-initiative-id': initiative.id }
+        });
+      }
+      return origInject({
+        ...opts,
+        headers: {
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id,
+          ...(opts.headers as Record<string, unknown> | undefined)
+        }
+      });
+    }) as typeof app.inject;
   });
 
   afterEach(async () => {
@@ -71,7 +110,8 @@ describe('Integration: SQL Schema Projection & PGlite Validation (Phase 3.2)', (
       origin: 'ASSUMED',
       reviewState: 'ACCEPTED',
       resolutionState: 'CLEAR',
-      evidence: []
+      evidence: [],
+      scope
     });
     await repo.saveRequirementRevision(rev);
 
@@ -84,7 +124,8 @@ describe('Integration: SQL Schema Projection & PGlite Validation (Phase 3.2)', (
       previousReviewState: undefined,
       newReviewState: 'ACCEPTED',
       rationale: 'Initial requirement audit accepted',
-      recordedAt: now()
+      recordedAt: now(),
+      scope
     });
 
     return rev;
@@ -106,7 +147,8 @@ describe('Integration: SQL Schema Projection & PGlite Validation (Phase 3.2)', (
       statement: 'All relational tables must include audit columns created_at and updated_at',
       authorityReference: 'SEC-ENTERPRISE-STANDARD-v2',
       state: 'ACCEPTED',
-      createdBy: 'SECURITY-OFFICER'
+      createdBy: 'SECURITY-OFFICER',
+      scope
     });
     await repo.savePolicyConstraintRevision(pol);
 
@@ -119,7 +161,8 @@ describe('Integration: SQL Schema Projection & PGlite Validation (Phase 3.2)', (
       state: 'ACCEPTED',
       createdBy: 'TECH-LEAD',
       acceptedBy: createReviewerId('ARCH-REVIEWER'),
-      acceptedAt: now()
+      acceptedAt: now(),
+      scope
     });
     await repo.saveEngineeringDecision(ed);
 
@@ -301,7 +344,7 @@ describe('Integration: SQL Schema Projection & PGlite Validation (Phase 3.2)', (
     expect(projRes.statusCode).toBe(200);
 
     // 3. Verify CandidateFinding is saved in repository with disposition OPEN and affectedRequirementRevisions populated
-    const findings = await repo.listCandidateFindings();
+    const findings = await repo.listCandidateFindings(scope);
     const discovered = findings.find((f) => f.type === 'undefined-cardinality');
     expect(discovered).toBeDefined();
     expect(discovered?.disposition).toBe('OPEN');
@@ -393,7 +436,8 @@ describe('Integration: SQL Schema Projection & PGlite Validation (Phase 3.2)', (
 
     // Verify the proposed decision is recorded with state PROPOSED
     const decisions = await repo.listEngineeringDecisions({
-      baselineId: createRequirementsBaselineId('BASE-TECH-001')
+      baselineId: createRequirementsBaselineId('BASE-TECH-001'),
+      scope
     });
     expect(decisions).toHaveLength(1);
     expect(decisions[0].statement).toBe('GIN index on comment text');
@@ -437,7 +481,7 @@ describe('Integration: SQL Schema Projection & PGlite Validation (Phase 3.2)', (
     const proj = projRes.json();
 
     // 1. Attempting to overwrite the projection record in repository throws ImmutableRecordConflictError
-    const existingRecord = await repo.getProjectionRecord(proj.id);
+    const existingRecord = await repo.getProjectionRecord(proj.id, scope);
     expect(existingRecord).toBeDefined();
 
     await expect(repo.saveProjectionRecord(existingRecord!)).rejects.toThrow(
@@ -446,7 +490,7 @@ describe('Integration: SQL Schema Projection & PGlite Validation (Phase 3.2)', (
 
     // 2. Re-instantiate repository from disk to simulate process restart
     const restartedRepo = new FilesystemRequirementsRepository({ baseDir: tempDir });
-    const reloaded = await restartedRepo.getProjectionRecord(proj.id);
+    const reloaded = await restartedRepo.getProjectionRecord(proj.id, scope);
     expect(reloaded).toBeDefined();
     expect(reloaded?.id).toBe(proj.id);
     expect(reloaded?.baselineId).toBe('BASE-IMMUT-001');

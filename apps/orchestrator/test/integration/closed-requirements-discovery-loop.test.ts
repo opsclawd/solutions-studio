@@ -7,6 +7,10 @@ import {
   createRequirementId,
   createRequirementRevisionId,
   createRequirementRevision,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
+  type InitiativeScope,
   now
 } from '@solutions-studio/domain';
 import {
@@ -27,10 +31,28 @@ describe('Integration: Closed Requirements Discovery Loop (Phase 2.6)', () => {
   let fakeLinter: FakeMermaidLinterGateway;
   let fakeValidator: FakePrototypeValidatorGateway;
   let app: FastifyInstance;
+  let scope: InitiativeScope;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'closed-loop-test-'));
     repo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const product = createProduct({
+      id: 'PROD-CLOSED-LOOP-TEST',
+      name: 'Closed Loop Test Product',
+      slug: 'closed-loop-test-product',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveProduct(product);
+    const initiative = createInitiative({
+      id: 'INIT-CLOSED-LOOP-TEST',
+      productId: product.id,
+      name: 'Closed Loop Test Initiative',
+      slug: 'closed-loop-test-initiative',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveInitiative(initiative);
+    scope = createInitiativeScope(product.id, initiative.id);
+
     fakeGen = new FakeGenerationGateway([
       'flowchart TD\n  A[Baseline A Process] --> B[Approval]',
       'flowchart TD\n  A[Baseline B Successor] --> B[Discovered Feature] --> C[Done]'
@@ -46,6 +68,23 @@ describe('Integration: Closed Requirements Discovery Loop (Phase 2.6)', () => {
     });
     app = composed.app;
     await app.ready();
+    const origInject = app.inject.bind(app);
+    app.inject = ((opts: Record<string, unknown> | string) => {
+      if (typeof opts === 'string') {
+        return origInject({
+          url: opts,
+          headers: { 'x-product-id': product.id, 'x-initiative-id': initiative.id }
+        });
+      }
+      return origInject({
+        ...opts,
+        headers: {
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id,
+          ...(opts.headers as Record<string, unknown> | undefined)
+        }
+      });
+    }) as typeof app.inject;
   });
 
   afterEach(async () => {
@@ -63,7 +102,8 @@ describe('Integration: Closed Requirements Discovery Loop (Phase 2.6)', () => {
       origin: 'ASSUMED',
       reviewState: 'ACCEPTED',
       resolutionState: 'CLEAR',
-      evidence: []
+      evidence: [],
+      scope
     });
     await repo.saveRequirementRevision(rev);
 
@@ -76,7 +116,8 @@ describe('Integration: Closed Requirements Discovery Loop (Phase 2.6)', () => {
       previousReviewState: undefined,
       newReviewState: 'ACCEPTED',
       rationale: 'Initial audit completed',
-      recordedAt: now()
+      recordedAt: now(),
+      scope
     });
 
     return rev;
