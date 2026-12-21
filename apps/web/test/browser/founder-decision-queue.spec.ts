@@ -60,11 +60,10 @@ test.describe('Founder Decision Queue & Authenticated Authority', () => {
         headers: authHeaders,
         data: {
           initiativeId,
-          sourceType: 'knowledge-document',
           category: 'feature-intent',
           intakeMethod: 'paste',
           title: src.title,
-          markdownText: src.markdownText
+          content: src.markdownText
         }
       });
       expect(srcRes.ok()).toBe(true);
