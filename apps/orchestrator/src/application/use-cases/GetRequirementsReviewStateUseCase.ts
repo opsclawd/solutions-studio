@@ -1,6 +1,7 @@
 import {
   createRequirementsBaselineId,
   createSourceRevisionId,
+  type InitiativeScope,
   type RequirementsBaseline,
   type RequirementsBaselineId,
   type RequirementRevision,
@@ -46,24 +47,25 @@ export interface RequirementsReviewState {
 
 export interface GetRequirementsReviewStateInput {
   readonly baselineId?: RequirementsBaselineId | string;
+  readonly scope?: InitiativeScope;
 }
 
 export class GetRequirementsReviewStateUseCase {
   constructor(private readonly repository: IRequirementsRepository) {}
 
-  async listBaselines(): Promise<readonly RequirementsBaseline[]> {
-    return this.repository.listRequirementsBaselines();
+  async listBaselines(scope?: InitiativeScope): Promise<readonly RequirementsBaseline[]> {
+    return this.repository.listRequirementsBaselines(scope);
   }
 
   async get(input: GetRequirementsReviewStateInput = {}): Promise<RequirementsReviewState> {
     let baseline: RequirementsBaseline | undefined = undefined;
     const revisions: RequirementRevision[] = [];
-    const allBaselines = await this.repository.listRequirementsBaselines();
-    const allProjections = await this.repository.listProjectionRecords();
+    const allBaselines = await this.repository.listRequirementsBaselines(input.scope);
+    const allProjections = await this.repository.listProjectionRecords(undefined, input.scope);
 
     if (input.baselineId) {
       const baselineId = createRequirementsBaselineId(input.baselineId);
-      const foundBaseline = await this.repository.getRequirementsBaseline(baselineId);
+      const foundBaseline = await this.repository.getRequirementsBaseline(baselineId, input.scope);
       if (!foundBaseline) {
         throw new UnknownRequirementsBaselineError(input.baselineId);
       }
@@ -71,12 +73,15 @@ export class GetRequirementsReviewStateUseCase {
 
       const baselineMemberReqIds = new Set<string>();
       for (const revId of foundBaseline.requirementRevisions) {
-        const rev = await this.repository.getRequirementRevision(revId);
+        const rev = await this.repository.getRequirementRevision(revId, input.scope);
         if (!rev) {
           throw new UnknownRequirementRevisionError(revId);
         }
         baselineMemberReqIds.add(rev.requirementId);
-        const memberRevs = await this.repository.listRequirementRevisions(rev.requirementId);
+        const memberRevs = await this.repository.listRequirementRevisions(
+          rev.requirementId,
+          input.scope
+        );
         const latest = memberRevs.length > 0 ? memberRevs[memberRevs.length - 1] : rev;
         revisions.push(latest);
       }
@@ -84,10 +89,10 @@ export class GetRequirementsReviewStateUseCase {
       const baselineProjections = allProjections.filter((p) => p.baselineId === baselineId);
       const projectionIds = new Set(baselineProjections.map((p) => p.id));
 
-      const reqIds = await this.repository.listRequirementIds();
+      const reqIds = await this.repository.listRequirementIds(input.scope);
       for (const reqId of reqIds) {
         if (baselineMemberReqIds.has(reqId)) continue;
-        const revs = await this.repository.listRequirementRevisions(reqId);
+        const revs = await this.repository.listRequirementRevisions(reqId, input.scope);
         const isAssociated = revs.some(
           (r) =>
             r.baselineId === baselineId ||
@@ -101,9 +106,9 @@ export class GetRequirementsReviewStateUseCase {
         }
       }
     } else {
-      const reqIds = await this.repository.listRequirementIds();
+      const reqIds = await this.repository.listRequirementIds(input.scope);
       for (const reqId of reqIds) {
-        const revs = await this.repository.listRequirementRevisions(reqId);
+        const revs = await this.repository.listRequirementRevisions(reqId, input.scope);
         if (revs.length > 0) {
           revisions.push(revs[revs.length - 1]);
         }
@@ -125,7 +130,7 @@ export class GetRequirementsReviewStateUseCase {
 
     const proposedIds = revisions.map((r) => r.id);
     const lineage = await resolveRevisionLineage(proposedIds, (id) =>
-      this.repository.getRequirementRevision(id)
+      this.repository.getRequirementRevision(id, input.scope)
     );
 
     const revisionMap = new Map<string, RequirementRevision>();
@@ -139,14 +144,14 @@ export class GetRequirementsReviewStateUseCase {
       if (inHand) {
         revisionLineage.push({ revisionId: revId, requirementId: inHand.requirementId });
       } else {
-        const ancestor = await this.repository.getRequirementRevision(revId);
+        const ancestor = await this.repository.getRequirementRevision(revId, input.scope);
         if (ancestor) {
           revisionLineage.push({ revisionId: revId, requirementId: ancestor.requirementId });
         }
       }
     }
 
-    const allFindings = await this.repository.listCandidateFindings();
+    const allFindings = await this.repository.listCandidateFindings(input.scope);
     const inScopeFindings = allFindings.filter(
       (f) =>
         f.affectedRequirementRevisions.length === 0 ||
@@ -156,7 +161,7 @@ export class GetRequirementsReviewStateUseCase {
     const inScopeFindingIds = new Set<string>(inScopeFindings.map((f) => f.id));
     const inScopeRequirementIds = new Set<string>(revisions.map((r) => r.requirementId));
 
-    const allReconciliation = await this.repository.listAllReconciliationRecords();
+    const allReconciliation = await this.repository.listAllReconciliationRecords(input.scope);
     const inScopeReconciliation = allReconciliation.filter((rec) => {
       if (rec.entityType === 'requirement') {
         return (
@@ -179,7 +184,8 @@ export class GetRequirementsReviewStateUseCase {
 
       const entry = await this.repository.resolveLocator(
         createSourceRevisionId(sourceRevisionId),
-        locator
+        locator,
+        input.scope
       );
       if (entry) {
         evidenceExcerpts.push({

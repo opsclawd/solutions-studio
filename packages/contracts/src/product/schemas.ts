@@ -582,3 +582,125 @@ export const LegacyScopeMigrationPlanDtoSchema = z
       }
     }
   });
+
+export const ListProductsResponseDtoSchema = z.object({
+  products: z.array(ProductDtoSchema)
+});
+
+export const ProductDetailDtoSchema = z.object({
+  product: ProductDtoSchema,
+  initiatives: z.array(InitiativeDtoSchema)
+});
+
+export const ListInitiativesResponseDtoSchema = z.object({
+  initiatives: z.array(InitiativeDtoSchema)
+});
+
+export const ScopedBinaryObjectDtoSchema = z
+  .object({
+    id: NonEmptyIdentifierSchema,
+    productId: NonEmptyIdentifierSchema,
+    initiativeId: NonEmptyIdentifierSchema.optional(),
+    scopeKind: z.enum(['product', 'initiative']),
+    objectKey: z.string().trim().min(1).refine(isSafeRelativePath, {
+      message: "objectKey must be a safe relative path without leading slash, drive prefix, or '..'"
+    }),
+    originalPath: z.string().trim().min(1).refine(isSafeRelativePath, {
+      message:
+        "originalPath must be a safe relative path without leading slash, drive prefix, or '..'"
+    }),
+    mimeType: DesignEvidenceMimeTypeSchema,
+    byteCount: z.number().int().positive(),
+    contentHash: z.string().regex(SHA256_LOWERCASE_REGEX, {
+      message: 'contentHash must be a 64-character lowercase SHA-256 hex string'
+    }),
+    artifactKind: DesignArtifactKindSchema.optional(),
+    sourceRevisionId: NonEmptyIdentifierSchema.optional(),
+    metadata: z.record(z.unknown()).optional(),
+    createdAt: InstantDtoSchema,
+    createdBy: NonEmptyIdentifierSchema
+  })
+  .superRefine((data, ctx) => {
+    if (data.scopeKind === 'product' && data.initiativeId !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "scopeKind='product' cannot specify initiativeId",
+        path: ['initiativeId']
+      });
+    }
+    if (data.scopeKind === 'initiative' && data.initiativeId === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "scopeKind='initiative' requires initiativeId",
+        path: ['initiativeId']
+      });
+    }
+    if (data.artifactKind === 'product-design-system' && data.scopeKind !== 'product') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "artifactKind='product-design-system' requires scopeKind='product'",
+        path: ['artifactKind']
+      });
+    }
+    if (data.artifactKind === 'initiative-design-package' && data.scopeKind !== 'initiative') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "artifactKind='initiative-design-package' requires scopeKind='initiative'",
+        path: ['artifactKind']
+      });
+    }
+  });
+
+export const MigrateLegacyScopeRequestDtoSchema = z
+  .object({
+    sourceScope: PlanningScopeDtoSchema.optional(),
+    preservedEntityIds: z.array(NonEmptyIdentifierSchema).min(1).optional(),
+    migrateAll: z.boolean().optional(),
+    rationale: z
+      .string()
+      .trim()
+      .min(1)
+      .refine((s) => !CONTROL_CHAR_REGEX.test(s), {
+        message: 'rationale must not contain ASCII control characters'
+      })
+  })
+  .superRefine((data, ctx) => {
+    if (
+      data.migrateAll !== true &&
+      (!data.preservedEntityIds || data.preservedEntityIds.length === 0)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Either migrateAll=true or a non-empty preservedEntityIds array must be provided',
+        path: ['preservedEntityIds']
+      });
+    }
+    if (data.migrateAll === true && data.preservedEntityIds !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Cannot specify both migrateAll=true and preservedEntityIds',
+        path: ['migrateAll']
+      });
+    }
+  });
+
+export const MigrateLegacyScopeResponseDtoSchema = z.object({
+  plan: LegacyScopeMigrationPlanDtoSchema,
+  migratedCounts: z.object({
+    sources: z.number().int().nonnegative(),
+    sourceRevisions: z.number().int().nonnegative(),
+    policyConstraints: z.number().int().nonnegative(),
+    policyConstraintRevisions: z.number().int().nonnegative(),
+    requirements: z.number().int().nonnegative(),
+    requirementRevisions: z.number().int().nonnegative(),
+    candidateFindings: z.number().int().nonnegative(),
+    reconciliationRecords: z.number().int().nonnegative(),
+    baselines: z.number().int().nonnegative(),
+    engineeringDecisions: z.number().int().nonnegative(),
+    projections: z.number().int().nonnegative(),
+    stories: z.number().int().nonnegative(),
+    backlogExportMappings: z.number().int().nonnegative(),
+    backlogExportHistory: z.number().int().nonnegative(),
+    scopedBinaryObjects: z.number().int().nonnegative()
+  })
+});

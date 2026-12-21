@@ -16,6 +16,7 @@ export const DEFAULT_TEST_ACTOR: AuthenticatedActor = createAuthenticatedActor({
   email: 'reviewer@solutions-studio.test',
   actorType: 'human',
   capabilities: [
+    'product:manage',
     'requirements:reconcile',
     'candidate:approve',
     'baseline:create',
@@ -36,7 +37,12 @@ export const TEST_PERSONAS: Record<string, AuthenticatedActor> = {
     name: 'Alice Reviewer',
     email: 'alice@example.com',
     actorType: 'human',
-    capabilities: ['requirements:reconcile', 'candidate:approve', 'baseline:create']
+    capabilities: [
+      'product:manage',
+      'requirements:reconcile',
+      'candidate:approve',
+      'baseline:create'
+    ]
   }),
   architect: createAuthenticatedActor({
     id: 'lead-architect',
@@ -44,6 +50,7 @@ export const TEST_PERSONAS: Record<string, AuthenticatedActor> = {
     email: 'bob@example.com',
     actorType: 'human',
     capabilities: [
+      'product:manage',
       'engineering-decision:approve',
       'engineering-decision:author',
       'baseline:create',

@@ -19,7 +19,8 @@ import {
   type RequirementsBaselineId,
   type RequirementId,
   type RequirementRevisionId,
-  type FindingId
+  type FindingId,
+  type InitiativeScope
 } from '@solutions-studio/domain';
 import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
 import {
@@ -49,6 +50,7 @@ export interface RecordRequirementDiscoveryInput {
   }[];
   readonly requirementId?: string;
   readonly revisionId?: string;
+  readonly scope?: InitiativeScope;
 }
 
 export interface RecordFindingDiscoveryInput {
@@ -64,6 +66,7 @@ export interface RecordFindingDiscoveryInput {
     readonly locator: string;
   }[];
   readonly findingId?: string;
+  readonly scope?: InitiativeScope;
 }
 
 function assertSafeIdentifier(id: string, name: string): string {
@@ -109,7 +112,10 @@ export class RecordRequirementsDiscoveryUseCase {
     let resolvedBaselineId: RequirementsBaselineId | undefined = undefined;
     if (input.originatingProjectionId) {
       assertSafeIdentifier(input.originatingProjectionId, 'originatingProjectionId');
-      const projection = await this.repository.getProjectionRecord(input.originatingProjectionId);
+      const projection = await this.repository.getProjectionRecord(
+        input.originatingProjectionId,
+        input.scope
+      );
       if (!projection) {
         throw new UnknownProjectionError(input.originatingProjectionId);
       }
@@ -129,7 +135,7 @@ export class RecordRequirementsDiscoveryUseCase {
     } else if (input.baselineId) {
       assertSafeIdentifier(input.baselineId, 'baselineId');
       const baselineId = createRequirementsBaselineId(input.baselineId);
-      const baseline = await this.repository.getRequirementsBaseline(baselineId);
+      const baseline = await this.repository.getRequirementsBaseline(baselineId, input.scope);
       if (!baseline) {
         throw new UnknownRequirementsBaselineError(input.baselineId);
       }
@@ -139,7 +145,10 @@ export class RecordRequirementsDiscoveryUseCase {
     if (input.dependencies) {
       for (const depId of input.dependencies) {
         assertSafeIdentifier(depId, 'dependency');
-        const revs = await this.repository.listRequirementRevisions(createRequirementId(depId));
+        const revs = await this.repository.listRequirementRevisions(
+          createRequirementId(depId),
+          input.scope
+        );
         if (revs.length === 0) {
           throw new UnknownRequirementRevisionError(depId);
         }
@@ -150,14 +159,16 @@ export class RecordRequirementsDiscoveryUseCase {
       for (const ref of input.evidence) {
         assertSafeIdentifier(ref.sourceRevisionId, 'sourceRevisionId');
         const srcRev = await this.repository.getSourceRevision(
-          createSourceRevisionId(ref.sourceRevisionId)
+          createSourceRevisionId(ref.sourceRevisionId),
+          input.scope
         );
         if (!srcRev) {
           throw new UnknownSourceRevisionError(ref.sourceRevisionId);
         }
         const loc = await this.repository.resolveLocator(
           createSourceRevisionId(ref.sourceRevisionId),
-          ref.locator
+          ref.locator,
+          input.scope
         );
         if (!loc) {
           throw new UnresolvedLocatorError(ref.sourceRevisionId, ref.locator);
@@ -169,7 +180,10 @@ export class RecordRequirementsDiscoveryUseCase {
     if (input.requirementId) {
       assertSafeIdentifier(input.requirementId, 'requirementId');
       requirementId = createRequirementId(input.requirementId);
-      const existingRevisions = await this.repository.listRequirementRevisions(requirementId);
+      const existingRevisions = await this.repository.listRequirementRevisions(
+        requirementId,
+        input.scope
+      );
       if (existingRevisions.length > 0) {
         throw new RequirementAlreadyExistsError(input.requirementId);
       }
@@ -207,7 +221,8 @@ export class RecordRequirementsDiscoveryUseCase {
       ),
       dependencies: input.dependencies?.map((d) =>
         createRequirementId(assertSafeIdentifier(d, 'dependency'))
-      )
+      ),
+      scope: input.scope
     });
 
     await this.repository.saveRequirementRevision(revision);
@@ -236,7 +251,10 @@ export class RecordRequirementsDiscoveryUseCase {
     let resolvedBaselineId: RequirementsBaselineId | undefined = undefined;
     if (input.originatingProjectionId) {
       assertSafeIdentifier(input.originatingProjectionId, 'originatingProjectionId');
-      const projection = await this.repository.getProjectionRecord(input.originatingProjectionId);
+      const projection = await this.repository.getProjectionRecord(
+        input.originatingProjectionId,
+        input.scope
+      );
       if (!projection) {
         throw new UnknownProjectionError(input.originatingProjectionId);
       }
@@ -256,7 +274,7 @@ export class RecordRequirementsDiscoveryUseCase {
     } else if (input.baselineId) {
       assertSafeIdentifier(input.baselineId, 'baselineId');
       const baselineId = createRequirementsBaselineId(input.baselineId);
-      const baseline = await this.repository.getRequirementsBaseline(baselineId);
+      const baseline = await this.repository.getRequirementsBaseline(baselineId, input.scope);
       if (!baseline) {
         throw new UnknownRequirementsBaselineError(input.baselineId);
       }
@@ -267,7 +285,8 @@ export class RecordRequirementsDiscoveryUseCase {
       for (const revId of input.affectedRequirementRevisions) {
         assertSafeIdentifier(revId, 'affectedRequirementRevision');
         const rev = await this.repository.getRequirementRevision(
-          createRequirementRevisionId(revId)
+          createRequirementRevisionId(revId),
+          input.scope
         );
         if (!rev) {
           throw new UnknownRequirementRevisionError(revId);
@@ -279,14 +298,16 @@ export class RecordRequirementsDiscoveryUseCase {
       for (const ref of input.evidence) {
         assertSafeIdentifier(ref.sourceRevisionId, 'sourceRevisionId');
         const srcRev = await this.repository.getSourceRevision(
-          createSourceRevisionId(ref.sourceRevisionId)
+          createSourceRevisionId(ref.sourceRevisionId),
+          input.scope
         );
         if (!srcRev) {
           throw new UnknownSourceRevisionError(ref.sourceRevisionId);
         }
         const loc = await this.repository.resolveLocator(
           createSourceRevisionId(ref.sourceRevisionId),
-          ref.locator
+          ref.locator,
+          input.scope
         );
         if (!loc) {
           throw new UnresolvedLocatorError(ref.sourceRevisionId, ref.locator);
@@ -317,7 +338,8 @@ export class RecordRequirementsDiscoveryUseCase {
       rationale: input.rationale.trim(),
       actorId,
       baselineId: resolvedBaselineId,
-      originatingProjectionId: input.originatingProjectionId
+      originatingProjectionId: input.originatingProjectionId,
+      scope: input.scope
     });
 
     await this.repository.saveCandidateFinding(finding);

@@ -247,10 +247,12 @@ describe('RetentionLifecycleManager', () => {
     await objectStore.putObject(orphanBlobKey, 'Orphan content');
     await dbClient.query(
       `INSERT INTO projections (
-         id, baseline_id, requirement_revision_ids, artifact_type, content, payload_ref, metadata, created_at, version
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1);`,
+         id, product_id, initiative_id, baseline_id, requirement_revision_ids, artifact_type, content, payload_ref, metadata, created_at, version
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1);`,
       [
         orphanProjId,
+        'LEGACY-UNSCOPED-PRODUCT',
+        'LEGACY-UNSCOPED-INITIATIVE',
         'BASE-DELETED-UNKNOWN',
         JSON.stringify([]),
         'stories',

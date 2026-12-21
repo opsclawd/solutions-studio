@@ -1,11 +1,14 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { StoryDependencyGraphDtoSchema } from '@solutions-studio/contracts';
+import type { IRequirementsRepository } from '../../application/ports/persistence/IRequirementsRepository.js';
 import type { BuildStoryDependencyGraphUseCase } from '../../application/use-cases/BuildStoryDependencyGraphUseCase.js';
 import { mapStoryDependencyGraphToDto } from '../dto-mappers.js';
+import { resolveInitiativeRequestScope } from '../scopeResolver.js';
 
 export interface DependencyGraphRoutesOptions {
   readonly buildStoryDependencyGraphUseCase: BuildStoryDependencyGraphUseCase;
+  readonly repository?: IRequirementsRepository;
 }
 
 const baselineParamsSchema = z.object({
@@ -42,10 +45,12 @@ export const dependencyGraphRoutes: FastifyPluginAsync<DependencyGraphRoutesOpti
       }
     },
     async (request, reply) => {
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
       const graph = await options.buildStoryDependencyGraphUseCase.execute({
         baselineId: request.params.baselineId,
         includeReadiness: request.query.includeReadiness ?? true,
-        strict: request.query.strict ?? false
+        strict: request.query.strict ?? false,
+        scope
       });
       return reply.status(200).send(mapStoryDependencyGraphToDto(graph));
     }

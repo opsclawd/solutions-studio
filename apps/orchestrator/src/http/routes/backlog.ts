@@ -11,18 +11,21 @@ import {
   type BacklogExportFilterDto,
   type GetExportStalenessQueryDto
 } from '@solutions-studio/contracts';
+import type { IRequirementsRepository } from '../../application/ports/persistence/IRequirementsRepository.js';
 import type { ExportBacklogUseCase } from '../../application/use-cases/ExportBacklogUseCase.js';
 import type { EvaluateExportStalenessUseCase } from '../../application/use-cases/EvaluateExportStalenessUseCase.js';
 import type { GetBacklogExportMappingsUseCase } from '../../application/use-cases/GetBacklogExportMappingsUseCase.js';
 import type { IAuthorizationPolicy } from '../../application/ports/identity/IAuthorizationPolicy.js';
 import { AuthenticationError } from '../../application/ports/identity/IdentityErrors.js';
 import { mapBacklogExportMappingToDto } from '../dto-mappers.js';
+import { resolveInitiativeRequestScope } from '../scopeResolver.js';
 
 export interface BacklogRoutesOptions {
   readonly exportBacklogUseCase: ExportBacklogUseCase;
   readonly evaluateExportStalenessUseCase: EvaluateExportStalenessUseCase;
   readonly getBacklogExportMappingsUseCase: GetBacklogExportMappingsUseCase;
   readonly authorizer?: IAuthorizationPolicy;
+  readonly repository?: IRequirementsRepository;
 }
 
 const baselineParamsSchema = z.object({
@@ -58,6 +61,7 @@ export const backlogRoutes: FastifyPluginAsync<BacklogRoutesOptions> = async (ap
         options.authorizer.authorize(request.actor, 'backlog:export');
       }
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
       const result = await options.exportBacklogUseCase.execute({
         baselineId: request.params.baselineId,
         provider: request.body.provider ?? 'github-issues',
@@ -68,7 +72,8 @@ export const backlogRoutes: FastifyPluginAsync<BacklogRoutesOptions> = async (ap
         updateRationale: request.body.updateRationale,
         propagateStaleOnly: request.body.propagateStaleOnly ?? false,
         credentials: request.body.credentials,
-        actor: request.actor
+        actor: request.actor,
+        scope
       });
 
       return reply.status(200).send(result);
@@ -112,12 +117,14 @@ export const backlogRoutes: FastifyPluginAsync<BacklogRoutesOptions> = async (ap
               .filter(Boolean)
           : rawStoryIds;
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
       const report = await options.evaluateExportStalenessUseCase.execute({
         baselineId: request.params.baselineId,
         provider: request.query.provider ?? 'github-issues',
         targetContainer: request.query.targetContainer,
         storyIds,
-        actor: request.actor
+        actor: request.actor,
+        scope
       });
 
       return reply.status(200).send(report);
@@ -152,12 +159,14 @@ export const backlogRoutes: FastifyPluginAsync<BacklogRoutesOptions> = async (ap
         options.authorizer.authorize(request.actor, 'backlog:export');
       }
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
       const mappings = await options.getBacklogExportMappingsUseCase.execute({
         baselineId: request.params.baselineId,
         storyId: request.query.storyId,
         provider: request.query.provider,
         externalContainer: request.query.externalContainer,
-        actor: request.actor
+        actor: request.actor,
+        scope
       });
 
       return reply.status(200).send({

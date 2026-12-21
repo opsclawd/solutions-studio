@@ -5,6 +5,7 @@ import {
   createPolicyConstraintRevisionId,
   evaluateStoryReadiness,
   createStory,
+  type InitiativeScope,
   type Story,
   type StoryReadinessPolicy,
   type StoryReadinessReport,
@@ -21,6 +22,7 @@ import { mapStoryRecordToDomainStory } from './storyMappers.js';
 export interface EvaluateStoryReadinessInput {
   readonly storyId: string;
   readonly policy?: StoryReadinessPolicy;
+  readonly scope?: InitiativeScope;
 }
 
 export class EvaluateStoryReadinessUseCase {
@@ -32,12 +34,16 @@ export class EvaluateStoryReadinessUseCase {
 
   async execute(input: EvaluateStoryReadinessInput): Promise<StoryReadinessReport> {
     const storyId = createStoryId(input.storyId);
-    const storyRecord = await this.repository.getStory(storyId);
+    const storyRecord = await this.repository.getStory(storyId, input.scope);
     if (!storyRecord) {
       throw new UnknownStoryError(input.storyId);
     }
 
-    const baseline = await this.repository.getRequirementsBaseline(storyRecord.baselineId);
+    const effectiveScope = input.scope ?? storyRecord.scope;
+    const baseline = await this.repository.getRequirementsBaseline(
+      storyRecord.baselineId,
+      effectiveScope
+    );
 
     // Reconstruct domain Story entity
     const story: Story = createStory({
@@ -74,7 +80,10 @@ export class EvaluateStoryReadinessUseCase {
 
     const requirementRevisions: RequirementRevision[] = [];
     for (const rId of reqRevIdsToLoad) {
-      const rev = await this.repository.getRequirementRevision(createRequirementRevisionId(rId));
+      const rev = await this.repository.getRequirementRevision(
+        createRequirementRevisionId(rId),
+        effectiveScope
+      );
       if (rev) {
         requirementRevisions.push(rev);
       }
@@ -94,7 +103,8 @@ export class EvaluateStoryReadinessUseCase {
     const policyConstraintRevisions: PolicyConstraintRevision[] = [];
     for (const pId of polRevIdsToLoad) {
       const pol = await this.repository.getPolicyConstraintRevision(
-        createPolicyConstraintRevisionId(pId)
+        createPolicyConstraintRevisionId(pId),
+        effectiveScope
       );
       if (pol) {
         policyConstraintRevisions.push(pol);
@@ -102,13 +112,17 @@ export class EvaluateStoryReadinessUseCase {
     }
 
     // Load candidate findings and engineering decisions
-    const candidateFindings = await this.repository.listCandidateFindings();
+    const candidateFindings = await this.repository.listCandidateFindings(effectiveScope);
     const engineeringDecisions = await this.repository.listEngineeringDecisions({
-      baselineId: story.baselineId
+      baselineId: story.baselineId,
+      scope: effectiveScope
     });
 
     // Resolve projections for the story's baseline
-    const projections = await this.repository.listProjectionRecords(story.baselineId);
+    const projections = await this.repository.listProjectionRecords(
+      story.baselineId,
+      effectiveScope
+    );
 
     // Resolve latest SQL projection deterministically
     const sqlProjections = [...projections.filter((p) => p.artifactType === 'sql-schema')];
@@ -173,7 +187,7 @@ export class EvaluateStoryReadinessUseCase {
     }
 
     // Fetch baseline story IDs and domain stories for cycle checking
-    const baselineStories = await this.repository.listStories(story.baselineId);
+    const baselineStories = await this.repository.listStories(story.baselineId, effectiveScope);
     const baselineStoryIds = baselineStories.map((s) => s.id);
     const baselineDomainStories: Story[] = baselineStories.map(mapStoryRecordToDomainStory);
 
@@ -195,13 +209,14 @@ export class EvaluateStoryReadinessUseCase {
 
   async executeForBaseline(
     baselineIdStr: string,
-    policy?: StoryReadinessPolicy
+    policy?: StoryReadinessPolicy,
+    scope?: InitiativeScope
   ): Promise<readonly StoryReadinessReport[]> {
     const baselineId = createRequirementsBaselineId(baselineIdStr);
-    const stories = await this.repository.listStories(baselineId);
+    const stories = await this.repository.listStories(baselineId, scope);
     const reports: StoryReadinessReport[] = [];
     for (const s of stories) {
-      const report = await this.execute({ storyId: s.id, policy });
+      const report = await this.execute({ storyId: s.id, policy, scope });
       reports.push(report);
     }
     return Object.freeze(reports);

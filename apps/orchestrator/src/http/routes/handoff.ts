@@ -1,14 +1,17 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { EngineeringHandoffBundleDtoSchema } from '@solutions-studio/contracts';
+import type { IRequirementsRepository } from '../../application/ports/persistence/IRequirementsRepository.js';
 import type { GetEngineeringHandoffBundleUseCase } from '../../application/use-cases/GetEngineeringHandoffBundleUseCase.js';
 import type { IAuthorizationPolicy } from '../../application/ports/identity/IAuthorizationPolicy.js';
 import { AuthenticationError } from '../../application/ports/identity/IdentityErrors.js';
 import { mapEngineeringHandoffBundleToDto } from '../dto-mappers.js';
+import { resolveInitiativeRequestScope } from '../scopeResolver.js';
 
 export interface HandoffRoutesOptions {
   readonly getEngineeringHandoffBundleUseCase: GetEngineeringHandoffBundleUseCase;
   readonly authorizer?: IAuthorizationPolicy;
+  readonly repository?: IRequirementsRepository;
 }
 
 const baselineParamsSchema = z.object({
@@ -36,8 +39,10 @@ export const handoffRoutes: FastifyPluginAsync<HandoffRoutesOptions> = async (ap
         options.authorizer.authorize(request.actor, 'backlog:export');
       }
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
       const bundle = await options.getEngineeringHandoffBundleUseCase.execute({
-        baselineId: request.params.baselineId
+        baselineId: request.params.baselineId,
+        scope
       });
       return reply.status(200).send(mapEngineeringHandoffBundleToDto(bundle));
     }

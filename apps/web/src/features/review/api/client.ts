@@ -23,15 +23,37 @@ export class ApiError extends Error {
   }
 }
 
+export interface RequestScopeHeaders {
+  readonly productId?: string;
+  readonly initiativeId?: string;
+}
+
+let activeRequestScope: RequestScopeHeaders = {};
+
+export function setActiveRequestScope(scope?: RequestScopeHeaders): void {
+  activeRequestScope = scope ? { ...scope } : {};
+}
+
+export function getActiveRequestScope(): RequestScopeHeaders {
+  return activeRequestScope;
+}
+
 export async function apiClient<T>(
   path: string,
-  options?: RequestInit & { baseUrl?: string }
+  options?: RequestInit & { baseUrl?: string; scope?: RequestScopeHeaders }
 ): Promise<T> {
   const baseUrl = options?.baseUrl ?? getOrchestratorBaseUrl();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const url = `${baseUrl.replace(/\/$/, '')}${normalizedPath}`;
 
   const headers = new Headers(options?.headers);
+  const scope = options?.scope ?? activeRequestScope;
+  if (scope.productId && !headers.has('X-Product-Id') && !headers.has('x-product-id')) {
+    headers.set('X-Product-Id', scope.productId);
+  }
+  if (scope.initiativeId && !headers.has('X-Initiative-Id') && !headers.has('x-initiative-id')) {
+    headers.set('X-Initiative-Id', scope.initiativeId);
+  }
   if (options?.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }

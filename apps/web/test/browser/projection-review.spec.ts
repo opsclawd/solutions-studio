@@ -4,7 +4,7 @@ import { createInstant } from '@solutions-studio/domain';
 
 test.describe('Phase 2.4 — Baseline Process/State Projection & Review', () => {
   test('1. Loads pre-seeded projection and verifies provenance bar metadata', async ({ page }) => {
-    await page.goto('/review?baselineId=BASE-001');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE&baselineId=BASE-001');
 
     const projBtn = page.getByTestId('view-projections-btn');
     await expect(projBtn).toBeVisible();
@@ -40,7 +40,7 @@ test.describe('Phase 2.4 — Baseline Process/State Projection & Review', () => 
   test('2. Inspects Mermaid diagram with pan/zoom, raw code toggle, and native SVG export', async ({
     page
   }) => {
-    await page.goto('/review?baselineId=BASE-001');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE&baselineId=BASE-001');
     await page.getByTestId('view-projections-btn').click();
 
     // Wait for canvas to render SVG
@@ -121,7 +121,7 @@ test.describe('Phase 2.4 — Baseline Process/State Projection & Review', () => 
       }
     });
 
-    await page.goto('/review?baselineId=BASE-001');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE&baselineId=BASE-001');
     await page.getByTestId('view-projections-btn').click();
 
     // Select state-diagram
@@ -147,7 +147,7 @@ test.describe('Phase 2.4 — Baseline Process/State Projection & Review', () => 
   test('4. Reports requirement discovery from diagram and verifies workspace hydration on refresh', async ({
     page
   }) => {
-    await page.goto('/review?baselineId=BASE-001');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE&baselineId=BASE-001');
     await page.getByTestId('view-projections-btn').click();
 
     // Ensure projection is loaded
@@ -182,7 +182,7 @@ test.describe('Phase 2.4 — Baseline Process/State Projection & Review', () => 
   });
 
   test('5. Reports candidate finding discovery from diagram review', async ({ page }) => {
-    await page.goto('/review?baselineId=BASE-001');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE&baselineId=BASE-001');
     await page.getByTestId('view-projections-btn').click();
 
     // Switch to Report Finding tab
@@ -224,7 +224,7 @@ test.describe('Phase 2.4 — Baseline Process/State Projection & Review', () => 
 
   test('6. Verifies cross-baseline isolation for projections', async ({ page }) => {
     // Navigate without baselineId parameter
-    await page.goto('/review');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE');
 
     // Switch to Diagram Projections view
     await page.getByTestId('view-projections-btn').click();
@@ -233,7 +233,7 @@ test.describe('Phase 2.4 — Baseline Process/State Projection & Review', () => 
     await expect(page.getByTestId('no-baseline-warning')).toBeVisible();
 
     // Navigate back to BASE-001
-    await page.goto('/review?baselineId=BASE-001');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE&baselineId=BASE-001');
     await page.getByTestId('view-projections-btn').click();
 
     // Provenance bar is visible and shows BASE-001

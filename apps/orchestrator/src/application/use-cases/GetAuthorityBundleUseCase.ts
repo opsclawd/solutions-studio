@@ -4,6 +4,7 @@ import {
   createPolicyConstraintRevisionId,
   createAuthorityBundle,
   type AuthorityBundle,
+  type InitiativeScope,
   type RequirementRevision,
   type PolicyConstraintRevision
 } from '@solutions-studio/domain';
@@ -16,6 +17,7 @@ import {
 
 export interface GetAuthorityBundleInput {
   readonly baselineId: string;
+  readonly scope?: InitiativeScope;
 }
 
 export class GetAuthorityBundleUseCase {
@@ -23,7 +25,7 @@ export class GetAuthorityBundleUseCase {
 
   async execute(input: GetAuthorityBundleInput): Promise<AuthorityBundle> {
     const baselineId = createRequirementsBaselineId(input.baselineId);
-    const baseline = await this.repository.getRequirementsBaseline(baselineId);
+    const baseline = await this.repository.getRequirementsBaseline(baselineId, input.scope);
     if (!baseline) {
       throw new UnknownRequirementsBaselineError(baselineId);
     }
@@ -31,7 +33,8 @@ export class GetAuthorityBundleUseCase {
     const requirements: RequirementRevision[] = [];
     for (const reqRevId of baseline.requirementRevisions) {
       const rev = await this.repository.getRequirementRevision(
-        createRequirementRevisionId(reqRevId)
+        createRequirementRevisionId(reqRevId),
+        input.scope
       );
       if (!rev) {
         throw new UnknownRequirementRevisionError(reqRevId);
@@ -42,7 +45,8 @@ export class GetAuthorityBundleUseCase {
     const policyConstraints: PolicyConstraintRevision[] = [];
     for (const polRevId of baseline.policyConstraintRevisions ?? []) {
       const pol = await this.repository.getPolicyConstraintRevision(
-        createPolicyConstraintRevisionId(polRevId)
+        createPolicyConstraintRevisionId(polRevId),
+        input.scope
       );
       if (!pol) {
         throw new UnknownPolicyConstraintRevisionError(polRevId);

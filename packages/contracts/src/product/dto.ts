@@ -24,7 +24,13 @@ import type {
   DesignArtifactKindSchema,
   BinaryEvidenceDescriptorDtoSchema,
   DesignEvidenceAssociationDtoSchema,
-  LegacyScopeMigrationPlanDtoSchema
+  LegacyScopeMigrationPlanDtoSchema,
+  ListProductsResponseDtoSchema,
+  ProductDetailDtoSchema,
+  ListInitiativesResponseDtoSchema,
+  ScopedBinaryObjectDtoSchema,
+  MigrateLegacyScopeRequestDtoSchema,
+  MigrateLegacyScopeResponseDtoSchema
 } from './schemas.js';
 
 export type ProductScopeDto = z.infer<typeof ProductScopeDtoSchema>;
@@ -60,3 +66,9 @@ export type DesignArtifactKindDto = z.infer<typeof DesignArtifactKindSchema>;
 export type BinaryEvidenceDescriptorDto = z.infer<typeof BinaryEvidenceDescriptorDtoSchema>;
 export type DesignEvidenceAssociationDto = z.infer<typeof DesignEvidenceAssociationDtoSchema>;
 export type LegacyScopeMigrationPlanDto = z.infer<typeof LegacyScopeMigrationPlanDtoSchema>;
+export type ListProductsResponseDto = z.infer<typeof ListProductsResponseDtoSchema>;
+export type ProductDetailDto = z.infer<typeof ProductDetailDtoSchema>;
+export type ListInitiativesResponseDto = z.infer<typeof ListInitiativesResponseDtoSchema>;
+export type ScopedBinaryObjectDto = z.infer<typeof ScopedBinaryObjectDtoSchema>;
+export type MigrateLegacyScopeRequestDto = z.infer<typeof MigrateLegacyScopeRequestDtoSchema>;
+export type MigrateLegacyScopeResponseDto = z.infer<typeof MigrateLegacyScopeResponseDtoSchema>;

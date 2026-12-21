@@ -22,12 +22,21 @@ import { RequirementDetail } from './RequirementDetail';
 import { AllFindingsPanel } from './AllFindingsPanel';
 import { ProjectionsPanel } from './ProjectionsPanel';
 import { CreateBaselineModal } from './CreateBaselineModal';
+import { setActiveRequestScope } from '../api/client';
+import { ScopeHeaderBar } from '../../products/components/ScopeHeaderBar';
 
 export interface ReviewWorkspaceProps {
   baselineId?: string;
+  productId?: string;
+  initiativeId?: string;
 }
 
-export function ReviewWorkspace({ baselineId }: ReviewWorkspaceProps) {
+export function ReviewWorkspace({ baselineId, productId, initiativeId }: ReviewWorkspaceProps) {
+  setActiveRequestScope(productId ? { productId, initiativeId } : undefined);
+  React.useEffect(() => {
+    setActiveRequestScope(productId ? { productId, initiativeId } : undefined);
+  }, [productId, initiativeId]);
+
   const auth = useAuth();
   const actorId = auth.actor?.id ?? '';
 
@@ -153,8 +162,20 @@ export function ReviewWorkspace({ baselineId }: ReviewWorkspaceProps) {
     ? (historyByEntityId.get(selectedRequirement.requirementId) ?? [])
     : [];
 
+  const handoffParams = new URLSearchParams();
+  if (activeBaselineId) handoffParams.set('baselineId', activeBaselineId);
+  if (productId) handoffParams.set('productId', productId);
+  if (initiativeId) handoffParams.set('initiativeId', initiativeId);
+  const handoffQuery = handoffParams.toString();
+
   return (
     <div data-testid="review-workspace" className="min-h-screen bg-gray-100 flex flex-col">
+      <ScopeHeaderBar
+        productId={productId}
+        initiativeId={initiativeId}
+        baselineId={activeBaselineId}
+        currentView="review"
+      />
       {/* Header Bar */}
       <header className="bg-white border-b border-gray-200 sticky top-0 z-30 shadow-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-4">
@@ -251,7 +272,7 @@ export function ReviewWorkspace({ baselineId }: ReviewWorkspaceProps) {
             </div>
 
             <Link
-              href={`/handoff${activeBaselineId ? `?baselineId=${encodeURIComponent(activeBaselineId)}` : ''}`}
+              href={`/handoff${handoffQuery ? `?${handoffQuery}` : ''}`}
               data-testid="engineering-handoff-nav-link"
               className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-medium transition shadow-xs flex items-center gap-1"
               title="View story dependency graph and engineering handoff bundle"

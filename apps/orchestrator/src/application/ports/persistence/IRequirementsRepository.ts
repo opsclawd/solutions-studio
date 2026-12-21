@@ -33,7 +33,16 @@ import type {
   GovernanceApprovalStatus,
   BacklogExportMapping,
   BacklogExportMappingId,
-  BacklogExportHistoryEntry
+  BacklogExportHistoryEntry,
+  Product,
+  ProductId,
+  Initiative,
+  InitiativeId,
+  PlanningScope,
+  InitiativeScope,
+  DesignArtifactKind,
+  DesignEvidenceMimeType,
+  LegacyScopeMigrationPlan
 } from '@solutions-studio/domain';
 import type {
   ProjectionMetadataDto,
@@ -65,6 +74,7 @@ export interface CaptureSourceRevisionInput {
   readonly markdownText: string;
   readonly capturedAt?: Instant;
   readonly actorId?: ActorId;
+  readonly scope?: PlanningScope;
 }
 
 export interface FindingReconciliationRecord {
@@ -76,6 +86,7 @@ export interface FindingReconciliationRecord {
   readonly rationale: string;
   readonly actorId?: ActorId;
   readonly recordedAt: Instant;
+  readonly scope?: InitiativeScope;
 }
 
 export interface RequirementReconciliationRecord {
@@ -92,6 +103,7 @@ export interface RequirementReconciliationRecord {
   readonly rationale: string;
   readonly actorId?: ActorId;
   readonly recordedAt: Instant;
+  readonly scope?: InitiativeScope;
 }
 
 export type ReconciliationRecord = FindingReconciliationRecord | RequirementReconciliationRecord;
@@ -117,6 +129,7 @@ export interface ProjectionRecord {
   readonly metadata: ProjectionMetadataDto;
   readonly createdAt: Instant;
   readonly version?: number;
+  readonly scope?: InitiativeScope;
 }
 
 export interface StoryRecord {
@@ -134,6 +147,47 @@ export interface StoryRecord {
   readonly createdAt: Instant;
   readonly dependencies?: readonly StoryId[];
   readonly version?: number;
+  readonly scope?: InitiativeScope;
+}
+
+export interface ScopedBinaryObjectRecord {
+  readonly id: string;
+  readonly productId: ProductId;
+  readonly initiativeId?: InitiativeId;
+  readonly scopeKind: 'product' | 'initiative';
+  readonly objectKey: string;
+  readonly originalPath: string;
+  readonly mimeType: DesignEvidenceMimeType;
+  readonly byteCount: number;
+  readonly contentHash: string;
+  readonly artifactKind?: DesignArtifactKind;
+  readonly sourceRevisionId?: SourceRevisionId;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+  readonly createdAt: Instant;
+  readonly createdBy: ActorId;
+}
+
+export interface SaveScopedBinaryObjectInput {
+  readonly record: ScopedBinaryObjectRecord;
+  readonly content: Uint8Array;
+}
+
+export interface LegacyMigrationCounts {
+  readonly sources: number;
+  readonly sourceRevisions: number;
+  readonly policyConstraints: number;
+  readonly policyConstraintRevisions: number;
+  readonly requirements: number;
+  readonly requirementRevisions: number;
+  readonly candidateFindings: number;
+  readonly reconciliationRecords: number;
+  readonly baselines: number;
+  readonly engineeringDecisions: number;
+  readonly projections: number;
+  readonly stories: number;
+  readonly backlogExportMappings: number;
+  readonly backlogExportHistory: number;
+  readonly scopedBinaryObjects: number;
 }
 
 export class ImmutableRecordConflictError extends Error {
@@ -147,26 +201,82 @@ export class ImmutableRecordConflictError extends Error {
 }
 
 export interface IRequirementsRepository {
+  saveProduct(product: Product): Promise<void>;
+  getProduct(id: ProductId | string): Promise<Product | undefined>;
+  getProductBySlug(slug: string): Promise<Product | undefined>;
+  listProducts(options?: {
+    readonly includeArchived?: boolean;
+    readonly includeLegacy?: boolean;
+  }): Promise<readonly Product[]>;
+  updateProduct(product: Product): Promise<void>;
+
+  saveInitiative(initiative: Initiative): Promise<void>;
+  getInitiative(
+    id: InitiativeId | string,
+    productId?: ProductId | string
+  ): Promise<Initiative | undefined>;
+  getInitiativeBySlug(productId: ProductId | string, slug: string): Promise<Initiative | undefined>;
+  listInitiatives(
+    productId: ProductId | string,
+    options?: { readonly includeArchived?: boolean }
+  ): Promise<readonly Initiative[]>;
+  updateInitiative(initiative: Initiative): Promise<void>;
+
+  saveScopedBinaryObject(input: SaveScopedBinaryObjectInput): Promise<ScopedBinaryObjectRecord>;
+  getScopedBinaryObject(
+    id: string,
+    scope: PlanningScope
+  ): Promise<ScopedBinaryObjectRecord | undefined>;
+  getScopedBinaryObjectContent(
+    id: string,
+    scope: PlanningScope
+  ): Promise<
+    { readonly record: ScopedBinaryObjectRecord; readonly content: Uint8Array } | undefined
+  >;
+  listScopedBinaryObjects(scope: PlanningScope): Promise<readonly ScopedBinaryObjectRecord[]>;
+
+  listLegacyEntityIds(sourceScope: PlanningScope): Promise<readonly string[]>;
+  migrateLegacyRecordsToScope(plan: LegacyScopeMigrationPlan): Promise<LegacyMigrationCounts>;
+
   captureSourceRevision(input: CaptureSourceRevisionInput): Promise<SourceRevisionRecord>;
-  getSourceRevision(id: SourceRevisionId): Promise<SourceRevisionRecord | undefined>;
-  listSourceRevisions(sourceId: SourceId): Promise<readonly SourceRevision[]>;
-  getLatestSourceRevision(sourceId: SourceId): Promise<SourceRevisionRecord | undefined>;
+  getSourceRevision(
+    id: SourceRevisionId,
+    scope?: PlanningScope
+  ): Promise<SourceRevisionRecord | undefined>;
+  listSourceRevisions(
+    sourceId: SourceId,
+    scope?: PlanningScope
+  ): Promise<readonly SourceRevision[]>;
+  getLatestSourceRevision(
+    sourceId: SourceId,
+    scope?: PlanningScope
+  ): Promise<SourceRevisionRecord | undefined>;
   resolveLocator(
     sourceRevisionId: SourceRevisionId,
-    locator: EvidenceLocator | string
+    locator: EvidenceLocator | string,
+    scope?: PlanningScope
   ): Promise<LocatorIndexEntry | undefined>;
   saveRequirementRevision(revision: RequirementRevision): Promise<void>;
-  getRequirementRevision(id: RequirementRevisionId): Promise<RequirementRevision | undefined>;
-  listRequirementRevisions(requirementId: RequirementId): Promise<readonly RequirementRevision[]>;
-  listRequirementIds(): Promise<readonly RequirementId[]>;
+  getRequirementRevision(
+    id: RequirementRevisionId,
+    scope?: InitiativeScope
+  ): Promise<RequirementRevision | undefined>;
+  listRequirementRevisions(
+    requirementId: RequirementId,
+    scope?: InitiativeScope
+  ): Promise<readonly RequirementRevision[]>;
+  listRequirementIds(scope?: InitiativeScope): Promise<readonly RequirementId[]>;
   transitionRequirementRevision(
     successor: RequirementRevision,
     record: RequirementReconciliationRecord,
     expectedCurrentRevisionId?: RequirementRevisionId
   ): Promise<void>;
   saveCandidateFinding(finding: CandidateFinding): Promise<void>;
-  getCandidateFinding(id: FindingId): Promise<CandidateFinding | undefined>;
-  listCandidateFindings(): Promise<readonly CandidateFinding[]>;
+  getCandidateFinding(
+    id: FindingId,
+    scope?: InitiativeScope
+  ): Promise<CandidateFinding | undefined>;
+  listCandidateFindings(scope?: InitiativeScope): Promise<readonly CandidateFinding[]>;
   transitionCandidateFinding(
     finding: CandidateFinding,
     record: FindingReconciliationRecord,
@@ -175,17 +285,20 @@ export interface IRequirementsRepository {
   appendReconciliationRecord(record: ReconciliationRecord): Promise<void>;
   listReconciliationRecords(
     entityType: 'finding',
-    entityId: FindingId
+    entityId: FindingId,
+    scope?: InitiativeScope
   ): Promise<readonly FindingReconciliationRecord[]>;
   listReconciliationRecords(
     entityType: 'requirement',
-    entityId: RequirementId
+    entityId: RequirementId,
+    scope?: InitiativeScope
   ): Promise<readonly RequirementReconciliationRecord[]>;
   listReconciliationRecords(
     entityType: 'finding' | 'requirement',
-    entityId: FindingId | RequirementId
+    entityId: FindingId | RequirementId,
+    scope?: InitiativeScope
   ): Promise<readonly ReconciliationRecord[]>;
-  listAllReconciliationRecords(): Promise<readonly ReconciliationRecord[]>;
+  listAllReconciliationRecords(scope?: InitiativeScope): Promise<readonly ReconciliationRecord[]>;
   saveRequirementsBaseline(
     baseline: RequirementsBaseline,
     expectedLatestRevisionIds?: readonly RequirementRevisionId[]
@@ -195,21 +308,30 @@ export interface IRequirementsRepository {
     expectedLatestRevisionIds: readonly RequirementRevisionId[],
     expectedLatestPolicyConstraintRevisionIds?: readonly PolicyConstraintRevisionId[]
   ): Promise<void>;
-  getRequirementsBaseline(id: RequirementsBaselineId): Promise<RequirementsBaseline | undefined>;
-  listRequirementsBaselines(): Promise<readonly RequirementsBaseline[]>;
+  getRequirementsBaseline(
+    id: RequirementsBaselineId,
+    scope?: InitiativeScope
+  ): Promise<RequirementsBaseline | undefined>;
+  listRequirementsBaselines(scope?: InitiativeScope): Promise<readonly RequirementsBaseline[]>;
   savePolicyConstraintRevision(revision: PolicyConstraintRevision): Promise<void>;
   getPolicyConstraintRevision(
-    id: PolicyConstraintRevisionId
+    id: PolicyConstraintRevisionId,
+    scope?: PlanningScope
   ): Promise<PolicyConstraintRevision | undefined>;
   listPolicyConstraintRevisions(
-    policyConstraintId: PolicyConstraintId
+    policyConstraintId: PolicyConstraintId,
+    scope?: PlanningScope
   ): Promise<readonly PolicyConstraintRevision[]>;
-  listPolicyConstraintIds(): Promise<readonly PolicyConstraintId[]>;
+  listPolicyConstraintIds(scope?: PlanningScope): Promise<readonly PolicyConstraintId[]>;
   saveEngineeringDecision(decision: EngineeringDecision): Promise<void>;
-  getEngineeringDecision(id: EngineeringDecisionId): Promise<EngineeringDecision | undefined>;
+  getEngineeringDecision(
+    id: EngineeringDecisionId,
+    scope?: InitiativeScope
+  ): Promise<EngineeringDecision | undefined>;
   listEngineeringDecisions(filter?: {
     baselineId?: RequirementsBaselineId;
     state?: EngineeringDecisionState;
+    scope?: InitiativeScope;
   }): Promise<readonly EngineeringDecision[]>;
   updateEngineeringDecision(
     decision: EngineeringDecision,
@@ -220,8 +342,11 @@ export interface IRequirementsRepository {
   listEvaluationRuns(): Promise<readonly EvaluationRunRecord[]>;
   saveProjectionRecord(projection: ProjectionRecord): Promise<void>;
   updateProjectionRecord(projection: ProjectionRecord, expectedVersion?: number): Promise<void>;
-  getProjectionRecord(id: string): Promise<ProjectionRecord | undefined>;
-  listProjectionRecords(baselineId?: RequirementsBaselineId): Promise<readonly ProjectionRecord[]>;
+  getProjectionRecord(id: string, scope?: InitiativeScope): Promise<ProjectionRecord | undefined>;
+  listProjectionRecords(
+    baselineId?: RequirementsBaselineId,
+    scope?: InitiativeScope
+  ): Promise<readonly ProjectionRecord[]>;
   saveStory(story: StoryRecord): Promise<void>;
   updateStory(story: StoryRecord, expectedVersion?: number): Promise<void>;
   updateStoryAndProjection(
@@ -229,9 +354,16 @@ export interface IRequirementsRepository {
     projection: ProjectionRecord,
     options?: { expectedStoryVersion?: number; expectedProjectionVersion?: number }
   ): Promise<void>;
-  getStory(id: StoryId): Promise<StoryRecord | undefined>;
-  listStories(baselineId?: RequirementsBaselineId): Promise<readonly StoryRecord[]>;
-  withBaselineLock<T>(baselineId: RequirementsBaselineId, action: () => Promise<T>): Promise<T>;
+  getStory(id: StoryId, scope?: InitiativeScope): Promise<StoryRecord | undefined>;
+  listStories(
+    baselineId?: RequirementsBaselineId,
+    scope?: InitiativeScope
+  ): Promise<readonly StoryRecord[]>;
+  withBaselineLock<T>(
+    baselineId: RequirementsBaselineId,
+    action: () => Promise<T>,
+    scope?: InitiativeScope
+  ): Promise<T>;
   saveValidationRun(run: ValidationRunRecord): Promise<void>;
   getValidationRun(id: ValidationRunId | string): Promise<ValidationRunRecord | undefined>;
   listValidationRuns(filter?: { candidateSha?: string }): Promise<readonly ValidationRunRecord[]>;
@@ -255,25 +387,34 @@ export interface IRequirementsRepository {
   ): Promise<void>;
   saveBacklogExportMapping(mapping: BacklogExportMapping): Promise<void>;
   getBacklogExportMapping(
-    id: BacklogExportMappingId | string
+    id: BacklogExportMappingId | string,
+    scope?: InitiativeScope
   ): Promise<BacklogExportMapping | undefined>;
   findBacklogExportMapping(filter: {
     provider: string;
     externalContainer: string;
     storyId: StoryId | string;
+    scope?: InitiativeScope;
   }): Promise<BacklogExportMapping | undefined>;
   listBacklogExportMappings(filter?: {
     baselineId?: RequirementsBaselineId | string;
     storyId?: StoryId | string;
     provider?: string;
     externalContainer?: string;
+    scope?: InitiativeScope;
   }): Promise<readonly BacklogExportMapping[]>;
   updateBacklogExportMapping(mapping: BacklogExportMapping): Promise<void>;
   listBacklogExportHistory?(
-    mappingId: BacklogExportMappingId | string
+    mappingId: BacklogExportMappingId | string,
+    scope?: InitiativeScope
   ): Promise<readonly BacklogExportHistoryEntry[]>;
   withBacklogExportLock?<T>(
-    key: { provider: string; externalContainer: string; storyId: StoryId | string },
+    key: {
+      provider: string;
+      externalContainer: string;
+      storyId: StoryId | string;
+      scope?: InitiativeScope;
+    },
     action: () => Promise<T>
   ): Promise<T>;
   checkStorageHealth?(): Promise<StorageHealthReport>;

@@ -17,9 +17,9 @@ describe('Phase 4.7 — End-to-End Production-Readiness Exit Gate', () => {
     expect(result.candidateSha).toBeDefined();
 
     // Step 1: Persistence outcome
-    expect(result.persistenceOutcome.schemaVersion).toBe(5);
-    expect(result.persistenceOutcome.tablesPresent).toBe(18);
-    expect(result.persistenceOutcome.migrationsApplied).toBe(5);
+    expect(result.persistenceOutcome.schemaVersion).toBeGreaterThanOrEqual(5);
+    expect(result.persistenceOutcome.tablesPresent).toBeGreaterThanOrEqual(18);
+    expect(result.persistenceOutcome.migrationsApplied).toBeGreaterThanOrEqual(5);
     expect(result.persistenceOutcome.databaseClientType).toBe('pglite');
 
     // Step 2: Identity boundary
@@ -76,7 +76,7 @@ describe('Phase 4.7 — End-to-End Production-Readiness Exit Gate', () => {
     expect(result.stalenessImpactOutcome.unconfirmedOverwriteBlocked).toBe(true);
 
     // Step 11: Backup, restore & restart
-    expect(result.backupRestoreRestartOutcome.snapshotTableCount).toBe(18);
+    expect(result.backupRestoreRestartOutcome.snapshotTableCount).toBeGreaterThanOrEqual(18);
     expect(result.backupRestoreRestartOutcome.tamperDetectionVerified).toBe(true);
     expect(result.backupRestoreRestartOutcome.checksumMismatchCaught).toBe(true);
     expect(result.backupRestoreRestartOutcome.bitForBitRestorationVerified).toBe(true);

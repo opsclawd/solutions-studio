@@ -3,6 +3,7 @@ import {
   computeRequirementCoverage,
   createStory,
   type BaselineRequirementCoverage,
+  type InitiativeScope,
   type Story
 } from '@solutions-studio/domain';
 import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
@@ -10,6 +11,7 @@ import { UnknownRequirementsBaselineError } from './ReconciliationErrors.js';
 
 export interface ComputeRequirementCoverageInput {
   readonly baselineId: string;
+  readonly scope?: InitiativeScope;
 }
 
 export class ComputeRequirementCoverageUseCase {
@@ -17,12 +19,12 @@ export class ComputeRequirementCoverageUseCase {
 
   async execute(input: ComputeRequirementCoverageInput): Promise<BaselineRequirementCoverage> {
     const baselineId = createRequirementsBaselineId(input.baselineId);
-    const baseline = await this.repository.getRequirementsBaseline(baselineId);
+    const baseline = await this.repository.getRequirementsBaseline(baselineId, input.scope);
     if (!baseline) {
       throw new UnknownRequirementsBaselineError(input.baselineId);
     }
 
-    const storyRecords = await this.repository.listStories(baseline.id);
+    const storyRecords = await this.repository.listStories(baseline.id, input.scope);
 
     const stories: Story[] = storyRecords.map((s) =>
       createStory({

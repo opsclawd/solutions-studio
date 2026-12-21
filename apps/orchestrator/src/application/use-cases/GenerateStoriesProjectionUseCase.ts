@@ -20,7 +20,8 @@ import {
   type CandidateFinding,
   type FindingType,
   type RequirementRevisionId,
-  type GherkinStepKeyword
+  type GherkinStepKeyword,
+  type InitiativeScope
 } from '@solutions-studio/domain';
 import type { ProjectionMetadataDto } from '@solutions-studio/contracts';
 import type { IGenerationGateway } from '../ports/generation/IGenerationGateway.js';
@@ -64,6 +65,7 @@ export interface GenerateStoriesProjectionInput {
   readonly id?: string;
   readonly engineeringDecisionIds?: readonly string[];
   readonly autoRecordDiscoveries?: boolean;
+  readonly scope?: InitiativeScope;
 }
 
 export interface DeclaredStoryProvenance {
@@ -93,7 +95,7 @@ export class GenerateStoriesProjectionUseCase {
 
   async execute(input: GenerateStoriesProjectionInput): Promise<StoryProjectionResult> {
     const baselineId = createRequirementsBaselineId(input.baselineId);
-    const baseline = await this.repository.getRequirementsBaseline(baselineId);
+    const baseline = await this.repository.getRequirementsBaseline(baselineId, input.scope);
     if (!baseline) {
       throw new UnknownRequirementsBaselineError(input.baselineId);
     }
@@ -105,7 +107,7 @@ export class GenerateStoriesProjectionUseCase {
     // 1. Load exact RequirementRevision records
     const revisions: RequirementRevision[] = [];
     for (const revId of baseline.requirementRevisions) {
-      const rev = await this.repository.getRequirementRevision(revId);
+      const rev = await this.repository.getRequirementRevision(revId, input.scope);
       if (!rev) {
         throw new UnknownRequirementRevisionError(revId);
       }
@@ -115,7 +117,7 @@ export class GenerateStoriesProjectionUseCase {
     // 2. Load exact PolicyConstraintRevision records
     const policyConstraints: PolicyConstraintRevision[] = [];
     for (const polRevId of baseline.policyConstraintRevisions ?? []) {
-      const pol = await this.repository.getPolicyConstraintRevision(polRevId);
+      const pol = await this.repository.getPolicyConstraintRevision(polRevId, input.scope);
       if (!pol) {
         throw new UnknownPolicyConstraintRevisionError(polRevId);
       }
@@ -127,7 +129,7 @@ export class GenerateStoriesProjectionUseCase {
     if (input.engineeringDecisionIds !== undefined) {
       for (const edIdStr of input.engineeringDecisionIds) {
         const edId = createEngineeringDecisionId(edIdStr);
-        const decision = await this.repository.getEngineeringDecision(edId);
+        const decision = await this.repository.getEngineeringDecision(edId, input.scope);
         if (!decision) {
           throw new UnknownEngineeringDecisionError(edIdStr);
         }
@@ -145,13 +147,14 @@ export class GenerateStoriesProjectionUseCase {
     } else {
       const decisions = await this.repository.listEngineeringDecisions({
         baselineId: baseline.id,
-        state: 'ACCEPTED'
+        state: 'ACCEPTED',
+        scope: input.scope
       });
       acceptedDecisions.push(...decisions);
     }
 
     // Load existing baseline stories for dependency context
-    const existingStories = await this.repository.listStories(baseline.id);
+    const existingStories = await this.repository.listStories(baseline.id, input.scope);
     const storyId = input.id ? createStoryId(input.id) : createStoryId(`STORY-${randomUUID()}`);
     const projectionId = input.id
       ? input.id.startsWith('PROJ-')
@@ -266,7 +269,8 @@ export class GenerateStoriesProjectionUseCase {
       gherkinText: story.gherkinText,
       metadata,
       dependencies: story.dependencies,
-      createdAt: story.createdAt
+      createdAt: story.createdAt,
+      scope: input.scope ?? baseline.scope
     };
 
     const projectionRecord: ProjectionRecord = {
@@ -279,7 +283,8 @@ export class GenerateStoriesProjectionUseCase {
       artifactType: 'stories',
       content: story.gherkinText,
       metadata,
-      createdAt: story.createdAt
+      createdAt: story.createdAt,
+      scope: input.scope ?? baseline.scope
     };
 
     await this.repository.saveStory(storyRecord);
@@ -599,7 +604,8 @@ export class GenerateStoriesProjectionUseCase {
         disposition: 'OPEN',
         rationale,
         baselineId: baseline.id,
-        originatingProjectionId: projectionId
+        originatingProjectionId: projectionId,
+        scope: baseline.scope
       });
 
       candidateFindings.push(finding);
@@ -624,7 +630,8 @@ export class GenerateStoriesProjectionUseCase {
           ? [...baseline.policyConstraintRevisions]
           : [],
         state: 'PROPOSED',
-        createdBy: 'artifact-validation'
+        createdBy: 'artifact-validation',
+        scope: baseline.scope
       });
 
       proposedDecisions.push(decision);

@@ -11,6 +11,9 @@ import {
   createRequirementsBaselineId,
   createReviewerId,
   createSourceRevisionId,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
   now
 } from '@solutions-studio/domain';
 import { composeOrchestratorHttpServer } from '../../../src/http/composition.js';
@@ -92,6 +95,24 @@ exit 0
       expect(composed.provider).toBe('agy');
       expect(composed.model).toBe('gemini-3.8-flash-high');
 
+      // Seed active product and initiative scope
+      const product = createProduct({
+        id: 'PROD-GEN-1',
+        name: 'Gen Product 1',
+        slug: 'gen-product-1',
+        createdBy: 'test-user'
+      });
+      await composed.repository.saveProduct(product);
+      const initiative = createInitiative({
+        id: 'INIT-GEN-1',
+        productId: product.id,
+        name: 'Gen Initiative 1',
+        slug: 'gen-initiative-1',
+        createdBy: 'test-user'
+      });
+      await composed.repository.saveInitiative(initiative);
+      const scope = createInitiativeScope(product.id, initiative.id);
+
       // Seed a baseline
       const ts = now();
       const actor = createActorId('test-user');
@@ -115,7 +136,8 @@ exit 0
               locator: createEvidenceLocator('test://1')
             }
           ],
-          actorId: actor
+          actorId: actor,
+          scope
         })
       );
 
@@ -124,13 +146,18 @@ exit 0
         requirementRevisions: [revId],
         policyConstraintRevisions: [],
         createdBy: reviewer,
-        createdAt: ts
+        createdAt: ts,
+        scope
       });
 
       const res = await composed.app.inject({
         method: 'POST',
         url: `/api/baselines/${baselineId}/projections`,
-        headers: { authorization: 'Bearer test:agent' },
+        headers: {
+          authorization: 'Bearer test:agent',
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id
+        },
         payload: { artifactType: 'process-diagram' }
       });
 
@@ -252,6 +279,23 @@ exit 0
     });
 
     try {
+      const product = createProduct({
+        id: 'PROD-GEN-2',
+        name: 'Gen Product 2',
+        slug: 'gen-product-2',
+        createdBy: 'test-user'
+      });
+      await composed.repository.saveProduct(product);
+      const initiative = createInitiative({
+        id: 'INIT-GEN-2',
+        productId: product.id,
+        name: 'Gen Initiative 2',
+        slug: 'gen-initiative-2',
+        createdBy: 'test-user'
+      });
+      await composed.repository.saveInitiative(initiative);
+      const scope = createInitiativeScope(product.id, initiative.id);
+
       const ts = now();
       const actor = createActorId('test-user');
       const reviewer = createReviewerId('test-user');
@@ -274,7 +318,8 @@ exit 0
               locator: createEvidenceLocator('test://2')
             }
           ],
-          actorId: actor
+          actorId: actor,
+          scope
         })
       );
 
@@ -283,13 +328,18 @@ exit 0
         requirementRevisions: [revId],
         policyConstraintRevisions: [],
         createdBy: reviewer,
-        createdAt: ts
+        createdAt: ts,
+        scope
       });
 
       const res = await composed.app.inject({
         method: 'POST',
         url: `/api/baselines/${baselineId}/projections`,
-        headers: { authorization: 'Bearer test:agent' },
+        headers: {
+          authorization: 'Bearer test:agent',
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id
+        },
         payload: { artifactType: 'process-diagram' }
       });
 

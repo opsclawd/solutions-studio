@@ -2,7 +2,8 @@ import type {
   RequirementsBaselineId,
   StoryId,
   BacklogExportMapping,
-  AuthenticatedActor
+  AuthenticatedActor,
+  InitiativeScope
 } from '@solutions-studio/domain';
 import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
 
@@ -12,6 +13,7 @@ export interface GetBacklogExportMappingsInput {
   readonly provider?: string;
   readonly externalContainer?: string;
   readonly actor: AuthenticatedActor;
+  readonly scope?: InitiativeScope;
 }
 
 export class GetBacklogExportMappingsUseCase {
@@ -22,7 +24,8 @@ export class GetBacklogExportMappingsUseCase {
       baselineId: input.baselineId,
       storyId: input.storyId,
       provider: input.provider,
-      externalContainer: input.externalContainer
+      externalContainer: input.externalContainer,
+      scope: input.scope
     });
   }
 }

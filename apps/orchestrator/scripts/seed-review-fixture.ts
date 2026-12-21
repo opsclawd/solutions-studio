@@ -12,6 +12,9 @@ import {
   createStoryId,
   createRequirementRevision,
   createCandidateFinding,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
   type RequirementsBaseline,
   now
 } from '@solutions-studio/domain';
@@ -42,10 +45,35 @@ export async function seedReviewFixture(targetDir: string) {
   await fs.mkdir(targetDir, { recursive: true });
   const repo = new FilesystemRequirementsRepository({ baseDir: targetDir });
 
+  const fixtureProduct = createProduct({
+    id: 'PROD-FIXTURE',
+    name: 'Fixture Security Product',
+    slug: 'fixture-security-product',
+    description: 'Default active product workspace for review and handoff fixture.',
+    createdBy: 'lead-reviewer'
+  });
+  await repo.saveProduct(fixtureProduct);
+
+  const fixtureInitiative = createInitiative(
+    {
+      id: 'INIT-FIXTURE',
+      productId: fixtureProduct.id,
+      name: 'Fixture Security Initiative',
+      slug: 'fixture-security-initiative',
+      lifecycleState: 'ACTIVE',
+      createdBy: 'lead-reviewer'
+    },
+    { product: fixtureProduct }
+  );
+  await repo.saveInitiative(fixtureInitiative);
+
+  const fixtureScope = createInitiativeScope(fixtureProduct.id, fixtureInitiative.id);
+
   // 1. Capture source markdown for evidence references
   const src = await repo.captureSourceRevision({
     sourceId: createSourceId('SRC-001'),
     sourceType: 'sop',
+    scope: fixtureScope,
     markdownText:
       '# Enterprise Security Standard\n\n' +
       '## Encryption at Rest\n\n' +
@@ -77,7 +105,8 @@ export async function seedReviewFixture(targetDir: string) {
         sourceRevisionId: src.revision.id,
         locator: encryptionLocator
       }
-    ]
+    ],
+    scope: fixtureScope
   });
   await repo.saveRequirementRevision(req1Rev1);
 
@@ -97,7 +126,8 @@ export async function seedReviewFixture(targetDir: string) {
         sourceRevisionId: src.revision.id,
         locator: rbacLocator
       }
-    ]
+    ],
+    scope: fixtureScope
   });
   await repo.saveRequirementRevision(req2Rev1);
   await repo.appendReconciliationRecord({
@@ -111,7 +141,8 @@ export async function seedReviewFixture(targetDir: string) {
     previousResolutionState: undefined,
     newResolutionState: undefined,
     rationale: 'Verified against enterprise security baseline.',
-    recordedAt: now()
+    recordedAt: now(),
+    scope: fixtureScope
   });
 
   // 4. Requirement 3: CONFLICTED / UNRESOLVED whose first revision (R1) has an open finding attached
@@ -130,7 +161,8 @@ export async function seedReviewFixture(targetDir: string) {
         sourceRevisionId: src.revision.id,
         locator: sessionLocator
       }
-    ]
+    ],
+    scope: fixtureScope
   });
   await repo.saveRequirementRevision(req3Rev1);
 
@@ -147,7 +179,8 @@ export async function seedReviewFixture(targetDir: string) {
     ],
     discoveredBy: 'model',
     disposition: 'OPEN',
-    rationale: 'Conflict detected: Maintenance portal requires 60-minute session duration.'
+    rationale: 'Conflict detected: Maintenance portal requires 60-minute session duration.',
+    scope: fixtureScope
   });
   await repo.saveCandidateFinding(finding1);
 
@@ -160,7 +193,8 @@ export async function seedReviewFixture(targetDir: string) {
     discoveredBy: 'model',
     disposition: 'OPEN',
     rationale:
-      'Repository-wide security discovery: Emergency break-glass access procedure is unspecified.'
+      'Repository-wide security discovery: Emergency break-glass access procedure is unspecified.',
+    scope: fixtureScope
   });
   await repo.saveCandidateFinding(finding2);
 
@@ -170,7 +204,8 @@ export async function seedReviewFixture(targetDir: string) {
     requirementRevisions: [req2Rev1.id],
     policyConstraintRevisions: [],
     createdBy: createReviewerId('lead-reviewer'),
-    createdAt: now()
+    createdAt: now(),
+    scope: fixtureScope
   };
   await repo.saveRequirementsBaseline(baseline1);
 
@@ -207,7 +242,8 @@ export async function seedReviewFixture(targetDir: string) {
         verifiedAt: now()
       }
     },
-    createdAt: now()
+    createdAt: now(),
+    scope: fixtureScope
   };
   await repo.saveProjectionRecord(proj1);
 
@@ -266,7 +302,8 @@ export async function seedReviewFixture(targetDir: string) {
         verifiedAt: now()
       }
     },
-    createdAt: now()
+    createdAt: now(),
+    scope: fixtureScope
   };
   await repo.saveProjectionRecord(proj2);
 
@@ -313,7 +350,8 @@ export async function seedReviewFixture(targetDir: string) {
         verifiedAt: now()
       }
     },
-    createdAt: now()
+    createdAt: now(),
+    scope: fixtureScope
   };
   await repo.saveProjectionRecord(proj3);
 
@@ -362,7 +400,8 @@ export async function seedReviewFixture(targetDir: string) {
         verifiedAt: now()
       }
     },
-    createdAt: now()
+    createdAt: now(),
+    scope: fixtureScope
   };
   await repo.saveStory(story1);
 
@@ -409,7 +448,8 @@ export async function seedReviewFixture(targetDir: string) {
         verifiedAt: now()
       }
     },
-    createdAt: now()
+    createdAt: now(),
+    scope: fixtureScope
   };
   await repo.saveProjectionRecord(proj4);
 
@@ -458,7 +498,8 @@ export async function seedReviewFixture(targetDir: string) {
         verifiedAt: now()
       }
     },
-    createdAt: now()
+    createdAt: now(),
+    scope: fixtureScope
   };
   await repo.saveStory(story2);
 
