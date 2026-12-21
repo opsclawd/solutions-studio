@@ -4,6 +4,7 @@ import {
   assertNonLegacyJobScope,
   createBackgroundJob,
   createBackgroundJobId,
+  createClarificationProposalId,
   createConfirmedDesignObservation,
   createContextManifestId,
   createDiscoverySession,
@@ -25,10 +26,12 @@ import {
   LegacyScopeAssignmentError,
   MAX_DISCOVERY_INTENT_SUMMARY_LENGTH,
   rankCandidateFindings,
+  rankClarificationProposals,
   type AuthenticatedActor,
   type BackgroundJob,
   type BackgroundJobAttempt,
   type CandidateFinding,
+  type ClarificationProposal,
   type ConfirmedDesignObservation,
   type ContextManifest,
   type DiscoverySession,
@@ -37,6 +40,7 @@ import {
   type JobCompilationConfig,
   type JobKind,
   type JobStatus,
+  type NonDecisionRemediationPath,
   type PlanningScope,
   type RequirementRevision,
   type SourceId,
@@ -60,6 +64,11 @@ import type {
   AnalyzeDiscoveryGapsResult,
   AnalyzeDiscoveryGapsUseCase
 } from '../AnalyzeDiscoveryGapsUseCase.js';
+import { ClarificationProposalNotFoundError } from '../ClarificationProposalErrors.js';
+import type {
+  GenerateClarificationProposalsOutput,
+  GenerateClarificationProposalsUseCase
+} from '../GenerateClarificationProposalsUseCase.js';
 import { UnknownInitiativeError, UnknownProductError } from '../product/ProductErrors.js';
 import { resolveSourceIntakeLimits } from '../product/SourceUseCases.js';
 
@@ -862,6 +871,9 @@ export class GetDiscoverySessionUseCase {
     readonly compiledRequirements?: readonly RequirementRevision[];
     readonly compiledFindings?: readonly CandidateFinding[];
     readonly supersededFindings?: readonly CandidateFinding[];
+    readonly clarificationProposals?: readonly ClarificationProposal[];
+    readonly historicalProposals?: readonly ClarificationProposal[];
+    readonly remediationPaths?: readonly NonDecisionRemediationPath[];
   }> {
     const productId = createProductId(input.productId);
     const sessionId = createDiscoverySessionId(input.sessionId);
@@ -904,13 +916,31 @@ export class GetDiscoverySessionUseCase {
     );
     const supersededFindings = allScopeFindings.filter((f) => f.disposition === 'SUPERSEDED');
 
+    const allProposals = await this.deps.requirementsRepository.listClarificationProposals(
+      session.scope,
+      { sessionId: session.id, includeHistory: true }
+    );
+    const clarificationProposals = rankClarificationProposals(
+      allProposals.filter((p) => p.status !== 'SUPERSEDED' && p.status !== 'STALE')
+    );
+    const historicalProposals = rankClarificationProposals(
+      allProposals.filter((p) => p.status === 'SUPERSEDED' || p.status === 'STALE')
+    );
+    const remediationPaths =
+      await this.deps.requirementsRepository.listClarificationRemediationPaths(session.scope, {
+        sessionId: session.id
+      });
+
     return {
       session,
       latestJob,
       attempts,
       compiledRequirements,
       compiledFindings,
-      supersededFindings
+      supersededFindings,
+      clarificationProposals,
+      historicalProposals,
+      remediationPaths
     };
   }
 }
@@ -982,6 +1012,141 @@ export class AnalyzeDiscoverySessionUseCase {
       sessionId: session.id,
       ...result
     };
+  }
+}
+
+export class GenerateDiscoveryProposalsUseCase {
+  constructor(
+    private readonly deps: DiscoveryUseCaseDeps & {
+      readonly generateClarificationProposalsUseCase: GenerateClarificationProposalsUseCase;
+    }
+  ) {}
+
+  async execute(input: {
+    readonly productId: string;
+    readonly sessionId: string;
+    readonly actor: AuthenticatedActor;
+  }): Promise<GenerateClarificationProposalsOutput & { readonly sessionId: string }> {
+    const productId = createProductId(input.productId);
+    const sessionId = createDiscoverySessionId(input.sessionId);
+    const session = await this.deps.jobRepository.getDiscoverySession(sessionId, productId);
+    if (!session) {
+      throw new DiscoverySessionNotFoundError(sessionId);
+    }
+    if (session.scope.kind !== 'initiative') {
+      throw new DomainError(
+        'Clarification proposal generation requires an initiative-scoped discovery session'
+      );
+    }
+
+    const latestJob = session.latestJobId
+      ? await this.deps.jobRepository.getJob(session.latestJobId, productId)
+      : undefined;
+
+    const contextManifestId =
+      latestJob?.checkpoints.flatMap((c) => c.resultRefs).find((r) => r.kind === 'context-manifest')
+        ?.id ??
+      latestJob?.inputManifest.contextManifestId ??
+      session.contextManifestId;
+
+    const confirmedDesignObservations =
+      latestJob?.inputManifest.compilationConfig?.confirmedDesignObservations;
+
+    const result = await this.deps.generateClarificationProposalsUseCase.execute({
+      scope: session.scope,
+      sessionId: session.id,
+      ...(contextManifestId
+        ? { contextManifestId: createContextManifestId(contextManifestId) }
+        : {}),
+      ...(confirmedDesignObservations ? { confirmedDesignObservations } : {}),
+      actorId: input.actor.id
+    });
+
+    return {
+      ...result,
+      sessionId: session.id
+    };
+  }
+}
+
+export class ListDiscoveryProposalsUseCase {
+  constructor(private readonly deps: DiscoveryUseCaseDeps) {}
+
+  async execute(input: { readonly productId: string; readonly sessionId: string }): Promise<{
+    readonly sessionId: string;
+    readonly scope: DiscoverySession['scope'];
+    readonly proposals: readonly ClarificationProposal[];
+    readonly historicalProposals: readonly ClarificationProposal[];
+    readonly remediationPaths: readonly NonDecisionRemediationPath[];
+  }> {
+    const productId = createProductId(input.productId);
+    const sessionId = createDiscoverySessionId(input.sessionId);
+    const session = await this.deps.jobRepository.getDiscoverySession(sessionId, productId);
+    if (!session) {
+      throw new DiscoverySessionNotFoundError(sessionId);
+    }
+    if (session.scope.kind !== 'initiative') {
+      throw new DomainError(
+        'Clarification proposals require an initiative-scoped discovery session'
+      );
+    }
+
+    const allProposals = await this.deps.requirementsRepository.listClarificationProposals(
+      session.scope,
+      { sessionId: session.id, includeHistory: true }
+    );
+    const remediationPaths =
+      await this.deps.requirementsRepository.listClarificationRemediationPaths(session.scope, {
+        sessionId: session.id
+      });
+
+    return {
+      sessionId: session.id,
+      scope: session.scope,
+      proposals: rankClarificationProposals(
+        allProposals.filter((p) => p.status !== 'SUPERSEDED' && p.status !== 'STALE')
+      ),
+      historicalProposals: rankClarificationProposals(
+        allProposals.filter((p) => p.status === 'SUPERSEDED' || p.status === 'STALE')
+      ),
+      remediationPaths
+    };
+  }
+}
+
+export class GetDiscoveryProposalUseCase {
+  constructor(private readonly deps: DiscoveryUseCaseDeps) {}
+
+  async execute(input: {
+    readonly productId: string;
+    readonly sessionId: string;
+    readonly proposalId: string;
+  }): Promise<{ readonly proposal: ClarificationProposal }> {
+    const productId = createProductId(input.productId);
+    const sessionId = createDiscoverySessionId(input.sessionId);
+    const proposalId = createClarificationProposalId(input.proposalId);
+
+    const session = await this.deps.jobRepository.getDiscoverySession(sessionId, productId);
+    if (!session) {
+      throw new DiscoverySessionNotFoundError(sessionId);
+    }
+    if (session.scope.kind !== 'initiative') {
+      throw new ClarificationProposalNotFoundError(
+        `ClarificationProposal '${proposalId}' was not found in session '${sessionId}'`
+      );
+    }
+
+    const proposal = await this.deps.requirementsRepository.getClarificationProposal(
+      proposalId,
+      session.scope
+    );
+    if (!proposal || (proposal.sessionId && proposal.sessionId !== session.id)) {
+      throw new ClarificationProposalNotFoundError(
+        `ClarificationProposal '${proposalId}' was not found in session '${sessionId}'`
+      );
+    }
+
+    return { proposal };
   }
 }
 

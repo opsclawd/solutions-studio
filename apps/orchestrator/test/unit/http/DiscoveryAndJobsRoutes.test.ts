@@ -117,7 +117,7 @@ describe('HTTP API: Discovery Sessions & Background Jobs', () => {
     expect(detailRes.statusCode).toBe(200);
     expect(detailRes.json().session.status).toBe('completed');
     expect(detailRes.json().latestJob.status).toBe('succeeded');
-    expect(detailRes.json().latestJob.checkpoints).toHaveLength(4);
+    expect(detailRes.json().latestJob.checkpoints).toHaveLength(5);
     expect(detailRes.json().attempts).toHaveLength(1);
 
     // Simulate process restart against same storeDir
@@ -216,5 +216,62 @@ describe('HTTP API: Discovery Sessions & Background Jobs', () => {
     });
     expect(resumeCancelled.statusCode).toBe(409);
     expect(resumeCancelled.json().code).toBe('INVALID_JOB_STATE_TRANSITION');
+  });
+
+  it('generates, lists, and fetches clarification proposals with cross-product isolation', async () => {
+    const prodA = await createProduct('Proposal Prod A', 'prop-prod-a');
+    const prodB = await createProduct('Proposal Prod B', 'prop-prod-b');
+    const initRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodA}/initiatives`,
+      headers: FOUNDER_HEADERS,
+      payload: { name: 'Init A', slug: 'init-a' }
+    });
+    expect(initRes.statusCode).toBe(201);
+    const initiativeId = initRes.json().id as string;
+
+    const startRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodA}/discovery-sessions`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        initiativeId,
+        title: 'Proposal Session',
+        featureIntentSummary: 'Test proposals'
+      }
+    });
+    expect(startRes.statusCode).toBe(201);
+    const sessionId = startRes.json().session.id as string;
+
+    const genRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodA}/discovery-sessions/${sessionId}/proposals/generate`,
+      headers: FOUNDER_HEADERS,
+      payload: {}
+    });
+    expect(genRes.statusCode).toBe(200);
+    expect(genRes.json().proposals).toEqual([]);
+
+    const listRes = await server.inject({
+      method: 'GET',
+      url: `/api/products/${prodA}/discovery-sessions/${sessionId}/proposals`,
+      headers: VIEWER_HEADERS
+    });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.json().proposals).toEqual([]);
+
+    const missingPropRes = await server.inject({
+      method: 'GET',
+      url: `/api/products/${prodA}/discovery-sessions/${sessionId}/proposals/prop-nonexistent`,
+      headers: VIEWER_HEADERS
+    });
+    expect(missingPropRes.statusCode).toBe(404);
+
+    const crossListRes = await server.inject({
+      method: 'GET',
+      url: `/api/products/${prodB}/discovery-sessions/${sessionId}/proposals`,
+      headers: VIEWER_HEADERS
+    });
+    expect(crossListRes.statusCode).toBe(404);
   });
 });

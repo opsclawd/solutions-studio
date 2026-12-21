@@ -2,13 +2,25 @@ import type { z } from 'zod';
 import type {
   AnalyzeDiscoverySessionRequestDtoSchema,
   AnalyzeDiscoverySessionResponseDtoSchema,
+  ClarificationProposalDtoSchema,
+  ClarificationProposalGenerationItemDtoSchema,
+  ClarificationProposalGenerationResponseDtoSchema,
   CompileDiscoverySessionRequestDtoSchema,
   CompileDiscoverySessionResponseDtoSchema,
   ConfirmedDesignObservationInputDtoSchema,
+  DesignProposalReferenceDtoSchema,
   DiscoverySessionDetailResponseDtoSchema,
   DiscoverySessionDtoSchema,
   DiscoverySessionStatusSchema,
+  EstablishedFactDtoSchema,
+  GenerateClarificationProposalsRequestDtoSchema,
+  GenerateClarificationProposalsResponseDtoSchema,
+  GetClarificationProposalResponseDtoSchema,
+  ListClarificationProposalsResponseDtoSchema,
   ListDiscoverySessionsResponseDtoSchema,
+  NonDecisionRemediationPathDtoSchema,
+  ProposalAlternativeDtoSchema,
+  ProposalGenerationProvenanceDtoSchema,
   StartDiscoverySessionRequestDtoSchema,
   StartDiscoverySessionResponseDtoSchema,
   WaitingDecisionSummaryDtoSchema
@@ -41,4 +53,28 @@ export type AnalyzeDiscoverySessionRequestDto = z.infer<
 >;
 export type AnalyzeDiscoverySessionResponseDto = z.infer<
   typeof AnalyzeDiscoverySessionResponseDtoSchema
+>;
+export type DesignProposalReferenceDto = z.infer<typeof DesignProposalReferenceDtoSchema>;
+export type EstablishedFactDto = z.infer<typeof EstablishedFactDtoSchema>;
+export type ProposalAlternativeDto = z.infer<typeof ProposalAlternativeDtoSchema>;
+export type ProposalGenerationProvenanceDto = z.infer<typeof ProposalGenerationProvenanceDtoSchema>;
+export type ClarificationProposalDto = z.infer<typeof ClarificationProposalDtoSchema>;
+export type NonDecisionRemediationPathDto = z.infer<typeof NonDecisionRemediationPathDtoSchema>;
+export type ClarificationProposalGenerationItemDto = z.infer<
+  typeof ClarificationProposalGenerationItemDtoSchema
+>;
+export type ClarificationProposalGenerationResponseDto = z.infer<
+  typeof ClarificationProposalGenerationResponseDtoSchema
+>;
+export type GenerateClarificationProposalsRequestDto = z.infer<
+  typeof GenerateClarificationProposalsRequestDtoSchema
+>;
+export type GenerateClarificationProposalsResponseDto = z.infer<
+  typeof GenerateClarificationProposalsResponseDtoSchema
+>;
+export type ListClarificationProposalsResponseDto = z.infer<
+  typeof ListClarificationProposalsResponseDtoSchema
+>;
+export type GetClarificationProposalResponseDto = z.infer<
+  typeof GetClarificationProposalResponseDtoSchema
 >;

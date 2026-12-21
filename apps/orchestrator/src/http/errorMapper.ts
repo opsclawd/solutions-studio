@@ -55,6 +55,15 @@ import {
   InvalidCandidateReferenceError
 } from '../application/use-cases/CompileRequirementsErrors.js';
 import {
+  ClarificationProposalNotFoundError,
+  ConflictingClarificationProposalError,
+  DuplicateClarificationProposalError,
+  InvalidProposalReferenceError,
+  MalformedClarificationProposalError,
+  UncoveredBlockingFindingsError,
+  UnsupportedProposalChoiceError
+} from '../application/use-cases/ClarificationProposalErrors.js';
+import {
   UnknownProductError,
   UnknownInitiativeError,
   DuplicateProductSlugError,
@@ -1408,6 +1417,27 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 422,
       body: { code: 'INCOMPLETE_COMPILATION_CONTEXT', message: error.message }
+    };
+  }
+
+  if (error instanceof ClarificationProposalNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'CLARIFICATION_PROPOSAL_NOT_FOUND', message: error.message }
+    };
+  }
+
+  if (
+    error instanceof MalformedClarificationProposalError ||
+    error instanceof InvalidProposalReferenceError ||
+    error instanceof UnsupportedProposalChoiceError ||
+    error instanceof DuplicateClarificationProposalError ||
+    error instanceof ConflictingClarificationProposalError ||
+    error instanceof UncoveredBlockingFindingsError
+  ) {
+    return {
+      statusCode: 422,
+      body: { code: 'INVALID_CLARIFICATION_PROPOSAL', message: error.message }
     };
   }
 

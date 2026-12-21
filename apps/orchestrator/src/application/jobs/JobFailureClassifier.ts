@@ -28,6 +28,14 @@ import {
   UnresolvedRequirementKeyError
 } from '../use-cases/CompileRequirementsErrors.js';
 import {
+  ConflictingClarificationProposalError,
+  DuplicateClarificationProposalError,
+  InvalidProposalReferenceError,
+  MalformedClarificationProposalError,
+  UncoveredBlockingFindingsError,
+  UnsupportedProposalChoiceError
+} from '../use-cases/ClarificationProposalErrors.js';
+import {
   ContextEvidenceIntegrityError,
   UnknownContextManifestError
 } from '../use-cases/product/ContextAssemblyErrors.js';
@@ -169,12 +177,30 @@ export function classifyJobFailure(
     });
   }
 
-  if (error instanceof MalformedGenerationOutputError) {
+  if (
+    error instanceof MalformedGenerationOutputError ||
+    error instanceof MalformedClarificationProposalError
+  ) {
     return Object.freeze({
       ...base,
       category: 'validation-error',
       code: 'MALFORMED_GENERATION_OUTPUT',
       retryable: true
+    });
+  }
+
+  if (
+    error instanceof InvalidProposalReferenceError ||
+    error instanceof UnsupportedProposalChoiceError ||
+    error instanceof DuplicateClarificationProposalError ||
+    error instanceof ConflictingClarificationProposalError ||
+    error instanceof UncoveredBlockingFindingsError
+  ) {
+    return Object.freeze({
+      ...base,
+      category: 'validation-error',
+      code: 'INVALID_CLARIFICATION_PROPOSAL',
+      retryable: false
     });
   }
 

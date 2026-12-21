@@ -98,6 +98,27 @@ import {
   isReservedLegacyProductId,
   isReservedLegacyInitiativeId,
   validateLegacyScopeMigration,
+  createClarificationProposal,
+  createNonDecisionRemediationPath,
+  createClarificationProposalId,
+  createDiscoverySessionId,
+  createRemediationPathId,
+  createContextManifestId,
+  type Instant,
+  type ClarificationProposal,
+  type ClarificationProposalId,
+  type ClarificationProposalStatus,
+  type ProposalAuthorityClass,
+  type DesignResolutionImpact,
+  type ProposalAlternative,
+  type EstablishedFact,
+  type DesignProposalReference,
+  type ProposalGenerationProvenance,
+  type DiscoverySessionId,
+  type NonDecisionRemediationPath,
+  type RemediationPathKind,
+  type RemediationPathStatus,
+  type EvidenceReference,
   validatePlanningScope,
   CrossScopeOwnershipError,
   InvalidScopeError,
@@ -6865,5 +6886,478 @@ export class PostgresRequirementsRepository
       [designArtifactId.trim()]
     );
     return Object.freeze(result.rows.map((r) => this.mapDesignArtifactRevisionRow(r)));
+  }
+
+  private parseJsonValue<T>(value: unknown): T {
+    if (typeof value === 'string') {
+      return JSON.parse(value) as T;
+    }
+    return value as T;
+  }
+
+  private toIsoTimestamp(value: string | Date): Instant {
+    return createInstant(value instanceof Date ? value.toISOString() : value);
+  }
+
+  private mapClarificationProposalRow(row: {
+    id: string;
+    version: number;
+    product_id: string;
+    initiative_id: string;
+    session_id: string | null;
+    context_manifest_id: string | null;
+    context_manifest_hash: string | null;
+    input_digest: string;
+    group_key: string;
+    status: string;
+    authority_class: string;
+    requires_founder_decision: boolean;
+    finding_ids: unknown;
+    finding_stable_keys: unknown;
+    affected_requirement_revision_ids: unknown;
+    affected_scope_summary: string;
+    question: string;
+    why_material: string;
+    alternatives: unknown;
+    recommended_alternative_id: string;
+    recommendation_rationale: string;
+    recommendation_tradeoffs: unknown;
+    recommendation_status: string;
+    evidence: unknown;
+    established_facts: unknown;
+    explicit_assumptions: unknown;
+    is_design_related: boolean;
+    design_resolution_impact: string | null;
+    design_references: unknown;
+    generation_provenance: unknown;
+    priority_rank: number | null;
+    supersedes_proposal_id: string | null;
+    superseded_by_proposal_id: string | null;
+    stale_reason: string | null;
+    selected_alternative_id: string | null;
+    modified_decision_content: string | null;
+    decision_rationale: string | null;
+    answered_by: string | null;
+    answered_at: string | Date | null;
+    created_by: string;
+    created_at: string | Date;
+    updated_at: string | Date;
+  }): ClarificationProposal {
+    return createClarificationProposal({
+      id: createClarificationProposalId(row.id),
+      version: Number(row.version),
+      scope: createInitiativeScope(row.product_id, row.initiative_id),
+      ...(row.session_id ? { sessionId: createDiscoverySessionId(row.session_id) } : {}),
+      ...(row.context_manifest_id && row.context_manifest_hash
+        ? {
+            contextManifestId: createContextManifestId(row.context_manifest_id),
+            contextManifestHash: row.context_manifest_hash
+          }
+        : {}),
+      inputDigest: row.input_digest,
+      groupKey: row.group_key,
+      status: row.status as ClarificationProposalStatus,
+      authorityClass: row.authority_class as ProposalAuthorityClass,
+      requiresFounderDecision: Boolean(row.requires_founder_decision),
+      findingIds: this.parseJsonValue<FindingId[]>(row.finding_ids),
+      ...(row.finding_stable_keys !== null
+        ? { findingStableKeys: this.parseJsonValue<string[]>(row.finding_stable_keys) }
+        : {}),
+      affectedRequirementRevisionIds: this.parseJsonValue<RequirementRevisionId[]>(
+        row.affected_requirement_revision_ids
+      ),
+      affectedScopeSummary: row.affected_scope_summary,
+      question: row.question,
+      whyMaterial: row.why_material,
+      alternatives: this.parseJsonValue<ProposalAlternative[]>(row.alternatives),
+      recommendedAlternativeId: row.recommended_alternative_id,
+      recommendationRationale: row.recommendation_rationale,
+      recommendationTradeoffs: this.parseJsonValue<string[]>(row.recommendation_tradeoffs),
+      recommendationStatus: row.recommendation_status as 'proposed',
+      evidence: this.parseJsonValue<EvidenceReference[]>(row.evidence),
+      establishedFacts: this.parseJsonValue<EstablishedFact[]>(row.established_facts),
+      explicitAssumptions: this.parseJsonValue<string[]>(row.explicit_assumptions),
+      isDesignRelated: Boolean(row.is_design_related),
+      ...(row.design_resolution_impact
+        ? { designResolutionImpact: row.design_resolution_impact as DesignResolutionImpact }
+        : {}),
+      designReferences: this.parseJsonValue<DesignProposalReference[]>(row.design_references),
+      ...(row.generation_provenance !== null
+        ? {
+            generationProvenance: this.parseJsonValue<ProposalGenerationProvenance>(
+              row.generation_provenance
+            )
+          }
+        : {}),
+      ...(row.priority_rank !== null ? { priorityRank: Number(row.priority_rank) } : {}),
+      ...(row.supersedes_proposal_id
+        ? { supersedesProposalId: createClarificationProposalId(row.supersedes_proposal_id) }
+        : {}),
+      ...(row.superseded_by_proposal_id
+        ? { supersededByProposalId: createClarificationProposalId(row.superseded_by_proposal_id) }
+        : {}),
+      ...(row.stale_reason !== null ? { staleReason: row.stale_reason } : {}),
+      ...(row.selected_alternative_id !== null
+        ? { selectedAlternativeId: row.selected_alternative_id }
+        : {}),
+      ...(row.modified_decision_content !== null
+        ? { modifiedDecisionContent: row.modified_decision_content }
+        : {}),
+      ...(row.decision_rationale !== null ? { decisionRationale: row.decision_rationale } : {}),
+      ...(row.answered_by !== null ? { answeredBy: createActorId(row.answered_by) } : {}),
+      ...(row.answered_at !== null ? { answeredAt: this.toIsoTimestamp(row.answered_at) } : {}),
+      createdBy: createActorId(row.created_by),
+      createdAt: this.toIsoTimestamp(row.created_at),
+      updatedAt: this.toIsoTimestamp(row.updated_at)
+    });
+  }
+
+  private mapRemediationPathRow(row: {
+    id: string;
+    product_id: string;
+    initiative_id: string;
+    session_id: string | null;
+    context_manifest_id: string | null;
+    context_manifest_hash: string | null;
+    input_digest: string;
+    finding_id: string;
+    finding_stable_key: string | null;
+    remediation_kind: string;
+    status: string;
+    action_required: string;
+    rationale: string;
+    missing_evidence: unknown;
+    evidence: unknown;
+    design_references: unknown;
+    superseded_by_remediation_path_id: string | null;
+    resolved_at: string | Date | null;
+    resolution_reason: string | null;
+    created_by: string;
+    created_at: string | Date;
+    updated_at: string | Date;
+  }): NonDecisionRemediationPath {
+    return createNonDecisionRemediationPath({
+      id: createRemediationPathId(row.id),
+      scope: createInitiativeScope(row.product_id, row.initiative_id),
+      ...(row.session_id ? { sessionId: createDiscoverySessionId(row.session_id) } : {}),
+      ...(row.context_manifest_id && row.context_manifest_hash
+        ? {
+            contextManifestId: createContextManifestId(row.context_manifest_id),
+            contextManifestHash: row.context_manifest_hash
+          }
+        : {}),
+      inputDigest: row.input_digest,
+      findingId: createFindingId(row.finding_id),
+      ...(row.finding_stable_key !== null ? { findingStableKey: row.finding_stable_key } : {}),
+      remediationKind: row.remediation_kind as RemediationPathKind,
+      status: row.status as RemediationPathStatus,
+      actionRequired: row.action_required,
+      rationale: row.rationale,
+      missingEvidence: this.parseJsonValue<string[]>(row.missing_evidence),
+      evidence: this.parseJsonValue<EvidenceReference[]>(row.evidence),
+      designReferences: this.parseJsonValue<DesignProposalReference[]>(row.design_references),
+      ...(row.superseded_by_remediation_path_id !== null
+        ? {
+            supersededByRemediationPathId: createRemediationPathId(
+              row.superseded_by_remediation_path_id
+            )
+          }
+        : {}),
+      ...(row.resolved_at !== null ? { resolvedAt: this.toIsoTimestamp(row.resolved_at) } : {}),
+      ...(row.resolution_reason !== null ? { resolutionReason: row.resolution_reason } : {}),
+      createdBy: createActorId(row.created_by),
+      createdAt: this.toIsoTimestamp(row.created_at),
+      updatedAt: this.toIsoTimestamp(row.updated_at)
+    });
+  }
+
+  async saveClarificationProposal(proposal: ClarificationProposal): Promise<void> {
+    assertSafeIdentifier(proposal.id, 'clarificationProposalId');
+    await this.activeDb.query(
+      `INSERT INTO clarification_proposals (
+        id, version, product_id, initiative_id, session_id,
+        context_manifest_id, context_manifest_hash, input_digest, group_key,
+        status, authority_class, requires_founder_decision,
+        finding_ids, finding_stable_keys, affected_requirement_revision_ids,
+        affected_scope_summary, question, why_material, alternatives,
+        recommended_alternative_id, recommendation_rationale, recommendation_tradeoffs,
+        recommendation_status, evidence, established_facts, explicit_assumptions,
+        is_design_related, design_resolution_impact, design_references,
+        generation_provenance, priority_rank, supersedes_proposal_id,
+        superseded_by_proposal_id, stale_reason, selected_alternative_id,
+        modified_decision_content, decision_rationale, answered_by, answered_at,
+        created_by, created_at, updated_at
+      ) VALUES (
+        $1, $2, $3, $4, $5,
+        $6, $7, $8, $9,
+        $10, $11, $12,
+        $13::jsonb, $14::jsonb, $15::jsonb,
+        $16, $17, $18, $19::jsonb,
+        $20, $21, $22::jsonb,
+        $23, $24::jsonb, $25::jsonb, $26::jsonb,
+        $27, $28, $29::jsonb,
+        $30::jsonb, $31, $32,
+        $33, $34, $35,
+        $36, $37, $38, $39,
+        $40, $41, $42
+      );`,
+      [
+        proposal.id,
+        proposal.version,
+        proposal.scope.productId,
+        proposal.scope.initiativeId,
+        proposal.sessionId ?? null,
+        proposal.contextManifestId ?? null,
+        proposal.contextManifestHash ?? null,
+        proposal.inputDigest,
+        proposal.groupKey,
+        proposal.status,
+        proposal.authorityClass,
+        proposal.requiresFounderDecision,
+        JSON.stringify(proposal.findingIds),
+        proposal.findingStableKeys ? JSON.stringify(proposal.findingStableKeys) : null,
+        JSON.stringify(proposal.affectedRequirementRevisionIds),
+        proposal.affectedScopeSummary,
+        proposal.question,
+        proposal.whyMaterial,
+        JSON.stringify(proposal.alternatives),
+        proposal.recommendedAlternativeId,
+        proposal.recommendationRationale,
+        JSON.stringify(proposal.recommendationTradeoffs),
+        proposal.recommendationStatus,
+        JSON.stringify(proposal.evidence),
+        JSON.stringify(proposal.establishedFacts),
+        JSON.stringify(proposal.explicitAssumptions),
+        proposal.isDesignRelated,
+        proposal.designResolutionImpact ?? null,
+        JSON.stringify(proposal.designReferences),
+        proposal.generationProvenance ? JSON.stringify(proposal.generationProvenance) : null,
+        proposal.priorityRank ?? null,
+        proposal.supersedesProposalId ?? null,
+        proposal.supersededByProposalId ?? null,
+        proposal.staleReason ?? null,
+        proposal.selectedAlternativeId ?? null,
+        proposal.modifiedDecisionContent ?? null,
+        proposal.decisionRationale ?? null,
+        proposal.answeredBy ?? null,
+        proposal.answeredAt ?? null,
+        proposal.createdBy,
+        proposal.createdAt,
+        proposal.updatedAt
+      ]
+    );
+  }
+
+  async updateClarificationProposal(
+    proposal: ClarificationProposal,
+    expectedVersion?: number
+  ): Promise<void> {
+    assertSafeIdentifier(proposal.id, 'clarificationProposalId');
+    const params: unknown[] = [
+      proposal.version,
+      proposal.status,
+      JSON.stringify(proposal.findingIds),
+      proposal.findingStableKeys ? JSON.stringify(proposal.findingStableKeys) : null,
+      proposal.supersedesProposalId ?? null,
+      proposal.supersededByProposalId ?? null,
+      proposal.staleReason ?? null,
+      proposal.selectedAlternativeId ?? null,
+      proposal.modifiedDecisionContent ?? null,
+      proposal.decisionRationale ?? null,
+      proposal.answeredBy ?? null,
+      proposal.answeredAt ?? null,
+      proposal.updatedAt,
+      proposal.id,
+      proposal.scope.productId,
+      proposal.scope.initiativeId
+    ];
+    let whereExtra = '';
+    if (expectedVersion !== undefined) {
+      params.push(expectedVersion);
+      whereExtra = ` AND version = $${params.length}`;
+    }
+
+    const result = await this.activeDb.query(
+      `UPDATE clarification_proposals
+       SET version = $1,
+           status = $2,
+           finding_ids = $3::jsonb,
+           finding_stable_keys = $4::jsonb,
+           supersedes_proposal_id = $5,
+           superseded_by_proposal_id = $6,
+           stale_reason = $7,
+           selected_alternative_id = $8,
+           modified_decision_content = $9,
+           decision_rationale = $10,
+           answered_by = $11,
+           answered_at = $12,
+           updated_at = $13
+       WHERE id = $14 AND product_id = $15 AND initiative_id = $16${whereExtra};`,
+      params
+    );
+    if ((result.rowCount ?? 0) === 0) {
+      const existing = await this.getClarificationProposal(proposal.id, proposal.scope);
+      if (existing && expectedVersion !== undefined && existing.version !== expectedVersion) {
+        throw new OptimisticConcurrencyConflictError(
+          `ClarificationProposal '${proposal.id}' version conflict: expected ${expectedVersion}, actual ${existing.version}`
+        );
+      }
+      throw new Error(`ClarificationProposal '${proposal.id}' not found in scope`);
+    }
+  }
+
+  async getClarificationProposal(
+    id: ClarificationProposalId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<ClarificationProposal | undefined> {
+    assertSafeIdentifier(id, 'clarificationProposalId');
+    const validatedScope = validatePlanningScope(scope);
+    const result =
+      validatedScope.kind === 'product'
+        ? await this.activeDb.query<
+            Parameters<PostgresRequirementsRepository['mapClarificationProposalRow']>[0]
+          >(`SELECT * FROM clarification_proposals WHERE id = $1 AND product_id = $2;`, [
+            id.trim(),
+            validatedScope.productId
+          ])
+        : await this.activeDb.query<
+            Parameters<PostgresRequirementsRepository['mapClarificationProposalRow']>[0]
+          >(
+            `SELECT * FROM clarification_proposals WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`,
+            [id.trim(), validatedScope.productId, validatedScope.initiativeId]
+          );
+    if (result.rows.length === 0) {
+      return undefined;
+    }
+    return this.mapClarificationProposalRow(result.rows[0]);
+  }
+
+  async listClarificationProposals(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId; readonly includeHistory?: boolean }
+  ): Promise<readonly ClarificationProposal[]> {
+    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const params: unknown[] = [validatedScope.productId, validatedScope.initiativeId];
+    const clauses: string[] = ['product_id = $1', 'initiative_id = $2'];
+
+    if (options?.sessionId !== undefined) {
+      assertSafeIdentifier(options.sessionId, 'sessionId');
+      params.push(options.sessionId.trim());
+      clauses.push(`session_id = $${params.length}`);
+    }
+    if (options?.includeHistory !== true) {
+      clauses.push(`status NOT IN ('SUPERSEDED', 'STALE')`);
+    }
+
+    const result = await this.activeDb.query<
+      Parameters<PostgresRequirementsRepository['mapClarificationProposalRow']>[0]
+    >(
+      `SELECT * FROM clarification_proposals
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY COALESCE(priority_rank, 2147483647) ASC, group_key ASC, id ASC;`,
+      params
+    );
+    return Object.freeze(result.rows.map((r) => this.mapClarificationProposalRow(r)));
+  }
+
+  async saveClarificationRemediationPath(path: NonDecisionRemediationPath): Promise<void> {
+    assertSafeIdentifier(path.id, 'remediationPathId');
+    await this.activeDb.query(
+      `INSERT INTO clarification_remediation_paths (
+        id, product_id, initiative_id, session_id,
+        context_manifest_id, context_manifest_hash, input_digest,
+        finding_id, finding_stable_key, remediation_kind, status,
+        action_required, rationale, missing_evidence, evidence, design_references,
+        superseded_by_remediation_path_id, resolved_at, resolution_reason,
+        created_by, created_at, updated_at
+      ) VALUES (
+        $1, $2, $3, $4,
+        $5, $6, $7,
+        $8, $9, $10, $11,
+        $12, $13, $14::jsonb, $15::jsonb, $16::jsonb,
+        $17, $18, $19,
+        $20, $21, $22
+      );`,
+      [
+        path.id,
+        path.scope.productId,
+        path.scope.initiativeId,
+        path.sessionId ?? null,
+        path.contextManifestId ?? null,
+        path.contextManifestHash ?? null,
+        path.inputDigest,
+        path.findingId,
+        path.findingStableKey ?? null,
+        path.remediationKind,
+        path.status,
+        path.actionRequired,
+        path.rationale,
+        JSON.stringify(path.missingEvidence),
+        JSON.stringify(path.evidence),
+        JSON.stringify(path.designReferences),
+        path.supersededByRemediationPathId ?? null,
+        path.resolvedAt ?? null,
+        path.resolutionReason ?? null,
+        path.createdBy,
+        path.createdAt,
+        path.updatedAt
+      ]
+    );
+  }
+
+  async updateClarificationRemediationPath(path: NonDecisionRemediationPath): Promise<void> {
+    assertSafeIdentifier(path.id, 'remediationPathId');
+    const result = await this.activeDb.query(
+      `UPDATE clarification_remediation_paths
+       SET finding_id = $1,
+           status = $2,
+           superseded_by_remediation_path_id = $3,
+           resolved_at = $4,
+           resolution_reason = $5,
+           updated_at = $6
+       WHERE id = $7 AND product_id = $8 AND initiative_id = $9;`,
+      [
+        path.findingId,
+        path.status,
+        path.supersededByRemediationPathId ?? null,
+        path.resolvedAt ?? null,
+        path.resolutionReason ?? null,
+        path.updatedAt,
+        path.id,
+        path.scope.productId,
+        path.scope.initiativeId
+      ]
+    );
+    if ((result.rowCount ?? 0) === 0) {
+      throw new Error(`NonDecisionRemediationPath '${path.id}' not found in scope`);
+    }
+  }
+
+  async listClarificationRemediationPaths(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId; readonly includeResolved?: boolean }
+  ): Promise<readonly NonDecisionRemediationPath[]> {
+    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const params: unknown[] = [validatedScope.productId, validatedScope.initiativeId];
+    const clauses: string[] = ['product_id = $1', 'initiative_id = $2'];
+
+    if (options?.sessionId !== undefined) {
+      assertSafeIdentifier(options.sessionId, 'sessionId');
+      params.push(options.sessionId.trim());
+      clauses.push(`session_id = $${params.length}`);
+    }
+    if (options?.includeResolved !== true) {
+      clauses.push(`status = 'OPEN'`);
+    }
+
+    const result = await this.activeDb.query<
+      Parameters<PostgresRequirementsRepository['mapRemediationPathRow']>[0]
+    >(
+      `SELECT * FROM clarification_remediation_paths
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY created_at ASC, id ASC;`,
+      params
+    );
+    return Object.freeze(result.rows.map((r) => this.mapRemediationPathRow(r)));
   }
 }
