@@ -28,8 +28,15 @@ import {
   LegacyScopeAssignmentError,
   InvalidScopeError,
   InvalidSnapshotCitationError,
-  UngroundedCapabilityClaimError
+  UngroundedCapabilityClaimError,
+  RequiredContextUnavailableError,
+  RequiredContextBudgetExceededError,
+  InvalidContextBudgetError
 } from '@solutions-studio/domain';
+import {
+  UnknownContextManifestError,
+  ContextEvidenceIntegrityError
+} from '../application/use-cases/product/ContextAssemblyErrors.js';
 import {
   UnknownProductError,
   UnknownInitiativeError,
@@ -1227,6 +1234,41 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 404,
       body: { code: 'DESIGN_ARTIFACT_NOT_FOUND', message: error.message }
+    };
+  }
+
+  if (error instanceof UnknownContextManifestError) {
+    return {
+      statusCode: 404,
+      body: { code: 'UNKNOWN_CONTEXT_MANIFEST', message: error.message }
+    };
+  }
+
+  if (error instanceof RequiredContextUnavailableError) {
+    return {
+      statusCode: 422,
+      body: { code: 'REQUIRED_CONTEXT_UNAVAILABLE', message: error.message }
+    };
+  }
+
+  if (error instanceof RequiredContextBudgetExceededError) {
+    return {
+      statusCode: 422,
+      body: { code: 'REQUIRED_CONTEXT_BUDGET_EXCEEDED', message: error.message }
+    };
+  }
+
+  if (error instanceof InvalidContextBudgetError) {
+    return {
+      statusCode: 400,
+      body: { code: 'INVALID_CONTEXT_BUDGET', message: error.message }
+    };
+  }
+
+  if (error instanceof ContextEvidenceIntegrityError) {
+    return {
+      statusCode: 409,
+      body: { code: 'CONTEXT_EVIDENCE_INTEGRITY_ERROR', message: error.message }
     };
   }
 

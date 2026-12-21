@@ -170,6 +170,7 @@ export class RestoreService {
         DELETE FROM candidate_findings;
         DELETE FROM requirement_revisions;
         DELETE FROM requirements;
+        DELETE FROM context_manifests;
         DELETE FROM design_artifact_revisions;
         DELETE FROM design_artifacts;
         DELETE FROM scoped_binary_objects;
@@ -534,6 +535,29 @@ export class RestoreService {
             jsonCol(row.payload_json),
             row.created_at,
             row.created_by
+          ]
+        );
+      }
+
+      // 3e. context_manifests
+      for (const row of await loadRows('context_manifests')) {
+        await tx.query(
+          `INSERT INTO context_manifests (
+             id, product_id, initiative_id, scope_kind, operation_type, context_hash,
+             completeness, total_included_bytes, created_at, created_by, payload_json
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id ?? null,
+            row.scope_kind,
+            row.operation_type,
+            row.context_hash,
+            row.completeness,
+            row.total_included_bytes,
+            row.created_at,
+            row.created_by,
+            jsonCol(row.payload_json)
           ]
         );
       }

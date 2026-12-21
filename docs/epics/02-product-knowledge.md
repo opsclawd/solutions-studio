@@ -42,3 +42,14 @@ pnpm --filter @ai-sdlc/api dev releases start --repo-id opsclawd/solutions-studi
 ```
 
 Verify exact candidate SHA, run cumulative regressions and relevant smoke tests; approve/promote only using SDLC operator policy. No automated agent may fabricate a human sign-off or real pilot evidence.
+
+## Local Knowledge-to-Context Workflow (#126)
+
+1. Start the orchestrator (`pnpm dev:orchestrator`) and web app (`pnpm dev:web`).
+2. Open `/products` to create a product and optional initiative, or open `/knowledge?productId=<productId>`.
+3. In **Knowledge Sources**, paste or upload Markdown/text evidence (vision, strategy, feature intent, policy).
+4. In **Design System & Packages** (optional — the no-design path is also valid), import a `product-design-system` or `initiative-design-package`. HTML/CSS/Markdown references are treated as inert text; binary screenshots are referenced by SHA-256 and dimensions with `imageAnalysisSupported: false`.
+5. In **Repositories & Snapshots** (or via the status bar **Refresh Repo Snapshot** button), register a read-only repository and capture a snapshot.
+6. In **Context Assembly & Preview**, configure operation type, relevance mode (`deterministic` or `advisory`), required/excluded sources, repository snapshot, design revision pins, and byte budgets, then click **Preview Context** (`POST /api/products/:productId/context/preview`) or **Save Manifest** (`POST /api/products/:productId/context-manifests`).
+7. Saved manifests appear in **Saved Context Manifests** (`GET /api/products/:productId/context-manifests`) and can be reopened (`GET /api/products/:productId/context-manifests/:manifestId`) to inspect exact historical evidence and live staleness after source, repository, or design updates.
+8. Use the status bar links to navigate to **Requirements Review** (`/review`), **Legacy Review**, or **Engineering Handoff** (`/handoff`).

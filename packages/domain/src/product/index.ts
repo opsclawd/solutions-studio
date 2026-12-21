@@ -7,4 +7,5 @@ export * from './RepositoryContextSnapshot.js';
 export * from './Initiative.js';
 export * from './DesignEvidence.js';
 export * from './DesignArtifact.js';
+export * from './ContextManifest.js';
 export * from './ScopeInvariants.js';

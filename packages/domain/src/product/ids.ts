@@ -6,6 +6,7 @@ export type RegisteredRepositoryId = string & { readonly __brand: 'RegisteredRep
 export type RepositorySnapshotId = string & { readonly __brand: 'RepositorySnapshotId' };
 export type DesignArtifactId = string & { readonly __brand: 'DesignArtifactId' };
 export type DesignArtifactRevisionId = string & { readonly __brand: 'DesignArtifactRevisionId' };
+export type ContextManifestId = string & { readonly __brand: 'ContextManifestId' };
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -43,4 +44,8 @@ export function createDesignArtifactId(value: string): DesignArtifactId {
 
 export function createDesignArtifactRevisionId(value: string): DesignArtifactRevisionId {
   return assertValidIdentifier(value, 'DesignArtifactRevisionId') as DesignArtifactRevisionId;
+}
+
+export function createContextManifestId(value: string): ContextManifestId {
+  return assertValidIdentifier(value, 'ContextManifestId') as ContextManifestId;
 }

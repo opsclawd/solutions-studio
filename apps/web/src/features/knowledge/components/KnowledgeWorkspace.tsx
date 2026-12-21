@@ -5,6 +5,7 @@ import Link from 'next/link';
 import type {
   InitiativeDto,
   ProductDto,
+  RegisteredRepositoryDto,
   SourceCategoryDto,
   SourceDetailResponseDto,
   SourceImpactResponseDto,
@@ -14,6 +15,9 @@ import type {
   SourceSummaryDto
 } from '@solutions-studio/contracts';
 import { getProductDetail } from '../../products/api/productsApi';
+import { listRepositories } from '../../products/api/repositoriesApi';
+import { refreshRepositorySnapshot } from '../../products/api/repositorySnapshotsApi';
+import { RepositorySnapshotPanel } from '../../products/components/RepositorySnapshotPanel';
 import { ScopeHeaderBar } from '../../products/components/ScopeHeaderBar';
 import { ApiError } from '../../review/api/client';
 import {
@@ -27,6 +31,7 @@ import {
   setActiveSourceRevision,
   updateSourceMetadata
 } from '../api/sourcesApi';
+import { ContextAssemblyPanel } from './ContextAssemblyPanel';
 import { DesignPackagesPanel } from './DesignPackagesPanel';
 
 export interface KnowledgeWorkspaceProps {
@@ -85,9 +90,13 @@ function validateClientFile(
 }
 
 export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspaceProps) {
-  const [workspaceSection, setWorkspaceSection] = useState<'sources' | 'design'>('sources');
+  const [workspaceSection, setWorkspaceSection] = useState<
+    'sources' | 'design' | 'repositories' | 'context'
+  >('sources');
   const [product, setProduct] = useState<ProductDto | undefined>(undefined);
   const [initiatives, setInitiatives] = useState<readonly InitiativeDto[]>([]);
+  const [repositories, setRepositories] = useState<readonly RegisteredRepositoryDto[]>([]);
+  const [refreshingRepo, setRefreshingRepo] = useState(false);
   const [sources, setSources] = useState<readonly SourceSummaryDto[]>([]);
   const [limits, setLimits] = useState<SourceIntakeLimitsDto>({
     maxSourceBytes: 262_144,
@@ -158,7 +167,7 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
     setLoading(true);
     setError(null);
     try {
-      const [detailRes, listRes] = await Promise.all([
+      const [detailRes, listRes, reposRes] = await Promise.all([
         getProductDetail(productId),
         listSources(productId, {
           ...(categoryFilter ? { category: categoryFilter } : {}),
@@ -167,12 +176,14 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
             : scopeFilter !== 'all'
               ? { scopeKind: 'initiative', initiativeId: scopeFilter }
               : {})
-        })
+        }),
+        listRepositories(productId)
       ]);
       setProduct(detailRes.product);
       setInitiatives(detailRes.initiatives);
       setSources(listRes.sources);
       setLimits(listRes.limits);
+      setRepositories(reposRes.repositories);
     } catch (err) {
       setError(formatError(err));
     } finally {
@@ -457,7 +468,85 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
           </div>
         </div>
 
-        <div className="flex gap-2 border-b border-gray-200 pb-2">
+        {/* Workspace Status & Navigation Bar */}
+        <div
+          data-testid="knowledge-status-bar"
+          className="bg-white border border-gray-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-4">
+            <span>
+              <strong>Active Sources:</strong>{' '}
+              {sources.filter((s) => s.lifecycleState === 'ACTIVE').length}
+            </span>
+            <span>
+              <strong>Repositories:</strong>{' '}
+              {repositories.filter((r) => r.status === 'ACTIVE').length > 0
+                ? (() => {
+                    const activeRepo = repositories.find((r) => r.status === 'ACTIVE')!;
+                    return `${activeRepo.repositorySlug} (${activeRepo.refreshStatus}${activeRepo.lastVerifiedCommitSha ? ` · ${activeRepo.lastVerifiedCommitSha.slice(0, 7)}` : ''})`;
+                  })()
+                : 'None registered'}
+            </span>
+            {repositories.find((r) => r.status === 'ACTIVE') && !isReadOnly && (
+              <button
+                type="button"
+                disabled={refreshingRepo}
+                data-testid="quick-refresh-repo-button"
+                onClick={async () => {
+                  const activeRepo = repositories.find((r) => r.status === 'ACTIVE');
+                  if (!activeRepo || !productId) return;
+                  setRefreshingRepo(true);
+                  setError(null);
+                  try {
+                    await refreshRepositorySnapshot(productId, activeRepo.id);
+                    await refreshSources();
+                    setNotice(`Refreshed repository snapshot for ${activeRepo.repositorySlug}.`);
+                  } catch (err) {
+                    setError(formatError(err));
+                  } finally {
+                    setRefreshingRepo(false);
+                  }
+                }}
+                className="px-2.5 py-1 rounded border border-gray-300 bg-white hover:bg-gray-50 font-medium disabled:opacity-50"
+              >
+                {refreshingRepo ? 'Refreshing...' : 'Refresh Repo Snapshot'}
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-3">
+            <Link
+              href={
+                initiativeId
+                  ? `/review?productId=${encodeURIComponent(productId)}&initiativeId=${encodeURIComponent(initiativeId)}`
+                  : `/review?productId=${encodeURIComponent(productId)}`
+              }
+              data-testid="knowledge-link-review"
+              className="text-indigo-700 hover:underline font-medium"
+            >
+              Requirements Review →
+            </Link>
+            <Link
+              href="/review"
+              data-testid="knowledge-link-legacy-review"
+              className="text-gray-600 hover:underline"
+            >
+              Legacy Review
+            </Link>
+            <Link
+              href={
+                initiativeId
+                  ? `/handoff?productId=${encodeURIComponent(productId)}&initiativeId=${encodeURIComponent(initiativeId)}`
+                  : `/handoff?productId=${encodeURIComponent(productId)}`
+              }
+              data-testid="knowledge-link-handoff"
+              className="text-indigo-700 hover:underline font-medium"
+            >
+              Engineering Handoff →
+            </Link>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2 border-b border-gray-200 pb-2">
           <button
             type="button"
             onClick={() => setWorkspaceSection('sources')}
@@ -482,6 +571,30 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
           >
             Design System & Packages
           </button>
+          <button
+            type="button"
+            onClick={() => setWorkspaceSection('repositories')}
+            data-testid="workspace-tab-repositories"
+            className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
+              workspaceSection === 'repositories'
+                ? 'bg-gray-900 text-white'
+                : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'
+            }`}
+          >
+            Repositories & Snapshots
+          </button>
+          <button
+            type="button"
+            onClick={() => setWorkspaceSection('context')}
+            data-testid="workspace-tab-context"
+            className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
+              workspaceSection === 'context'
+                ? 'bg-gray-900 text-white'
+                : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'
+            }`}
+          >
+            Context Assembly & Preview
+          </button>
         </div>
 
         {workspaceSection === 'design' && productId ? (
@@ -492,6 +605,50 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
                 ? scopeFilter
                 : initiativeId
             }
+          />
+        ) : workspaceSection === 'repositories' && productId ? (
+          repositories.length > 0 ? (
+            <RepositorySnapshotPanel
+              productId={productId}
+              repositories={repositories}
+              isReadOnly={isReadOnly}
+              onRepositoryUpdated={() => {
+                void refreshSources();
+              }}
+            />
+          ) : (
+            <div
+              data-testid="repositories-empty-state"
+              className="bg-white border border-gray-200 rounded-xl p-6 text-sm text-gray-600 space-y-2"
+            >
+              <p className="font-semibold text-gray-900">
+                No repositories registered for this product yet.
+              </p>
+              <p className="text-xs text-gray-500">
+                Register a read-only GitHub repository from the Products workspace to capture pinned
+                commit snapshots and capability analysis.
+              </p>
+              <div>
+                <Link
+                  href="/"
+                  className="inline-block text-xs font-medium text-indigo-600 hover:underline"
+                >
+                  Open Products Workspace
+                </Link>
+              </div>
+            </div>
+          )
+        ) : workspaceSection === 'context' && productId ? (
+          <ContextAssemblyPanel
+            productId={productId}
+            initiativeId={
+              scopeFilter && scopeFilter !== 'all' && scopeFilter !== 'product'
+                ? scopeFilter
+                : initiativeId
+            }
+            sources={sources}
+            repositories={repositories}
+            isReadOnly={isReadOnly}
           />
         ) : (
           <>

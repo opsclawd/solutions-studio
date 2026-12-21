@@ -130,8 +130,12 @@ import {
   ArchiveDesignArtifactUseCase,
   GetDesignContextUseCase,
   resolveDesignIntakeLimits,
-  type DesignIntakeLimits
+  type DesignIntakeLimits,
+  AssembleProductContextUseCase,
+  ListContextManifestsUseCase,
+  GetContextManifestUseCase
 } from '../application/use-cases/product/index.js';
+import { GenerationContextRelevanceAdvisor } from '../infrastructure/context/GenerationContextRelevanceAdvisor.js';
 import { buildServer } from './server.js';
 
 export interface ComposeHttpServerOptions {
@@ -639,6 +643,16 @@ export function composeOrchestratorHttpServer(
   const archiveDesignArtifactUseCase = new ArchiveDesignArtifactUseCase(repository);
   const getDesignContextUseCase = new GetDesignContextUseCase(repository);
 
+  const contextRelevanceAdvisor = generationGateway
+    ? new GenerationContextRelevanceAdvisor(generationGateway)
+    : undefined;
+  const assembleProductContextUseCase = new AssembleProductContextUseCase(
+    repository,
+    contextRelevanceAdvisor
+  );
+  const listContextManifestsUseCase = new ListContextManifestsUseCase(repository);
+  const getContextManifestUseCase = new GetContextManifestUseCase(repository);
+
   const dbClient: ISqlDatabaseClient | undefined =
     options.dbClient ??
     ('db' in repository && repository.db ? (repository.db as ISqlDatabaseClient) : undefined);
@@ -741,7 +755,10 @@ export function composeOrchestratorHttpServer(
       approveDesignVisualIntentUseCase,
       archiveDesignArtifactUseCase,
       getDesignContextUseCase,
-      designIntakeLimits
+      designIntakeLimits,
+      assembleProductContextUseCase,
+      listContextManifestsUseCase,
+      getContextManifestUseCase
     },
     options.fastifyOptions
   );

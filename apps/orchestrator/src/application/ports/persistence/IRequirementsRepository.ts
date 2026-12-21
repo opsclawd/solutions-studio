@@ -42,6 +42,9 @@ import type {
   ProductId,
   Initiative,
   InitiativeId,
+  ContextManifest,
+  ContextManifestId,
+  ContextOperationType,
   RegisteredRepository,
   RegisteredRepositoryId,
   RepositoryContextSnapshot,
@@ -251,6 +254,12 @@ export interface ListDesignArtifactsFilter {
   readonly initiativeId?: InitiativeId | string;
   readonly artifactKind?: DesignArtifactKind;
   readonly includeArchived?: boolean;
+}
+
+export interface ListContextManifestsFilter {
+  readonly initiativeId?: InitiativeId | string;
+  readonly operationType?: ContextOperationType;
+  readonly limit?: number;
 }
 
 export interface LegacyMigrationCounts {
@@ -563,6 +572,15 @@ export interface IRequirementsRepository {
     mappingId: BacklogExportMappingId | string,
     scope?: InitiativeScope
   ): Promise<readonly BacklogExportHistoryEntry[]>;
+  saveContextManifest(manifest: ContextManifest): Promise<void>;
+  getContextManifest(
+    id: ContextManifestId | string,
+    productId: ProductId | string
+  ): Promise<ContextManifest | undefined>;
+  listContextManifests(
+    productId: ProductId | string,
+    filter?: ListContextManifestsFilter
+  ): Promise<readonly ContextManifest[]>;
   withBacklogExportLock?<T>(
     key: {
       provider: string;

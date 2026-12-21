@@ -47,6 +47,7 @@ import { repositoriesRoutes } from './routes/repositories.js';
 import { repositorySnapshotsRoutes } from './routes/repositorySnapshots.js';
 import { sourcesRoutes } from './routes/sources.js';
 import { designArtifactsRoutes } from './routes/designArtifacts.js';
+import { contextManifestsRoutes } from './routes/contextManifests.js';
 import type {
   CreateProductUseCase,
   ListProductsUseCase,
@@ -93,7 +94,10 @@ import type {
   ApproveDesignVisualIntentUseCase,
   ArchiveDesignArtifactUseCase,
   GetDesignContextUseCase,
-  DesignIntakeLimits
+  DesignIntakeLimits,
+  AssembleProductContextUseCase,
+  ListContextManifestsUseCase,
+  GetContextManifestUseCase
 } from '../application/use-cases/product/index.js';
 import type { ExportBacklogUseCase } from '../application/use-cases/ExportBacklogUseCase.js';
 import type { EvaluateExportStalenessUseCase } from '../application/use-cases/EvaluateExportStalenessUseCase.js';
@@ -199,6 +203,9 @@ export interface OrchestratorServerDependencies {
   readonly archiveDesignArtifactUseCase?: ArchiveDesignArtifactUseCase;
   readonly getDesignContextUseCase?: GetDesignContextUseCase;
   readonly designIntakeLimits?: DesignIntakeLimits;
+  readonly assembleProductContextUseCase?: AssembleProductContextUseCase;
+  readonly listContextManifestsUseCase?: ListContextManifestsUseCase;
+  readonly getContextManifestUseCase?: GetContextManifestUseCase;
 }
 
 export function buildServer(
@@ -795,6 +802,19 @@ export function buildServer(
       getDesignContextUseCase: deps.getDesignContextUseCase,
       authorizer: deps.authorizer,
       limits: deps.designIntakeLimits
+    });
+  }
+
+  if (
+    deps.assembleProductContextUseCase &&
+    deps.listContextManifestsUseCase &&
+    deps.getContextManifestUseCase
+  ) {
+    app.register(contextManifestsRoutes, {
+      assembleProductContextUseCase: deps.assembleProductContextUseCase,
+      listContextManifestsUseCase: deps.listContextManifestsUseCase,
+      getContextManifestUseCase: deps.getContextManifestUseCase,
+      authorizer: deps.authorizer
     });
   }
 
