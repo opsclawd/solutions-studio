@@ -6,7 +6,10 @@ import {
   BulkDecisionPreviewRequestDtoSchema,
   CompileDiscoverySessionRequestDtoSchema,
   DiscoverySessionStatusSchema,
+  FreezeSuccessorBaselineRequestDtoSchema,
+  ReconcileDiscoverySessionRequestDtoSchema,
   RecordFounderDecisionRequestDtoSchema,
+  ReverseFounderDecisionRequestDtoSchema,
   StartDiscoverySessionRequestDtoSchema
 } from '@solutions-studio/contracts';
 import { InvalidScopeError } from '@solutions-studio/domain';
@@ -25,9 +28,15 @@ import type {
   BulkApproveFounderDecisionsUseCase,
   ListFounderDecisionsUseCase,
   PreviewBulkFounderDecisionsUseCase,
-  RecordFounderDecisionUseCase
+  RecordFounderDecisionUseCase,
+  ReverseFounderDecisionUseCase
 } from '../../application/use-cases/discovery/FounderDecisionUseCases.js';
-import { mapCandidateFindingToDto } from '../dto-mappers.js';
+import type {
+  EvaluateDiscoveryStalenessUseCase,
+  FreezeSuccessorBaselineUseCase,
+  ReconcileDiscoveryDecisionsUseCase
+} from '../../application/use-cases/discovery/IterativeReconciliationUseCases.js';
+import { mapCandidateFindingToDto, mapRequirementsBaselineToDto } from '../dto-mappers.js';
 
 export interface DiscoverySessionsRoutesOptions {
   readonly startDiscoverySessionUseCase: StartDiscoverySessionUseCase;
@@ -42,6 +51,10 @@ export interface DiscoverySessionsRoutesOptions {
   readonly previewBulkFounderDecisionsUseCase?: PreviewBulkFounderDecisionsUseCase;
   readonly bulkApproveFounderDecisionsUseCase?: BulkApproveFounderDecisionsUseCase;
   readonly listFounderDecisionsUseCase?: ListFounderDecisionsUseCase;
+  readonly reverseFounderDecisionUseCase?: ReverseFounderDecisionUseCase;
+  readonly reconcileDiscoveryDecisionsUseCase?: ReconcileDiscoveryDecisionsUseCase;
+  readonly evaluateDiscoveryStalenessUseCase?: EvaluateDiscoveryStalenessUseCase;
+  readonly freezeSuccessorBaselineUseCase?: FreezeSuccessorBaselineUseCase;
   readonly authorizer?: IAuthorizationPolicy;
 }
 
@@ -143,6 +156,9 @@ export async function discoverySessionsRoutes(
       ...(body.confirmedDesignObservations !== undefined
         ? { confirmedDesignObservations: body.confirmedDesignObservations }
         : {}),
+      ...(body.pauseForDecisions !== undefined
+        ? { pauseForDecisions: body.pauseForDecisions }
+        : {}),
       ...(body.idempotencyKey !== undefined ? { idempotencyKey: body.idempotencyKey } : {}),
       actor: request.actor!
     });
@@ -195,6 +211,9 @@ export async function discoverySessionsRoutes(
           : {}),
         ...(body.confirmedDesignObservations !== undefined
           ? { confirmedDesignObservations: body.confirmedDesignObservations }
+          : {}),
+        ...(body.pauseForDecisions !== undefined
+          ? { pauseForDecisions: body.pauseForDecisions }
           : {}),
         ...(body.idempotencyKey !== undefined ? { idempotencyKey: body.idempotencyKey } : {}),
         actor: request.actor!
@@ -426,6 +445,113 @@ export async function discoverySessionsRoutes(
           ...(query.proposalId !== undefined ? { proposalId: query.proposalId } : {})
         });
         return reply.status(200).send(result);
+      }
+    );
+  }
+
+  if (options.reverseFounderDecisionUseCase) {
+    const reverseUseCase = options.reverseFounderDecisionUseCase;
+    app.post(
+      '/api/products/:productId/discovery-sessions/:sessionId/proposals/:proposalId/reverse',
+      async (request, reply) => {
+        if (!request.actor) {
+          return reply.status(401).send({
+            code: 'UNAUTHENTICATED',
+            message: 'Authentication is required to reverse a founder decision'
+          });
+        }
+        const params = ProposalParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const body = ReverseFounderDecisionRequestDtoSchema.parse(request.body ?? {});
+        const result = await reverseUseCase.execute({
+          productId: params.productId,
+          sessionId: params.sessionId,
+          proposalId: params.proposalId,
+          action: body.action,
+          expectedProposalVersion: body.expectedProposalVersion,
+          expectedDecisionId: body.expectedDecisionId,
+          selectedAlternativeId: body.selectedAlternativeId,
+          modifiedDecisionContent: body.modifiedDecisionContent,
+          rationale: body.rationale,
+          actor: request.actor
+        });
+        return reply.status(200).send(result);
+      }
+    );
+  }
+
+  if (options.reconcileDiscoveryDecisionsUseCase) {
+    const reconcileUseCase = options.reconcileDiscoveryDecisionsUseCase;
+    app.post(
+      '/api/products/:productId/discovery-sessions/:sessionId/reconcile',
+      async (request, reply) => {
+        if (!request.actor) {
+          return reply.status(401).send({
+            code: 'UNAUTHENTICATED',
+            message: 'Authentication is required to reconcile founder decisions'
+          });
+        }
+        const params = SessionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const body = ReconcileDiscoverySessionRequestDtoSchema.parse(request.body ?? {});
+        const result = await reconcileUseCase.execute({
+          productId: params.productId,
+          sessionId: params.sessionId,
+          actor: request.actor,
+          decisionIds: body.decisionIds,
+          expectedSessionVersion: body.expectedSessionVersion,
+          idempotencyKey: body.idempotencyKey
+        });
+        return reply.status(200).send(result);
+      }
+    );
+  }
+
+  if (options.evaluateDiscoveryStalenessUseCase) {
+    const stalenessUseCase = options.evaluateDiscoveryStalenessUseCase;
+    app.get(
+      '/api/products/:productId/discovery-sessions/:sessionId/staleness',
+      async (request, reply) => {
+        const params = SessionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const report = await stalenessUseCase.execute({
+          productId: params.productId,
+          sessionId: params.sessionId
+        });
+        return reply.status(200).send(report);
+      }
+    );
+  }
+
+  if (options.freezeSuccessorBaselineUseCase) {
+    const freezeSuccessorUseCase = options.freezeSuccessorBaselineUseCase;
+    app.post(
+      '/api/products/:productId/discovery-sessions/:sessionId/baselines/successor',
+      async (request, reply) => {
+        if (!request.actor) {
+          return reply.status(401).send({
+            code: 'UNAUTHENTICATED',
+            message: 'Authentication is required to freeze a successor baseline'
+          });
+        }
+        const params = SessionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const body = FreezeSuccessorBaselineRequestDtoSchema.parse(request.body ?? {});
+        const result = await freezeSuccessorUseCase.execute({
+          productId: params.productId,
+          sessionId: params.sessionId,
+          actor: request.actor,
+          id: body.id,
+          requirementRevisions: body.requirementRevisions,
+          policyConstraintRevisions: body.policyConstraintRevisions,
+          supersedesBaselineId: body.supersedesBaselineId,
+          supersessionRationale: body.supersessionRationale,
+          contextManifestId: body.contextManifestId
+        });
+        return reply.status(201).send({
+          baseline: mapRequirementsBaselineToDto(result.baseline),
+          staleArtifacts: result.staleArtifacts
+        });
       }
     );
   }

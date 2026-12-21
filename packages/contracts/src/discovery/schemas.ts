@@ -16,7 +16,10 @@ import {
   PROPOSAL_AUTHORITY_CLASSES,
   PROPOSAL_DESIGN_ACTIONS,
   REMEDIATION_PATH_KINDS,
-  REMEDIATION_PATH_STATUSES
+  REMEDIATION_PATH_STATUSES,
+  REQUIREMENT_REVIEW_STATES,
+  REQUIREMENT_RESOLUTION_STATES,
+  DISCOVERY_RECONCILIATION_RUN_STATUSES
 } from '@solutions-studio/domain';
 import { InitiativeScopeDtoSchema, PlanningScopeDtoSchema } from '../product/schemas.js';
 import {
@@ -29,7 +32,8 @@ import {
 import {
   CandidateFindingDtoSchema,
   EvidenceReferenceDtoSchema,
-  RequirementRevisionDtoSchema
+  RequirementRevisionDtoSchema,
+  RequirementsBaselineDtoSchema
 } from '../requirements/schemas.js';
 
 const InstantDtoSchema = z.string().refine(isValidInstant, {
@@ -114,6 +118,7 @@ export const StartDiscoverySessionRequestDtoSchema = z
     requireDesignArtifacts: z.boolean().optional(),
     requireRepositorySnapshot: z.boolean().optional(),
     confirmedDesignObservations: z.array(ConfirmedDesignObservationInputDtoSchema).optional(),
+    pauseForDecisions: z.boolean().optional(),
     idempotencyKey: IdempotencyKeyDtoSchema.optional()
   })
   .refine((data) => Boolean(data.featureIntent?.trim() || data.featureIntentSummary?.trim()), {
@@ -140,6 +145,7 @@ export const CompileDiscoverySessionRequestDtoSchema = z.object({
   requireDesignArtifacts: z.boolean().optional(),
   requireRepositorySnapshot: z.boolean().optional(),
   confirmedDesignObservations: z.array(ConfirmedDesignObservationInputDtoSchema).optional(),
+  pauseForDecisions: z.boolean().optional(),
   idempotencyKey: IdempotencyKeyDtoSchema.optional()
 });
 
@@ -609,7 +615,9 @@ export const DiscoverySessionDetailResponseDtoSchema = z.object({
   historicalProposals: z.array(ClarificationProposalDtoSchema).optional(),
   remediationPaths: z.array(NonDecisionRemediationPathDtoSchema).optional(),
   decisionReadiness: DecisionQueueReadinessSummaryDtoSchema.optional(),
-  founderDecisions: z.array(FounderDecisionRecordDtoSchema).optional()
+  founderDecisions: z.array(FounderDecisionRecordDtoSchema).optional(),
+  reconciliationRuns: z.array(z.lazy(() => DiscoveryReconciliationRunDtoSchema)).optional(),
+  staleArtifacts: z.lazy(() => DiscoveryStalenessReportDtoSchema).optional()
 });
 
 export const AnalyzeDiscoverySessionRequestDtoSchema = z.object({
@@ -628,4 +636,186 @@ export const AnalyzeDiscoverySessionResponseDtoSchema = z.object({
   respectedResolvedCount: z.number().int().nonnegative(),
   blockerCount: z.number().int().nonnegative(),
   advisoryCount: z.number().int().nonnegative()
+});
+
+export const ReverseFounderDecisionRequestDtoSchema = z
+  .object({
+    action: FounderDecisionActionDtoSchema,
+    expectedProposalVersion: z.number().int().min(1),
+    expectedDecisionId: NonEmptyIdSchema,
+    selectedAlternativeId: z.string().trim().min(1).max(128).optional(),
+    modifiedDecisionContent: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_PROPOSAL_TEXT_FIELD_LENGTH)
+      .optional(),
+    rationale: z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH)
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.action === 'select-alternative' && data.selectedAlternativeId === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "selectedAlternativeId is required for action 'select-alternative'",
+        path: ['selectedAlternativeId']
+      });
+    }
+    if (data.action === 'modify' && data.modifiedDecisionContent === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "modifiedDecisionContent is required for action 'modify'",
+        path: ['modifiedDecisionContent']
+      });
+    }
+  });
+
+export const ReverseFounderDecisionResponseDtoSchema = z.object({
+  proposal: ClarificationProposalDtoSchema,
+  decision: FounderDecisionRecordDtoSchema,
+  supersededDecisionId: NonEmptyIdSchema,
+  readiness: DecisionQueueReadinessSummaryDtoSchema,
+  reopenedFindingIds: z.array(NonEmptyIdSchema),
+  resolvedFindingIds: z.array(NonEmptyIdSchema)
+});
+
+export const StaleBaselineMarkerDtoSchema = z.object({
+  baselineId: NonEmptyIdSchema,
+  reasons: z.array(
+    z.enum([
+      'BASELINE_SUPERSEDED',
+      'REQUIREMENT_REVISION_SUPERSEDED',
+      'SOURCE_REVISION_SUPERSEDED',
+      'SOURCE_ARCHIVED',
+      'DESIGN_REVISION_SUPERSEDED',
+      'DESIGN_ARTIFACT_ARCHIVED'
+    ])
+  ),
+  supersededByBaselineId: NonEmptyIdSchema.optional(),
+  staleRequirementRevisionIds: z.array(NonEmptyIdSchema),
+  staleSourceRevisionIds: z.array(NonEmptyIdSchema),
+  staleDesignRevisionIds: z.array(NonEmptyIdSchema),
+  readableAsHistoricalRecord: z.literal(true)
+});
+
+export const StaleProjectionMarkerDtoSchema = z.object({
+  projectionId: NonEmptyIdSchema,
+  storyId: NonEmptyIdSchema.optional(),
+  baselineId: NonEmptyIdSchema,
+  target: z.string().min(1),
+  status: z.string().min(1),
+  reasons: z.array(z.string()),
+  staleRequirementRevisionIds: z.array(NonEmptyIdSchema)
+});
+
+export const StaleContextManifestMarkerDtoSchema = z.object({
+  contextManifestId: NonEmptyIdSchema,
+  operationType: z.string().min(1),
+  reasons: z.array(z.string()),
+  staleSourceIds: z.array(NonEmptyIdSchema),
+  staleDesignArtifactIds: z.array(NonEmptyIdSchema),
+  newerFounderDecisionSourceRevisionIds: z.array(NonEmptyIdSchema)
+});
+
+export const StaleDesignReferenceMarkerDtoSchema = z.object({
+  designArtifactId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  revisionNumber: z.number().int().min(1),
+  supersededByRevisionId: NonEmptyIdSchema.optional(),
+  visualIntentStatus: z.enum(['PROPOSED_REFERENCE', 'APPROVED_VISUAL_INTENT', 'SUPERSEDED']),
+  affectedRequirementRevisionIds: z.array(NonEmptyIdSchema),
+  affectedProposalIds: z.array(NonEmptyIdSchema),
+  readableAsHistoricalRecord: z.literal(true)
+});
+
+export const PreservedExportStalenessMarkerDtoSchema = z.object({
+  mappingId: NonEmptyIdSchema,
+  storyId: NonEmptyIdSchema,
+  baselineId: NonEmptyIdSchema,
+  provider: z.string().min(1),
+  externalContainer: z.string().min(1),
+  externalWorkItemId: z.string().min(1),
+  externalUrl: z.string().min(1).optional(),
+  status: z.enum(['CURRENT', 'STALE', 'IMPACTED']),
+  reasons: z.array(z.string()),
+  identityPreserved: z.literal(true)
+});
+
+export const DiscoveryStalenessReportDtoSchema = z.object({
+  staleBaselines: z.array(StaleBaselineMarkerDtoSchema),
+  staleProjections: z.array(StaleProjectionMarkerDtoSchema),
+  staleContextManifests: z.array(StaleContextManifestMarkerDtoSchema),
+  staleDesignReferences: z.array(StaleDesignReferenceMarkerDtoSchema),
+  preservedExports: z.array(PreservedExportStalenessMarkerDtoSchema),
+  hasStaleArtifacts: z.boolean()
+});
+
+export const ChangedRequirementEntryDtoSchema = z.object({
+  requirementId: NonEmptyIdSchema,
+  previousRevisionId: NonEmptyIdSchema.optional(),
+  newRevisionId: NonEmptyIdSchema,
+  action: z.enum(['revised', 'added', 'preserved']),
+  reviewState: z.enum(REQUIREMENT_REVIEW_STATES),
+  resolutionState: z.enum(REQUIREMENT_RESOLUTION_STATES),
+  decisionIds: z.array(NonEmptyIdSchema),
+  designReferences: z.array(DesignProposalReferenceDtoSchema)
+});
+
+export const ChangedRequirementsSummaryDtoSchema = z.object({
+  revised: z.array(ChangedRequirementEntryDtoSchema),
+  added: z.array(ChangedRequirementEntryDtoSchema),
+  preservedAccepted: z.array(NonEmptyIdSchema)
+});
+
+export const DiscoveryReconciliationRunDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  scope: InitiativeScopeDtoSchema,
+  sessionId: NonEmptyIdSchema,
+  idempotencyKey: z.string().min(1).optional(),
+  inputDigest: Sha256DtoSchema,
+  contextManifestId: NonEmptyIdSchema.optional(),
+  contextManifestHash: Sha256DtoSchema.optional(),
+  decisionIds: z.array(NonEmptyIdSchema),
+  changedRequirements: ChangedRequirementsSummaryDtoSchema,
+  staleArtifacts: DiscoveryStalenessReportDtoSchema,
+  status: z.enum(DISCOVERY_RECONCILIATION_RUN_STATUSES),
+  jobId: NonEmptyIdSchema.optional(),
+  actorId: NonEmptyIdSchema,
+  createdAt: InstantDtoSchema,
+  completedAt: InstantDtoSchema.optional()
+});
+
+export const ReconcileDiscoverySessionRequestDtoSchema = z
+  .object({
+    decisionIds: z.array(NonEmptyIdSchema).optional(),
+    expectedSessionVersion: z.number().int().min(1).optional(),
+    idempotencyKey: IdempotencyKeyDtoSchema.optional(),
+    asyncJob: z.boolean().optional()
+  })
+  .strict();
+
+export const ReconcileDiscoverySessionResponseDtoSchema = z.object({
+  run: DiscoveryReconciliationRunDtoSchema,
+  changedRequirements: ChangedRequirementsSummaryDtoSchema,
+  staleArtifacts: DiscoveryStalenessReportDtoSchema,
+  resolvedFindingIds: z.array(NonEmptyIdSchema),
+  reopenedFindingIds: z.array(NonEmptyIdSchema),
+  idempotentReplay: z.boolean(),
+  job: BackgroundJobDtoSchema.optional()
+});
+
+export const FreezeSuccessorBaselineRequestDtoSchema = z
+  .object({
+    id: NonEmptyIdSchema.optional(),
+    requirementRevisions: z.array(NonEmptyIdSchema).min(1),
+    policyConstraintRevisions: z.array(NonEmptyIdSchema).optional(),
+    supersedesBaselineId: NonEmptyIdSchema,
+    supersessionRationale: z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH),
+    contextManifestId: NonEmptyIdSchema.optional()
+  })
+  .strict();
+
+export const FreezeSuccessorBaselineResponseDtoSchema = z.object({
+  baseline: RequirementsBaselineDtoSchema,
+  staleArtifacts: DiscoveryStalenessReportDtoSchema
 });

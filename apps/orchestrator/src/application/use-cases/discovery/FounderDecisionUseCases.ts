@@ -9,6 +9,7 @@ import {
   createEvidenceReference,
   createFounderDecisionId,
   createFounderDecisionRecord,
+  createInstant,
   createProductId,
   createSourceId,
   CrossScopeOwnershipError,
@@ -17,13 +18,16 @@ import {
   HumanActorRequiredForApprovalError,
   isActionableClarificationProposalStatus,
   now,
+  reopenFinding,
   resolveFinding,
+  reverseClarificationProposalDecision,
   type AuthenticatedActor,
   type CandidateFinding,
   type ClarificationProposal,
   type ClarificationProposalId,
   type DecisionQueueReadinessSummary,
   type DiscoverySession,
+  type FindingId,
   type FounderDecisionAction,
   type FounderDecisionId,
   type FounderDecisionRecord,
@@ -343,6 +347,93 @@ export function computeBulkPreviewDigest(items: readonly BulkDecisionSelectionIt
   return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 
+async function captureFounderDecisionSourceEvidence(params: {
+  readonly repository: IRequirementsRepository;
+  readonly scope: InitiativeScope;
+  readonly proposal: ClarificationProposal;
+  readonly action: FounderDecisionAction;
+  readonly decisionContent: string;
+  readonly rationale: string;
+  readonly actor: AuthenticatedActor;
+  readonly actorId: ReturnType<typeof createActorId>;
+  readonly decidedAt: Instant;
+  readonly isReversal?: boolean;
+  readonly supersedesDecisionId?: FounderDecisionId;
+}): Promise<{
+  readonly founderEvidenceSourceId: SourceId;
+  readonly founderEvidenceSourceRevisionId: SourceRevisionId;
+  readonly founderEvidenceRef: ReturnType<typeof createEvidenceReference>;
+}> {
+  const sourceId = createSourceId(
+    `founder-decision-${params.scope.initiativeId}-${params.proposal.id}`.slice(0, 128)
+  );
+  const heading = params.isReversal
+    ? `# Founder Decision Reversal (${params.proposal.id})`
+    : `# Founder Decision (${params.proposal.id})`;
+  const markdownText = [
+    heading,
+    '',
+    `- **Proposal ID**: ${params.proposal.id}`,
+    `- **Proposal Version**: ${params.proposal.version}`,
+    `- **Input Digest**: ${params.proposal.inputDigest}`,
+    `- **Action**: ${params.action}`,
+    ...(params.supersedesDecisionId !== undefined
+      ? [`- **Supersedes Decision ID**: ${params.supersedesDecisionId}`]
+      : []),
+    `- **Actor**: ${params.actor.name} (${params.actorId})`,
+    `- **Decided At**: ${params.decidedAt}`,
+    `- **Question**: ${params.proposal.question}`,
+    `- **Affected Scope**: ${params.proposal.affectedScopeSummary}`,
+    '',
+    '## Decision Content',
+    '',
+    params.decisionContent,
+    '',
+    '## Rationale',
+    '',
+    params.rationale.trim(),
+    '',
+    '## Cited Proposal Evidence',
+    ...params.proposal.evidence.map((e) => `- ${e.sourceRevisionId} (${e.locator})`)
+  ].join('\n');
+
+  const contentHash = crypto.createHash('sha256').update(markdownText, 'utf8').digest('hex');
+  const existingRevisions = await params.repository.listSourceRevisions(sourceId, params.scope);
+  const matchingExisting = existingRevisions.find((r) => r.contentHash === contentHash);
+  if (matchingExisting) {
+    const revRecord = await params.repository.getSourceRevision(matchingExisting.id, params.scope);
+    const firstLocator = revRecord?.locatorIndex[0]?.locator ?? createEvidenceLocator('#L1');
+    return {
+      founderEvidenceSourceId: matchingExisting.sourceId,
+      founderEvidenceSourceRevisionId: matchingExisting.id,
+      founderEvidenceRef: createEvidenceReference(matchingExisting.id, firstLocator)
+    };
+  }
+
+  const latestExisting =
+    existingRevisions.length > 0 ? existingRevisions[existingRevisions.length - 1] : undefined;
+
+  const captured = await params.repository.captureSourceRevision({
+    sourceId,
+    sourceType: 'knowledge-document',
+    category: 'feature-intent',
+    intakeMethod: 'paste',
+    title: `Founder Decision Evidence: ${params.proposal.question.slice(0, 80)}`,
+    markdownText,
+    capturedAt: params.decidedAt,
+    actorId: params.actorId,
+    scope: params.scope,
+    ...(latestExisting !== undefined ? { supersedes: latestExisting.id } : {})
+  });
+
+  const firstLocator = captured.locatorIndex[0]?.locator ?? createEvidenceLocator('#L1');
+  return {
+    founderEvidenceSourceId: captured.revision.sourceId,
+    founderEvidenceSourceRevisionId: captured.revision.id,
+    founderEvidenceRef: createEvidenceReference(captured.revision.id, firstLocator)
+  };
+}
+
 export class RecordFounderDecisionUseCase {
   constructor(private readonly deps: FounderDecisionUseCaseDeps) {}
 
@@ -423,53 +514,37 @@ export class RecordFounderDecisionUseCase {
     let founderEvidenceSourceRevisionId: SourceRevisionId | undefined;
     let founderEvidenceRef: ReturnType<typeof createEvidenceReference> | undefined;
 
-    if (input.action === 'modify') {
-      const modifiedContent = (input.modifiedDecisionContent ?? '').trim();
-      if (modifiedContent.length === 0) {
-        throw new DomainError("modifiedDecisionContent is required for action 'modify'");
-      }
-      const sourceId = createSourceId(
-        `founder-decision-${scope.initiativeId}-${proposal.id}`.slice(0, 128)
-      );
-      const markdownText = [
-        `# Founder Decision Modification (${proposal.id})`,
-        '',
-        `- **Proposal ID**: ${proposal.id}`,
-        `- **Proposal Version**: ${proposal.version}`,
-        `- **Input Digest**: ${proposal.inputDigest}`,
-        `- **Actor**: ${input.actor.name} (${actorId})`,
-        `- **Decided At**: ${decidedAt}`,
-        `- **Question**: ${proposal.question}`,
-        `- **Affected Scope**: ${proposal.affectedScopeSummary}`,
-        '',
-        '## Modified Decision Content',
-        '',
-        modifiedContent,
-        '',
-        '## Rationale',
-        '',
-        input.rationale.trim(),
-        '',
-        '## Cited Proposal Evidence',
-        ...proposal.evidence.map((e) => `- ${e.sourceRevisionId} (${e.locator})`)
-      ].join('\n');
+    const isAcceptAction =
+      input.action === 'approve-recommended' ||
+      input.action === 'select-alternative' ||
+      input.action === 'modify';
 
-      const captured = await this.deps.requirementsRepository.captureSourceRevision({
-        sourceId,
-        sourceType: 'knowledge-document',
-        category: 'feature-intent',
-        intakeMethod: 'paste',
-        title: `Founder Decision Evidence: ${proposal.question.slice(0, 80)}`,
-        markdownText,
-        capturedAt: decidedAt,
+    if (input.action === 'modify' && (input.modifiedDecisionContent ?? '').trim().length === 0) {
+      throw new DomainError("modifiedDecisionContent is required for action 'modify'");
+    }
+
+    const decisionContent = resolveDecisionContent(
+      proposal,
+      input.action,
+      input.selectedAlternativeId,
+      input.modifiedDecisionContent
+    );
+
+    if (isAcceptAction) {
+      const capturedEvidence = await captureFounderDecisionSourceEvidence({
+        repository: this.deps.requirementsRepository,
+        scope,
+        proposal,
+        action: input.action,
+        decisionContent,
+        rationale: input.rationale,
+        actor: input.actor,
         actorId,
-        scope
+        decidedAt
       });
-
-      founderEvidenceSourceId = captured.revision.sourceId;
-      founderEvidenceSourceRevisionId = captured.revision.id;
-      const firstLocator = captured.locatorIndex[0]?.locator ?? createEvidenceLocator('#L1');
-      founderEvidenceRef = createEvidenceReference(captured.revision.id, firstLocator);
+      founderEvidenceSourceId = capturedEvidence.founderEvidenceSourceId;
+      founderEvidenceSourceRevisionId = capturedEvidence.founderEvidenceSourceRevisionId;
+      founderEvidenceRef = capturedEvidence.founderEvidenceRef;
     }
 
     const updatedProposal = applyFounderDecisionToProposal(proposal, {
@@ -493,11 +568,6 @@ export class RecordFounderDecisionUseCase {
     const { decisionRevision, supersedesDecisionId } =
       resolveNextDecisionRevision(existingDecisions);
 
-    const isAcceptAction =
-      input.action === 'approve-recommended' ||
-      input.action === 'select-alternative' ||
-      input.action === 'modify';
-
     const isAcceptedAssumption =
       isAcceptAction &&
       hasAssumptionsToPreserve(proposal, freshness.findings, freshness.affectedRevisions);
@@ -517,12 +587,7 @@ export class RecordFounderDecisionUseCase {
       action: input.action,
       authorityClass: proposal.authorityClass,
       selectedAlternativeId: updatedProposal.selectedAlternativeId,
-      decisionContent: resolveDecisionContent(
-        proposal,
-        input.action,
-        input.selectedAlternativeId,
-        input.modifiedDecisionContent
-      ),
+      decisionContent,
       rationale: input.rationale,
       actorId,
       actorName: input.actor.name,
@@ -850,13 +915,26 @@ export class BulkApproveFounderDecisionsUseCase {
       }
 
       const decisionId = createFounderDecisionId(`fdec-${randomUUID()}`);
+      const decisionContent = resolveDecisionContent(proposal, 'approve-recommended');
+      const capturedEvidence = await captureFounderDecisionSourceEvidence({
+        repository: this.deps.requirementsRepository,
+        scope,
+        proposal,
+        action: 'approve-recommended',
+        decisionContent,
+        rationale: input.rationale,
+        actor: input.actor,
+        actorId,
+        decidedAt
+      });
       const updatedProposal = applyFounderDecisionToProposal(proposal, {
         action: 'approve-recommended',
         decisionId,
         rationale: input.rationale,
         actorId,
         decidedAt,
-        selectedAlternativeId: proposal.recommendedAlternativeId
+        selectedAlternativeId: proposal.recommendedAlternativeId,
+        founderEvidenceSourceRevisionId: capturedEvidence.founderEvidenceSourceRevisionId
       });
 
       const existingDecisions = await this.deps.requirementsRepository.listFounderDecisionRecords(
@@ -883,7 +961,7 @@ export class BulkApproveFounderDecisionsUseCase {
         action: 'approve-recommended',
         authorityClass: proposal.authorityClass,
         selectedAlternativeId: proposal.recommendedAlternativeId,
-        decisionContent: resolveDecisionContent(proposal, 'approve-recommended'),
+        decisionContent,
         rationale: input.rationale,
         actorId,
         actorName: input.actor.name,
@@ -899,7 +977,10 @@ export class BulkApproveFounderDecisionsUseCase {
           freshness.findings,
           freshness.affectedRevisions
         ),
-        bulkBatchId
+        bulkBatchId,
+        founderEvidenceSourceId: capturedEvidence.founderEvidenceSourceId,
+        founderEvidenceSourceRevisionId: capturedEvidence.founderEvidenceSourceRevisionId,
+        founderEvidenceRef: capturedEvidence.founderEvidenceRef
       });
 
       const transitions = buildFindingResolutionTransitions(
@@ -952,6 +1033,295 @@ export class BulkApproveFounderDecisionsUseCase {
       decisions: persistenceItems.map((i) => i.decision),
       readiness,
       resolvedFindingIds: deduplicatedFindingTransitions.map((t) => t.finding.id)
+    };
+  }
+}
+
+export interface ReverseFounderDecisionInput {
+  readonly productId: string;
+  readonly sessionId: string;
+  readonly proposalId: string;
+  readonly action: FounderDecisionAction;
+  readonly expectedProposalVersion: number;
+  readonly expectedDecisionId: string;
+  readonly selectedAlternativeId?: string;
+  readonly modifiedDecisionContent?: string;
+  readonly rationale: string;
+  readonly actor: AuthenticatedActor;
+}
+
+export interface ReverseFounderDecisionResult {
+  readonly proposal: ClarificationProposal;
+  readonly decision: FounderDecisionRecord;
+  readonly supersededDecisionId: FounderDecisionId;
+  readonly readiness: DecisionQueueReadinessSummary;
+  readonly reopenedFindingIds: readonly FindingId[];
+  readonly resolvedFindingIds: readonly FindingId[];
+}
+
+export class ReverseFounderDecisionUseCase {
+  constructor(private readonly deps: FounderDecisionUseCaseDeps) {}
+
+  async execute(input: ReverseFounderDecisionInput): Promise<ReverseFounderDecisionResult> {
+    if (input.actor.actorType !== 'human') {
+      throw new HumanActorRequiredForApprovalError(
+        `Reversing a founder decision requires an authenticated human actor, received '${input.actor.actorType}'`
+      );
+    }
+
+    if (this.deps.authorizer) {
+      this.deps.authorizer.authorize(input.actor, 'candidate:approve');
+    }
+
+    const { session, scope } = await verifySessionAndScope(
+      this.deps,
+      input.productId,
+      input.sessionId
+    );
+
+    const proposal = await this.deps.requirementsRepository.getClarificationProposal(
+      input.proposalId as ClarificationProposalId,
+      scope
+    );
+    if (!proposal || proposal.sessionId !== session.id) {
+      throw new ClarificationProposalNotFoundError(input.proposalId);
+    }
+
+    if (proposal.status !== 'ANSWERED') {
+      throw new InvalidTransitionError(
+        `ClarificationProposal '${proposal.id}' cannot be reversed from status '${proposal.status}' (must be 'ANSWERED')`
+      );
+    }
+
+    if (proposal.version !== input.expectedProposalVersion) {
+      throw new OptimisticConcurrencyConflictError(
+        `ClarificationProposal '${proposal.id}' version conflict: expected ${input.expectedProposalVersion}, actual ${proposal.version}`
+      );
+    }
+
+    if (proposal.latestDecisionId !== input.expectedDecisionId) {
+      throw new OptimisticConcurrencyConflictError(
+        `ClarificationProposal '${proposal.id}' latestDecisionId conflict: expected '${input.expectedDecisionId}', actual '${proposal.latestDecisionId ?? 'none'}'`
+      );
+    }
+
+    const actorId = createActorId(input.actor.id);
+    const decidedAt = now();
+    const decisionId = createFounderDecisionId(`fdec-${randomUUID()}`);
+
+    if (input.action === 'modify' && (input.modifiedDecisionContent ?? '').trim().length === 0) {
+      throw new DomainError("modifiedDecisionContent is required for action 'modify'");
+    }
+
+    const decisionContent = resolveDecisionContent(
+      proposal,
+      input.action,
+      input.selectedAlternativeId,
+      input.modifiedDecisionContent
+    );
+
+    const capturedEvidence = await captureFounderDecisionSourceEvidence({
+      repository: this.deps.requirementsRepository,
+      scope,
+      proposal,
+      action: input.action,
+      decisionContent,
+      rationale: input.rationale,
+      actor: input.actor,
+      actorId,
+      decidedAt,
+      isReversal: true,
+      supersedesDecisionId: proposal.latestDecisionId
+    });
+
+    const updatedProposal = reverseClarificationProposalDecision(proposal, {
+      action: input.action,
+      decisionId,
+      rationale: input.rationale,
+      actorId,
+      decidedAt,
+      selectedAlternativeId:
+        input.action === 'approve-recommended'
+          ? proposal.recommendedAlternativeId
+          : input.selectedAlternativeId,
+      modifiedDecisionContent: input.modifiedDecisionContent,
+      founderEvidenceSourceRevisionId: capturedEvidence.founderEvidenceSourceRevisionId
+    });
+
+    const existingDecisions = await this.deps.requirementsRepository.listFounderDecisionRecords(
+      scope,
+      { proposalId: proposal.id }
+    );
+    const { decisionRevision } = resolveNextDecisionRevision(existingDecisions);
+
+    const allFindings = await this.deps.requirementsRepository.listCandidateFindings(scope);
+    const findingById = new Map(allFindings.map((f) => [f.id, f]));
+    const relatedFindings = proposal.findingIds
+      .map((fId) => findingById.get(fId))
+      .filter((f): f is CandidateFinding => f !== undefined);
+
+    const isAcceptAction =
+      input.action === 'approve-recommended' ||
+      input.action === 'select-alternative' ||
+      input.action === 'modify';
+
+    const affectedRevisions: RequirementRevision[] = [];
+    for (const revId of proposal.affectedRequirementRevisionIds) {
+      const rev = await this.deps.requirementsRepository.getRequirementRevision(revId, scope);
+      if (rev) {
+        affectedRevisions.push(rev);
+      }
+    }
+
+    const isAcceptedAssumption =
+      isAcceptAction && hasAssumptionsToPreserve(proposal, relatedFindings, affectedRevisions);
+
+    const decision = createFounderDecisionRecord({
+      id: decisionId,
+      decisionRevision: Math.max(2, decisionRevision),
+      supersedesDecisionId: proposal.latestDecisionId,
+      proposalId: proposal.id,
+      proposalVersionBefore: proposal.version,
+      proposalVersionAfter: updatedProposal.version,
+      proposalInputDigest: proposal.inputDigest,
+      scope,
+      sessionId: session.id,
+      contextManifestId: proposal.contextManifestId,
+      contextManifestHash: proposal.contextManifestHash,
+      action: input.action,
+      authorityClass: proposal.authorityClass,
+      selectedAlternativeId: updatedProposal.selectedAlternativeId,
+      decisionContent,
+      rationale: input.rationale,
+      actorId,
+      actorName: input.actor.name,
+      actorType: input.actor.actorType,
+      decidedAt,
+      findingIds: proposal.findingIds,
+      affectedRequirementRevisionIds: proposal.affectedRequirementRevisionIds,
+      evidence: proposal.evidence,
+      designReferences: proposal.designReferences,
+      recordedAssumptions: proposal.explicitAssumptions,
+      isAcceptedAssumption,
+      founderEvidenceSourceId: capturedEvidence.founderEvidenceSourceId,
+      founderEvidenceSourceRevisionId: capturedEvidence.founderEvidenceSourceRevisionId,
+      founderEvidenceRef: capturedEvidence.founderEvidenceRef
+    });
+
+    const findingTransitions: FindingResolutionPersistenceItem[] = [];
+    const reopenedFindingIds: FindingId[] = [];
+    const resolvedFindingIds: FindingId[] = [];
+
+    if (!isAcceptAction) {
+      const reopenRationale = `Reopened by founder decision reversal '${decision.id}' (superseding '${proposal.latestDecisionId}'): ${input.rationale.trim()}`;
+      for (const finding of relatedFindings) {
+        if (finding.disposition === 'RESOLVED') {
+          const reopened = reopenFinding(finding, reopenRationale);
+          const rec = {
+            id: `rec-${randomUUID()}`,
+            entityType: 'finding' as const,
+            entityId: finding.id,
+            previousDisposition: finding.disposition,
+            newDisposition: reopened.disposition,
+            rationale: reopenRationale,
+            actorId,
+            recordedAt: decidedAt,
+            scope
+          };
+          findingTransitions.push({
+            finding: reopened,
+            expectedPreviousDisposition: 'RESOLVED',
+            reconciliationRecord: rec
+          });
+          reopenedFindingIds.push(finding.id);
+        }
+      }
+    } else {
+      const reopenRationale = `Reopened for re-disposition by founder decision reversal '${decision.id}' (superseding '${proposal.latestDecisionId}'): ${input.rationale.trim()}`;
+      const reResolvedRationale = `Re-resolved by founder decision reversal '${decision.id}': ${input.rationale.trim()}`;
+      const reResolvedAt = createInstant(new Date(Date.parse(decidedAt) + 1).toISOString());
+      for (const finding of relatedFindings) {
+        if (finding.disposition === 'RESOLVED') {
+          const groupId = randomUUID();
+          const reopened = reopenFinding(finding, reopenRationale);
+          findingTransitions.push({
+            finding: reopened,
+            expectedPreviousDisposition: 'RESOLVED',
+            reconciliationRecord: {
+              id: `rec-fd-${groupId}-1-reopen`,
+              entityType: 'finding',
+              entityId: finding.id,
+              previousDisposition: 'RESOLVED',
+              newDisposition: 'OPEN',
+              rationale: reopenRationale,
+              actorId,
+              recordedAt: decidedAt,
+              scope
+            }
+          });
+          const reResolved = resolveFinding(reopened, reResolvedRationale);
+          findingTransitions.push({
+            finding: reResolved,
+            expectedPreviousDisposition: 'OPEN',
+            reconciliationRecord: {
+              id: `rec-fd-${groupId}-2-resolve`,
+              entityType: 'finding',
+              entityId: finding.id,
+              previousDisposition: 'OPEN',
+              newDisposition: 'RESOLVED',
+              rationale: reResolvedRationale,
+              actorId,
+              recordedAt: reResolvedAt,
+              scope
+            }
+          });
+          resolvedFindingIds.push(finding.id);
+        }
+      }
+      const openResolveTransitions = buildFindingResolutionTransitions(
+        proposal,
+        relatedFindings,
+        reResolvedRationale,
+        actorId,
+        decidedAt
+      );
+      findingTransitions.push(...openResolveTransitions);
+      resolvedFindingIds.push(...openResolveTransitions.map((t) => t.finding.id));
+    }
+
+    await this.deps.requirementsRepository.recordFounderDecision({
+      proposal: updatedProposal,
+      expectedProposalVersion: proposal.version,
+      decision,
+      findingTransitions
+    });
+
+    const allProposals = await this.deps.requirementsRepository.listClarificationProposals(scope, {
+      sessionId: session.id,
+      includeHistory: true
+    });
+    const remediationPaths =
+      await this.deps.requirementsRepository.listClarificationRemediationPaths(scope, {
+        sessionId: session.id
+      });
+    const readiness = evaluateDecisionQueueReadiness(allProposals, remediationPaths);
+
+    OperationalLogger.log('command.executed', {
+      command: 'reverse_founder_decision',
+      proposalId: proposal.id,
+      decisionId: decision.id,
+      supersededDecisionId: proposal.latestDecisionId,
+      action: input.action,
+      reopenedCount: reopenedFindingIds.length
+    });
+
+    return {
+      proposal: updatedProposal,
+      decision,
+      supersededDecisionId: proposal.latestDecisionId,
+      readiness,
+      reopenedFindingIds,
+      resolvedFindingIds
     };
   }
 }

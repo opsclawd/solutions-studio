@@ -6,6 +6,7 @@ import {
   createSourceRevisionId,
   CrossScopeOwnershipError,
   DomainError,
+  evaluateDecisionQueueReadiness,
   type ConfirmedDesignObservation,
   type ContextManifest,
   type JobResultReference,
@@ -19,6 +20,7 @@ import type {
 import type { CompileRequirementsUseCase } from '../use-cases/CompileRequirementsUseCase.js';
 import type { AnalyzeDiscoveryGapsUseCase } from '../use-cases/AnalyzeDiscoveryGapsUseCase.js';
 import type { GenerateClarificationProposalsUseCase } from '../use-cases/GenerateClarificationProposalsUseCase.js';
+import type { ReconcileDiscoveryDecisionsUseCase } from '../use-cases/discovery/IterativeReconciliationUseCases.js';
 import { IncompleteCompilationContextError } from '../use-cases/CompileRequirementsErrors.js';
 import type {
   IJobStagePipeline,
@@ -65,7 +67,7 @@ function assertConfirmedObservationsPinned(
 }
 
 export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
-  readonly stages: readonly JobStageDescriptor[] = Object.freeze([
+  static readonly STAGES: readonly JobStageDescriptor[] = Object.freeze([
     {
       stageKey: 'validate-scope-and-inputs',
       stageLabel: 'Validate scope & pinned context',
@@ -87,11 +89,18 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
       stageOrder: 3
     },
     {
+      stageKey: 'reconcile-founder-decisions',
+      stageLabel: 'Reconcile founder decisions into canonical requirements',
+      stageOrder: 4
+    },
+    {
       stageKey: 'finalize-session-snapshot',
       stageLabel: 'Finalize discovery session snapshot',
-      stageOrder: 4
+      stageOrder: 5
     }
   ]);
+
+  readonly stages: readonly JobStageDescriptor[] = DiscoveryCompilationStagePipeline.STAGES;
 
   constructor(
     private readonly requirementsRepo: IRequirementsRepository,
@@ -99,7 +108,8 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
     private readonly getContextManifestUseCase: GetContextManifestUseCase,
     private readonly compileRequirementsUseCase: CompileRequirementsUseCase,
     private readonly analyzeDiscoveryGapsUseCase?: AnalyzeDiscoveryGapsUseCase,
-    private readonly generateClarificationProposalsUseCase?: GenerateClarificationProposalsUseCase
+    private readonly generateClarificationProposalsUseCase?: GenerateClarificationProposalsUseCase,
+    private readonly reconcileDiscoveryDecisionsUseCase?: ReconcileDiscoveryDecisionsUseCase
   ) {}
 
   async executeStage(
@@ -286,6 +296,18 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
     }
 
     if (stage.stageKey === 'compile-candidate-requirements') {
+      if (job.inputManifest.compilationConfig?.reconciliationMode === 'iterative-reconciliation') {
+        return {
+          kind: 'completed',
+          outputDigest: sha256Json({
+            stage: stage.stageKey,
+            skipped: true,
+            reason: 'iterative-reconciliation'
+          }),
+          resultRefs: [],
+          summary: 'Skipped initial compilation in iterative-reconciliation mode'
+        };
+      }
       if (job.scope.kind === 'product') {
         await context.reportProgress('Inspecting product baseline sources');
         const sourceCount = await this.requirementsRepo.countSourcesInProduct(job.scope.productId);
@@ -378,6 +400,18 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
     }
 
     if (stage.stageKey === 'analyze-gaps-and-contradictions') {
+      if (job.inputManifest.compilationConfig?.reconciliationMode === 'iterative-reconciliation') {
+        return {
+          kind: 'completed',
+          outputDigest: sha256Json({
+            stage: stage.stageKey,
+            skipped: true,
+            reason: 'iterative-reconciliation'
+          }),
+          resultRefs: [],
+          summary: 'Skipped standalone gap analysis in iterative-reconciliation mode'
+        };
+      }
       if (job.scope.kind === 'product' || !this.analyzeDiscoveryGapsUseCase) {
         return {
           kind: 'completed',
@@ -439,6 +473,19 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
     }
 
     if (stage.stageKey === 'generate-clarification-proposals') {
+      const cfg = job.inputManifest.compilationConfig;
+      if (cfg?.reconciliationMode === 'iterative-reconciliation') {
+        return {
+          kind: 'completed',
+          outputDigest: sha256Json({
+            stage: stage.stageKey,
+            skipped: true,
+            reason: 'iterative-reconciliation'
+          }),
+          resultRefs: [],
+          summary: 'Skipped initial proposal generation in iterative-reconciliation mode'
+        };
+      }
       if (job.scope.kind === 'product' || !this.generateClarificationProposalsUseCase) {
         return {
           kind: 'completed',
@@ -452,6 +499,61 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
         };
       }
 
+      const sessionId = job.sessionId ? createDiscoverySessionId(job.sessionId) : undefined;
+      const priorWaitingCheckpoint = job.checkpoints.find(
+        (c) =>
+          c.stageKey === 'generate-clarification-proposals' && c.status === 'waiting-for-decision'
+      );
+
+      if (priorWaitingCheckpoint) {
+        const proposals = await this.requirementsRepo.listClarificationProposals(job.scope, {
+          ...(sessionId ? { sessionId } : {}),
+          includeHistory: true
+        });
+        const remediationPaths = await this.requirementsRepo.listClarificationRemediationPaths(
+          job.scope,
+          { ...(sessionId ? { sessionId } : {}) }
+        );
+        const readiness = evaluateDecisionQueueReadiness(proposals, remediationPaths);
+        const decisionRefs: JobResultReference[] = readiness.blockingProposalIds.map((id) => ({
+          kind: 'decision-batch' as const,
+          id,
+          label: 'Pending founder decision'
+        }));
+
+        if (cfg?.pauseForDecisions === true && !readiness.isDecisionQueueClear) {
+          return {
+            kind: 'waiting-for-decision',
+            outputDigest: sha256Json({
+              stage: stage.stageKey,
+              waiting: true,
+              blockingProposalIds: readiness.blockingProposalIds
+            }),
+            waitingReason:
+              readiness.blockingReasons[0] ??
+              'Waiting for founder decisions in the clarification queue',
+            resultRefs: decisionRefs,
+            summary: `Still waiting for ${readiness.blockingProposalIds.length} founder decision(s)`
+          };
+        }
+
+        return {
+          kind: 'completed',
+          outputDigest: sha256Json({
+            stage: stage.stageKey,
+            resumedFromWaiting: true,
+            proposalIds: proposals.map((p) => p.id)
+          }),
+          resultRefs: proposals.map((p) => ({
+            kind: 'decision-batch' as const,
+            id: p.id,
+            digest: p.inputDigest,
+            label: `Clarification proposal (${p.status})`
+          })),
+          summary: 'Founder decision queue cleared; resuming to reconciliation'
+        };
+      }
+
       await context.reportProgress(
         'Generating grouped contextual clarification proposals and remediation paths'
       );
@@ -462,10 +564,9 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
           ? { kind: 'context-manifest' as const, id: job.inputManifest.contextManifestId }
           : undefined);
 
-      const cfg = job.inputManifest.compilationConfig;
       const generated = await this.generateClarificationProposalsUseCase.execute({
         scope: job.scope,
-        ...(job.sessionId ? { sessionId: createDiscoverySessionId(job.sessionId) } : {}),
+        ...(sessionId ? { sessionId } : {}),
         ...(manifestRef ? { contextManifestId: createContextManifestId(manifestRef.id) } : {}),
         ...(cfg?.confirmedDesignObservations
           ? { confirmedDesignObservations: cfg.confirmedDesignObservations }
@@ -482,6 +583,32 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
         }))
       ];
 
+      if (cfg?.pauseForDecisions === true) {
+        const readiness = evaluateDecisionQueueReadiness(
+          generated.proposals,
+          generated.remediationPaths
+        );
+        if (!readiness.isDecisionQueueClear) {
+          return {
+            kind: 'waiting-for-decision',
+            outputDigest: sha256Json({
+              stage: stage.stageKey,
+              waiting: true,
+              blockingProposalIds: readiness.blockingProposalIds
+            }),
+            waitingReason:
+              readiness.blockingReasons[0] ??
+              'Paused for founder decisions in the clarification queue',
+            resultRefs: readiness.blockingProposalIds.map((id) => ({
+              kind: 'decision-batch' as const,
+              id,
+              label: 'Pending founder decision'
+            })),
+            summary: `Paused for ${readiness.blockingProposalIds.length} founder decision(s)`
+          };
+        }
+      }
+
       return {
         kind: 'completed',
         outputDigest: sha256Json({
@@ -491,6 +618,113 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
         }),
         resultRefs,
         summary: `Generated ${generated.createdCount} clarification proposal(s) (${generated.reusedCount} reused, ${generated.supersededCount} superseded, ${generated.remediationPaths.length} remediation path(s))`
+      };
+    }
+
+    if (stage.stageKey === 'reconcile-founder-decisions') {
+      const cfg = job.inputManifest.compilationConfig;
+      const shouldReconcile =
+        cfg?.pauseForDecisions === true || cfg?.reconciliationMode === 'iterative-reconciliation';
+      if (
+        job.scope.kind === 'product' ||
+        !this.reconcileDiscoveryDecisionsUseCase ||
+        !shouldReconcile ||
+        !job.sessionId
+      ) {
+        return {
+          kind: 'completed',
+          outputDigest: sha256Json({
+            stage: stage.stageKey,
+            skipped: true
+          }),
+          resultRefs: [],
+          summary: 'Iterative decision reconciliation skipped (standard discovery mode)'
+        };
+      }
+
+      await context.reportProgress('Reconciling founder decisions into canonical requirements');
+      const sessionId = createDiscoverySessionId(job.sessionId);
+      const sessionDecisions = await this.requirementsRepo.listFounderDecisionRecords(job.scope, {
+        sessionId
+      });
+      const activeDecisionIds =
+        cfg?.decisionIds && cfg.decisionIds.length > 0
+          ? [...cfg.decisionIds].sort()
+          : sessionDecisions.map((d) => d.id).sort();
+      const decisionSetDigest = sha256Json({
+        decisionIds: activeDecisionIds,
+        reconciliationMode: cfg?.reconciliationMode ?? 'standard'
+      });
+      const reconciled = await this.reconcileDiscoveryDecisionsUseCase.execute({
+        productId: job.scope.productId,
+        sessionId: job.sessionId,
+        actor: {
+          id: job.createdBy,
+          actorType: 'human',
+          name: job.createdBy,
+          capabilities: new Set(['candidate:approve'])
+        },
+        decisionIds: cfg?.decisionIds,
+        idempotencyKey: `job:${job.id}:reconcile:${decisionSetDigest.slice(0, 16)}`,
+        confirmedDesignObservations: cfg?.confirmedDesignObservations,
+        jobId: job.id
+      });
+
+      const resultRefs: JobResultReference[] = [
+        ...reconciled.changedRequirements.revised.map((r) => ({
+          kind: 'requirement-revision' as const,
+          id: r.newRevisionId,
+          label: 'Revised requirement candidate (PENDING)'
+        })),
+        ...reconciled.changedRequirements.added.map((r) => ({
+          kind: 'requirement-revision' as const,
+          id: r.newRevisionId,
+          label: 'Added requirement candidate (PENDING)'
+        }))
+      ];
+
+      if (cfg?.pauseForDecisions === true) {
+        const sessionId = createDiscoverySessionId(job.sessionId);
+        const proposals = await this.requirementsRepo.listClarificationProposals(job.scope, {
+          sessionId,
+          includeHistory: true
+        });
+        const remediationPaths = await this.requirementsRepo.listClarificationRemediationPaths(
+          job.scope,
+          { sessionId }
+        );
+        const readiness = evaluateDecisionQueueReadiness(proposals, remediationPaths);
+        if (!readiness.isDecisionQueueClear) {
+          return {
+            kind: 'waiting-for-decision',
+            outputDigest: sha256Json({
+              stage: stage.stageKey,
+              waiting: true,
+              blockingProposalIds: readiness.blockingProposalIds
+            }),
+            waitingReason:
+              readiness.blockingReasons[0] ??
+              'New blocking decisions surfaced after iterative reconciliation',
+            resultRefs: readiness.blockingProposalIds.map((id) => ({
+              kind: 'decision-batch' as const,
+              id,
+              label: 'Pending founder decision'
+            })),
+            summary: `Reconciled ${reconciled.changedRequirements.revised.length} revised / ${reconciled.changedRequirements.added.length} added; paused for ${readiness.blockingProposalIds.length} decision(s)`
+          };
+        }
+      }
+
+      return {
+        kind: 'completed',
+        outputDigest: sha256Json({
+          stage: stage.stageKey,
+          runId: reconciled.run.id,
+          revised: reconciled.changedRequirements.revised.map((r) => r.newRevisionId),
+          added: reconciled.changedRequirements.added.map((r) => r.newRevisionId)
+        }),
+        resultRefs,
+        summary: `Reconciled founder decisions: ${reconciled.changedRequirements.revised.length} revised, ${reconciled.changedRequirements.added.length} added, ${reconciled.changedRequirements.preservedAccepted.length} preserved`
       };
     }
 

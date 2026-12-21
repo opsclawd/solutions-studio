@@ -36,8 +36,11 @@ import {
   type ConfirmedDesignObservation,
   type ContextManifest,
   type DecisionQueueReadinessSummary,
+  type DiscoveryReconciliationRun,
   type DiscoverySession,
   type DiscoverySessionStatus,
+  type DiscoveryStalenessReport,
+  type FounderDecisionId,
   type FounderDecisionRecord,
   type Instant,
   type JobCompilationConfig,
@@ -57,7 +60,9 @@ import {
 } from '../../ports/persistence/IBackgroundJobRepository.js';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
 import type { BackgroundJobWorker } from '../../jobs/BackgroundJobWorker.js';
+import { DiscoveryCompilationStagePipeline } from '../../jobs/DiscoveryCompilationStagePipeline.js';
 import { sanitizeJobMessage } from '../../jobs/JobFailureClassifier.js';
+import type { EvaluateDiscoveryStalenessUseCase } from './IterativeReconciliationUseCases.js';
 import { UnknownContextManifestError } from '../product/ContextAssemblyErrors.js';
 import type {
   GetContextManifestUseCase,
@@ -112,6 +117,9 @@ export interface DiscoveryCompilationOptionsInput {
   readonly requireDesignArtifacts?: boolean;
   readonly requireRepositorySnapshot?: boolean;
   readonly confirmedDesignObservations?: readonly ConfirmedDesignObservationInput[];
+  readonly pauseForDecisions?: boolean;
+  readonly reconciliationMode?: 'standard' | 'iterative-reconciliation';
+  readonly decisionIds?: readonly string[];
 }
 
 export interface StartDiscoverySessionInput extends DiscoveryCompilationOptionsInput {
@@ -266,6 +274,9 @@ function buildCompilationConfig(params: {
     opts.initiativeDesignPackageRevisionId !== undefined ||
     opts.requireDesignArtifacts !== undefined ||
     opts.requireRepositorySnapshot !== undefined ||
+    opts.pauseForDecisions !== undefined ||
+    opts.reconciliationMode !== undefined ||
+    (opts.decisionIds && opts.decisionIds.length > 0) ||
     (confirmedDesignObservations && confirmedDesignObservations.length > 0);
 
   if (!hasAny) {
@@ -287,6 +298,13 @@ function buildCompilationConfig(params: {
           repositorySnapshotId:
             opts.repositorySnapshotId as JobCompilationConfig['repositorySnapshotId']
         }
+      : {}),
+    ...(opts.pauseForDecisions !== undefined ? { pauseForDecisions: opts.pauseForDecisions } : {}),
+    ...(opts.reconciliationMode !== undefined
+      ? { reconciliationMode: opts.reconciliationMode }
+      : {}),
+    ...(opts.decisionIds && opts.decisionIds.length > 0
+      ? { decisionIds: opts.decisionIds.map((d) => d as FounderDecisionId) }
       : {}),
     ...(opts.requiredSourceIds
       ? { requiredSourceIds: opts.requiredSourceIds as JobCompilationConfig['requiredSourceIds'] }
@@ -582,7 +600,7 @@ export class StartDiscoverySessionUseCase {
       sessionId,
       ...(idempotencyKey ? { idempotencyKey } : {}),
       inputManifest,
-      totalStages: 4,
+      totalStages: DiscoveryCompilationStagePipeline.STAGES.length,
       initialStageKey: 'validate-scope-and-inputs',
       initialStageLabel: 'Validate scope & pinned context',
       createdBy: input.actor.id,
@@ -805,7 +823,7 @@ export class CompileDiscoverySessionUseCase {
       sessionId: session.id,
       ...(idempotencyKey ? { idempotencyKey } : {}),
       inputManifest,
-      totalStages: 4,
+      totalStages: DiscoveryCompilationStagePipeline.STAGES.length,
       initialStageKey: 'validate-scope-and-inputs',
       initialStageLabel: 'Validate scope & pinned context',
       createdBy: input.actor.id,
@@ -865,7 +883,11 @@ export class ListDiscoverySessionsUseCase {
 }
 
 export class GetDiscoverySessionUseCase {
-  constructor(private readonly deps: DiscoveryUseCaseDeps) {}
+  constructor(
+    private readonly deps: DiscoveryUseCaseDeps & {
+      readonly evaluateDiscoveryStalenessUseCase?: EvaluateDiscoveryStalenessUseCase;
+    }
+  ) {}
 
   async execute(input: { readonly productId: string; readonly sessionId: string }): Promise<{
     readonly session: DiscoverySession;
@@ -879,6 +901,8 @@ export class GetDiscoverySessionUseCase {
     readonly remediationPaths?: readonly NonDecisionRemediationPath[];
     readonly decisionReadiness?: DecisionQueueReadinessSummary;
     readonly founderDecisions?: readonly FounderDecisionRecord[];
+    readonly reconciliationRuns?: readonly DiscoveryReconciliationRun[];
+    readonly staleArtifacts?: DiscoveryStalenessReport;
   }> {
     const productId = createProductId(input.productId);
     const sessionId = createDiscoverySessionId(input.sessionId);
@@ -940,6 +964,16 @@ export class GetDiscoverySessionUseCase {
       { sessionId: session.id }
     );
     const decisionReadiness = evaluateDecisionQueueReadiness(allProposals, remediationPaths);
+    const reconciliationRuns =
+      await this.deps.requirementsRepository.listDiscoveryReconciliationRuns(session.scope, {
+        sessionId: session.id
+      });
+    const staleArtifacts = this.deps.evaluateDiscoveryStalenessUseCase
+      ? await this.deps.evaluateDiscoveryStalenessUseCase.execute({
+          productId: session.scope.productId,
+          sessionId: session.id
+        })
+      : undefined;
 
     return {
       session,
@@ -952,7 +986,9 @@ export class GetDiscoverySessionUseCase {
       historicalProposals,
       remediationPaths,
       decisionReadiness,
-      founderDecisions
+      founderDecisions,
+      reconciliationRuns,
+      ...(staleArtifacts !== undefined ? { staleArtifacts } : {})
     };
   }
 }

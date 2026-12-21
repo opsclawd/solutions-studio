@@ -68,8 +68,14 @@ import type {
   BulkApproveFounderDecisionsUseCase,
   ListFounderDecisionsUseCase,
   PreviewBulkFounderDecisionsUseCase,
-  RecordFounderDecisionUseCase
+  RecordFounderDecisionUseCase,
+  ReverseFounderDecisionUseCase
 } from '../application/use-cases/discovery/FounderDecisionUseCases.js';
+import type {
+  EvaluateDiscoveryStalenessUseCase,
+  FreezeSuccessorBaselineUseCase,
+  ReconcileDiscoveryDecisionsUseCase
+} from '../application/use-cases/discovery/IterativeReconciliationUseCases.js';
 import type {
   CreateProductUseCase,
   ListProductsUseCase,
@@ -240,6 +246,10 @@ export interface OrchestratorServerDependencies {
   readonly previewBulkFounderDecisionsUseCase?: PreviewBulkFounderDecisionsUseCase;
   readonly bulkApproveFounderDecisionsUseCase?: BulkApproveFounderDecisionsUseCase;
   readonly listFounderDecisionsUseCase?: ListFounderDecisionsUseCase;
+  readonly reverseFounderDecisionUseCase?: ReverseFounderDecisionUseCase;
+  readonly reconcileDiscoveryDecisionsUseCase?: ReconcileDiscoveryDecisionsUseCase;
+  readonly evaluateDiscoveryStalenessUseCase?: EvaluateDiscoveryStalenessUseCase;
+  readonly freezeSuccessorBaselineUseCase?: FreezeSuccessorBaselineUseCase;
   readonly listBackgroundJobsUseCase?: ListBackgroundJobsUseCase;
   readonly getBackgroundJobUseCase?: GetBackgroundJobUseCase;
   readonly cancelBackgroundJobUseCase?: CancelBackgroundJobUseCase;
@@ -875,6 +885,10 @@ export function buildServer(
       previewBulkFounderDecisionsUseCase: deps.previewBulkFounderDecisionsUseCase,
       bulkApproveFounderDecisionsUseCase: deps.bulkApproveFounderDecisionsUseCase,
       listFounderDecisionsUseCase: deps.listFounderDecisionsUseCase,
+      reverseFounderDecisionUseCase: deps.reverseFounderDecisionUseCase,
+      reconcileDiscoveryDecisionsUseCase: deps.reconcileDiscoveryDecisionsUseCase,
+      evaluateDiscoveryStalenessUseCase: deps.evaluateDiscoveryStalenessUseCase,
+      freezeSuccessorBaselineUseCase: deps.freezeSuccessorBaselineUseCase,
       authorizer: deps.authorizer
     });
   }

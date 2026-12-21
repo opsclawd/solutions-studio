@@ -6,6 +6,7 @@ import type {
   RequirementDtoSchema,
   SourceRevisionDtoSchema,
   RequirementRevisionDtoSchema,
+  BaselinePinnedDesignRevisionDtoSchema,
   RequirementsBaselineDtoSchema,
   ListRequirementsBaselinesResponseDtoSchema,
   CandidateFindingDtoSchema,
@@ -97,6 +98,7 @@ export type RequirementCategoryDto = z.infer<typeof RequirementCategorySchema>;
 export type RequirementOriginDto = z.infer<typeof RequirementOriginSchema>;
 export type CandidateRequirementOriginDto = z.infer<typeof CandidateRequirementOriginSchema>;
 export type RequirementEvidenceBasisDto = z.infer<typeof RequirementEvidenceBasisSchema>;
+export type BaselinePinnedDesignRevisionDto = z.infer<typeof BaselinePinnedDesignRevisionDtoSchema>;
 
 export type EvidenceLocatorDto = z.infer<typeof EvidenceLocatorDtoSchema>;
 export type EvidenceReferenceDto = z.infer<typeof EvidenceReferenceDtoSchema>;

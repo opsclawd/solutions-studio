@@ -19,6 +19,7 @@ import {
   type RequirementId,
   type RequirementCategory,
   type RequirementOrigin,
+  type RequirementEvidenceBasis,
   type RequirementReviewState,
   type RequirementResolutionState,
   type FindingDisposition,
@@ -57,6 +58,7 @@ export interface ReviseRequirementInput {
   readonly statement?: string;
   readonly category?: RequirementCategory;
   readonly origin?: RequirementOrigin;
+  readonly evidenceBasis?: RequirementEvidenceBasis;
   readonly evidence?: readonly EvidenceReference[];
   readonly affectedActors?: readonly (ActorId | string)[];
   readonly dependencies?: readonly (RequirementId | string)[];
@@ -275,6 +277,8 @@ export class ReconcileRequirementsUseCase {
       input.statement !== undefined && input.statement.trim() !== target.statement;
     const categoryChanged = input.category !== undefined && input.category !== target.category;
     const originChanged = input.origin !== undefined && input.origin !== target.origin;
+    const evidenceBasisChanged =
+      input.evidenceBasis !== undefined && input.evidenceBasis !== target.evidenceBasis;
     const evidenceChanged =
       input.evidence !== undefined && !evidenceEqual(input.evidence, target.evidence);
     const actorsChanged =
@@ -288,6 +292,7 @@ export class ReconcileRequirementsUseCase {
       statementChanged ||
       categoryChanged ||
       originChanged ||
+      evidenceBasisChanged ||
       evidenceChanged ||
       actorsChanged ||
       dependenciesChanged;
@@ -318,6 +323,7 @@ export class ReconcileRequirementsUseCase {
       statement: input.statement,
       category: input.category,
       origin: input.origin,
+      evidenceBasis: input.evidenceBasis,
       evidence: input.evidence,
       affectedActors: input.affectedActors?.map((a) => createActorId(a)),
       dependencies: input.dependencies?.map((d) => createRequirementId(d)),

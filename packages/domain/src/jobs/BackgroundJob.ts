@@ -6,6 +6,7 @@ import type {
   RepositorySnapshotId
 } from '../product/ids.js';
 import type { ConfirmedDesignObservation } from '../discovery/ConfirmedDesignObservation.js';
+import type { FounderDecisionId } from '../discovery/ids.js';
 import { CONTEXT_OPERATION_TYPES } from '../product/ContextManifest.js';
 import type { PlanningScope } from '../product/Scope.js';
 import { isLegacyScope, validatePlanningScope } from '../product/Scope.js';
@@ -100,6 +101,9 @@ export interface JobCompilationConfig {
   readonly requireDesignArtifacts?: boolean;
   readonly requireRepositorySnapshot?: boolean;
   readonly confirmedDesignObservations?: readonly ConfirmedDesignObservation[];
+  readonly pauseForDecisions?: boolean;
+  readonly reconciliationMode?: 'standard' | 'iterative-reconciliation';
+  readonly decisionIds?: readonly FounderDecisionId[];
 }
 
 export interface JobInputManifest {
@@ -366,6 +370,21 @@ export function createJobInputManifest(input: {
                       Object.freeze({ ...obs })
                     )
                   )
+                }
+              : {}),
+            ...(input.compilationConfig.pauseForDecisions !== undefined
+              ? {
+                  pauseForDecisions: input.compilationConfig.pauseForDecisions
+                }
+              : {}),
+            ...(input.compilationConfig.reconciliationMode !== undefined
+              ? {
+                  reconciliationMode: input.compilationConfig.reconciliationMode
+                }
+              : {}),
+            ...(input.compilationConfig.decisionIds
+              ? {
+                  decisionIds: Object.freeze([...input.compilationConfig.decisionIds])
                 }
               : {})
           })

@@ -35,7 +35,22 @@ import type {
   RecordFounderDecisionResponseDtoSchema,
   StartDiscoverySessionRequestDtoSchema,
   StartDiscoverySessionResponseDtoSchema,
-  WaitingDecisionSummaryDtoSchema
+  WaitingDecisionSummaryDtoSchema,
+  ReverseFounderDecisionRequestDtoSchema,
+  ReverseFounderDecisionResponseDtoSchema,
+  StaleBaselineMarkerDtoSchema,
+  StaleProjectionMarkerDtoSchema,
+  StaleContextManifestMarkerDtoSchema,
+  StaleDesignReferenceMarkerDtoSchema,
+  PreservedExportStalenessMarkerDtoSchema,
+  DiscoveryStalenessReportDtoSchema,
+  ChangedRequirementEntryDtoSchema,
+  ChangedRequirementsSummaryDtoSchema,
+  DiscoveryReconciliationRunDtoSchema,
+  ReconcileDiscoverySessionRequestDtoSchema,
+  ReconcileDiscoverySessionResponseDtoSchema,
+  FreezeSuccessorBaselineRequestDtoSchema,
+  FreezeSuccessorBaselineResponseDtoSchema
 } from './schemas.js';
 
 export type ConfirmedDesignObservationInputDto = z.infer<
@@ -65,6 +80,35 @@ export type AnalyzeDiscoverySessionRequestDto = z.infer<
 >;
 export type AnalyzeDiscoverySessionResponseDto = z.infer<
   typeof AnalyzeDiscoverySessionResponseDtoSchema
+>;
+export type ReverseFounderDecisionRequestDto = z.infer<
+  typeof ReverseFounderDecisionRequestDtoSchema
+>;
+export type ReverseFounderDecisionResponseDto = z.infer<
+  typeof ReverseFounderDecisionResponseDtoSchema
+>;
+export type StaleBaselineMarkerDto = z.infer<typeof StaleBaselineMarkerDtoSchema>;
+export type StaleProjectionMarkerDto = z.infer<typeof StaleProjectionMarkerDtoSchema>;
+export type StaleContextManifestMarkerDto = z.infer<typeof StaleContextManifestMarkerDtoSchema>;
+export type StaleDesignReferenceMarkerDto = z.infer<typeof StaleDesignReferenceMarkerDtoSchema>;
+export type PreservedExportStalenessMarkerDto = z.infer<
+  typeof PreservedExportStalenessMarkerDtoSchema
+>;
+export type DiscoveryStalenessReportDto = z.infer<typeof DiscoveryStalenessReportDtoSchema>;
+export type ChangedRequirementEntryDto = z.infer<typeof ChangedRequirementEntryDtoSchema>;
+export type ChangedRequirementsSummaryDto = z.infer<typeof ChangedRequirementsSummaryDtoSchema>;
+export type DiscoveryReconciliationRunDto = z.infer<typeof DiscoveryReconciliationRunDtoSchema>;
+export type ReconcileDiscoverySessionRequestDto = z.infer<
+  typeof ReconcileDiscoverySessionRequestDtoSchema
+>;
+export type ReconcileDiscoverySessionResponseDto = z.infer<
+  typeof ReconcileDiscoverySessionResponseDtoSchema
+>;
+export type FreezeSuccessorBaselineRequestDto = z.infer<
+  typeof FreezeSuccessorBaselineRequestDtoSchema
+>;
+export type FreezeSuccessorBaselineResponseDto = z.infer<
+  typeof FreezeSuccessorBaselineResponseDtoSchema
 >;
 export type DesignProposalReferenceDto = z.infer<typeof DesignProposalReferenceDtoSchema>;
 export type EstablishedFactDto = z.infer<typeof EstablishedFactDtoSchema>;

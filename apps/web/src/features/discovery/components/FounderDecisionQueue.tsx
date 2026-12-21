@@ -12,7 +12,8 @@ import type {
 import {
   bulkApproveFounderDecisions,
   previewBulkFounderDecisions,
-  recordFounderDecision
+  recordFounderDecision,
+  reverseFounderDecision
 } from '../api/discoveryApi';
 
 export interface FounderDecisionQueueProps {
@@ -63,6 +64,51 @@ export function FounderDecisionQueue({
     undefined
   );
   const [bulkPreviewLoading, setBulkPreviewLoading] = useState(false);
+  const [reverseTargetId, setReverseTargetId] = useState<string | null>(null);
+  const [reverseRationale, setReverseRationale] = useState('');
+  const [reverseAction, setReverseAction] = useState<'reject' | 'defer' | 'select-alternative'>(
+    'reject'
+  );
+  const [reverseAltId, setReverseAltId] = useState('');
+
+  const handleReverseDecision = async (proposal: ClarificationProposalDto) => {
+    if (!proposal.latestDecisionId) {
+      return;
+    }
+    const rationale = reverseRationale.trim();
+    if (!rationale) {
+      setActionError('Rationale is required when reversing a founder decision.');
+      return;
+    }
+    setBusyProposalId(proposal.id);
+    setActionError(undefined);
+    setConflictMessage(undefined);
+    try {
+      await reverseFounderDecision(
+        productId,
+        sessionId,
+        proposal.id,
+        {
+          action: reverseAction,
+          expectedProposalVersion: proposal.version,
+          expectedDecisionId: proposal.latestDecisionId,
+          ...(reverseAction === 'select-alternative'
+            ? { selectedAlternativeId: reverseAltId || proposal.alternatives[0]?.id }
+            : {}),
+          rationale
+        },
+        initiativeId
+      );
+      setReverseTargetId(null);
+      setReverseRationale('');
+      setSuccessBanner(`Reversed decision on proposal ${proposal.id}`);
+      await onRefreshQueue();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to reverse founder decision');
+    } finally {
+      setBusyProposalId(undefined);
+    }
+  };
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
   const [bulkRationale, setBulkRationale] = useState('');
 
@@ -610,6 +656,88 @@ export function FounderDecisionQueue({
                       <div>
                         <span className="font-semibold">Rationale:</span>{' '}
                         {proposal.decisionRationale}
+                      </div>
+                    )}
+                    {proposal.latestDecisionId && (
+                      <div className="pt-1">
+                        {reverseTargetId !== proposal.id ? (
+                          <button
+                            type="button"
+                            data-testid={`open-reverse-btn-${proposal.id}`}
+                            disabled={busyProposalId === proposal.id}
+                            onClick={() => {
+                              setReverseTargetId(proposal.id);
+                              setReverseRationale('');
+                              setReverseAction('reject');
+                              setReverseAltId(proposal.alternatives[0]?.id ?? '');
+                            }}
+                            className="px-2 py-1 text-[11px] font-medium rounded border border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                          >
+                            Reverse Decision
+                          </button>
+                        ) : (
+                          <div
+                            data-testid={`reverse-form-${proposal.id}`}
+                            className="mt-1 p-2 rounded border border-amber-300 bg-amber-50 space-y-1.5"
+                          >
+                            <div className="flex flex-wrap gap-1.5 items-center">
+                              <select
+                                data-testid={`reverse-action-select-${proposal.id}`}
+                                value={reverseAction}
+                                onChange={(e) =>
+                                  setReverseAction(
+                                    e.target.value as 'reject' | 'defer' | 'select-alternative'
+                                  )
+                                }
+                                className="px-2 py-1 text-xs rounded border border-gray-300 bg-white"
+                              >
+                                <option value="reject">Reject (Reopen Blocker)</option>
+                                <option value="defer">Defer (Reopen Blocker)</option>
+                                <option value="select-alternative">Select Alternative</option>
+                              </select>
+                              {reverseAction === 'select-alternative' && (
+                                <select
+                                  data-testid={`reverse-alt-select-${proposal.id}`}
+                                  value={reverseAltId}
+                                  onChange={(e) => setReverseAltId(e.target.value)}
+                                  className="px-2 py-1 text-xs rounded border border-gray-300 bg-white"
+                                >
+                                  {proposal.alternatives.map((alt) => (
+                                    <option key={alt.id} value={alt.id}>
+                                      {alt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                            <input
+                              type="text"
+                              data-testid={`reverse-rationale-input-${proposal.id}`}
+                              placeholder="Rationale for reversing this decision..."
+                              value={reverseRationale}
+                              onChange={(e) => setReverseRationale(e.target.value)}
+                              className="w-full px-2 py-1 text-xs rounded border border-gray-300 bg-white"
+                            />
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                data-testid={`confirm-reverse-btn-${proposal.id}`}
+                                disabled={busyProposalId === proposal.id}
+                                onClick={() => handleReverseDecision(proposal)}
+                                className="px-2 py-1 text-[11px] font-medium rounded bg-amber-700 text-white hover:bg-amber-800"
+                              >
+                                Confirm Reversal
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setReverseTargetId(null)}
+                                className="px-2 py-1 text-[11px] rounded border border-gray-300 bg-white text-gray-700"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

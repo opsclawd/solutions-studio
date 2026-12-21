@@ -10,10 +10,13 @@ import type {
   ClarificationProposalDto,
   ContextManifestSummaryDto,
   DecisionQueueReadinessSummaryDto,
+  DiscoveryReconciliationRunDto,
   DiscoverySessionDto,
+  DiscoveryStalenessReportDto,
   FounderDecisionRecordDto,
   NonDecisionRemediationPathDto,
-  RequirementRevisionDto
+  RequirementRevisionDto,
+  RequirementsBaselineDto
 } from '@solutions-studio/contracts';
 import { ScopeHeaderBar } from '../../products/components/ScopeHeaderBar';
 import { listContextManifests } from '../../knowledge/api/contextManifestsApi';
@@ -21,9 +24,11 @@ import {
   analyzeDiscoverySession,
   cancelBackgroundJob,
   compileDiscoverySession,
+  freezeSuccessorBaseline,
   generateDiscoveryProposals,
   getDiscoverySession,
   listDiscoverySessions,
+  reconcileDiscoverySession,
   resumeBackgroundJob,
   startDiscoverySession
 } from '../api/discoveryApi';
@@ -81,6 +86,17 @@ export function DiscoveryWorkspace({
     DecisionQueueReadinessSummaryDto | undefined
   >(undefined);
   const [founderDecisions, setFounderDecisions] = useState<readonly FounderDecisionRecordDto[]>([]);
+  const [reconciliationRuns, setReconciliationRuns] = useState<
+    readonly DiscoveryReconciliationRunDto[]
+  >([]);
+  const [staleArtifacts, setStaleArtifacts] = useState<DiscoveryStalenessReportDto | undefined>(
+    undefined
+  );
+  const [reconciling, setReconciling] = useState(false);
+  const [supersedesBaselineId, setSupersedesBaselineId] = useState('');
+  const [supersessionRationale, setSupersessionRationale] = useState('');
+  const [freezingSuccessor, setFreezingSuccessor] = useState(false);
+  const [frozenSuccessor, setFrozenSuccessor] = useState<RequirementsBaselineDto | null>(null);
   const [analyzingGaps, setAnalyzingGaps] = useState(false);
   const [generatingProposals, setGeneratingProposals] = useState(false);
 
@@ -140,6 +156,8 @@ export function DiscoveryWorkspace({
         setRemediationPaths(detail.remediationPaths ?? []);
         setDecisionReadiness(detail.decisionReadiness);
         setFounderDecisions(detail.founderDecisions ?? []);
+        setReconciliationRuns(detail.reconciliationRuns ?? []);
+        setStaleArtifacts(detail.staleArtifacts);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load discovery session detail');
       }
@@ -266,6 +284,56 @@ export function DiscoveryWorkspace({
       setError(err instanceof Error ? err.message : 'Failed to resume job');
     } finally {
       setBusyAction(false);
+    }
+  };
+
+  const handleReconcileDecisions = async () => {
+    if (!selectedSession) return;
+    setReconciling(true);
+    setError(undefined);
+    try {
+      await reconcileDiscoverySession(productId, selectedSession.id, {}, initiativeId);
+      await loadSessionDetail(selectedSession.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reconcile founder decisions');
+    } finally {
+      setReconciling(false);
+    }
+  };
+
+  const handleFreezeSuccessorBaseline = async () => {
+    if (!selectedSession) return;
+    if (!supersedesBaselineId.trim() || !supersessionRationale.trim()) {
+      setError('Predecessor baseline ID and supersession rationale are required.');
+      return;
+    }
+    const acceptedIds = compiledRequirements
+      .filter((r) => r.reviewState === 'ACCEPTED' && r.resolutionState === 'CLEAR')
+      .map((r) => r.id);
+    if (acceptedIds.length === 0) {
+      setError('At least one ACCEPTED and CLEAR requirement revision is required.');
+      return;
+    }
+    setFreezingSuccessor(true);
+    setError(undefined);
+    try {
+      const res = await freezeSuccessorBaseline(
+        productId,
+        selectedSession.id,
+        {
+          requirementRevisions: acceptedIds,
+          supersedesBaselineId: supersedesBaselineId.trim(),
+          supersessionRationale: supersessionRationale.trim()
+        },
+        initiativeId
+      );
+      setFrozenSuccessor(res.baseline);
+      setStaleArtifacts(res.staleArtifacts);
+      await loadSessionDetail(selectedSession.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to freeze successor baseline');
+    } finally {
+      setFreezingSuccessor(false);
     }
   };
 
@@ -765,6 +833,145 @@ export function DiscoveryWorkspace({
                       onGenerateProposals={handleGenerateProposals}
                       onRefreshQueue={() => loadSessionDetail(selectedSession.id)}
                     />
+
+                    <div
+                      data-testid="iterative-reconciliation-panel"
+                      className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-semibold text-gray-900">
+                            Iterative Decision Reconciliation
+                          </h3>
+                          <p className="text-xs text-gray-500">
+                            Recompile impacted candidates from immutable founder decisions into
+                            PENDING requirement revisions.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="reconcile-decisions-btn"
+                          disabled={reconciling}
+                          onClick={handleReconcileDecisions}
+                          className="px-3 py-1.5 text-xs font-medium rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
+                        >
+                          {reconciling ? 'Reconciling...' : 'Reconcile Decisions'}
+                        </button>
+                      </div>
+
+                      {reconciliationRuns.length > 0 && (
+                        <div className="text-xs space-y-1.5 border-t border-gray-100 pt-2">
+                          <div className="font-medium text-gray-700">
+                            Latest Run:{' '}
+                            <span className="font-mono">{reconciliationRuns[0].id}</span> (
+                            {reconciliationRuns[0].status})
+                          </div>
+                          <div className="flex flex-wrap gap-3 text-gray-600">
+                            <span>
+                              Revised: {reconciliationRuns[0].changedRequirements.revised.length}
+                            </span>
+                            <span>
+                              Added: {reconciliationRuns[0].changedRequirements.added.length}
+                            </span>
+                            <span>
+                              Preserved Accepted:{' '}
+                              {reconciliationRuns[0].changedRequirements.preservedAccepted.length}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {staleArtifacts && (
+                      <div
+                        data-testid="stale-artifacts-panel"
+                        className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm space-y-2 text-xs"
+                      >
+                        <h3 className="text-sm font-semibold text-gray-900">
+                          Stale Dependent Artifacts & Preserved Exports
+                        </h3>
+                        {!staleArtifacts.hasStaleArtifacts &&
+                        staleArtifacts.preservedExports.length === 0 ? (
+                          <p className="text-gray-500">No stale dependent artifacts detected.</p>
+                        ) : (
+                          <div className="space-y-1.5 text-gray-700">
+                            {staleArtifacts.staleBaselines.length > 0 && (
+                              <div data-testid="stale-baselines-list">
+                                <span className="font-semibold">Stale Baselines:</span>{' '}
+                                {staleArtifacts.staleBaselines
+                                  .map((b) => `${b.baselineId} (${b.reasons.join(', ')})`)
+                                  .join('; ')}
+                              </div>
+                            )}
+                            {staleArtifacts.staleDesignReferences.length > 0 && (
+                              <div data-testid="stale-designs-list">
+                                <span className="font-semibold">Superseded Design Revisions:</span>{' '}
+                                {staleArtifacts.staleDesignReferences
+                                  .map((d) => `${d.designRevisionId} (r${d.revisionNumber})`)
+                                  .join(', ')}
+                              </div>
+                            )}
+                            {staleArtifacts.preservedExports.length > 0 && (
+                              <div data-testid="preserved-exports-list">
+                                <span className="font-semibold">Preserved Export Identities:</span>{' '}
+                                {staleArtifacts.preservedExports
+                                  .map(
+                                    (e) =>
+                                      `${e.externalWorkItemId} [${e.status}] (baseline: ${e.baselineId})`
+                                  )
+                                  .join(', ')}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div
+                      data-testid="successor-baseline-panel"
+                      className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm space-y-2 text-xs"
+                    >
+                      <h3 className="text-sm font-semibold text-gray-900">
+                        Freeze Successor Baseline
+                      </h3>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          data-testid="supersedes-baseline-input"
+                          placeholder="Predecessor Baseline ID (e.g., BASELINE-1)"
+                          value={supersedesBaselineId}
+                          onChange={(e) => setSupersedesBaselineId(e.target.value)}
+                          className="px-2.5 py-1.5 rounded border border-gray-300 bg-white"
+                        />
+                        <input
+                          type="text"
+                          data-testid="supersession-rationale-input"
+                          placeholder="Supersession rationale..."
+                          value={supersessionRationale}
+                          onChange={(e) => setSupersessionRationale(e.target.value)}
+                          className="px-2.5 py-1.5 rounded border border-gray-300 bg-white"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="freeze-successor-btn"
+                        disabled={freezingSuccessor}
+                        onClick={handleFreezeSuccessorBaseline}
+                        className="px-3 py-1.5 text-xs font-medium rounded bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-50"
+                      >
+                        {freezingSuccessor ? 'Freezing...' : 'Freeze Successor Baseline'}
+                      </button>
+                      {frozenSuccessor && (
+                        <div
+                          data-testid="frozen-successor-banner"
+                          className="p-2 rounded bg-emerald-50 border border-emerald-200 text-emerald-900"
+                        >
+                          Frozen successor <span className="font-mono">{frozenSuccessor.id}</span>{' '}
+                          superseding{' '}
+                          <span className="font-mono">{frozenSuccessor.supersedesBaselineId}</span>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </>

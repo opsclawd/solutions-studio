@@ -133,6 +133,7 @@ export interface CompileRequirementsInput {
   readonly confirmedDesignObservations?: readonly ConfirmedDesignObservation[];
   readonly stageAgainstExisting?: boolean;
   readonly failOnInvalidReferences?: boolean;
+  readonly persist?: boolean;
 }
 
 export interface RejectedRequirement {
@@ -151,6 +152,8 @@ export interface CompileRequirementsResult {
   readonly acceptedRequirementRevisions: readonly RequirementRevisionId[];
   readonly acceptedFindingIds: readonly FindingId[];
   readonly stagedRevisionIds?: readonly RequirementRevisionId[];
+  readonly stagedCandidateRequirements?: readonly RequirementRevision[];
+  readonly stagedCandidateFindings?: readonly CandidateFinding[];
   readonly unchangedRequirementRevisions?: readonly RequirementRevisionId[];
   readonly reusedFindingIds?: readonly FindingId[];
   readonly rejectedRequirements: readonly RejectedRequirement[];
@@ -660,18 +663,27 @@ export class CompileRequirementsUseCase {
       acceptedFindingIds.push(finding.id);
     }
 
-    // All validation passed; persist atomically in order
-    for (const rev of revisionsToPersist) {
-      await this.repository.saveRequirementRevision(rev);
-    }
-    for (const finding of findingsToPersist) {
-      await this.repository.saveCandidateFinding(finding);
+    // All validation passed; persist atomically in order unless persist === false (staging mode)
+    const shouldPersist = input.persist !== false;
+    if (shouldPersist) {
+      for (const rev of revisionsToPersist) {
+        await this.repository.saveRequirementRevision(rev);
+      }
+      for (const finding of findingsToPersist) {
+        await this.repository.saveCandidateFinding(finding);
+      }
     }
 
     return {
       acceptedRequirementRevisions,
       acceptedFindingIds,
       stagedRevisionIds,
+      ...(shouldPersist
+        ? {}
+        : {
+            stagedCandidateRequirements: Object.freeze(revisionsToPersist),
+            stagedCandidateFindings: Object.freeze(findingsToPersist)
+          }),
       unchangedRequirementRevisions,
       reusedFindingIds,
       rejectedRequirements,

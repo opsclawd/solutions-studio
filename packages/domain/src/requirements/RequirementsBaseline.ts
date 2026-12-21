@@ -7,10 +7,11 @@ import type {
   ReviewerId,
   Instant
 } from './ids.js';
-import { now } from './ids.js';
+import { createRequirementsBaselineId, now } from './ids.js';
 import type { RequirementRevision } from './RequirementRevision.js';
 import type { PolicyConstraintRevision } from './PolicyConstraintRevision.js';
 import {
+  DomainError,
   InvalidBaselineMembershipError,
   EmptyBaselineError,
   type BaselineMembershipViolation as GenericBaselineMembershipViolation
@@ -21,6 +22,29 @@ import {
   assertPolicyConstraintVisibleToInitiative,
   assertSameInitiativeScope
 } from '../product/ScopeInvariants.js';
+import type {
+  ContextManifestId,
+  DesignArtifactId,
+  DesignArtifactRevisionId
+} from '../product/ids.js';
+import {
+  createContextManifestId,
+  createDesignArtifactId,
+  createDesignArtifactRevisionId
+} from '../product/ids.js';
+import { VISUAL_INTENT_STATUSES, type VisualIntentStatus } from '../product/DesignArtifact.js';
+import type { DiscoverySessionId } from '../discovery/ids.js';
+import { createDiscoverySessionId } from '../discovery/ids.js';
+
+const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
+
+export interface BaselinePinnedDesignRevision {
+  readonly designArtifactId: DesignArtifactId;
+  readonly designRevisionId: DesignArtifactRevisionId;
+  readonly revisionNumber: number;
+  readonly manifestDigest: string;
+  readonly visualIntentStatus: VisualIntentStatus;
+}
 
 export interface RequirementsBaseline {
   readonly id: RequirementsBaselineId;
@@ -29,6 +53,12 @@ export interface RequirementsBaseline {
   readonly createdAt: Instant;
   readonly createdBy: ReviewerId;
   readonly scope?: InitiativeScope;
+  readonly supersedesBaselineId?: RequirementsBaselineId;
+  readonly supersessionRationale?: string;
+  readonly contextManifestId?: ContextManifestId;
+  readonly contextManifestHash?: string;
+  readonly pinnedDesignRevisions?: readonly BaselinePinnedDesignRevision[];
+  readonly sessionId?: DiscoverySessionId;
 }
 
 export type RequirementBaselineMembershipViolation = GenericBaselineMembershipViolation<
@@ -145,6 +175,12 @@ export function createRequirementsBaseline(params: {
   createdAt?: Instant;
   createdBy: ReviewerId;
   scope?: InitiativeScope;
+  supersedesBaselineId?: RequirementsBaselineId;
+  supersessionRationale?: string;
+  contextManifestId?: ContextManifestId;
+  contextManifestHash?: string;
+  pinnedDesignRevisions?: readonly BaselinePinnedDesignRevision[];
+  sessionId?: DiscoverySessionId;
 }): RequirementsBaseline {
   if (!params.requirements || params.requirements.length === 0) {
     throw new EmptyBaselineError(
@@ -196,12 +232,96 @@ export function createRequirementsBaseline(params: {
     (params.policyConstraints ?? []).map((p) => p.id)
   );
 
+  const supersedesBaselineId =
+    params.supersedesBaselineId !== undefined
+      ? createRequirementsBaselineId(params.supersedesBaselineId)
+      : undefined;
+  const supersessionRationale =
+    params.supersessionRationale !== undefined ? params.supersessionRationale.trim() : undefined;
+
+  if (supersedesBaselineId !== undefined && supersedesBaselineId === params.id) {
+    throw new DomainError('RequirementsBaseline cannot supersede itself');
+  }
+  const hasSupersedesId = supersedesBaselineId !== undefined;
+  const hasRationale = supersessionRationale !== undefined && supersessionRationale.length > 0;
+  if (hasSupersedesId !== hasRationale) {
+    throw new DomainError(
+      'supersedesBaselineId and non-empty supersessionRationale must both be provided or both omitted'
+    );
+  }
+  if (params.supersessionRationale !== undefined && !hasRationale) {
+    throw new DomainError('supersessionRationale must be a non-empty string when provided');
+  }
+
+  const hasManifestId = params.contextManifestId !== undefined;
+  const hasManifestHash = params.contextManifestHash !== undefined;
+  if (hasManifestId !== hasManifestHash) {
+    throw new DomainError(
+      'contextManifestId and contextManifestHash must both be provided or both omitted'
+    );
+  }
+  const contextManifestId = hasManifestId
+    ? createContextManifestId(params.contextManifestId!)
+    : undefined;
+  const contextManifestHash = hasManifestHash
+    ? (() => {
+        if (!SHA256_HEX_REGEX.test(params.contextManifestHash!)) {
+          throw new DomainError(
+            'contextManifestHash must be a 64-character lowercase hex SHA-256 digest'
+          );
+        }
+        return params.contextManifestHash!;
+      })()
+    : undefined;
+
+  const pinnedDesignRevisions =
+    params.pinnedDesignRevisions !== undefined
+      ? Object.freeze(
+          params.pinnedDesignRevisions.map((item, idx) => {
+            if (!Number.isInteger(item.revisionNumber) || item.revisionNumber < 1) {
+              throw new DomainError(
+                `pinnedDesignRevisions[${idx}].revisionNumber must be an integer >= 1`
+              );
+            }
+            if (!SHA256_HEX_REGEX.test(item.manifestDigest)) {
+              throw new DomainError(
+                `pinnedDesignRevisions[${idx}].manifestDigest must be a 64-character lowercase hex SHA-256 digest`
+              );
+            }
+            if (!VISUAL_INTENT_STATUSES.includes(item.visualIntentStatus)) {
+              throw new DomainError(
+                `pinnedDesignRevisions[${idx}].visualIntentStatus is invalid: '${String(item.visualIntentStatus)}'`
+              );
+            }
+            return Object.freeze({
+              designArtifactId: createDesignArtifactId(item.designArtifactId),
+              designRevisionId: createDesignArtifactRevisionId(item.designRevisionId),
+              revisionNumber: item.revisionNumber,
+              manifestDigest: item.manifestDigest,
+              visualIntentStatus: item.visualIntentStatus
+            });
+          })
+        )
+      : undefined;
+
+  const sessionId =
+    params.sessionId !== undefined ? createDiscoverySessionId(params.sessionId) : undefined;
+
   return Object.freeze({
     id: params.id,
     requirementRevisions,
     policyConstraintRevisions,
     createdAt,
     createdBy: params.createdBy,
-    ...(persistedScope !== undefined ? { scope: persistedScope } : {})
+    ...(persistedScope !== undefined ? { scope: persistedScope } : {}),
+    ...(supersedesBaselineId !== undefined ? { supersedesBaselineId } : {}),
+    ...(supersessionRationale !== undefined && supersessionRationale.length > 0
+      ? { supersessionRationale }
+      : {}),
+    ...(contextManifestId !== undefined && contextManifestHash !== undefined
+      ? { contextManifestId, contextManifestHash }
+      : {}),
+    ...(pinnedDesignRevisions !== undefined ? { pinnedDesignRevisions } : {}),
+    ...(sessionId !== undefined ? { sessionId } : {})
   });
 }

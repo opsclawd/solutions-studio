@@ -113,13 +113,30 @@ export const RequirementRevisionDtoSchema = z.object({
   scope: InitiativeScopeDtoSchema.optional()
 });
 
+export const BaselinePinnedDesignRevisionDtoSchema = z.object({
+  designArtifactId: z.string().min(1),
+  designRevisionId: z.string().min(1),
+  revisionNumber: z.number().int().min(1),
+  manifestDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  visualIntentStatus: z.enum(['PROPOSED_REFERENCE', 'APPROVED_VISUAL_INTENT', 'SUPERSEDED'])
+});
+
 export const RequirementsBaselineDtoSchema = z.object({
   id: z.string().min(1),
   requirementRevisions: z.array(z.string().min(1)),
   policyConstraintRevisions: z.array(z.string().min(1)).optional(),
   createdAt: InstantDtoSchema,
   createdBy: z.string().min(1),
-  scope: InitiativeScopeDtoSchema.optional()
+  scope: InitiativeScopeDtoSchema.optional(),
+  supersedesBaselineId: z.string().min(1).optional(),
+  supersessionRationale: z.string().min(1).optional(),
+  contextManifestId: z.string().min(1).optional(),
+  contextManifestHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  pinnedDesignRevisions: z.array(BaselinePinnedDesignRevisionDtoSchema).optional(),
+  sessionId: z.string().min(1).optional()
 });
 
 export const ListRequirementsBaselinesResponseDtoSchema = z.array(RequirementsBaselineDtoSchema);
@@ -314,13 +331,43 @@ export const ReconciliationRecordDtoSchema = z.union([
   FindingReconciliationRecordDtoSchema
 ]);
 
-export const CreateRequirementsBaselineRequestDtoSchema = z.object({
-  id: z.string().min(1).optional(),
-  requirementRevisions: z.array(z.string().min(1)).min(1),
-  policyConstraintRevisions: z.array(z.string().min(1)).optional(),
-  createdBy: z.string().min(1).optional(),
-  createdAt: InstantDtoSchema.optional()
-});
+export const CreateRequirementsBaselineRequestDtoSchema = z
+  .object({
+    id: z.string().min(1).optional(),
+    requirementRevisions: z.array(z.string().min(1)).min(1),
+    policyConstraintRevisions: z.array(z.string().min(1)).optional(),
+    createdBy: z.string().min(1).optional(),
+    createdAt: InstantDtoSchema.optional(),
+    supersedesBaselineId: z.string().min(1).optional(),
+    supersessionRationale: z.string().trim().min(1).optional(),
+    contextManifestId: z.string().min(1).optional(),
+    contextManifestHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    pinnedDesignRevisions: z.array(BaselinePinnedDesignRevisionDtoSchema).optional(),
+    sessionId: z.string().min(1).optional()
+  })
+  .superRefine((data, ctx) => {
+    const hasSupersedesId = data.supersedesBaselineId !== undefined;
+    const hasRationale = data.supersessionRationale !== undefined;
+    if (hasSupersedesId !== hasRationale) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'supersedesBaselineId and supersessionRationale must both be provided or omitted',
+        path: [hasSupersedesId ? 'supersessionRationale' : 'supersedesBaselineId']
+      });
+    }
+    const hasManifestId = data.contextManifestId !== undefined;
+    const hasManifestHash = data.contextManifestHash !== undefined;
+    if (hasManifestId !== hasManifestHash) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'contextManifestId and contextManifestHash must both be provided or omitted',
+        path: [hasManifestId ? 'contextManifestHash' : 'contextManifestId']
+      });
+    }
+  });
 
 export const ProjectionMetadataDtoSchema = z.object({
   baselineId: z.string().min(1),

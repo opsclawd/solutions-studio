@@ -5,6 +5,9 @@ export type ClarificationProposalId = string & { readonly __brand: 'Clarificatio
 export type RemediationPathId = string & { readonly __brand: 'RemediationPathId' };
 export type FounderDecisionId = string & { readonly __brand: 'FounderDecisionId' };
 export type DecisionBulkBatchId = string & { readonly __brand: 'DecisionBulkBatchId' };
+export type DiscoveryReconciliationRunId = string & {
+  readonly __brand: 'DiscoveryReconciliationRunId';
+};
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -38,4 +41,11 @@ export function createFounderDecisionId(value: string): FounderDecisionId {
 
 export function createDecisionBulkBatchId(value: string): DecisionBulkBatchId {
   return assertValidDiscoveryId(value, 'DecisionBulkBatchId') as DecisionBulkBatchId;
+}
+
+export function createDiscoveryReconciliationRunId(value: string): DiscoveryReconciliationRunId {
+  return assertValidDiscoveryId(
+    value,
+    'DiscoveryReconciliationRunId'
+  ) as DiscoveryReconciliationRunId;
 }
