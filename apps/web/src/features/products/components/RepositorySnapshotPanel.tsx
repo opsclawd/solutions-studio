@@ -64,11 +64,12 @@ export function RepositorySnapshotPanel({
     setError(null);
     try {
       const res = await listRepositorySnapshots(productId, repoId);
-      setSnapshots(res.snapshots);
+      const nextSnapshots = Array.isArray(res.snapshots) ? res.snapshots : [];
+      setSnapshots(nextSnapshots);
       const targetId =
-        preferredSnapshotId && res.snapshots.some((s) => s.id === preferredSnapshotId)
+        preferredSnapshotId && nextSnapshots.some((s) => s.id === preferredSnapshotId)
           ? preferredSnapshotId
-          : (res.snapshots[0]?.id ?? '');
+          : (nextSnapshots[0]?.id ?? '');
       setSelectedSnapshotId(targetId);
       if (targetId) {
         const full = await getRepositorySnapshot(productId, repoId, targetId);
