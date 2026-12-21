@@ -26,22 +26,13 @@ test.describe('Design System & External Design Package Intake', () => {
     await initForm.getByRole('button', { name: 'Create Initiative' }).click();
     await expect(page.getByTestId('initiative-list')).toContainText(initiativeName);
 
-    // Extract productId & initiativeId from the page and navigate to Knowledge Workspace
-    await page.getByTestId('open-product-knowledge').click();
-    await expect(page).toHaveURL(/\/knowledge\?productId=/);
-    const currentUrl = new URL(page.url());
-    const productId = currentUrl.searchParams.get('productId')!;
-    const initListText = await page
-      .goto(`/`)
-      .then(() => page.getByTestId('initiative-list').innerHTML());
-    const initMatch = initListText.match(/initiativeId=([^"&]+)/);
-    if (initMatch?.[1]) {
-      await page.goto(
-        `/knowledge?productId=${encodeURIComponent(productId)}&initiativeId=${encodeURIComponent(initMatch[1])}`
-      );
-    } else {
-      await page.goto(`/knowledge?productId=${encodeURIComponent(productId)}`);
-    }
+    // Navigate directly to Knowledge Workspace scoped to the newly created product & initiative
+    await page
+      .getByTestId('initiative-list')
+      .getByRole('link', { name: 'Open Knowledge' })
+      .first()
+      .click();
+    await expect(page).toHaveURL(/\/knowledge\?productId=.*&initiativeId=/);
 
     // 2. Switch to Design System & Packages tab and verify clean no-design path
     await page.getByRole('button', { name: 'Design System & Packages' }).click();
