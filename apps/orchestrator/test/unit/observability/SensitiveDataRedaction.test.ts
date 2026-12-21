@@ -192,5 +192,16 @@ describe('Sensitive Data Redaction Invariants', () => {
         await server.app.close();
       }
     });
+
+    it('redacts LLM provider API keys in sanitizeString', () => {
+      const input =
+        'Failed with sk-ant-api03-secretvalue123456 and AIzaSyDummyGoogleKey1234567890 and x-api-key: my-raw-key';
+      const sanitized = SensitiveDataSanitizer.sanitizeString(input);
+
+      expect(sanitized).not.toContain('sk-ant-api03-secretvalue123456');
+      expect(sanitized).not.toContain('AIzaSyDummyGoogleKey1234567890');
+      expect(sanitized).not.toContain('my-raw-key');
+      expect(sanitized).toContain('[REDACTED_KEY]');
+    });
   });
 });

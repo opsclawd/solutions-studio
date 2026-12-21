@@ -87,7 +87,8 @@ export class GenerateStoriesProjectionUseCase {
     private readonly generationGateway: IGenerationGateway,
     private readonly validatorGateway: IGherkinValidatorGateway,
     private readonly repository: IRequirementsRepository,
-    private readonly providerName: string = 'fake'
+    private readonly providerName: string = 'fake',
+    private readonly defaultModel?: string
   ) {}
 
   async execute(input: GenerateStoriesProjectionInput): Promise<StoryProjectionResult> {
@@ -241,7 +242,7 @@ export class GenerateStoriesProjectionUseCase {
       },
       configuredExecution: {
         provider: this.providerName,
-        model: input.options?.model,
+        model: initialGeneration.metadata?.model ?? input.options?.model ?? this.defaultModel,
         artifactType: 'stories'
       },
       measuredVerification: {

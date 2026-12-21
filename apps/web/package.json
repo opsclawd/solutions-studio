@@ -17,21 +17,21 @@
     "@babel/standalone": "^7.26.4",
     "@solutions-studio/contracts": "workspace:*",
     "@solutions-studio/domain": "workspace:*",
-    "mermaid": "^11.4.2",
-    "next": "^14.2.15",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "mermaid": "^11.17.2",
+    "next": "^15.5.31",
+    "react": "^19.1.10",
+    "react-dom": "^19.1.10"
   },
   "devDependencies": {
-    "@playwright/test": "^1.48.0",
+    "@playwright/test": "^1.66.1",
     "@types/babel__standalone": "^7.1.9",
-    "@types/node": "^22.7.5",
-    "@types/react": "^18.3.12",
-    "@types/react-dom": "^18.3.1",
-    "autoprefixer": "^10.4.20",
-    "postcss": "^8.4.47",
-    "tailwindcss": "^3.4.14",
-    "typescript": "^5.6.3",
-    "vitest": "^2.1.2"
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.7.1",
+    "postcss": "^8.5.35",
+    "tailwindcss": "^3.4.19",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
   }
 }

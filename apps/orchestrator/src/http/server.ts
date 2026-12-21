@@ -52,7 +52,9 @@ import type { EvaluateCandidatePromotionStatusUseCase } from '../application/use
 import type { RevokeGovernanceApprovalUseCase } from '../application/use-cases/governance/RevokeGovernanceApprovalUseCase.js';
 import type { ExportGovernanceAuditUseCase } from '../application/use-cases/governance/ExportGovernanceAuditUseCase.js';
 import type { IGenerationGateway } from '../application/ports/generation/IGenerationGateway.js';
+import { GenerationGatewayError } from '../application/ports/generation/GenerationErrors.js';
 import type { IBacklogExportGateway } from '../application/ports/backlog/IBacklogExportGateway.js';
+import { redactErrorForLog } from '../application/ports/observability/RedactionUtils.js';
 import { CorrelationContext } from '../application/ports/observability/CorrelationContext.js';
 
 declare module 'fastify' {
@@ -68,6 +70,7 @@ export interface OrchestratorServerDependencies {
   readonly authorizer?: IAuthorizationPolicy;
   readonly telemetryRegistry?: ITelemetryRegistry;
   readonly operationalLogger?: IOperationalLogger;
+  readonly deploymentMode?: 'live' | 'demo' | 'test';
   readonly pruneRetentionUseCase?: PruneRetentionUseCase;
   readonly generationGateway?: IGenerationGateway;
   readonly backlogExportGateway?: IBacklogExportGateway;
@@ -174,7 +177,11 @@ export function buildServer(
   app.setErrorHandler((error, _request, reply) => {
     const mapped = mapErrorToResponse(error);
     if (mapped.statusCode >= 500) {
-      _request.log?.error?.(error);
+      if (error instanceof GenerationGatewayError) {
+        _request.log?.error?.(redactErrorForLog(error));
+      } else {
+        _request.log?.error?.(error);
+      }
     }
     return reply.status(mapped.statusCode).send(mapped.body);
   });
@@ -365,6 +372,7 @@ export function buildServer(
 
     let generationReport: Record<string, unknown> | undefined = undefined;
     let isGenerationHealthy = true;
+    let isGenerationDegraded = false;
 
     if (deps.generationGateway?.checkHealth) {
       try {
@@ -372,6 +380,8 @@ export function buildServer(
         generationReport = report as unknown as Record<string, unknown>;
         if (report.status === 'unhealthy') {
           isGenerationHealthy = false;
+        } else if (report.status === 'degraded') {
+          isGenerationDegraded = true;
         }
       } catch (err) {
         isGenerationHealthy = false;
@@ -436,13 +446,23 @@ export function buildServer(
     const isCriticalHealthy = isStorageHealthy && isIdentityHealthy && isGenerationHealthy;
     const overallStatus = !isCriticalHealthy
       ? 'unhealthy'
-      : isBacklogDegraded
+      : isBacklogDegraded || isGenerationDegraded
         ? 'degraded'
         : 'healthy';
     const statusCode = isCriticalHealthy ? 200 : 503;
 
+    const deploymentMode =
+      deps.deploymentMode ??
+      (process.env.NODE_ENV === 'test'
+        ? 'test'
+        : process.env.DEPLOYMENT_MODE?.trim().toLowerCase() === 'demo' ||
+            process.env.ALLOW_DEMO_CREDENTIALS?.trim().toLowerCase() === 'true'
+          ? 'demo'
+          : 'live');
+
     const responseBody = {
       status: overallStatus,
+      deploymentMode,
       timestamp: new Date().toISOString(),
       uptime: process.uptime(),
       version: '0.1.0',

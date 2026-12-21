@@ -12,3 +12,10 @@ chrome-headless-shell/
 *.tsbuildinfo
 validate/
 apps/orchestrator/reports/
+.env
+.env.*
+!.env.example
+!.env.local.example
+!.env.pilot.example
+infra/pilot/secrets/*
+!infra/pilot/secrets/.gitkeep

@@ -57,7 +57,8 @@ export class GeneratePrototypeProjectionUseCase {
     private readonly generationGateway: IGenerationGateway,
     private readonly validatorGateway: IPrototypeValidatorGateway,
     private readonly repository: IRequirementsRepository,
-    private readonly providerName: string = 'fake'
+    private readonly providerName: string = 'fake',
+    private readonly defaultModel?: string
   ) {}
 
   async execute(input: GeneratePrototypeProjectionInput): Promise<BaselineProjectionResult> {
@@ -98,6 +99,7 @@ export class GeneratePrototypeProjectionUseCase {
       },
       configuredExecution: {
         provider: this.providerName,
+        model: initialGeneration.metadata?.model ?? input.options?.model ?? this.defaultModel,
         artifactType: 'prototype'
       },
       measuredVerification: {

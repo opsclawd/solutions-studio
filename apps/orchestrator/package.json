@@ -7,7 +7,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --dir test/unit",
-    "test:integration": "vitest run test/integration/id-type-consistency.test.ts test/integration/entity-field-naming-consistency.test.ts",
+    "test:integration": "vitest run test/integration/id-type-consistency.test.ts test/integration/entity-field-naming-consistency.test.ts test/integration/closed-requirements-discovery-loop.test.ts test/integration/sql-schema-projection.test.ts test/integration/openapi-projection.test.ts test/integration/phase-2-exit-gate.test.ts test/integration/phase-3-exit-gate.test.ts",
     "test:integration:phase4": "vitest run test/integration/phase-4-exit-gate.test.ts",
     "test:integration:all": "vitest run --dir test/integration",
     "tracer": "tsx scripts/run-tracer.ts",
@@ -20,6 +20,7 @@
     "eval": "tsx scripts/run-evaluation.ts",
     "project": "tsx scripts/run-project-baseline.ts",
     "serve": "tsx scripts/run-http-server.ts",
+    "smoke:generation": "tsx scripts/run-generation-smoke.ts",
     "governance": "tsx scripts/run-governance.ts",
     "export:backlog": "tsx scripts/run-backlog-export.ts",
     "pilot:validate": "tsx scripts/run-pilot-validation.ts"
@@ -27,22 +28,23 @@
   "dependencies": {
     "@babel/standalone": "^7.26.4",
     "@electric-sql/pglite": "^0.5.8",
-    "@fastify/cors": "^10.0.1",
-    "@mermaid-js/mermaid-cli": "^11.4.2",
+    "@fastify/cors": "^10.1.0",
+    "@mermaid-js/mermaid-cli": "^11.17.1",
     "@solutions-studio/contracts": "workspace:*",
     "@solutions-studio/domain": "workspace:*",
-    "fastify": "^5.0.0",
+    "fastify": "^5.12.10",
     "fastify-type-provider-zod": "^4.0.2",
-    "pg": "^8.23.0",
-    "yaml": "^2.6.0",
-    "zod": "^3.23.8"
+    "pg": "^8.23.1",
+    "yaml": "^2.9.1",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/babel__standalone": "^7.1.9",
-    "@types/node": "^22.7.5",
+    "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",
-    "tsx": "^4.19.1",
-    "typescript": "^5.6.3",
-    "vitest": "^2.1.2"
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^4.1.12"
   }
 }

@@ -16,7 +16,7 @@ For production and pilot deployments, Solutions Studio provides a self-contained
                         ▼                                     ▼
              ┌─────────────────────┐               ┌─────────────────────┐
              │    Web Frontend     │               │    Keycloak IdP     │
-             │   (Next.js 14 App)  │               │   (Port 8080)       │
+             │   (Next.js 15 App)  │               │   (Port 8080)       │
              └──────────┬──────────┘               └──────────┬──────────┘
                         │ HTTP 4000 (Bearer Token)            │
                         ▼                                     │ JWKS / OIDC
@@ -34,13 +34,13 @@ For production and pilot deployments, Solutions Studio provides a self-contained
 
 ### Component Breakdown
 
-| Service            | Image / Tech                     | Port     | Role                                                             | Persistent Storage        |
-| :----------------- | :------------------------------- | :------- | :--------------------------------------------------------------- | :------------------------ |
-| **`web`**          | Node 22 / Next.js 14             | `3000`   | User review workspace, prototype sandbox                         | Ephemeral                 |
-| **`orchestrator`** | Node 22 / Fastify 5              | `4000`   | Core control plane, validation, persistence, export              | Local volumes             |
-| **`postgres`**     | `postgres:16-alpine`             | `5432`   | Relational store for immutable baselines, stories, audit records | `solutions_studio_pgdata` |
-| **`object-store`** | `FilesystemObjectStore`          | Internal | Durable blob store for large source documents and projections    | `solutions_studio_blobs`  |
-| **`keycloak`**     | `quay.io/keycloak/keycloak:24.0` | `8080`   | Reference OIDC identity provider with pre-imported realm         | Ephemeral/Volume          |
+| Service            | Image / Tech                     | Port     | Role                                                             | Persistent Storage               |
+| :----------------- | :------------------------------- | :------- | :--------------------------------------------------------------- | :------------------------------- |
+| **`web`**          | Node 22 / Next.js 15             | `3000`   | User review workspace, prototype sandbox                         | Ephemeral                        |
+| **`orchestrator`** | Node 22 / Fastify 5              | `4000`   | Core control plane, validation, persistence, export              | Local volumes                    |
+| **`postgres`**     | `postgres:16-alpine`             | `5432`   | Relational store for immutable baselines, stories, audit records | `solutions_studio_pgdata`        |
+| **`object-store`** | `FilesystemObjectStore`          | Internal | Durable blob store for large source documents and projections    | `solutions_studio_blobs`         |
+| **`keycloak`**     | `quay.io/keycloak/keycloak:24.0` | `8080`   | Reference OIDC identity provider with persistent H2 volume       | `solutions_studio_keycloak_data` |
 
 ---
 
@@ -52,48 +52,58 @@ For production and pilot deployments, Solutions Studio provides a self-contained
 - At least 4GB of available RAM and 10GB of disk space
 - Host ports `3000`, `4000`, `5432`, and `8080` available
 
-### 1. Launching the Pilot Stack
+### 1. Live Single-Operator Setup (Local or Private Host)
 
-Run the automated deployment script from the repository root:
+1. Copy the environment template and replace all `CHANGE_ME_*` placeholders:
+
+   ```bash
+   cp infra/pilot/.env.pilot.example infra/pilot/.env
+   ```
+
+   Set strong unique values for `POSTGRES_PASSWORD` and `KEYCLOAK_ADMIN_PASSWORD`. Never commit `infra/pilot/.env` or files under `infra/pilot/secrets/` (both are gitignored).
+
+2. Mount provider and GitHub secrets as read-only files under `infra/pilot/secrets/` (mounted into containers at `/run/secrets:ro`), for example:
+   - `infra/pilot/secrets/gemini_api_key` -> `GEMINI_API_KEY_FILE=/run/secrets/gemini_api_key`
+   - `infra/pilot/secrets/github_read_token` -> `GITHUB_READ_TOKEN_FILE=/run/secrets/github_read_token` (least-privilege read-only PAT)
+   - `infra/pilot/secrets/github_export_token` -> `GITHUB_EXPORT_TOKEN_FILE=/run/secrets/github_export_token` (optional separate write PAT; `ALLOW_REAL_BACKLOG_MUTATION=false` by default)
+
+3. **Private-host / VPN binding**:
+   - By default, all services bind to `127.0.0.1`.
+   - To expose the UI, API, and Keycloak on a private host/VPN interface, set `BIND_ADDRESS=<private-ip>` while keeping `POSTGRES_BIND_ADDRESS=127.0.0.1`.
+   - Align `KEYCLOAK_PUBLIC_URL`, `OIDC_ISSUER`, `NEXT_PUBLIC_OIDC_ISSUER`, `NEXT_PUBLIC_ORCHESTRATOR_URL`, and `CORS_ORIGINS` to the private host URL, keeping `OIDC_JWKS_URI=http://keycloak:8080/realms/solutions-studio/protocol/openid-connect/certs` for internal Docker network key retrieval.
+   - Because `NEXT_PUBLIC_*` values are baked into the Next.js client bundle at build time, rebuild `web` (`./scripts/pilot-up.sh`) whenever those URLs change.
+
+4. Launch the live stack:
+
+   ```bash
+   ./scripts/pilot-up.sh
+   ```
+
+   Live mode uses `infra/keycloak/realm-export.live.json` (zero pre-seeded users, `directAccessGrantsEnabled: false`). Create your operator user(s) in the Keycloak Admin Console (`http://localhost:8080/admin`) and assign realm roles (`requirements-reviewer`, `lead-architect`, `solutions-studio-admin`, `delivery-lead`, `solutions-studio-viewer`).
+
+### 2. Explicit Demo Evaluation Mode
+
+For local evaluation with fixture generation and pre-seeded demo users, pass `--demo` explicitly:
 
 ```bash
-./scripts/pilot-up.sh
+./scripts/pilot-up.sh --demo
 ```
 
-The script builds container images, initializes database schemas, imports Keycloak realm definitions, and waits for all container healthchecks to turn green.
+Demo mode cannot masquerade as live mode: `scripts/pilot-up.sh` and `composeOrchestratorHttpServer` fail closed if demo credentials (`solutions_pass`) or fixture flags are present without explicit demo opt-in.
 
-Alternatively, use Docker Compose directly:
+### 3. Deployment Smoke Procedure
+
+Run the automated deployment smoke procedure (startup, Web/Orchestrator health, `/api/health/ready` issuer & credential checks, unauthenticated `401` check, `maintenance-scheduler` liveness, optional `--verify-restart`, and clean shutdown):
 
 ```bash
-docker compose -f infra/pilot/docker-compose.yml up -d --build
+./scripts/pilot-smoke.sh --env-file infra/pilot/.env --verify-restart
 ```
 
-### 2. Validating Services
+For demo mode smoke testing:
 
 ```bash
-# Verify container health
-docker compose -f infra/pilot/docker-compose.yml ps
-
-# Verify Orchestrator Readiness Probe
-curl -s http://localhost:4000/api/health/ready | jq .
-
-# Verify Web UI Health
-curl -s http://localhost:3000/api/health | jq .
+./scripts/pilot-smoke.sh --demo --verify-restart
 ```
-
-### 3. Access URLs & Test Credentials
-
-- **Web UI**: [http://localhost:3000](http://localhost:3000)
-- **Orchestrator API**: [http://localhost:4000](http://localhost:4000)
-- **Prometheus Metrics**: [http://localhost:4000/api/metrics](http://localhost:4000/api/metrics)
-- **Keycloak Admin**: [http://localhost:8080/admin](http://localhost:8080/admin) (admin / admin)
-
-**Pre-Seeded Test Personas** (Password: `solutions-studio-dev`):
-
-- `reviewer.alice`: Requirements Reviewer (`requirements:reconcile`, `candidate:approve`)
-- `architect.bob`: Lead Architect (`engineering-decision:author`, `engineering-decision:approve`, `baseline:create`, `policy-constraint:author`)
-- `admin.carol`: Platform Administrator (`operator:admin`)
-- `viewer.dave`: Read-only viewer
 
 ### 4. Stopping the Stack
 
@@ -112,26 +122,31 @@ Solutions Studio enforces strict separation between public client configurations
 
 ### Environment Variable Matrix
 
-| Variable                       | Service      | Pilot Default                                                                | Production / Entra ID Delta                                         |
-| :----------------------------- | :----------- | :--------------------------------------------------------------------------- | :------------------------------------------------------------------ |
-| `PORT`                         | Orchestrator | `4000`                                                                       | Container port (e.g. `4000` or `8080`)                              |
-| `HOST`                         | Orchestrator | `0.0.0.0`                                                                    | `0.0.0.0`                                                           |
-| `NODE_ENV`                     | Both         | `production`                                                                 | `production`                                                        |
-| `CORS_ORIGINS`                 | Orchestrator | `http://localhost:3000`                                                      | `https://solutions-studio.enterprise.com`                           |
-| `STORAGE_TYPE`                 | Orchestrator | `postgres`                                                                   | `postgres`                                                          |
-| `DATABASE_URL`                 | Orchestrator | `postgresql://solutions_user:solutions_pass@postgres:5432/solutions_studio`  | Managed DB connection string with SSL                               |
-| `STORAGE_BACKEND`              | Orchestrator | `filesystem`                                                                 | `filesystem` or `azure`                                             |
-| `REQUIREMENTS_STORE_DIR`       | Orchestrator | `/data/blobs`                                                                | Persistent mount path                                               |
-| `AUTH_PROVIDER`                | Orchestrator | `oidc`                                                                       | `oidc`                                                              |
-| `OIDC_ISSUER`                  | Orchestrator | `http://keycloak:8080/realms/solutions-studio`                               | `https://login.microsoftonline.com/<TENANT_ID>/v2.0`                |
-| `OIDC_AUDIENCE`                | Orchestrator | `solutions-studio-api`                                                       | `api://solutions-studio`                                            |
-| `OIDC_JWKS_URI`                | Orchestrator | `http://keycloak:8080/realms/solutions-studio/protocol/openid-connect/certs` | `https://login.microsoftonline.com/<TENANT_ID>/discovery/v2.0/keys` |
-| `GENERATION_PROVIDER`          | Orchestrator | `fake`                                                                       | Private model seam / CLI adapter                                    |
-| `ALLOW_REAL_BACKLOG_MUTATION`  | Orchestrator | `false`                                                                      | `true` (when connected to target tracker)                           |
-| `GITHUB_TOKEN`                 | Orchestrator | (none)                                                                       | Secret tracker token                                                |
-| `NEXT_PUBLIC_ORCHESTRATOR_URL` | Web          | `http://localhost:4000`                                                      | Public API URL                                                      |
-| `NEXT_PUBLIC_OIDC_ISSUER`      | Web          | `http://localhost:8080/realms/solutions-studio`                              | Public IdP issuer for PKCE                                          |
-| `NEXT_PUBLIC_OIDC_CLIENT_ID`   | Web          | `solutions-studio-web`                                                       | Client ID registered in IdP                                         |
+| Variable                            | Service      | Pilot Default                                                                | Production / Entra ID Delta                                              |
+| :---------------------------------- | :----------- | :--------------------------------------------------------------------------- | :----------------------------------------------------------------------- |
+| `PORT`                              | Orchestrator | `4000`                                                                       | Container port (e.g. `4000` or `8080`)                                   |
+| `HOST`                              | Orchestrator | `0.0.0.0`                                                                    | `0.0.0.0`                                                                |
+| `NODE_ENV`                          | Both         | `production`                                                                 | `production`                                                             |
+| `CORS_ORIGINS`                      | Orchestrator | `http://localhost:3000`                                                      | `https://solutions-studio.enterprise.com`                                |
+| `STORAGE_TYPE`                      | Orchestrator | `postgres`                                                                   | `postgres`                                                               |
+| `DATABASE_URL`                      | Orchestrator | `postgresql://solutions_user:solutions_pass@postgres:5432/solutions_studio`  | Managed DB connection string with SSL                                    |
+| `STORAGE_BACKEND`                   | Orchestrator | `filesystem`                                                                 | `filesystem` or `azure`                                                  |
+| `REQUIREMENTS_STORE_DIR`            | Orchestrator | `/data/blobs`                                                                | Persistent mount path                                                    |
+| `AUTH_PROVIDER`                     | Orchestrator | `oidc`                                                                       | `oidc`                                                                   |
+| `OIDC_ISSUER`                       | Orchestrator | `http://keycloak:8080/realms/solutions-studio`                               | `https://login.microsoftonline.com/<TENANT_ID>/v2.0`                     |
+| `OIDC_AUDIENCE`                     | Orchestrator | `solutions-studio-api`                                                       | `api://solutions-studio`                                                 |
+| `OIDC_JWKS_URI`                     | Orchestrator | `http://keycloak:8080/realms/solutions-studio/protocol/openid-connect/certs` | `https://login.microsoftonline.com/<TENANT_ID>/discovery/v2.0/keys`      |
+| `GENERATION_PROVIDER`               | Orchestrator | `agy`                                                                        | Real CLI provider (`agy` or `opencode`); `fake` requires explicit opt-in |
+| `GENERATION_MODEL`                  | Orchestrator | (provider default)                                                           | Validated model identifier (e.g. `gemini-3.8-flash-high`)                |
+| `GENERATION_TIMEOUT_MS`             | Orchestrator | `90000`                                                                      | Subprocess timeout in ms (`1000`–`600000`)                               |
+| `AGY_BIN_PATH`                      | Orchestrator | `agy`                                                                        | Absolute path to `agy` binary when not on `PATH`                         |
+| `OPENCODE_BIN_PATH`                 | Orchestrator | `opencode`                                                                   | Absolute path to `opencode` binary when not on `PATH`                    |
+| `ALLOW_FIXTURE_GENERATION_PROVIDER` | Orchestrator | `false`                                                                      | Must be `true` to allow `fake`/`fixture-replay` outside `NODE_ENV=test`  |
+| `ALLOW_REAL_BACKLOG_MUTATION`       | Orchestrator | `false`                                                                      | `true` (when connected to target tracker)                                |
+| `GITHUB_TOKEN`                      | Orchestrator | (none)                                                                       | Secret tracker token                                                     |
+| `NEXT_PUBLIC_ORCHESTRATOR_URL`      | Web          | `http://localhost:4000`                                                      | Public API URL                                                           |
+| `NEXT_PUBLIC_OIDC_ISSUER`           | Web          | `http://localhost:8080/realms/solutions-studio`                              | Public IdP issuer for PKCE                                               |
+| `NEXT_PUBLIC_OIDC_CLIENT_ID`        | Web          | `solutions-studio-web`                                                       | Client ID registered in IdP                                              |
 
 ### Container Secrets & the `_FILE` Convention
 
@@ -141,8 +156,41 @@ Solutions Studio supports the `_FILE` convention across all secret settings:
 
 - `DATABASE_URL_FILE=/run/secrets/database_url`
 - `GITHUB_TOKEN_FILE=/run/secrets/github_token`
+- `GEMINI_API_KEY_FILE=/run/secrets/gemini_api_key`
+- `OPENAI_API_KEY_FILE=/run/secrets/openai_api_key`
+- `ANTHROPIC_API_KEY_FILE=/run/secrets/anthropic_api_key`
 
-When a variable ending with `_FILE` is detected, the server automatically reads the secret from the referenced disk path at startup.
+When a variable ending with `_FILE` is detected, the server (and `pnpm smoke:generation`) automatically reads the secret from the referenced disk path at startup.
+
+### Generation Provider Runtime Setup & Smoke Verification
+
+Solutions Studio supports two real generation CLI providers (`agy` and `opencode`) configured entirely via environment variables or CLI flags (`--provider`, `--model`, `--timeout-ms`, `--agy-bin`, `--opencode-bin`) without source edits.
+
+#### Live-Mode Fail-Closed Policy
+
+- In live mode (`NODE_ENV !== 'test'`), `GENERATION_PROVIDER=fake` and `GENERATION_PROVIDER=fixture-replay` fail closed at startup unless `ALLOW_FIXTURE_GENERATION_PROVIDER=true` is explicitly set for demo/evaluation use.
+- When `GENERATION_PROVIDER` is unset, the HTTP server defaults to `agy` and never silently falls back to a fixture provider.
+
+#### Host-Native Setup
+
+1. Install and authenticate either `agy` (Antigravity CLI) or `opencode` on the host, or provide provider API keys (e.g. `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`).
+2. Configure environment variables:
+   ```bash
+   export GENERATION_PROVIDER=agy
+   export GENERATION_MODEL=gemini-3.8-flash-high
+   export GENERATION_TIMEOUT_MS=90000
+   ```
+3. Verify readiness and generate a validated synthetic artifact using the non-sensitive smoke command:
+   ```bash
+   pnpm smoke:generation
+   ```
+   The smoke command checks executable availability and auth prerequisites, generates a Mermaid `process-diagram` from a synthetic 2-requirement baseline, validates it deterministically, and prints the recorded `provider`, `model`, `contentHash`, and `durationMs`.
+
+#### Container-Compatible Setup
+
+- Mount or bake the `agy` or `opencode` binary into the orchestrator container and set `AGY_BIN_PATH` / `OPENCODE_BIN_PATH` if not on `PATH`.
+- Mount credentials either via read-only CLI auth directories or `_FILE` secret variables (e.g. `GEMINI_API_KEY_FILE=/run/secrets/gemini_api_key`).
+- Run `GET /api/health/ready` to verify `dependencies.generation.available === true` and `dependencies.generation.auth.configured === true` without making billable LLM calls.
 
 ### Strict Redaction Invariant
 
@@ -274,13 +322,20 @@ Every request carries or generates an `X-Correlation-ID` header. Structured oper
 
 ### 5.2 LLM Generation Engine Degradation
 
-- **Symptom**: `POST /api/baselines/.../projections` returns `HTTP 502 ARTIFACT_GENERATION_FAILED`.
+- **Symptom**: `POST /api/baselines/.../projections` returns a typed generation error (`503 GENERATION_EXECUTABLE_NOT_FOUND`, `502 GENERATION_AUTH_OR_CONFIG_ERROR`, `429 GENERATION_QUOTA_EXCEEDED`, `504 GENERATION_TIMEOUT`, `502 GENERATION_MALFORMED_OUTPUT`, `502 GENERATION_PROVIDER_ERROR`, or `502 ARTIFACT_GENERATION_FAILED`).
 - **System State Safety**:
   - Canonical requirements, baselines, and engineering decisions are immutable and cannot be corrupted by generation failures.
-  - Transient errors trigger deterministic repair retry loops. If retries are exhausted, `generation_repairs_total` and `generation_calls_total{status="failed"}` are incremented.
-- **Remediation**:
-  1. Check generation provider configuration: `GENERATION_PROVIDER`.
-  2. Inspect CLI binary availability (`agy` / `opencode`) if using local CLI subprocesses.
+  - Error responses and default operational logs redact credentials and omit raw CLI stdout/stderr evidence.
+- **Failure Taxonomy & Remediation**:
+
+| Error Code                        | HTTP Status | Cause                                      | Remediation                                                                        |
+| :-------------------------------- | :---------- | :----------------------------------------- | :--------------------------------------------------------------------------------- |
+| `GENERATION_EXECUTABLE_NOT_FOUND` | `503`       | Missing or non-executable CLI binary       | Install `agy`/`opencode` or set `AGY_BIN_PATH` / `OPENCODE_BIN_PATH`.              |
+| `GENERATION_AUTH_OR_CONFIG_ERROR` | `502`       | Invalid credentials, model, or config      | Verify CLI login / `_FILE` API key and `GENERATION_PROVIDER` / `GENERATION_MODEL`. |
+| `GENERATION_QUOTA_EXCEEDED`       | `429`       | Provider rate limit or quota exhausted     | Wait for `retryAfterSeconds`, switch model, or check provider billing/quota.       |
+| `GENERATION_TIMEOUT`              | `504`       | CLI subprocess exceeded timeout            | Increase `GENERATION_TIMEOUT_MS` (up to `600000`) or retry.                        |
+| `GENERATION_MALFORMED_OUTPUT`     | `502`       | Non-JSON/NDJSON or empty provider response | Verify `GENERATION_MODEL` compatibility and run `pnpm smoke:generation`.           |
+| `GENERATION_PROVIDER_ERROR`       | `502`       | Unexpected non-zero CLI exit               | Run `pnpm smoke:generation` and check `GET /api/health/ready`.                     |
 
 ### 5.3 External Backlog Tracker (GitHub Issues) Rate Limiting & 5xx
 
@@ -443,12 +498,74 @@ The built-in `ConfigurableClaimMapper` automatically translates Microsoft Entra 
 
 ## 10. CI/CD Pre-Deploy Validation & Exit Gate Checklist
 
-All Phase 1–3 exit gate verifications are preserved and must pass before deploying to pilot or production:
+### 10.1 Deterministic CI & Local Regression Gates
 
-1. `pnpm boundaries` — Architectural boundary check across domain, contracts, application, and infrastructure layers.
-2. `pnpm typecheck` — Strict TypeScript compiler verification.
-3. `pnpm lint` — ESLint rules.
-4. `pnpm format` — Prettier formatting validation.
-5. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase1` — Requirements kernel & evaluation harness.
-6. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase2` — Projections, sandboxes & cross-validation.
-7. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase3` — Story readiness, dependency graph & handoff bundles.
+All Phase 1–4 deterministic exit gates and repository quality checks run offline using `fake`/fixture providers with zero network calls or secrets, and must pass before candidate verification or deployment:
+
+1. `pnpm lint` — ESLint rules across workspaces.
+2. `pnpm format` — Prettier formatting validation.
+3. `pnpm boundaries` — Architectural boundary check across domain, contracts, application, and infrastructure layers.
+4. `pnpm -r --if-present build` — Workspace build (generates `.next/types/**/*.ts` required for typechecking).
+5. `pnpm typecheck` — Strict TypeScript compiler verification.
+6. `pnpm -r --if-present test` — Unit test suites across all packages and apps.
+7. `pnpm --filter @solutions-studio/orchestrator test:integration` — Deterministic orchestrator integration suites (`id-type-consistency`, `entity-field-naming-consistency`, `closed-requirements-discovery-loop`, `sql-schema-projection`, `openapi-projection`, `phase-2-exit-gate`, `phase-3-exit-gate`; excludes live-CLI `RealCliSpike.test.ts`).
+8. `pnpm --filter @solutions-studio/orchestrator test:integration:phase4` — Deterministic Phase 4 integration test suite.
+9. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase1` — Requirements kernel & evaluation harness.
+10. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase2` — Projections, sandboxes & cross-validation.
+11. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase3` — Story readiness, dependency graph & handoff bundles.
+12. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase4` — Production persistence, identity, authorization, governance, backup/restore & observability.
+13. `pnpm --filter @solutions-studio/web test:browser` — Playwright Chromium browser E2E suite (requirements-to-handoff flow).
+
+### 10.2 Candidate-Specific Real-Provider & Live Deployment Verification Procedure
+
+After deterministic CI passes for a locked release candidate, the human operator must bind verification to the exact candidate SHA and execute real-provider and deployment checks:
+
+```bash
+export CANDIDATE_SHA="$(git rev-parse HEAD)"
+echo "Verifying candidate SHA: ${CANDIDATE_SHA}"
+```
+
+1. **Real generation provider smoke** (requires local/configured `agy` or `opencode` provider CLI):
+   ```bash
+   pnpm smoke:generation --provider <agy|opencode> --model <model> --json
+   # Optional: verify against a running orchestrator instance:
+   # pnpm smoke:generation --provider <agy|opencode> --model <model> --server-url http://127.0.0.1:4000 --json
+   ```
+2. **Optional real-provider Phase 4 exit gate**:
+   ```bash
+   pnpm --filter @solutions-studio/orchestrator exit-gate:phase4 -- --provider <agy|opencode> --model <model> --candidate-sha "$CANDIDATE_SHA" --runs <N>
+   ```
+3. **Self-hosted deployment smoke with restart persistence** (logs `Candidate SHA` at startup):
+   ```bash
+   ./scripts/pilot-smoke.sh --env-file infra/pilot/.env --verify-restart
+   # Or for explicit local demo evaluation:
+   # ./scripts/pilot-smoke.sh --demo --verify-restart
+   ```
+4. **Manual authenticated browser/API & GitHub readiness check**:
+   - Sign in through the configured OIDC provider (Keycloak/Entra ID) and verify authenticated project/analysis/export workflows in the browser.
+   - Confirm `GET /api/health/ready` reports `database`, `objectStore`, `identity`, `generation`, and non-mutating `backlog` (GitHub) readiness without performing external tracker writes.
+
+### 10.3 Founder MVP E1 Candidate Readiness Evidence & Limitations
+
+- **Verified Implementation Baseline SHA (pre-#119 commit):** `ce14ea1b5b141ccdfcfc301d168cbdea984d1e7e` (release operator must lock and record the final release-candidate `HEAD` SHA via `git rev-parse HEAD` when executing operator verification).
+- **Automated Gate Provider:** `fake` / deterministic fixtures (zero network calls, zero secrets).
+- **Commands & Scope:**
+  - CI and full validation runner execute the complete deterministic gate checklist in Section 10.1 (`lint`, `format`, `boundaries`, `build`, `typecheck`, `test`, `test:integration`, `test:integration:phase4`, `exit-gate:phase1`–`4`, `test:browser`).
+  - `bash -n scripts/pilot-smoke.sh` validates smoke script syntax.
+- **Explicit Limitations:**
+  - No live LLM provider execution (`agy` / `opencode`) was performed by automated implementation.
+  - No live PostgreSQL/Keycloak/Docker deployment smoke (`./scripts/pilot-smoke.sh`) was performed by automated implementation.
+  - No live GitHub API call or external repository mutation was performed by automated implementation.
+- **Historical Provenance Note:**
+  - Historical Phase 4 `GO` recorded in [`docs/phase-4-candidate-validation-report.md`](phase-4-candidate-validation-report.md) and reconciled in [`docs/phase-4-audit-closeout.json`](phase-4-audit-closeout.json) applies strictly to historical candidate SHA `1d3cd8cffb42f97841f64a66443e6920ca4aeb18` (signed `2026-09-21` by `opsclawd`). It does **not** authorize Founder MVP E1 (`#116`–`#119`).
+  - Enterprise pilot `#99` remains `OPEN_DEFERRED` per [`docs/decision-register.md`](decision-register.md) (D-16).
+
+### 10.4 Human-Only Operator Sign-Off (Founder MVP E1)
+
+> **Authority Boundary:** No automated agent may mark approval or fabricate operator sign-off. The fields below remain unclaimed until executed and signed by the human operator against a locked candidate SHA.
+
+- [ ] **Candidate SHA Locked & Verified:** `<git-rev-parse-HEAD>`
+- [ ] **Real-Provider Smoke Executed (`pnpm smoke:generation`):** `<provider / model / actual outcome>`
+- [ ] **Deployment Smoke Executed (`./scripts/pilot-smoke.sh --verify-restart`):** `<actual outcome>`
+- [ ] **Authenticated Browser & GitHub Readiness Verified:** `<actual outcome>`
+- [ ] **Operator Disposition (Human-Only):** `[ ] APPROVED` / `[ ] REJECTED` — Operator: `<name>`, Date: `<YYYY-MM-DD>`

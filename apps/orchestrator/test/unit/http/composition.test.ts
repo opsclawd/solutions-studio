@@ -338,5 +338,39 @@ describe('HTTP Boundary: Composition Root & Server CLI', () => {
       );
       expect((composed.authenticator as any).audience).toBe('api://solutions-studio');
     });
+
+    it('composeOrchestratorHttpServerAsync fails closed before connecting to Postgres when demo credentials are used in live production mode', async () => {
+      process.env.NODE_ENV = 'production';
+      let clientFactoryCalled = false;
+      await expect(
+        composeOrchestratorHttpServerAsync({
+          connectionString: 'postgresql://solutions:solutions_pass@localhost:5432/solutions_studio',
+          clientFactory: () => {
+            clientFactoryCalled = true;
+            throw new Error('Should not be called');
+          }
+        })
+      ).rejects.toThrow(/demo or placeholder credential/);
+      expect(clientFactoryCalled).toBe(false);
+    });
+
+    it('falls back to default storeDir when REQUIREMENTS_STORE_DIR is whitespace-only', () => {
+      const prevStoreDir = process.env.REQUIREMENTS_STORE_DIR;
+      process.env.NODE_ENV = 'test';
+      process.env.REQUIREMENTS_STORE_DIR = '   ';
+      try {
+        const composed = composeOrchestratorHttpServer({
+          generationGateway: new FakeGenerationGateway(),
+          linterGateway: new FakeMermaidLinterGateway()
+        });
+        expect(composed.app).toBeDefined();
+      } finally {
+        if (prevStoreDir === undefined) {
+          delete process.env.REQUIREMENTS_STORE_DIR;
+        } else {
+          process.env.REQUIREMENTS_STORE_DIR = prevStoreDir;
+        }
+      }
+    });
   });
 });

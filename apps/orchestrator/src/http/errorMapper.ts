@@ -72,6 +72,16 @@ import {
   ProviderRateLimitError,
   BacklogExportGatewayError
 } from '../application/ports/backlog/BacklogExportErrors.js';
+import {
+  ExecutableNotFoundError,
+  AuthenticationOrConfigError,
+  GenerationQuotaExceededError,
+  CliExecutionTimeoutError,
+  MalformedOutputError,
+  NonZeroExitError,
+  GenerationGatewayError
+} from '../application/ports/generation/GenerationErrors.js';
+import { redactSensitiveText } from '../application/ports/observability/RedactionUtils.js';
 
 export interface MappedErrorResponse {
   readonly statusCode: number;
@@ -100,6 +110,20 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
         code: 'VALIDATION_ERROR',
         message: err.message || 'Validation failed',
         details: err.validation
+      }
+    };
+  }
+
+  // Fastify bodyLimit / payload too large
+  if (
+    (error as { code?: string; statusCode?: number }).code === 'FST_ERR_CTP_BODY_TOO_LARGE' ||
+    (error as { statusCode?: number }).statusCode === 413
+  ) {
+    return {
+      statusCode: 413,
+      body: {
+        code: 'VALIDATION_ERROR',
+        message: (error as { message?: string }).message || 'Request body is too large'
       }
     };
   }
@@ -725,6 +749,103 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
       body: {
         code: 'BACKLOG_EXPORT_FAILED',
         message: error.message
+      }
+    };
+  }
+
+  if (error instanceof ExecutableNotFoundError) {
+    return {
+      statusCode: 503,
+      body: {
+        code: 'GENERATION_EXECUTABLE_NOT_FOUND',
+        message: redactSensitiveText(error.message),
+        details: {
+          executableName: error.executableName,
+          remediation:
+            'Install the configured generation CLI binary or set AGY_BIN_PATH / OPENCODE_BIN_PATH.'
+        }
+      }
+    };
+  }
+
+  if (error instanceof AuthenticationOrConfigError) {
+    return {
+      statusCode: 502,
+      body: {
+        code: 'GENERATION_AUTH_OR_CONFIG_ERROR',
+        message: redactSensitiveText(error.message),
+        details: {
+          remediation:
+            'Verify provider credentials/login and GENERATION_PROVIDER / GENERATION_MODEL configuration.'
+        }
+      }
+    };
+  }
+
+  if (error instanceof GenerationQuotaExceededError) {
+    return {
+      statusCode: 429,
+      body: {
+        code: 'GENERATION_QUOTA_EXCEEDED',
+        message: redactSensitiveText(error.message),
+        details: {
+          ...(error.retryAfterSeconds !== undefined
+            ? { retryAfterSeconds: error.retryAfterSeconds }
+            : {}),
+          ...(error.provider ? { provider: error.provider } : {}),
+          remediation: 'Wait for quota reset, retry later, or switch to an available model/account.'
+        }
+      }
+    };
+  }
+
+  if (error instanceof CliExecutionTimeoutError) {
+    return {
+      statusCode: 504,
+      body: {
+        code: 'GENERATION_TIMEOUT',
+        message: error.message,
+        details: {
+          timeoutMs: error.timeoutMs,
+          remediation: 'Increase GENERATION_TIMEOUT_MS or retry with a smaller prompt.'
+        }
+      }
+    };
+  }
+
+  if (error instanceof MalformedOutputError) {
+    return {
+      statusCode: 502,
+      body: {
+        code: 'GENERATION_MALFORMED_OUTPUT',
+        message: redactSensitiveText(error.message),
+        details: {
+          remediation: 'Inspect provider/model compatibility and retry generation.'
+        }
+      }
+    };
+  }
+
+  if (error instanceof NonZeroExitError) {
+    return {
+      statusCode: 502,
+      body: {
+        code: 'GENERATION_PROVIDER_ERROR',
+        message: redactSensitiveText(`Generation CLI exited with code ${error.exitCode ?? 'null'}`),
+        details: {
+          exitCode: error.exitCode,
+          remediation: 'Verify provider CLI health and credentials.'
+        }
+      }
+    };
+  }
+
+  if (error instanceof GenerationGatewayError) {
+    return {
+      statusCode: 502,
+      body: {
+        code: 'GENERATION_PROVIDER_ERROR',
+        message: redactSensitiveText(error.message)
       }
     };
   }
