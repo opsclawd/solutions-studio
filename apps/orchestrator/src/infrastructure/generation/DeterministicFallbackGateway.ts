@@ -15,7 +15,11 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
   }
 
   async generate(request: GenerationRequest): Promise<GenerationResult> {
-    const isRequirementsCompiler = request.prompt.toLowerCase().includes('requirements compiler');
+    const isCrossSourceAnalysis = request.prompt.includes(
+      'CROSS_SOURCE_GAP_AND_CONTRADICTION_ANALYSIS_V1'
+    );
+    const isRequirementsCompiler =
+      !isCrossSourceAnalysis && request.prompt.toLowerCase().includes('requirements compiler');
 
     const isStory =
       request.prompt.toLowerCase().includes('gherkin') ||
@@ -42,7 +46,9 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       request.prompt.toLowerCase().includes('state diagram');
 
     let text: string;
-    if (isRequirementsCompiler) {
+    if (isCrossSourceAnalysis) {
+      text = JSON.stringify({ findings: [] });
+    } else if (isRequirementsCompiler) {
       text = this.buildRequirementsCompilerResponse(request.prompt);
     } else if (isStory) {
       const baselineMatch = request.prompt.match(/baseline\s+([A-Za-z0-9_-]+)/i);

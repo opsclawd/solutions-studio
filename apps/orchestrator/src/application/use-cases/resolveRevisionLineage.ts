@@ -1,7 +1,10 @@
-import type {
-  CandidateFinding,
-  RequirementRevision,
-  RequirementRevisionId
+import {
+  isBlockingCandidateFinding,
+  isLegacyScope,
+  type CandidateFinding,
+  type InitiativeScope,
+  type RequirementRevision,
+  type RequirementRevisionId
 } from '@solutions-studio/domain';
 import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
 import {
@@ -94,7 +97,8 @@ export async function resolveRevisionLineage(
 export async function selectBlockingFindings(
   findings: readonly CandidateFinding[],
   proposedRevisionIds: readonly RequirementRevisionId[],
-  revisionLookup: RevisionLookup
+  revisionLookup: RevisionLookup,
+  scope?: InitiativeScope
 ): Promise<readonly BlockingFindingMatch[]> {
   let lineage: RevisionLineageResult;
 
@@ -108,11 +112,31 @@ export async function selectBlockingFindings(
     lineage = await resolveRevisionLineage(proposedRevisionIds, getRevision);
   }
 
+  const includeScopeWideBlockers = scope !== undefined && !isLegacyScope(scope);
   const results: BlockingFindingMatch[] = [];
   const seenMatches = new Set<string>();
 
   for (const finding of findings) {
-    if (finding.disposition !== 'OPEN') {
+    if (!isBlockingCandidateFinding(finding)) {
+      continue;
+    }
+
+    if (includeScopeWideBlockers && finding.affectedRequirementRevisions.length === 0) {
+      const matchKey = `${finding.id}::scope-wide`;
+      if (!seenMatches.has(matchKey)) {
+        seenMatches.add(matchKey);
+        results.push({
+          ...finding,
+          finding,
+          id: finding.id,
+          type: finding.type,
+          disposition: finding.disposition,
+          affectedRequirementRevisions: finding.affectedRequirementRevisions,
+          evidence: finding.evidence,
+          discoveredBy: finding.discoveredBy,
+          rationale: finding.rationale
+        });
+      }
       continue;
     }
 

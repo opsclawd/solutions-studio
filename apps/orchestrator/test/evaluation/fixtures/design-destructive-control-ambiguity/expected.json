@@ -1,0 +1,42 @@
+{
+  "fixtureId": "design-destructive-control-ambiguity",
+  "version": "1.0.0",
+  "title": "Ambiguous Destructive Control in Design Observation",
+  "description": "Tests detection of an unguarded destructive control and missing error state in a confirmed design observation.",
+  "categories": ["design-ambiguous-destructive-control", "design-missing-error-behavior"],
+  "canonicalMessyPackage": false,
+  "sources": [
+    {
+      "sourceRevisionId": "SPEC-DESIGN-DEL-R1",
+      "sourceId": "SPEC-DESIGN-DEL",
+      "sourceType": "knowledge-document",
+      "revision": 1,
+      "path": "source.md"
+    }
+  ],
+  "designObservations": [
+    {
+      "observationId": "OBS-DEL-1",
+      "sourceRevisionId": "SPEC-DESIGN-DEL-R1",
+      "observedElement": "Delete Workspace Red Button",
+      "behavioralNote": "Triggers immediate workspace deletion when clicked without confirmation or error handling"
+    }
+  ],
+  "expectedRequirements": [],
+  "expectedFindings": [
+    {
+      "findingKey": "FINDING-DESIGN-DEL-01",
+      "category": "design-ambiguous-destructive-control",
+      "type": "design-interaction-ambiguity",
+      "evidence": [
+        {
+          "sourceRevisionId": "SPEC-DESIGN-DEL-R1",
+          "locator": "design:DESIGN-FIXTURE@r1:screen:main#observation:OBS-DEL-1"
+        }
+      ],
+      "relatedRequirementKeys": [],
+      "rationale": "Destructive control lacks confirmation, undo/recovery, and authorization."
+    }
+  ],
+  "expectedNonFindings": []
+}

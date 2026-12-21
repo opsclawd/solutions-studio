@@ -11,6 +11,11 @@ import type {
   ExpectedFindingDtoSchema,
   ExpectedNonFindingDtoSchema,
   SafeFixtureIdSchema,
+  EvaluationRepositoryCapabilityDtoSchema,
+  EvaluationRepositoryContradictionDtoSchema,
+  EvaluationRepositorySnapshotDtoSchema,
+  EvaluationDesignObservationDtoSchema,
+  EvaluationPolicyConstraintDtoSchema,
   EvaluationFixtureDtoSchema,
   EvaluationManifestEntryDtoSchema,
   EvaluationManifestDtoSchema,
@@ -57,6 +62,15 @@ export type FixtureCategoryDto = z.infer<typeof FixtureCategorySchema>;
 export type EvidenceExpectationDto = EvidenceReferenceDto;
 export type SafeFixtureIdDto = z.infer<typeof SafeFixtureIdSchema>;
 export type EvaluationSourceDto = z.infer<typeof EvaluationSourceDtoSchema>;
+export type EvaluationRepositoryCapabilityDto = z.infer<
+  typeof EvaluationRepositoryCapabilityDtoSchema
+>;
+export type EvaluationRepositoryContradictionDto = z.infer<
+  typeof EvaluationRepositoryContradictionDtoSchema
+>;
+export type EvaluationRepositorySnapshotDto = z.infer<typeof EvaluationRepositorySnapshotDtoSchema>;
+export type EvaluationDesignObservationDto = z.infer<typeof EvaluationDesignObservationDtoSchema>;
+export type EvaluationPolicyConstraintDto = z.infer<typeof EvaluationPolicyConstraintDtoSchema>;
 export type ExpectedRequirementDto = z.infer<typeof ExpectedRequirementDtoSchema>;
 export type ExpectedFindingDto = z.infer<typeof ExpectedFindingDtoSchema>;
 export type ExpectedNonFindingDto = z.infer<typeof ExpectedNonFindingDtoSchema>;

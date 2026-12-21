@@ -40,7 +40,21 @@ export const FIXTURE_CATEGORIES = [
   'subjective-normative-language'
 ] as const;
 
-export const FixtureCategorySchema = z.enum(FIXTURE_CATEGORIES);
+export const V3_ADDED_FIXTURE_CATEGORIES = [
+  'existing-capability-overlap',
+  'design-ambiguous-destructive-control',
+  'design-missing-error-behavior',
+  'design-policy-conflict',
+  'integration-gap',
+  'nfr-gap'
+] as const;
+
+export const V3_FIXTURE_CATEGORIES = [
+  ...FIXTURE_CATEGORIES,
+  ...V3_ADDED_FIXTURE_CATEGORIES
+] as const;
+
+export const FixtureCategorySchema = z.enum(V3_FIXTURE_CATEGORIES);
 
 /**
  * Direct alias/re-export of EvidenceReferenceDtoSchema to guarantee that fixture
@@ -103,6 +117,43 @@ export const ExpectedNonFindingDtoSchema = z.object({
   evidence: z.array(EvidenceExpectationDtoSchema).min(1)
 });
 
+export const EvaluationRepositoryCapabilityDtoSchema = z.object({
+  id: z.string().min(1),
+  kind: z.enum(['observed_implementation', 'planned_work', 'uncertainty']),
+  title: z.string().min(1),
+  summary: z.string().min(1),
+  locator: z.string().min(1)
+});
+
+export const EvaluationRepositoryContradictionDtoSchema = z.object({
+  id: z.string().min(1),
+  summary: z.string().min(1),
+  severity: z.enum(['low', 'medium', 'high']),
+  evidenceLocators: z.array(z.string().min(1))
+});
+
+export const EvaluationRepositorySnapshotDtoSchema = z.object({
+  id: z.string().min(1),
+  capabilities: z.array(EvaluationRepositoryCapabilityDtoSchema),
+  contradictions: z.array(EvaluationRepositoryContradictionDtoSchema).optional()
+});
+
+export const EvaluationDesignObservationDtoSchema = z.object({
+  observationId: z.string().min(1),
+  sourceRevisionId: z.string().min(1),
+  observedElement: z.string().min(1),
+  behavioralNote: z.string().min(1),
+  confirmedBy: z.string().min(1).optional()
+});
+
+export const EvaluationPolicyConstraintDtoSchema = z.object({
+  policyConstraintRevisionId: z.string().min(1),
+  policyConstraintId: z.string().min(1),
+  revision: z.number().int().positive(),
+  statement: z.string().min(1),
+  authorityReference: z.string().min(1)
+});
+
 export const EvaluationFixtureDtoSchema = z.object({
   fixtureId: SafeFixtureIdSchema,
   version: z.string().min(1),
@@ -111,6 +162,9 @@ export const EvaluationFixtureDtoSchema = z.object({
   categories: z.array(FixtureCategorySchema).min(1),
   canonicalMessyPackage: z.boolean().default(false),
   sources: z.array(EvaluationSourceDtoSchema).min(1),
+  repositorySnapshot: EvaluationRepositorySnapshotDtoSchema.optional(),
+  designObservations: z.array(EvaluationDesignObservationDtoSchema).optional(),
+  policyConstraints: z.array(EvaluationPolicyConstraintDtoSchema).optional(),
   expectedRequirements: z.array(ExpectedRequirementDtoSchema),
   expectedFindings: z.array(ExpectedFindingDtoSchema),
   expectedNonFindings: z.array(ExpectedNonFindingDtoSchema)

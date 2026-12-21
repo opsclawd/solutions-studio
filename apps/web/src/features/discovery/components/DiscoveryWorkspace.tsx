@@ -14,6 +14,7 @@ import type {
 import { ScopeHeaderBar } from '../../products/components/ScopeHeaderBar';
 import { listContextManifests } from '../../knowledge/api/contextManifestsApi';
 import {
+  analyzeDiscoverySession,
   cancelBackgroundJob,
   compileDiscoverySession,
   getDiscoverySession,
@@ -60,6 +61,8 @@ export function DiscoveryWorkspace({
     readonly RequirementRevisionDto[]
   >([]);
   const [compiledFindings, setCompiledFindings] = useState<readonly CandidateFindingDto[]>([]);
+  const [supersededFindings, setSupersededFindings] = useState<readonly CandidateFindingDto[]>([]);
+  const [analyzingGaps, setAnalyzingGaps] = useState(false);
 
   const [title, setTitle] = useState('');
   const [featureIntentSummary, setFeatureIntentSummary] = useState('');
@@ -111,6 +114,7 @@ export function DiscoveryWorkspace({
         setAttempts(detail.attempts);
         setCompiledRequirements(detail.compiledRequirements ?? []);
         setCompiledFindings(detail.compiledFindings ?? []);
+        setSupersededFindings(detail.supersededFindings ?? []);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load discovery session detail');
       }
@@ -131,6 +135,7 @@ export function DiscoveryWorkspace({
       setAttempts([]);
       setCompiledRequirements([]);
       setCompiledFindings([]);
+      setSupersededFindings([]);
     }
   }, [loadSessionDetail, productId, selectedSessionId]);
 
@@ -197,6 +202,7 @@ export function DiscoveryWorkspace({
       setAttempts([]);
       setCompiledRequirements([]);
       setCompiledFindings([]);
+      setSupersededFindings([]);
       selectSessionInUrl(res.session.id);
       await loadSessionsAndManifests();
     } catch (err) {
@@ -260,6 +266,24 @@ export function DiscoveryWorkspace({
       setBusyAction(false);
     }
   };
+
+  const handleAnalyzeGaps = useCallback(async () => {
+    if (!selectedSession || !productId) return;
+    setAnalyzingGaps(true);
+    setError(undefined);
+    try {
+      const sessionInitiativeId =
+        selectedSession.scope.kind === 'initiative'
+          ? selectedSession.scope.initiativeId
+          : undefined;
+      await analyzeDiscoverySession(productId, selectedSession.id, {}, sessionInitiativeId);
+      await loadSessionDetail(selectedSession.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAnalyzingGaps(false);
+    }
+  }, [loadSessionDetail, productId, selectedSession]);
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -575,6 +599,114 @@ export function DiscoveryWorkspace({
                         ))}
                       </ul>
                     )}
+
+                    <div
+                      data-testid="compiled-findings-panel"
+                      className="pt-4 border-t border-gray-200 space-y-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-bold uppercase tracking-wide text-gray-700">
+                          Cross-Source Findings ({compiledFindings.length})
+                        </h4>
+                        <button
+                          type="button"
+                          data-testid="reanalyze-gaps-btn"
+                          onClick={handleAnalyzeGaps}
+                          disabled={analyzingGaps}
+                          className="px-2.5 py-1 text-xs font-semibold rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 disabled:opacity-50"
+                        >
+                          {analyzingGaps ? 'Analyzing...' : 'Re-analyze Gaps'}
+                        </button>
+                      </div>
+
+                      {compiledFindings.length === 0 ? (
+                        <p className="text-xs text-gray-500">No active cross-source findings.</p>
+                      ) : (
+                        <ul className="space-y-2" data-testid="compiled-findings-list">
+                          {compiledFindings.map((finding) => {
+                            const isBlocker = (finding.severity ?? 'blocker') === 'blocker';
+                            const sourceLabel = finding.analysisSource ?? finding.discoveredBy;
+                            return (
+                              <li
+                                key={finding.id}
+                                data-testid={`compiled-finding-${finding.id}`}
+                                className={`p-3 border rounded-lg space-y-1.5 ${
+                                  isBlocker
+                                    ? 'border-red-200 bg-red-50/40'
+                                    : 'border-amber-200 bg-amber-50/40'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded font-bold ${
+                                      isBlocker
+                                        ? 'bg-red-100 text-red-800'
+                                        : 'bg-amber-100 text-amber-800'
+                                    }`}
+                                  >
+                                    {isBlocker ? 'Material Blocker' : 'Advisory Suggestion'}
+                                  </span>
+                                  {finding.priorityRank !== undefined && (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono">
+                                      #{finding.priorityRank}
+                                    </span>
+                                  )}
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                                    {finding.type}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">
+                                    {sourceLabel}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-semibold">
+                                    {finding.disposition}
+                                  </span>
+                                  <span className="font-mono text-gray-400 ml-auto">
+                                    {finding.id}
+                                  </span>
+                                </div>
+                                {finding.rationale && (
+                                  <p className="text-sm text-gray-900">{finding.rationale}</p>
+                                )}
+                                {finding.impact && (
+                                  <p className="text-xs text-gray-700">
+                                    <span className="font-semibold">Impact:</span> {finding.impact}
+                                  </p>
+                                )}
+                                {finding.evidence.length > 0 && (
+                                  <div className="text-[11px] text-gray-600 font-mono">
+                                    Evidence:{' '}
+                                    {finding.evidence
+                                      .map((e) => `${e.sourceRevisionId}:${e.locator}`)
+                                      .join(', ')}
+                                  </div>
+                                )}
+                                {finding.missingEvidence && finding.missingEvidence.length > 0 && (
+                                  <div className="text-[11px] text-red-700">
+                                    <span className="font-semibold">Missing Evidence:</span>{' '}
+                                    {finding.missingEvidence.join('; ')}
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+
+                      {supersededFindings.length > 0 && (
+                        <details className="text-xs text-gray-500 pt-1">
+                          <summary className="cursor-pointer font-medium">
+                            Historical superseded findings ({supersededFindings.length})
+                          </summary>
+                          <ul className="mt-1 space-y-1 pl-3 border-l border-gray-200">
+                            {supersededFindings.map((sf) => (
+                              <li key={sf.id} className="font-mono text-[11px]">
+                                {sf.id} ({sf.type}) → superseded by {sf.supersededByFindingId}
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
+                    </div>
                   </div>
                 )}
               </>

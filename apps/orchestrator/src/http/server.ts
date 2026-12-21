@@ -58,7 +58,8 @@ import type {
   ListBackgroundJobsUseCase,
   GetBackgroundJobUseCase,
   CancelBackgroundJobUseCase,
-  ResumeBackgroundJobUseCase
+  ResumeBackgroundJobUseCase,
+  AnalyzeDiscoverySessionUseCase
 } from '../application/use-cases/discovery/DiscoverySessionUseCases.js';
 import type {
   CreateProductUseCase,
@@ -222,6 +223,7 @@ export interface OrchestratorServerDependencies {
   readonly compileDiscoverySessionUseCase?: CompileDiscoverySessionUseCase;
   readonly listDiscoverySessionsUseCase?: ListDiscoverySessionsUseCase;
   readonly getDiscoverySessionUseCase?: GetDiscoverySessionUseCase;
+  readonly analyzeDiscoverySessionUseCase?: AnalyzeDiscoverySessionUseCase;
   readonly listBackgroundJobsUseCase?: ListBackgroundJobsUseCase;
   readonly getBackgroundJobUseCase?: GetBackgroundJobUseCase;
   readonly cancelBackgroundJobUseCase?: CancelBackgroundJobUseCase;
@@ -849,6 +851,7 @@ export function buildServer(
       compileDiscoverySessionUseCase: deps.compileDiscoverySessionUseCase,
       listDiscoverySessionsUseCase: deps.listDiscoverySessionsUseCase,
       getDiscoverySessionUseCase: deps.getDiscoverySessionUseCase,
+      analyzeDiscoverySessionUseCase: deps.analyzeDiscoverySessionUseCase,
       authorizer: deps.authorizer
     });
   }

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   createRequirementsBaseline,
+  isLegacyScope,
   createRequirementsBaselineId,
   createReviewerId,
   createInstant,
@@ -136,13 +137,15 @@ export class CreateRequirementsBaselineUseCase {
     }
 
     const allFindings = await this.repository.listCandidateFindings(input.scope);
+    const isNonLegacy = input.scope !== undefined && !isLegacyScope(input.scope);
 
-    // Authority gate: verify non-OPEN findings affecting proposed lineage have valid audit history
+    // Authority gate: verify non-OPEN findings affecting proposed lineage (or scope-wide in non-legacy scopes) have valid audit history
     for (const finding of allFindings) {
       const affectsProposed = finding.affectedRequirementRevisions.some((revId) =>
         lineage.closure.has(revId)
       );
-      if (!affectsProposed) {
+      const affectsScopeWide = isNonLegacy && finding.affectedRequirementRevisions.length === 0;
+      if (!affectsProposed && !affectsScopeWide) {
         continue;
       }
 
@@ -167,7 +170,12 @@ export class CreateRequirementsBaselineUseCase {
       }
     }
 
-    const blockingMatches = await selectBlockingFindings(allFindings, proposedIds, lineage);
+    const blockingMatches = await selectBlockingFindings(
+      allFindings,
+      proposedIds,
+      lineage,
+      input.scope
+    );
 
     if (blockingMatches.length > 0) {
       throw new BlockedByOpenFindingsError(blockingMatches);

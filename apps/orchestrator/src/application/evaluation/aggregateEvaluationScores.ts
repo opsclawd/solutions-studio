@@ -1,6 +1,7 @@
 import { REQUIREMENT_CATEGORIES, type RequirementCategory } from '@solutions-studio/domain';
 import {
   FIXTURE_CATEGORIES,
+  V3_ADDED_FIXTURE_CATEGORIES,
   type FixtureCategoryDto,
   type EvaluationFixtureResultDto,
   type AggregateCategoryScoresDto,
@@ -56,8 +57,15 @@ export function aggregateEvaluationScores(
   }
 
   // Aggregate findings by category
+  const activeV3Categories = V3_ADDED_FIXTURE_CATEGORIES.filter((cat) =>
+    completedFixtures.some((res) => res.measured.score.findingsByCategory[cat] !== undefined)
+  );
+  const categoriesToAggregate: readonly FixtureCategoryDto[] = [
+    ...FIXTURE_CATEGORIES,
+    ...activeV3Categories
+  ];
   const findingsByCategory = {} as Record<FixtureCategoryDto, ScoreCountersDto>;
-  for (const cat of FIXTURE_CATEGORIES) {
+  for (const cat of categoriesToAggregate) {
     let tp = 0;
     let fp = 0;
     let fn = 0;

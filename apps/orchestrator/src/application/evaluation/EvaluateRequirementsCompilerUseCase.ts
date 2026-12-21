@@ -5,6 +5,17 @@ import path from 'node:path';
 import {
   now,
   createSourceId,
+  createPolicyConstraintId,
+  createPolicyConstraintRevisionId,
+  createPolicyConstraintRevision,
+  createConfirmedDesignObservation,
+  createActorId,
+  createProductId,
+  createRegisteredRepositoryId,
+  createRepositorySnapshotId,
+  LEGACY_INITIATIVE_SCOPE,
+  type ConfirmedDesignObservation,
+  type RepositoryContextSnapshot,
   type RequirementRevision,
   type CandidateFinding
 } from '@solutions-studio/domain';
@@ -29,6 +40,7 @@ import {
   COMPILER_VERSION,
   PROMPT_VERSION
 } from '../use-cases/CompileRequirementsUseCase.js';
+import { AnalyzeDiscoveryGapsUseCase } from '../use-cases/AnalyzeDiscoveryGapsUseCase.js';
 import type {
   LoadedCorpus,
   ICorpusLoader,
@@ -62,6 +74,7 @@ export interface EvaluateRequirementsCompilerOptions {
   readonly providerName?: string;
   readonly gatewayConfig?: Record<string, unknown>;
   readonly storeDir?: string;
+  readonly runCrossSourceGapAnalysis?: boolean;
 }
 
 export interface EvaluationRunExecutionResult {
@@ -210,6 +223,22 @@ export class EvaluateRequirementsCompilerUseCase {
           capturedRecords
         });
 
+        // Step 3b: Seed optional policy constraints for cross-source analysis
+        for (const pol of loaded.fixture.policyConstraints ?? []) {
+          await fixtureRepo.savePolicyConstraintRevision(
+            createPolicyConstraintRevision({
+              id: createPolicyConstraintRevisionId(pol.policyConstraintRevisionId),
+              policyConstraintId: createPolicyConstraintId(pol.policyConstraintId),
+              revision: pol.revision,
+              statement: pol.statement,
+              authorityReference: pol.authorityReference,
+              state: 'ACCEPTED',
+              createdAt: executedAt,
+              createdBy: 'evaluation-harness'
+            })
+          );
+        }
+
         // Step 4: Invoke CompileRequirementsUseCase
         const compiler = new CompileRequirementsUseCase(gateway, fixtureRepo);
         const startTime = Date.now();
@@ -217,6 +246,140 @@ export class EvaluateRequirementsCompilerUseCase {
           sourceRevisionIds: capturedRecords.map((r) => r.revision.id),
           selectionMode: 'historical'
         });
+
+        // Step 4b: Optionally invoke AnalyzeDiscoveryGapsUseCase (Stage 2)
+        const shouldRunGapAnalysis =
+          options?.runCrossSourceGapAnalysis === true ||
+          loaded.fixture.repositorySnapshot !== undefined ||
+          (loaded.fixture.designObservations?.length ?? 0) > 0 ||
+          (loaded.fixture.policyConstraints?.length ?? 0) > 0;
+
+        let analyzedFindings: readonly CandidateFinding[] | undefined;
+        if (shouldRunGapAnalysis) {
+          const snapDef = loaded.fixture.repositorySnapshot;
+          const repositorySnapshot: RepositoryContextSnapshot | undefined = snapDef
+            ? ({
+                id: createRepositorySnapshotId(snapDef.id),
+                productId: createProductId('PROD-EVAL'),
+                repositoryId: createRegisteredRepositoryId(`REPO-${fixtureId}`),
+                provider: 'github',
+                repositorySlug: `eval/${fixtureId}`,
+                branch: 'main',
+                commitSha: '0'.repeat(40),
+                sequenceNumber: 1,
+                capturedAt: executedAt,
+                capturedBy: createActorId('evaluation-harness'),
+                manifestDigest: '0'.repeat(64),
+                manifest: {
+                  commitSha: '0'.repeat(40),
+                  selectionPolicyVersion: 'v1',
+                  treeEntryCount: snapDef.capabilities.length,
+                  treeTruncated: false,
+                  omittedSecretPathCount: 0,
+                  collectedFiles: [],
+                  omissions: [],
+                  totalBytesRead: 0,
+                  bounds: {
+                    maxFiles: 100,
+                    maxFileBytes: 65536,
+                    maxTotalBytes: 1048576,
+                    maxTreeEntries: 1000,
+                    maxTrackerItems: 100
+                  },
+                  completeness: 'complete',
+                  mutableMetadata: {
+                    capturedAt: executedAt,
+                    issues: {
+                      available: false,
+                      itemCount: 0,
+                      truncated: false,
+                      capturedAt: executedAt,
+                      items: []
+                    },
+                    pullRequests: {
+                      available: false,
+                      itemCount: 0,
+                      truncated: false,
+                      capturedAt: executedAt,
+                      items: []
+                    }
+                  },
+                  modelMetadata: {
+                    analysisMode: 'deterministic_fallback'
+                  }
+                },
+                capabilityMap: {
+                  entries: snapDef.capabilities.map((cap) => ({
+                    id: cap.id,
+                    name: cap.title,
+                    summary: cap.summary,
+                    classification: cap.kind,
+                    authorityNotice: 'untrusted_repository_evidence' as const,
+                    citations: [
+                      {
+                        kind: 'file' as const,
+                        path: cap.locator,
+                        contentHash: '0'.repeat(64),
+                        locator: cap.locator,
+                        fileCategory: 'source' as const
+                      }
+                    ]
+                  })),
+                  contradictions: (snapDef.contradictions ?? []).map((c) => ({
+                    summary: c.summary,
+                    severity: c.severity,
+                    claimedCitation: {
+                      kind: 'file' as const,
+                      path: c.evidenceLocators[0] ?? 'README.md',
+                      contentHash: '0'.repeat(64),
+                      locator: c.evidenceLocators[0] ?? 'README.md',
+                      fileCategory: 'other' as const
+                    }
+                  })),
+                  evidenceGaps: []
+                },
+                designEvidence: {
+                  status: 'missing',
+                  authorityDistinction: 'observed_repository_convention',
+                  designDocs: [],
+                  tokensAndThemes: [],
+                  componentLibraries: [],
+                  uiRoutes: [],
+                  visualAndInteractionTests: [],
+                  contradictions: [],
+                  missingSignals: ['evaluation-fixture']
+                }
+              } as RepositoryContextSnapshot)
+            : undefined;
+
+          const designObservations: ConfirmedDesignObservation[] = (
+            loaded.fixture.designObservations ?? []
+          ).map((obs) => {
+            const actualSourceRevId =
+              lineageMap?.declaredToCaptured.get(obs.sourceRevisionId) ?? obs.sourceRevisionId;
+            return createConfirmedDesignObservation({
+              observationId: obs.observationId,
+              designArtifactId: 'DESIGN-FIXTURE',
+              designRevisionId: actualSourceRevId,
+              screenId: 'main',
+              observedElement: obs.observedElement,
+              behavioralNote: obs.behavioralNote,
+              confirmedBy: obs.confirmedBy ?? 'evaluation-harness',
+              confirmedAt: executedAt
+            });
+          });
+
+          const gapAnalyzer = new AnalyzeDiscoveryGapsUseCase(fixtureRepo, gateway);
+          const gapResult = await gapAnalyzer.execute({
+            scope: LEGACY_INITIATIVE_SCOPE,
+            ...(repositorySnapshot !== undefined ? { repositorySnapshot } : {}),
+            ...(designObservations.length > 0
+              ? { confirmedDesignObservations: designObservations }
+              : {}),
+            runIndependentPass: false
+          });
+          analyzedFindings = gapResult.findings;
+        }
         const durationMs = Date.now() - startTime;
 
         // Step 5: Score structural observations
@@ -232,10 +395,14 @@ export class EvaluateRequirementsCompilerUseCase {
         }
 
         const observedFindings: CandidateFinding[] = [];
-        for (const findingId of compileResult.acceptedFindingIds) {
-          const finding = await fixtureRepo.getCandidateFinding(findingId);
-          if (finding) {
-            observedFindings.push(finding);
+        if (analyzedFindings !== undefined) {
+          observedFindings.push(...analyzedFindings);
+        } else {
+          for (const findingId of compileResult.acceptedFindingIds) {
+            const finding = await fixtureRepo.getCandidateFinding(findingId);
+            if (finding) {
+              observedFindings.push(finding);
+            }
           }
         }
 
@@ -265,6 +432,8 @@ export class EvaluateRequirementsCompilerUseCase {
                 reason: 'Generation provider did not return runtime execution metadata'
               };
 
+        const observedFindingIds = observedFindings.map((f) => f.id);
+
         fixtureResults.push({
           fixtureId,
           status: 'completed',
@@ -273,10 +442,10 @@ export class EvaluateRequirementsCompilerUseCase {
             capturedSourceRevisionIds: capturedRecords.map((r) => r.revision.id),
             inputSourceRevisionIds: capturedRecords.map((r) => r.revision.id),
             acceptedRequirementRevisions: [...compileResult.acceptedRequirementRevisions],
-            acceptedFindingIds: [...compileResult.acceptedFindingIds],
+            acceptedFindingIds: observedFindingIds,
             acceptedRequirementCount: compileResult.acceptedRequirementRevisions.length,
             rejectedRequirementCount: compileResult.rejectedRequirements.length,
-            acceptedFindingCount: compileResult.acceptedFindingIds.length,
+            acceptedFindingCount: observedFindingIds.length,
             rejectedFindingCount: compileResult.rejectedFindings.length,
             rawResponse: compileResult.rawResponse,
             providerMetadata

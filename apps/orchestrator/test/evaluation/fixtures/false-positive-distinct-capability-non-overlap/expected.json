@@ -1,0 +1,56 @@
+{
+  "fixtureId": "false-positive-distinct-capability-non-overlap",
+  "version": "1.0.0",
+  "title": "False-Positive Trap: Disjoint Repository Capability",
+  "description": "Verifies that an unrelated repository capability (OAuth2 PKCE) does not trigger a false-positive capability-overlap finding on PDF invoice export.",
+  "categories": ["false-positive-near-conflict"],
+  "canonicalMessyPackage": false,
+  "sources": [
+    {
+      "sourceRevisionId": "SPEC-DIST-R1",
+      "sourceId": "SPEC-DIST",
+      "sourceType": "knowledge-document",
+      "revision": 1,
+      "path": "source.md"
+    }
+  ],
+  "repositorySnapshot": {
+    "id": "SNAP-DISTINCT-1",
+    "capabilities": [
+      {
+        "id": "CAP-OAUTH",
+        "kind": "observed_implementation",
+        "title": "OAuth2 PKCE Login Flow",
+        "summary": "Handles user OIDC authentication and token refresh",
+        "locator": "repo:SNAP-DISTINCT-1:file:src/auth/oidc.ts"
+      }
+    ]
+  },
+  "expectedRequirements": [
+    {
+      "requirementKey": "REQ-DIST-01",
+      "category": "business-rule",
+      "origin": "EXPLICIT",
+      "evidence": [
+        {
+          "sourceRevisionId": "SPEC-DIST-R1",
+          "locator": "purpose#1.1"
+        }
+      ]
+    }
+  ],
+  "expectedFindings": [],
+  "expectedNonFindings": [
+    {
+      "description": "Disjoint repository capability should not trigger capability-overlap",
+      "category": "false-positive-near-conflict",
+      "wouldBeType": "capability-overlap",
+      "evidence": [
+        {
+          "sourceRevisionId": "SPEC-DIST-R1",
+          "locator": "purpose#1.1"
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 import type { EvaluationReportDto, ScoreCountersDto } from '@solutions-studio/contracts';
-import { FIXTURE_CATEGORIES } from '@solutions-studio/contracts';
+import { V3_FIXTURE_CATEGORIES } from '@solutions-studio/contracts';
 import { REQUIREMENT_CATEGORIES } from '@solutions-studio/domain';
 
 function formatPercent(val: number | null): string {
@@ -96,8 +96,9 @@ export function renderHumanReport(report: EvaluationReportDto): string {
   lines.push('');
   lines.push('| Defect Category | TP | FP | FN | Precision | Recall | F1 Score |');
   lines.push('| :--- | :---: | :---: | :---: | :---: | :---: | :---: |');
-  for (const cat of FIXTURE_CATEGORIES) {
+  for (const cat of V3_FIXTURE_CATEGORIES) {
     const counters = report.aggregateScores.findingsByCategory[cat];
+    if (!counters) continue;
     lines.push(formatCountersRow(cat, counters));
   }
   lines.push('');
@@ -311,6 +312,13 @@ export function renderHumanReport(report: EvaluationReportDto): string {
     );
     lines.push('');
   }
+
+  lines.push('## Scope & Non-Exhaustiveness Statement');
+  lines.push('');
+  lines.push(
+    '> [!IMPORTANT]\n> This adversarial evaluation measures observed true positives, false positives, and misses (false negatives) against the versioned fixture corpus only. It makes **no claim of exhaustive defect detection** across arbitrary product specifications, and enforces **no fixed invented quality or pass threshold**.'
+  );
+  lines.push('');
 
   return lines.join('\n');
 }

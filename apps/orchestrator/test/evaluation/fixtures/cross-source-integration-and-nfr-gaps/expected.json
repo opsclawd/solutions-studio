@@ -1,0 +1,68 @@
+{
+  "fixtureId": "cross-source-integration-and-nfr-gaps",
+  "version": "1.0.0",
+  "title": "Integration Failure Recovery and Unquantified NFR Gaps",
+  "description": "Tests detection of missing failure recovery on integration requirements and unquantified subjective NFR language.",
+  "categories": ["integration-gap", "nfr-gap"],
+  "canonicalMessyPackage": false,
+  "sources": [
+    {
+      "sourceRevisionId": "SPEC-INT-NFR-R1",
+      "sourceId": "SPEC-INT-NFR",
+      "sourceType": "knowledge-document",
+      "revision": 1,
+      "path": "source.md"
+    }
+  ],
+  "expectedRequirements": [
+    {
+      "requirementKey": "REQ-INT-01",
+      "category": "integration",
+      "origin": "EXPLICIT",
+      "evidence": [
+        {
+          "sourceRevisionId": "SPEC-INT-NFR-R1",
+          "locator": "integration#1.1"
+        }
+      ]
+    },
+    {
+      "requirementKey": "REQ-NFR-01",
+      "category": "nfr",
+      "origin": "EXPLICIT",
+      "evidence": [
+        {
+          "sourceRevisionId": "SPEC-INT-NFR-R1",
+          "locator": "performance#2.1"
+        }
+      ]
+    }
+  ],
+  "expectedFindings": [
+    {
+      "findingKey": "FINDING-INT-01",
+      "category": "integration-gap",
+      "type": "missing-failure-recovery",
+      "evidence": [
+        {
+          "sourceRevisionId": "SPEC-INT-NFR-R1",
+          "locator": "integration#1.1"
+        }
+      ],
+      "relatedRequirementKeys": ["REQ-INT-01"]
+    },
+    {
+      "findingKey": "FINDING-NFR-01",
+      "category": "nfr-gap",
+      "type": "nfr-gap",
+      "evidence": [
+        {
+          "sourceRevisionId": "SPEC-INT-NFR-R1",
+          "locator": "performance#2.1"
+        }
+      ],
+      "relatedRequirementKeys": ["REQ-NFR-01"]
+    }
+  ],
+  "expectedNonFindings": []
+}

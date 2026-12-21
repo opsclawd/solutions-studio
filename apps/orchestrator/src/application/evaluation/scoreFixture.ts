@@ -6,6 +6,7 @@ import {
 } from '@solutions-studio/domain';
 import {
   FIXTURE_CATEGORIES,
+  V3_ADDED_FIXTURE_CATEGORIES,
   type FixtureCategoryDto,
   type FixtureScorerResultDto,
   type ScoreCountersDto,
@@ -425,8 +426,18 @@ export function scoreFixture(input: ScoreFixtureInput): FixtureScorerResultDto {
   }
 
   // 4. Aggregate finding counters by category
+  const activeV3Categories = V3_ADDED_FIXTURE_CATEGORIES.filter(
+    (cat) =>
+      groundTruth.expectedFindings.some((f) => f.category === cat) ||
+      matchedFindings.some((m) => m.category === cat) ||
+      mismatchedFindings.some((m) => m.category === cat)
+  );
+  const categoriesToScore: readonly FixtureCategoryDto[] = [
+    ...FIXTURE_CATEGORIES,
+    ...activeV3Categories
+  ];
   const findingsByCategory = {} as Record<FixtureCategoryDto, ScoreCountersDto>;
-  for (const cat of FIXTURE_CATEGORIES) {
+  for (const cat of categoriesToScore) {
     const tp = matchedFindings.filter((m) => m.category === cat).length;
     const fp = mismatchedFindings.filter(
       (m) =>

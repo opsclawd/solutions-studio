@@ -19,6 +19,8 @@ import {
   SOURCE_TYPES,
   FINDING_TYPES,
   FINDING_DISPOSITIONS,
+  FINDING_SEVERITIES,
+  FINDING_ANALYSIS_SOURCES,
   DISCOVERED_BY,
   POLICY_CONSTRAINT_STATES,
   ENGINEERING_DECISION_STATES,
@@ -122,6 +124,9 @@ export const RequirementsBaselineDtoSchema = z.object({
 
 export const ListRequirementsBaselinesResponseDtoSchema = z.array(RequirementsBaselineDtoSchema);
 
+export const FindingSeveritySchema = z.enum(FINDING_SEVERITIES);
+export const FindingAnalysisSourceSchema = z.enum(FINDING_ANALYSIS_SOURCES);
+
 export const CandidateFindingDtoSchema = z.object({
   id: z.string().min(1),
   type: z.enum(FINDING_TYPES),
@@ -133,7 +138,22 @@ export const CandidateFindingDtoSchema = z.object({
   actorId: z.string().min(1).optional(),
   baselineId: z.string().min(1).optional(),
   originatingProjectionId: z.string().min(1).optional(),
-  scope: InitiativeScopeDtoSchema.optional()
+  scope: InitiativeScopeDtoSchema.optional(),
+  severity: FindingSeveritySchema.optional(),
+  impact: z.string().optional(),
+  missingEvidence: z.array(z.string().min(1)).optional(),
+  stableKey: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  inputDigest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  priorityRank: z.number().int().positive().optional(),
+  analysisSource: FindingAnalysisSourceSchema.optional(),
+  supersedesFindingId: z.string().min(1).optional(),
+  supersededByFindingId: z.string().min(1).optional()
 });
 
 export const CandidateEvidenceRefDtoSchema = EvidenceReferenceDtoSchema;
@@ -154,7 +174,27 @@ export const CandidateFindingResponseDtoSchema = z.object({
   type: z.enum(FINDING_TYPES),
   relatedRequirementKeys: z.array(z.string().min(1)),
   evidence: z.array(CandidateEvidenceRefDtoSchema),
-  rationale: z.string().min(1)
+  rationale: z.string().min(1),
+  severity: FindingSeveritySchema.optional(),
+  impact: z.string().optional(),
+  missingEvidence: z.array(z.string().min(1)).optional(),
+  subjectKey: z.string().min(1).optional()
+});
+
+export const CrossSourceAnalysisFindingDtoSchema = z.object({
+  findingKey: z.string().min(1),
+  type: z.enum(FINDING_TYPES),
+  severity: FindingSeveritySchema.optional(),
+  affectedRequirementIds: z.array(z.string().min(1)).optional(),
+  evidence: z.array(CandidateEvidenceRefDtoSchema),
+  rationale: z.string().min(1),
+  impact: z.string().optional(),
+  missingEvidence: z.array(z.string().min(1)).optional(),
+  subjectKey: z.string().min(1).optional()
+});
+
+export const CrossSourceAnalysisResponseDtoSchema = z.object({
+  findings: z.array(CrossSourceAnalysisFindingDtoSchema)
 });
 
 export const CompiledRequirementsResponseDtoSchema = z

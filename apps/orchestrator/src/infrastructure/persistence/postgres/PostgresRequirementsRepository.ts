@@ -50,6 +50,10 @@ import {
   InvalidSourceSupersessionError,
   validateSourceArchiveRationale,
   type FindingDisposition,
+  type FindingSeverity,
+  type FindingAnalysisSource,
+  isBlockingCandidateFinding,
+  isLegacyScope,
   type RequirementCategory,
   type RequirementOrigin,
   type RequirementEvidenceBasis,
@@ -3317,8 +3321,10 @@ export class PostgresRequirementsRepository
         `INSERT INTO candidate_findings (
            id, type, affected_requirement_revisions, evidence, discovered_by,
            disposition, rationale, actor_id, baseline_id, originating_projection_id,
+           severity, impact, missing_evidence, stable_key, input_digest,
+           priority_rank, analysis_source, supersedes_finding_id, superseded_by_finding_id,
            version, product_id, initiative_id
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11, $12);`,
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 1, $20, $21);`,
         [
           finding.id,
           finding.type,
@@ -3330,6 +3336,15 @@ export class PostgresRequirementsRepository
           finding.actorId ?? null,
           finding.baselineId ?? null,
           finding.originatingProjectionId ?? null,
+          finding.severity ?? null,
+          finding.impact ?? null,
+          finding.missingEvidence !== undefined ? JSON.stringify(finding.missingEvidence) : null,
+          finding.stableKey ?? null,
+          finding.inputDigest ?? null,
+          finding.priorityRank ?? null,
+          finding.analysisSource ?? null,
+          finding.supersedesFindingId ?? null,
+          finding.supersededByFindingId ?? null,
           scope.productId,
           scope.initiativeId
         ]
@@ -3363,6 +3378,15 @@ export class PostgresRequirementsRepository
       actor_id?: string | null;
       baseline_id?: string | null;
       originating_projection_id?: string | null;
+      severity?: string | null;
+      impact?: string | null;
+      missing_evidence?: string | string[] | null;
+      stable_key?: string | null;
+      input_digest?: string | null;
+      priority_rank?: number | null;
+      analysis_source?: string | null;
+      supersedes_finding_id?: string | null;
+      superseded_by_finding_id?: string | null;
       product_id: string;
       initiative_id: string;
     }>(
@@ -3381,6 +3405,12 @@ export class PostgresRequirementsRepository
         : (row.affected_requirement_revisions ?? []);
     const rawEvidence =
       typeof row.evidence === 'string' ? JSON.parse(row.evidence) : (row.evidence ?? []);
+    const rawMissingEvidence =
+      row.missing_evidence === null || row.missing_evidence === undefined
+        ? undefined
+        : typeof row.missing_evidence === 'string'
+          ? (JSON.parse(row.missing_evidence) as string[])
+          : row.missing_evidence;
 
     return createCandidateFinding({
       id: createFindingId(row.id),
@@ -3398,6 +3428,21 @@ export class PostgresRequirementsRepository
       actorId: row.actor_id ? createActorId(row.actor_id) : undefined,
       baselineId: row.baseline_id ? createRequirementsBaselineId(row.baseline_id) : undefined,
       originatingProjectionId: row.originating_projection_id ?? undefined,
+      severity: row.severity ? (row.severity as FindingSeverity) : undefined,
+      impact: row.impact ?? undefined,
+      missingEvidence: rawMissingEvidence,
+      stableKey: row.stable_key ?? undefined,
+      inputDigest: row.input_digest ?? undefined,
+      priorityRank: row.priority_rank ?? undefined,
+      analysisSource: row.analysis_source
+        ? (row.analysis_source as FindingAnalysisSource)
+        : undefined,
+      supersedesFindingId: row.supersedes_finding_id
+        ? createFindingId(row.supersedes_finding_id)
+        : undefined,
+      supersededByFindingId: row.superseded_by_finding_id
+        ? createFindingId(row.superseded_by_finding_id)
+        : undefined,
       scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
     });
   }
@@ -3537,6 +3582,31 @@ export class PostgresRequirementsRepository
         throw new Error(`Cannot mutate immutable finding evidence during transition`);
       }
 
+      if (current.severity !== finding.severity) {
+        throw new Error(`Cannot mutate immutable finding severity during transition`);
+      }
+      if (current.stableKey !== finding.stableKey) {
+        throw new Error(`Cannot mutate immutable finding stableKey during transition`);
+      }
+      if (current.inputDigest !== finding.inputDigest) {
+        throw new Error(`Cannot mutate immutable finding inputDigest during transition`);
+      }
+      if (current.analysisSource !== finding.analysisSource) {
+        throw new Error(`Cannot mutate immutable finding analysisSource during transition`);
+      }
+      if (current.impact !== finding.impact) {
+        throw new Error(`Cannot mutate immutable finding impact during transition`);
+      }
+      if (
+        (current.missingEvidence?.length ?? 0) !== (finding.missingEvidence?.length ?? 0) ||
+        !(current.missingEvidence ?? []).every((val, idx) => val === finding.missingEvidence?.[idx])
+      ) {
+        throw new Error(`Cannot mutate immutable finding missingEvidence during transition`);
+      }
+      if (current.supersedesFindingId !== finding.supersedesFindingId) {
+        throw new Error(`Cannot mutate immutable finding supersedesFindingId during transition`);
+      }
+
       if (record.entityType !== 'finding') {
         throw new Error(
           `Reconciliation record entityType must be 'finding', got '${record.entityType}'`
@@ -3568,11 +3638,12 @@ export class PostgresRequirementsRepository
 
       const updateResult = await tx.query(
         `UPDATE candidate_findings
-         SET disposition = $1, rationale = $2, version = version + 1, updated_at = NOW()
-         WHERE id = $3 AND disposition = $4 AND product_id = $5 AND initiative_id = $6;`,
+         SET disposition = $1, rationale = $2, superseded_by_finding_id = $3, version = version + 1, updated_at = NOW()
+         WHERE id = $4 AND disposition = $5 AND product_id = $6 AND initiative_id = $7;`,
         [
           finding.disposition,
           finding.rationale ?? null,
+          finding.supersededByFindingId ?? null,
           finding.id,
           expectedDisp,
           effectiveScope.productId,
@@ -4029,8 +4100,9 @@ export class PostgresRequirementsRepository
         discovered_by: string;
         disposition: string;
         rationale: string | null;
+        severity: string | null;
       }>(
-        `SELECT id, type, affected_requirement_revisions, evidence, discovered_by, disposition, rationale
+        `SELECT id, type, affected_requirement_revisions, evidence, discovered_by, disposition, rationale, severity
          FROM candidate_findings
          WHERE disposition = 'OPEN' AND product_id = $1 AND initiative_id = $2;`,
         [scope.productId, scope.initiativeId]
@@ -4056,6 +4128,7 @@ export class PostgresRequirementsRepository
         }
       }
 
+      const includeScopeWideBlockers = !isLegacyScope(scope);
       const blockingMatches: BlockingFindingMatch[] = [];
       for (const findingRow of openFindingsQuery.rows) {
         const rawAffected =
@@ -4063,32 +4136,46 @@ export class PostgresRequirementsRepository
             ? JSON.parse(findingRow.affected_requirement_revisions)
             : (findingRow.affected_requirement_revisions ?? []);
         const affectedList = (rawAffected as string[]) ?? [];
+        const findingStub = createCandidateFinding({
+          id: createFindingId(findingRow.id),
+          type: findingRow.type as FindingType,
+          disposition: 'OPEN',
+          affectedRequirementRevisions: affectedList.map(createRequirementRevisionId),
+          evidence: [],
+          discoveredBy: findingRow.discovered_by as DiscoveredBy,
+          rationale: findingRow.rationale ?? undefined,
+          severity: findingRow.severity ? (findingRow.severity as FindingSeverity) : undefined
+        });
+
+        if (!isBlockingCandidateFinding(findingStub)) {
+          continue;
+        }
+
+        if (includeScopeWideBlockers && affectedList.length === 0) {
+          blockingMatches.push({
+            finding: findingStub,
+            id: findingStub.id,
+            type: findingStub.type,
+            disposition: findingStub.disposition,
+            affectedRequirementRevisions: findingStub.affectedRequirementRevisions,
+            evidence: findingStub.evidence,
+            discoveredBy: findingStub.discoveredBy,
+            rationale: findingStub.rationale
+          });
+          continue;
+        }
+
         for (const aff of affectedList) {
           if (closure.has(aff)) {
             blockingMatches.push({
-              finding: {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                id: createFindingId(findingRow.id) as any,
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                type: findingRow.type as any,
-                disposition: 'OPEN',
-                affectedRequirementRevisions: affectedList.map(createRequirementRevisionId),
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                evidence: [] as any,
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                discoveredBy: findingRow.discovered_by as any,
-                rationale: findingRow.rationale ?? undefined
-              },
-              id: createFindingId(findingRow.id),
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              type: findingRow.type as any,
-              disposition: 'OPEN',
-              affectedRequirementRevisions: affectedList.map(createRequirementRevisionId),
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              evidence: [] as any,
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              discoveredBy: findingRow.discovered_by as any,
-              rationale: findingRow.rationale ?? undefined,
+              finding: findingStub,
+              id: findingStub.id,
+              type: findingStub.type,
+              disposition: findingStub.disposition,
+              affectedRequirementRevisions: findingStub.affectedRequirementRevisions,
+              evidence: findingStub.evidence,
+              discoveredBy: findingStub.discoveredBy,
+              rationale: findingStub.rationale,
               affectedRevisionId: createRequirementRevisionId(aff),
               matchedRevisionId: createRequirementRevisionId(aff),
               proposedRevisionId: createRequirementRevisionId(aff)

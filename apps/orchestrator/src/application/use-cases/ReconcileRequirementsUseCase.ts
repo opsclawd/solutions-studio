@@ -439,6 +439,12 @@ export class ReconcileRequirementsUseCase {
     }
     const effectiveScope = input.scope ?? target.scope;
 
+    if (input.disposition === 'SUPERSEDED') {
+      throw new InvalidTransitionError(
+        `Cannot manually transition finding '${target.id}' to 'SUPERSEDED'; only system re-analysis supersession may set 'SUPERSEDED'`
+      );
+    }
+
     if (target.disposition === input.disposition) {
       throw new InvalidTransitionError(
         `Finding '${target.id}' already has disposition '${input.disposition}'`
@@ -500,6 +506,11 @@ export class ReconcileRequirementsUseCase {
 
     if (target.disposition === 'OPEN') {
       throw new InvalidTransitionError(`Finding '${target.id}' is already OPEN`);
+    }
+    if (target.disposition === 'SUPERSEDED') {
+      throw new InvalidTransitionError(
+        `Cannot reopen SUPERSEDED finding '${target.id}'; act on its successor finding instead`
+      );
     }
 
     const updated = domainReopenFinding(target, normalizedRationale);
