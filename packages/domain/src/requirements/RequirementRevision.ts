@@ -14,6 +14,9 @@ import { REQUIREMENT_REVIEW_STATES } from './RequirementReviewState.js';
 import type { RequirementResolutionState } from './RequirementResolutionState.js';
 import { REQUIREMENT_RESOLUTION_STATES } from './RequirementResolutionState.js';
 import { DomainError, InvalidRevisionNumberError } from './errors.js';
+import type { InitiativeScope } from '../product/Scope.js';
+import { resolveInitiativeScope, scopesEqual } from '../product/Scope.js';
+import { CrossScopeOwnershipError } from '../product/errors.js';
 
 export interface RequirementRevision {
   readonly id: RequirementRevisionId;
@@ -32,6 +35,7 @@ export interface RequirementRevision {
   readonly affectedActors?: readonly ActorId[];
   readonly dependencies?: readonly RequirementId[];
   readonly supersedes?: RequirementRevisionId;
+  readonly scope?: InitiativeScope;
 }
 
 export function createRequirementRevision(params: {
@@ -51,6 +55,7 @@ export function createRequirementRevision(params: {
   affectedActors?: readonly ActorId[];
   dependencies?: readonly RequirementId[];
   supersedes?: RequirementRevisionId;
+  scope?: InitiativeScope;
 }): RequirementRevision {
   if (!Number.isInteger(params.revision) || params.revision < 1) {
     throw new InvalidRevisionNumberError(params.revision);
@@ -94,6 +99,7 @@ export function createRequirementRevision(params: {
     : undefined;
 
   const dependencies = params.dependencies ? Object.freeze([...params.dependencies]) : undefined;
+  const scope = params.scope !== undefined ? resolveInitiativeScope(params.scope) : undefined;
 
   return Object.freeze({
     id: params.id,
@@ -113,7 +119,8 @@ export function createRequirementRevision(params: {
       : {}),
     ...(affectedActors !== undefined ? { affectedActors } : {}),
     ...(dependencies !== undefined ? { dependencies } : {}),
-    ...(params.supersedes !== undefined ? { supersedes: params.supersedes } : {})
+    ...(params.supersedes !== undefined ? { supersedes: params.supersedes } : {}),
+    ...(scope !== undefined ? { scope } : {})
   });
 }
 
@@ -159,12 +166,22 @@ export function reviseRequirement(
     originatingProjectionId?: string;
     affectedActors?: readonly ActorId[];
     dependencies?: readonly RequirementId[];
+    scope?: InitiativeScope;
   }
 ): RequirementRevision {
   if (changes.id === previous.id) {
     throw new DomainError(
       `Successor revision ID cannot be identical to previous revision ID: '${changes.id}'`
     );
+  }
+
+  if (changes.scope !== undefined) {
+    const validatedNext = resolveInitiativeScope(changes.scope);
+    if (previous.scope === undefined || !scopesEqual(previous.scope, validatedNext)) {
+      throw new CrossScopeOwnershipError(
+        `Cannot change owning scope when revising RequirementRevision '${previous.id}'`
+      );
+    }
   }
 
   const statementChanged =
@@ -213,6 +230,7 @@ export function reviseRequirement(
         : previous.originatingProjectionId,
     affectedActors: changes.affectedActors ?? previous.affectedActors,
     dependencies: changes.dependencies ?? previous.dependencies,
-    supersedes: previous.id
+    supersedes: previous.id,
+    ...(previous.scope !== undefined ? { scope: previous.scope } : {})
   });
 }

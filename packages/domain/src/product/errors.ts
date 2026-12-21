@@ -1,0 +1,72 @@
+import { DomainError } from '../requirements/errors.js';
+
+export class InvalidScopeError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class CrossScopeOwnershipError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class RepositoryProductMismatchError extends CrossScopeOwnershipError {
+  constructor(
+    public readonly repositoryId: string,
+    public readonly repositoryProductId: string,
+    public readonly initiativeId: string,
+    public readonly initiativeProductId: string
+  ) {
+    super(
+      `Repository '${repositoryId}' belongs to product '${repositoryProductId}' and cannot be used by initiative '${initiativeId}' in product '${initiativeProductId}'`
+    );
+  }
+}
+
+export class InvalidProductLifecycleTransitionError extends DomainError {
+  constructor(
+    public readonly productId: string,
+    public readonly fromState: string,
+    public readonly toState: string
+  ) {
+    super(`Cannot transition product '${productId}' from '${fromState}' to '${toState}'`);
+  }
+}
+
+export class InvalidInitiativeLifecycleTransitionError extends DomainError {
+  constructor(
+    public readonly initiativeId: string,
+    public readonly fromState: string,
+    public readonly toState: string
+  ) {
+    super(`Cannot transition initiative '${initiativeId}' from '${fromState}' to '${toState}'`);
+  }
+}
+
+export class ArchivedScopeMutationError extends DomainError {
+  constructor(
+    public readonly scopeKind: 'product' | 'initiative' | 'repository',
+    public readonly entityId: string,
+    public readonly operation: string
+  ) {
+    super(
+      `Cannot ${operation} on archived or legacy ${scopeKind} '${entityId}'; archived records remain readable only`
+    );
+  }
+}
+
+export class ImplementationRepositoryRequiredError extends DomainError {
+  constructor(public readonly initiativeId: string) {
+    super(
+      `Initiative '${initiativeId}' must select an active implementation repository belonging to its product before compilation`
+    );
+  }
+}
+
+export class LegacyScopeAssignmentError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}

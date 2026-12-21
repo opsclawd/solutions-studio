@@ -8,6 +8,8 @@ import type {
 } from './ids.js';
 import { createReviewerId, now } from './ids.js';
 import { DomainError } from './errors.js';
+import type { InitiativeScope } from '../product/Scope.js';
+import { resolveInitiativeScope } from '../product/Scope.js';
 
 export const ENGINEERING_DECISION_STATES = ['PROPOSED', 'ACCEPTED', 'REJECTED'] as const;
 export type EngineeringDecisionState = (typeof ENGINEERING_DECISION_STATES)[number];
@@ -26,6 +28,7 @@ export interface EngineeringDecision {
   readonly acceptedAt?: Instant;
   readonly supersedes?: EngineeringDecisionId;
   readonly transitionRationale?: string;
+  readonly scope?: InitiativeScope;
 }
 
 export interface CreateEngineeringDecisionParams {
@@ -42,6 +45,7 @@ export interface CreateEngineeringDecisionParams {
   readonly acceptedAt?: Instant;
   readonly supersedes?: EngineeringDecisionId;
   readonly transitionRationale?: string;
+  readonly scope?: InitiativeScope;
 }
 
 export function createEngineeringDecision(
@@ -77,6 +81,8 @@ export function createEngineeringDecision(
     }
   }
 
+  const scope = params.scope !== undefined ? resolveInitiativeScope(params.scope) : undefined;
+
   return Object.freeze({
     id: params.id,
     baselineId: params.baselineId,
@@ -90,7 +96,8 @@ export function createEngineeringDecision(
     acceptedBy: params.acceptedBy,
     acceptedAt: params.acceptedAt,
     supersedes: params.supersedes,
-    transitionRationale: params.transitionRationale?.trim()
+    transitionRationale: params.transitionRationale?.trim(),
+    ...(scope !== undefined ? { scope } : {})
   });
 }
 
