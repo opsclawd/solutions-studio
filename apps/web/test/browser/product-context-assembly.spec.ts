@@ -42,7 +42,7 @@ test.describe('Product Knowledge Workspace & Context Assembly', () => {
 
     // 3. Verify Repositories & Snapshots tab renders cleanly
     await page.getByTestId('workspace-tab-repositories').click();
-    await expect(page.getByTestId('register-repository-form')).toBeVisible();
+    await expect(page.getByTestId('repositories-empty-state')).toBeVisible();
 
     // 4. Preview Context on clean no-design path
     await page.getByTestId('workspace-tab-context').click();

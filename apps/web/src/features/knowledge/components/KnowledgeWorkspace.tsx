@@ -607,14 +607,37 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
             }
           />
         ) : workspaceSection === 'repositories' && productId ? (
-          <RepositorySnapshotPanel
-            productId={productId}
-            repositories={repositories}
-            isReadOnly={isReadOnly}
-            onRepositoryUpdated={() => {
-              void refreshSources();
-            }}
-          />
+          repositories.length > 0 ? (
+            <RepositorySnapshotPanel
+              productId={productId}
+              repositories={repositories}
+              isReadOnly={isReadOnly}
+              onRepositoryUpdated={() => {
+                void refreshSources();
+              }}
+            />
+          ) : (
+            <div
+              data-testid="repositories-empty-state"
+              className="bg-white border border-gray-200 rounded-xl p-6 text-sm text-gray-600 space-y-2"
+            >
+              <p className="font-semibold text-gray-900">
+                No repositories registered for this product yet.
+              </p>
+              <p className="text-xs text-gray-500">
+                Register a read-only GitHub repository from the Products workspace to capture pinned
+                commit snapshots and capability analysis.
+              </p>
+              <div>
+                <Link
+                  href="/"
+                  className="inline-block text-xs font-medium text-indigo-600 hover:underline"
+                >
+                  Open Products Workspace
+                </Link>
+              </div>
+            </div>
+          )
         ) : workspaceSection === 'context' && productId ? (
           <ContextAssemblyPanel
             productId={productId}
