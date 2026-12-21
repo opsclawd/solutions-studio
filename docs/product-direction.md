@@ -25,3 +25,7 @@ Primary: founder hours per accepted epic and accepted product capabilities per f
 ## Enterprise future
 
 Retain existing OIDC, authorization, persistence, governance, evidence and optional projections. The original enterprise pilot #99 is deferred, not superseded by the founder pilot. Preserve historical [enterprise PRD](archive/PRD-enterprise-v1.4.md) and validation reports.
+
+## External design ecosystem
+
+Specialist design tools such as Claude Design and Google Stitch own visual exploration; Solutions Studio owns design intake, authority reconciliation, behavior and visual acceptance contracts; SDLC owns implementation and fidelity verification. Portable file import and design brief export are sufficient for MVP. Preserve the actual approved screenshots, design system and assets; do not copy generated markup as mandatory implementation or couple to proprietary APIs. See [external design artifacts](external-design-artifacts.md).

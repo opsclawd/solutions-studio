@@ -24,6 +24,10 @@ The linked implementation issue bodies are authoritative for detailed scope, AC,
 
 A feature can be analyzed from evidence, material findings become actionable proposals, authenticated grouped decisions drive reconciliation and exact baseline freeze; stale or unresolved blockers fail closed; cancellation/restart recovery works.
 
+Additionally demonstrate design-first discovery from available design text/confirmed observations, material behavior ambiguity and exact reconciliation; no unsupported image-analysis claims.
+
+See [external design artifacts](../external-design-artifacts.md).
+
 ## Exclusions
 
 Automatic material decisions, chat as canonical state, multi-agent swarm, coding.

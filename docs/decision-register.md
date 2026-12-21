@@ -33,3 +33,15 @@ These are implementation/planning choices, not additional claims of explicit fou
 ## Delegated engineering choices
 
 Exact schema and migration strategy, API shapes, UI components, adapter packaging, dependency versions, retry budgets and context-selection implementation are decided by implementation agents inside the stated constraints and verified against acceptance criteria. Any decision changing product behavior, authority, disclosure, architecture boundary or committed scope must be surfaced; no silent scope changes.
+
+## External design amendment (2026-12-20)
+
+Founder authorized adding design artifacts to the existing roadmap after E1 promotion. The following are adopted planning defaults for this amendment, not separate claims of explicit founder approval.
+
+| ID   | Default                                                                                                                                                                        |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| D-17 | Provider-neutral manual design imports and brief export; direct Claude Design/Stitch integrations deferred.                                                                    |
+| D-18 | Exact product design-system and initiative-package revisions, optional applicable visual approval distinct from canonical business requirements.                               |
+| D-19 | Capability-aware visual inspection with explicit disclosure or founder-confirmed observations; no fabricated screenshot analysis.                                              |
+| D-20 | Actual approved design bytes in portable package; operator publishes or supplies immutable accessible references verified before issue export. No automatic repository writes. |
+| D-21 | Add #160 to E2 before #126, #161 to E5 before #142; retain six epics, 39 implementation issues total, human-only pilots excluded.                                              |

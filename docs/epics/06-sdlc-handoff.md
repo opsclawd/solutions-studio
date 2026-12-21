@@ -23,6 +23,10 @@ The linked implementation issue bodies are authoritative for detailed scope, AC,
 
 Cumulative deterministic browser/API workflow from empty product to approved epic, fake-provider export, verified manifest, retries without duplicates, scope isolation, recovery and staleness checks; real pilot runbook prepared. Human pilot remains separate.
 
+Additionally demonstrate portable approved design bytes, verified immutable agent-accessible references, fail-closed missing/mismatched assets and cumulative design/no-design workflow; actual visual fidelity is human-pilot evidence.
+
+See [external design artifacts](../external-design-artifacts.md).
+
 ## Exclusions
 
 Direct SDLC execution or monitoring, auto-promotion, automatic external overwrites, enterprise collaboration.

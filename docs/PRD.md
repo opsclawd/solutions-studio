@@ -1,6 +1,6 @@
 # Solutions Studio — Founder MVP Product Requirements
 
-Version: 2.0-founder-MVP | Direction approved: 2026-12-20 | Status: approved product direction; planned implementation
+Version: 2.1-founder-MVP | Direction approved: 2026-12-20 | Status: approved product direction; planned implementation
 
 This PRD supersedes the previous enterprise-first MVP scope ([archived v1.4](archive/PRD-enterprise-v1.4.md)). It does not revoke historical technical evidence or remove existing enterprise capabilities. The [decision register](decision-register.md), [architecture](architecture.md), [MVP scope](mvp-scope.md) and [roadmap](mvp-roadmap.md) define the implementation contract.
 
@@ -31,6 +31,8 @@ Business requirements and material product decisions are established by the foun
 
 Create/select/archive products and initiatives; isolate all persistence/API/job/export paths by scope, including legacy records. Intake Markdown, text and pasted content with source category, original content, immutable revisions, history and provenance. No required source checklist; use supplied context and identify gaps. A founder can start from empty storage without development scripts.
 
+Optional provider-neutral design packages include DESIGN.md, design/interaction notes, screenshots, reference HTML/CSS and approved raster assets. Store exact immutable product-wide design system and initiative-specific revisions with screen/asset manifest, provenance and authenticated visual approval. See [external design artifacts](external-design-artifacts.md).
+
 ### FR-2 — Repository intelligence and context assembly
 
 Register approved GitHub repositories read-only; pin exact source commit and snapshot mutable tracker metadata separately. Inspect relevant docs, code, tests, schema, contracts and open work; distinguish observed implementation, intended behavior, planned work and unknowns. Assemble bounded context with explicit source/revision/locator manifest, hash, omissions and model metadata; never silently omit required evidence or expose secrets. Refresh explicitly or before planning; stale inputs block or trigger reconciliation, not silent rewrites. No execution of repository code.
@@ -38,6 +40,8 @@ Register approved GitHub repositories read-only; pin exact source commit and sna
 ### FR-3 — Autonomous discovery and decisions
 
 Persist durable scoped discovery sessions/jobs with progress, cancellation, recovery and bounded retries. Compile feature intent and product evidence into candidate requirements and findings; detect gaps, contradictions, missing rules, state/permission/data/failure/NFR ambiguity and capability overlap. Propose consolidated material questions, alternatives, recommendations and rationale; founder accepts/modifies/rejects/defers explicitly, including grouped approval of exact proposals. Capture decisions as evidence, reconcile affected requirements and freeze successor baselines. No known unresolved material finding at approval.
+
+Use applicable external design text and actual available visual observations as evidence. Distinguish visible controls from inferred behavior, flag conflicting visual intent, missing interactions/states and permission ambiguity; material business decisions require existing founder approval. Never infer that a screenshot was inspected merely because it was imported.
 
 ### FR-4 — Feature inventory and roadmap
 
@@ -47,13 +51,19 @@ Extract/deduplicate features from wish lists; map against existing implementatio
 
 A persisted compilation lifecycle loads exact context and verified scope, generates a behavioral delta specification (outcome, actors, journeys, business rules, scope/exclusions, functional/NFR assessment, state/data/auth/error/recovery, risks), and proposes shared design/contracts grounded in repository constraints. Route material discoveries back to founder. Generate prototypes, diagrams, SQL/ERD and OpenAPI only where applicable, with rationale and existing sandbox/validators; validate structural consistency and bounded repair. Preserve canonical authority; no competing artifact truths or file-level implementation planning.
 
+Support optional design-first or design-brief round trip. Generate a portable brief from exact scope and product design system; founder creates/imports design outside Solutions Studio, then resumes. Reconcile actual design evidence against requirements and repository UI conventions; use capability-aware image inspection with disclosure or explicit founder-confirmed observations. Produce exact approved visual intent contract; external design can replace generated prototype where applicable. No-design workflow remains valid.
+
 ### FR-6 — Whole-epic backlog and verification
 
 Generate a coordinated versioned story set, reuse existing per-story Gherkin generation, ensure scope separation, full mapped coverage, explicit AC and relevant positive/negative paths, and stable acyclic dependency order. Independent review checks semantic coverage, conflicting behavior, duplicated scope, unsupported assumptions, prerequisites and contracts; structured findings and bounded fixes escalate nonconvergence. Produce measurable epic-level acceptance outcomes and final integration story that tests complete feature behavior. Require all relevant deterministic readiness checks and no known blocking finding; exact founder approval of candidate before export. Never claim semantic correctness merely from mapping coverage.
 
+For applicable UI work, include exact visual contract, screen/state/viewport references, component reuse, responsive, interaction and accessibility AC plus objective fidelity checks. Review visual/behavioral consistency, include design revisions/hashes in candidate digest, and verify relevant screens in final integration story. Design changes invalidate affected approval.
+
 ### FR-7 — GitHub export and SDLC handoff
 
 Render a self-contained versioned package with actual normative text and relevant shared artifacts, traceability and disclosure preview. Use existing GitHub adapter and current SDLC issue format (Objective, Context, Depends On, Scope, Architecture, Acceptance Criteria, validation, exclusions, exit gate). Only immediate implementation prerequisite issue numbers belong in dependencies. Operator authorizes exact target/candidate and external mutation; preflight whole epic, export in dependency order, persist and verify mappings, resume safely after partial failures, prevent duplicates and detect external edits/staleness. No silent overwrite. Emit ordered manifest and copyable existing SDLC release command only after complete verified export. Operator starts, monitors and promotes SDLC separately.
+
+UI handoff contains actual approved images/assets and normative design rules; operator provides verified immutable, agent-accessible artifact locations (e.g. GitHub commit/path). Preflight checks access, hashes and disclosure. Internal IDs, descriptions alone or mutable tool sharing URLs are insufficient. Solutions Studio does not automatically write repository files.
 
 ### FR-8 — Unified founder experience
 
@@ -69,12 +79,12 @@ One coherent browser journey through product knowledge, discovery, decisions, ro
 
 ## 5. Mandatory vs conditional artifacts
 
-Mandatory: approved epic spec, scope/exclusions, applicable business rules and NFR assessment, exact provenance, story set and AC, dependency graph, epic AC/final integration story, candidate digest and export manifest. Shared solution design is required where relevant. Prototype, process/state diagrams, SQL/ERD and OpenAPI are conditional. Missing necessary artifact blocks readiness; an explicitly inapplicable one does not.
+Mandatory: approved epic spec, scope/exclusions, applicable business rules and NFR assessment, exact provenance, story set and AC, dependency graph, epic AC/final integration story, candidate digest and export manifest. Shared solution design is required where relevant. Prototype, external design package/visual intent contract, process/state diagrams, SQL/ERD and OpenAPI are conditional. Missing necessary artifact blocks readiness; an explicitly inapplicable one does not.
 
 ## 6. Non-goals
 
-No hosted multi-tenant SaaS, enterprise collaboration expansion, Azure dependency, native PDF/Office parsing, external web research, vector store, generic agent orchestration framework, automatic SDLC control or implementation, cross-repository batch, automatic roadmap changes after delivery, additional tracker providers, mandatory artifact checklist, or speculative model routing. Preserve existing enterprise infrastructure and #99 for later.
+No hosted multi-tenant SaaS, enterprise collaboration expansion, Azure dependency, native PDF/Office parsing, external web research, vector store, generic agent orchestration framework, automatic SDLC control or implementation, cross-repository batch, automatic roadmap changes after delivery, additional tracker providers, mandatory artifact checklist, speculative model routing, or direct design-tool APIs/MCP/synchronization and internal visual design generation. Preserve existing enterprise infrastructure and #99 for later.
 
 ## 7. Success and delivery
 
-Implement the six [roadmap batches](mvp-roadmap.md), each with cumulative technical verification and exact candidate promotion. A passing synthetic gate establishes technical readiness only. The [human pilot #153](https://github.com/opsclawd/solutions-studio/issues/153) must use a real upcoming feature, real decisions, real authorized export, actual SDLC batch and independently verified epic behavior. Compare founder preparation/intervention time and requirement-driven rework to a comparable manual baseline when available. Record actual evidence, unavailable measurements and GO/DESIGN_CHANGE. Do not claim validated MVP until the real pilot succeeds.
+Implement the six [roadmap batches](mvp-roadmap.md), each with cumulative technical verification and exact candidate promotion. A passing synthetic gate establishes technical readiness only. The [human pilot #153](https://github.com/opsclawd/solutions-studio/issues/153) must use a real upcoming feature, real decisions, real authorized export, actual SDLC batch and independently verified epic behavior. Compare founder preparation/intervention time and requirement-driven rework to a comparable manual baseline when available. Record actual evidence, unavailable measurements and GO/DESIGN_CHANGE. A real UI-relevant pilot must additionally use actual approved external design references and independently verify visual and behavioral acceptance; if a non-UI pilot runs first, design validation remains outstanding. Do not claim validated MVP until the real pilot succeeds.
