@@ -39,6 +39,8 @@ export const BACKUP_TABLES = [
   'sources',
   'source_revisions',
   'scoped_binary_objects',
+  'design_artifacts',
+  'design_artifact_revisions',
   'requirements',
   'requirement_revisions',
   'candidate_findings',

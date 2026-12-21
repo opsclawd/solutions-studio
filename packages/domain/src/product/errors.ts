@@ -82,3 +82,65 @@ export class UngroundedCapabilityClaimError extends DomainError {
     super(message);
   }
 }
+
+export class DesignPackageValidationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class UnsupportedDesignAssetFormatError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class DesignMimeMismatchError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class UnsafeDesignPathError extends DomainError {
+  constructor(
+    public readonly path: string,
+    reason: string
+  ) {
+    super(`Unsafe design asset path '${path}': ${reason}`);
+  }
+}
+
+export class UnsafeDesignContentError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class DesignPackageLimitExceededError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class ArchivedDesignArtifactMutationError extends DomainError {
+  constructor(
+    public readonly designArtifactId: string,
+    public readonly operation: string
+  ) {
+    super(
+      `Cannot ${operation} on archived design artifact '${designArtifactId}'; archived design artifacts remain immutable and readable for historical provenance`
+    );
+  }
+}
+
+export class CompanionDesignSourceMutationError extends DomainError {
+  constructor(
+    public readonly sourceId: string,
+    public readonly sourceType: string,
+    public readonly operation: string
+  ) {
+    super(
+      `Cannot ${operation} on companion design source '${sourceId}' (sourceType='${sourceType}'); use /design-artifacts endpoints to manage design artifact revisions and lifecycle`
+    );
+  }
+}

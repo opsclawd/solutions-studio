@@ -52,6 +52,19 @@ import {
   UnsafeSourceFilenameError,
   UnsupportedSourceFormatError
 } from '../application/use-cases/product/SourceErrors.js';
+import {
+  ArchivedDesignArtifactMutationError,
+  CompanionDesignSourceMutationError,
+  DesignMimeMismatchError,
+  DesignPackageLimitExceededError,
+  DesignPackageValidationError,
+  UnknownDesignArtifactError,
+  UnknownDesignArtifactRevisionError,
+  UnknownDesignAssetError,
+  UnsafeDesignContentError,
+  UnsafeDesignPathError,
+  UnsupportedDesignAssetFormatError
+} from '../application/use-cases/product/DesignArtifactErrors.js';
 import type { ApiErrorDto } from '@solutions-studio/contracts';
 import {
   AlreadyClearError,
@@ -1207,6 +1220,83 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
           maxCount: error.maxCount
         }
       }
+    };
+  }
+
+  if (error instanceof UnknownDesignArtifactError) {
+    return {
+      statusCode: 404,
+      body: { code: 'DESIGN_ARTIFACT_NOT_FOUND', message: error.message }
+    };
+  }
+
+  if (error instanceof UnknownDesignArtifactRevisionError) {
+    return {
+      statusCode: 404,
+      body: { code: 'DESIGN_REVISION_NOT_FOUND', message: error.message }
+    };
+  }
+
+  if (error instanceof UnknownDesignAssetError) {
+    return {
+      statusCode: 404,
+      body: { code: 'DESIGN_ASSET_NOT_FOUND', message: error.message }
+    };
+  }
+
+  if (error instanceof DesignPackageValidationError) {
+    return {
+      statusCode: 400,
+      body: { code: 'DESIGN_PACKAGE_VALIDATION_ERROR', message: error.message }
+    };
+  }
+
+  if (error instanceof UnsupportedDesignAssetFormatError) {
+    return {
+      statusCode: 415,
+      body: { code: 'UNSUPPORTED_DESIGN_FORMAT', message: error.message }
+    };
+  }
+
+  if (error instanceof DesignMimeMismatchError) {
+    return {
+      statusCode: 422,
+      body: { code: 'DESIGN_MIME_MISMATCH', message: error.message }
+    };
+  }
+
+  if (error instanceof UnsafeDesignPathError) {
+    return {
+      statusCode: 400,
+      body: { code: 'UNSAFE_DESIGN_PATH', message: error.message }
+    };
+  }
+
+  if (error instanceof UnsafeDesignContentError) {
+    return {
+      statusCode: 422,
+      body: { code: 'UNSAFE_DESIGN_CONTENT', message: error.message }
+    };
+  }
+
+  if (error instanceof DesignPackageLimitExceededError) {
+    return {
+      statusCode: 413,
+      body: { code: 'DESIGN_PACKAGE_LIMIT_EXCEEDED', message: error.message }
+    };
+  }
+
+  if (error instanceof ArchivedDesignArtifactMutationError) {
+    return {
+      statusCode: 409,
+      body: { code: 'ARCHIVED_DESIGN_ARTIFACT_MUTATION', message: error.message }
+    };
+  }
+
+  if (error instanceof CompanionDesignSourceMutationError) {
+    return {
+      statusCode: 409,
+      body: { code: 'COMPANION_DESIGN_SOURCE_MUTATION_FORBIDDEN', message: error.message }
     };
   }
 

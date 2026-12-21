@@ -23,7 +23,9 @@ import {
   type Product,
   type Initiative,
   type RegisteredRepository,
-  type RepositoryContextSnapshot
+  type RepositoryContextSnapshot,
+  type DesignArtifact,
+  type DesignArtifactRevision
 } from '@solutions-studio/domain';
 import { computeContentHash } from '../markdown/deriveLocatorIndex.js';
 import {
@@ -50,6 +52,8 @@ export interface MigrationAttestationReport {
     repositoryContextSnapshots?: number;
     initiatives?: number;
     scopedBinaryObjects?: number;
+    designArtifacts?: number;
+    designArtifactRevisions?: number;
     sources: number;
     sourceRevisions: number;
     requirements: number;
@@ -139,6 +143,8 @@ export class LocalStoreMigrationService {
       repositoryContextSnapshots: 0,
       initiatives: 0,
       scopedBinaryObjects: 0,
+      designArtifacts: 0,
+      designArtifactRevisions: 0,
       sources: 0,
       sourceRevisions: 0,
       requirements: 0,
@@ -466,6 +472,101 @@ export class LocalStoreMigrationService {
             ]
           );
         }
+      }
+    }
+
+    // 1c. Design Artifacts & Revisions
+    const designArtifactFiles = await this.listJsonFiles('design-artifacts');
+    for (const file of designArtifactFiles) {
+      const artifact = await this.readJsonFile<DesignArtifact>(file);
+      if (artifact?.id) {
+        counts.designArtifacts!++;
+        if (!this.dryRun) {
+          await this.targetDb.query(
+            `INSERT INTO design_artifacts (
+               id, product_id, initiative_id, scope_kind, artifact_kind, applicability,
+               title, description, companion_source_id, lifecycle_state,
+               active_revision_id, approved_revision_id, latest_revision_number,
+               archived_at, archived_by, archive_rationale,
+               created_at, created_by, updated_at, updated_by
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+             ON CONFLICT (id) DO NOTHING;`,
+            [
+              artifact.id,
+              artifact.productId,
+              artifact.scope.kind === 'initiative' ? artifact.scope.initiativeId : null,
+              artifact.scope.kind,
+              artifact.artifactKind,
+              artifact.applicability,
+              artifact.title,
+              artifact.description ?? null,
+              artifact.companionSourceId,
+              artifact.lifecycleState,
+              artifact.activeRevisionId ?? null,
+              artifact.approvedRevisionId ?? null,
+              artifact.latestRevisionNumber,
+              artifact.archivedAt ?? null,
+              artifact.archivedBy ?? null,
+              artifact.archiveRationale ?? null,
+              artifact.createdAt,
+              artifact.createdBy,
+              artifact.updatedAt,
+              artifact.updatedBy
+            ]
+          );
+        }
+      }
+    }
+
+    const designRevisionFiles = await this.listJsonFiles('design-artifact-revisions');
+    const designRevisions: DesignArtifactRevision[] = [];
+    for (const file of designRevisionFiles) {
+      const rev = await this.readJsonFile<DesignArtifactRevision>(file);
+      if (rev?.id) designRevisions.push(rev);
+    }
+    designRevisions.sort((a, b) => a.revision - b.revision);
+    for (const rev of designRevisions) {
+      counts.designArtifactRevisions!++;
+      if (!this.dryRun) {
+        const payload = {
+          sourceAttribution: rev.sourceAttribution,
+          ...(rev.pinnedProductDesignSystem
+            ? { pinnedProductDesignSystem: rev.pinnedProductDesignSystem }
+            : {}),
+          ...(rev.overrideDeclaration ? { overrideDeclaration: rev.overrideDeclaration } : {}),
+          assets: rev.assets,
+          screens: rev.screens,
+          evidenceLocators: rev.evidenceLocators,
+          ...(rev.approvalRecord ? { approvalRecord: rev.approvalRecord } : {})
+        };
+        await this.targetDb.query(
+          `INSERT INTO design_artifact_revisions (
+             id, design_artifact_id, product_id, initiative_id, scope_kind, artifact_kind,
+             revision, supersedes, companion_source_revision_id, manifest_digest,
+             source_tool, visual_intent_status, authority_classification,
+             total_byte_count, payload_json, created_at, created_by
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17)
+           ON CONFLICT (id) DO NOTHING;`,
+          [
+            rev.id,
+            rev.designArtifactId,
+            rev.productId,
+            rev.scope.kind === 'initiative' ? rev.scope.initiativeId : null,
+            rev.scope.kind,
+            rev.artifactKind,
+            rev.revision,
+            rev.supersedes ?? null,
+            rev.companionSourceRevisionId,
+            rev.manifestDigest,
+            rev.sourceAttribution.sourceTool,
+            rev.visualIntentStatus,
+            rev.authorityClassification,
+            rev.totalByteCount,
+            JSON.stringify(payload),
+            rev.createdAt,
+            rev.createdBy
+          ]
+        );
       }
     }
 

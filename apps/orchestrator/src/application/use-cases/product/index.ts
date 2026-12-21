@@ -11,3 +11,6 @@ export * from './ScopedBinaryObjectUseCase.js';
 export * from './SourceErrors.js';
 export * from './SourceUseCases.js';
 export * from './SourceLineageUseCases.js';
+export * from './DesignArtifactErrors.js';
+export * from './DesignPackageValidator.js';
+export * from './DesignArtifactUseCases.js';
