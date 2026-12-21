@@ -30,6 +30,16 @@
       "types": "./src/product/index.ts",
       "import": "./dist/src/product/index.js",
       "default": "./dist/src/product/index.js"
+    },
+    "./jobs": {
+      "types": "./src/jobs/index.ts",
+      "import": "./dist/src/jobs/index.js",
+      "default": "./dist/src/jobs/index.js"
+    },
+    "./discovery": {
+      "types": "./src/discovery/index.ts",
+      "import": "./dist/src/discovery/index.js",
+      "default": "./dist/src/discovery/index.js"
     }
   },
   "scripts": {

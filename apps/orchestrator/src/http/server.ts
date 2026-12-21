@@ -48,6 +48,17 @@ import { repositorySnapshotsRoutes } from './routes/repositorySnapshots.js';
 import { sourcesRoutes } from './routes/sources.js';
 import { designArtifactsRoutes } from './routes/designArtifacts.js';
 import { contextManifestsRoutes } from './routes/contextManifests.js';
+import { discoverySessionsRoutes } from './routes/discoverySessions.js';
+import { backgroundJobsRoutes } from './routes/backgroundJobs.js';
+import type {
+  StartDiscoverySessionUseCase,
+  ListDiscoverySessionsUseCase,
+  GetDiscoverySessionUseCase,
+  ListBackgroundJobsUseCase,
+  GetBackgroundJobUseCase,
+  CancelBackgroundJobUseCase,
+  ResumeBackgroundJobUseCase
+} from '../application/use-cases/discovery/DiscoverySessionUseCases.js';
 import type {
   CreateProductUseCase,
   ListProductsUseCase,
@@ -206,6 +217,13 @@ export interface OrchestratorServerDependencies {
   readonly assembleProductContextUseCase?: AssembleProductContextUseCase;
   readonly listContextManifestsUseCase?: ListContextManifestsUseCase;
   readonly getContextManifestUseCase?: GetContextManifestUseCase;
+  readonly startDiscoverySessionUseCase?: StartDiscoverySessionUseCase;
+  readonly listDiscoverySessionsUseCase?: ListDiscoverySessionsUseCase;
+  readonly getDiscoverySessionUseCase?: GetDiscoverySessionUseCase;
+  readonly listBackgroundJobsUseCase?: ListBackgroundJobsUseCase;
+  readonly getBackgroundJobUseCase?: GetBackgroundJobUseCase;
+  readonly cancelBackgroundJobUseCase?: CancelBackgroundJobUseCase;
+  readonly resumeBackgroundJobUseCase?: ResumeBackgroundJobUseCase;
 }
 
 export function buildServer(
@@ -814,6 +832,34 @@ export function buildServer(
       assembleProductContextUseCase: deps.assembleProductContextUseCase,
       listContextManifestsUseCase: deps.listContextManifestsUseCase,
       getContextManifestUseCase: deps.getContextManifestUseCase,
+      authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.startDiscoverySessionUseCase &&
+    deps.listDiscoverySessionsUseCase &&
+    deps.getDiscoverySessionUseCase
+  ) {
+    app.register(discoverySessionsRoutes, {
+      startDiscoverySessionUseCase: deps.startDiscoverySessionUseCase,
+      listDiscoverySessionsUseCase: deps.listDiscoverySessionsUseCase,
+      getDiscoverySessionUseCase: deps.getDiscoverySessionUseCase,
+      authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.listBackgroundJobsUseCase &&
+    deps.getBackgroundJobUseCase &&
+    deps.cancelBackgroundJobUseCase &&
+    deps.resumeBackgroundJobUseCase
+  ) {
+    app.register(backgroundJobsRoutes, {
+      listBackgroundJobsUseCase: deps.listBackgroundJobsUseCase,
+      getBackgroundJobUseCase: deps.getBackgroundJobUseCase,
+      cancelBackgroundJobUseCase: deps.cancelBackgroundJobUseCase,
+      resumeBackgroundJobUseCase: deps.resumeBackgroundJobUseCase,
       authorizer: deps.authorizer
     });
   }
