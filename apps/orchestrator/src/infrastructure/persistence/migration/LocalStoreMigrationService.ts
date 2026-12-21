@@ -22,7 +22,8 @@ import {
   type EngineeringDecision,
   type Product,
   type Initiative,
-  type RegisteredRepository
+  type RegisteredRepository,
+  type RepositoryContextSnapshot
 } from '@solutions-studio/domain';
 import { computeContentHash } from '../markdown/deriveLocatorIndex.js';
 import {
@@ -46,6 +47,7 @@ export interface MigrationAttestationReport {
   readonly recordCounts: {
     products?: number;
     registeredRepositories?: number;
+    repositoryContextSnapshots?: number;
     initiatives?: number;
     scopedBinaryObjects?: number;
     sources: number;
@@ -134,6 +136,7 @@ export class LocalStoreMigrationService {
     const counts = {
       products: 0,
       registeredRepositories: 0,
+      repositoryContextSnapshots: 0,
       initiatives: 0,
       scopedBinaryObjects: 0,
       sources: 0,
@@ -194,9 +197,11 @@ export class LocalStoreMigrationService {
                id, product_id, provider, repository_slug, external_repository_id,
                default_branch, visibility, access_mode, status, refresh_status,
                last_verified_at, last_refreshed_at, last_verified_commit_sha,
+               last_observed_commit_sha, last_observed_issues_snapshot_hash,
+               last_observed_pull_requests_snapshot_hash, last_staleness_checked_at,
                last_refresh_error_code, last_refresh_error_message,
                registered_at, registered_by, archived_at, archived_by, archive_rationale
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
              ON CONFLICT (id) DO NOTHING;`,
             [
               repo.id,
@@ -212,6 +217,10 @@ export class LocalStoreMigrationService {
               repo.lastVerifiedAt ?? null,
               repo.lastRefreshedAt ?? null,
               repo.lastVerifiedCommitSha ?? null,
+              repo.lastObservedCommitSha ?? null,
+              repo.lastObservedIssuesSnapshotHash ?? null,
+              repo.lastObservedPullRequestsSnapshotHash ?? null,
+              repo.lastStalenessCheckedAt ?? null,
               repo.lastRefreshErrorCode ?? null,
               repo.lastRefreshErrorMessage ?? null,
               repo.registeredAt,
@@ -222,6 +231,51 @@ export class LocalStoreMigrationService {
             ]
           );
         }
+      }
+    }
+
+    const repoSnapshotFiles = await this.listJsonFiles('repository-snapshots');
+    const repoSnapshots: RepositoryContextSnapshot[] = [];
+    for (const file of repoSnapshotFiles) {
+      const snap = await this.readJsonFile<RepositoryContextSnapshot>(file);
+      if (snap?.id) {
+        repoSnapshots.push(snap);
+      }
+    }
+    repoSnapshots.sort((a, b) => a.sequenceNumber - b.sequenceNumber);
+    for (const snap of repoSnapshots) {
+      counts.repositoryContextSnapshots!++;
+      if (!this.dryRun) {
+        await this.targetDb.query(
+          `INSERT INTO repository_context_snapshots (
+             id, product_id, repository_id, provider, repository_slug, branch,
+             commit_sha, sequence_number, previous_snapshot_id, captured_at, captured_by,
+             manifest_digest, completeness, design_evidence_status, analysis_mode, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb)
+           ON CONFLICT (id) DO NOTHING;`,
+          [
+            snap.id,
+            snap.productId,
+            snap.repositoryId,
+            snap.provider,
+            snap.repositorySlug,
+            snap.branch,
+            snap.commitSha,
+            snap.sequenceNumber,
+            snap.previousSnapshotId ?? null,
+            snap.capturedAt,
+            snap.capturedBy,
+            snap.manifestDigest,
+            snap.manifest.completeness,
+            snap.designEvidence.status,
+            snap.manifest.modelMetadata.analysisMode,
+            JSON.stringify({
+              manifest: snap.manifest,
+              capabilityMap: snap.capabilityMap,
+              designEvidence: snap.designEvidence
+            })
+          ]
+        );
       }
     }
 

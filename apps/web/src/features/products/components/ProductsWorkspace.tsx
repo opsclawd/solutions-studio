@@ -26,6 +26,7 @@ import {
 } from '../api/repositoriesApi';
 import { ApiError, setActiveRequestScope } from '../../review/api/client';
 import { ActorIdentity } from '../../review/components/ActorIdentity';
+import { RepositorySnapshotPanel } from './RepositorySnapshotPanel';
 
 function toSlug(value: string): string {
   return value
@@ -818,6 +819,17 @@ export function ProductsWorkspace() {
                   </form>
                 )}
               </div>
+
+              {repositories.length > 0 && (
+                <RepositorySnapshotPanel
+                  productId={selectedProduct.id}
+                  repositories={repositories}
+                  isReadOnly={isProductReadOnly}
+                  onRepositoryUpdated={() => {
+                    void loadRepositoriesForProduct(selectedProduct.id, includeArchivedRepos);
+                  }}
+                />
+              )}
             </>
           ) : (
             <div className="bg-white border border-gray-200 rounded-xl p-8 text-center text-xs text-gray-500">

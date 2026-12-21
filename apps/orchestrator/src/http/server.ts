@@ -44,6 +44,7 @@ import { handoffRoutes } from './routes/handoff.js';
 import { governanceRoutes } from './routes/governance.js';
 import { productsRoutes } from './routes/products.js';
 import { repositoriesRoutes } from './routes/repositories.js';
+import { repositorySnapshotsRoutes } from './routes/repositorySnapshots.js';
 import { sourcesRoutes } from './routes/sources.js';
 import type {
   CreateProductUseCase,
@@ -62,6 +63,10 @@ import type {
   GetRepositoryUseCase,
   VerifyRepositoryUseCase,
   RemoveRepositoryUseCase,
+  RefreshRepositorySnapshotUseCase,
+  ListRepositorySnapshotsUseCase,
+  GetRepositorySnapshotUseCase,
+  CheckRepositorySnapshotStalenessUseCase,
   MigrateLegacyScopeUseCase,
   CreateSourceUseCase,
   ListSourcesUseCase,
@@ -152,6 +157,10 @@ export interface OrchestratorServerDependencies {
   readonly getRepositoryUseCase?: GetRepositoryUseCase;
   readonly verifyRepositoryUseCase?: VerifyRepositoryUseCase;
   readonly removeRepositoryUseCase?: RemoveRepositoryUseCase;
+  readonly refreshRepositorySnapshotUseCase?: RefreshRepositorySnapshotUseCase;
+  readonly listRepositorySnapshotsUseCase?: ListRepositorySnapshotsUseCase;
+  readonly getRepositorySnapshotUseCase?: GetRepositorySnapshotUseCase;
+  readonly checkRepositorySnapshotStalenessUseCase?: CheckRepositorySnapshotStalenessUseCase;
   readonly migrateLegacyScopeUseCase?: MigrateLegacyScopeUseCase;
   readonly createSourceUseCase?: CreateSourceUseCase;
   readonly listSourcesUseCase?: ListSourcesUseCase;
@@ -693,6 +702,21 @@ export function buildServer(
       verifyRepositoryUseCase: deps.verifyRepositoryUseCase,
       removeRepositoryUseCase: deps.removeRepositoryUseCase,
       selectInitiativeRepositoryUseCase: deps.selectInitiativeRepositoryUseCase,
+      authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.refreshRepositorySnapshotUseCase &&
+    deps.listRepositorySnapshotsUseCase &&
+    deps.getRepositorySnapshotUseCase &&
+    deps.checkRepositorySnapshotStalenessUseCase
+  ) {
+    app.register(repositorySnapshotsRoutes, {
+      refreshRepositorySnapshotUseCase: deps.refreshRepositorySnapshotUseCase,
+      listRepositorySnapshotsUseCase: deps.listRepositorySnapshotsUseCase,
+      getRepositorySnapshotUseCase: deps.getRepositorySnapshotUseCase,
+      checkRepositorySnapshotStalenessUseCase: deps.checkRepositorySnapshotStalenessUseCase,
       authorizer: deps.authorizer
     });
   }

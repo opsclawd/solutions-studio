@@ -34,6 +34,7 @@ export const BACKUP_TABLES = [
   'schema_migrations',
   'products',
   'registered_repositories',
+  'repository_context_snapshots',
   'initiatives',
   'sources',
   'source_revisions',

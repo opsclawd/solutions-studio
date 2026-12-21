@@ -281,6 +281,16 @@ export const RegisteredRepositoryDtoSchema = z
     lastVerifiedAt: InstantDtoSchema.optional(),
     lastRefreshedAt: InstantDtoSchema.optional(),
     lastVerifiedCommitSha: CommitShaSchema.optional(),
+    lastObservedCommitSha: CommitShaSchema.optional(),
+    lastObservedIssuesSnapshotHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    lastObservedPullRequestsSnapshotHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    lastStalenessCheckedAt: InstantDtoSchema.optional(),
     lastRefreshErrorCode: z.string().min(1).optional(),
     lastRefreshErrorMessage: z.string().min(1).optional(),
     registeredAt: InstantDtoSchema,

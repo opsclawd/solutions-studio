@@ -97,6 +97,11 @@ import {
   GetRepositoryUseCase,
   VerifyRepositoryUseCase,
   RemoveRepositoryUseCase,
+  RepositoryCapabilityAnalyzer,
+  RefreshRepositorySnapshotUseCase,
+  ListRepositorySnapshotsUseCase,
+  GetRepositorySnapshotUseCase,
+  CheckRepositorySnapshotStalenessUseCase,
   MigrateLegacyScopeUseCase,
   CreateSourceUseCase,
   ListSourcesUseCase,
@@ -568,6 +573,18 @@ export function composeOrchestratorHttpServer(
   const getRepositoryUseCase = new GetRepositoryUseCase(repository);
   const verifyRepositoryUseCase = new VerifyRepositoryUseCase(repository, repositoryReaderFactory);
   const removeRepositoryUseCase = new RemoveRepositoryUseCase(repository);
+  const repositoryCapabilityAnalyzer = new RepositoryCapabilityAnalyzer(generationGateway);
+  const refreshRepositorySnapshotUseCase = new RefreshRepositorySnapshotUseCase(
+    repository,
+    repositoryReaderFactory,
+    repositoryCapabilityAnalyzer
+  );
+  const listRepositorySnapshotsUseCase = new ListRepositorySnapshotsUseCase(repository);
+  const getRepositorySnapshotUseCase = new GetRepositorySnapshotUseCase(repository);
+  const checkRepositorySnapshotStalenessUseCase = new CheckRepositorySnapshotStalenessUseCase(
+    repository,
+    repositoryReaderFactory
+  );
   const migrateLegacyScopeUseCase = new MigrateLegacyScopeUseCase(repository);
   const sourceIntakeLimits = resolveSourceIntakeLimits(options.sourceIntakeLimits);
   const createSourceUseCase = new CreateSourceUseCase(repository, sourceIntakeLimits);
@@ -665,6 +682,10 @@ export function composeOrchestratorHttpServer(
       getRepositoryUseCase,
       verifyRepositoryUseCase,
       removeRepositoryUseCase,
+      refreshRepositorySnapshotUseCase,
+      listRepositorySnapshotsUseCase,
+      getRepositorySnapshotUseCase,
+      checkRepositorySnapshotStalenessUseCase,
       migrateLegacyScopeUseCase,
       createSourceUseCase,
       listSourcesUseCase,

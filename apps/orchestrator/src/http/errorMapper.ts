@@ -26,7 +26,9 @@ import {
   InvalidInitiativeLifecycleTransitionError,
   ImplementationRepositoryRequiredError,
   LegacyScopeAssignmentError,
-  InvalidScopeError
+  InvalidScopeError,
+  InvalidSnapshotCitationError,
+  UngroundedCapabilityClaimError
 } from '@solutions-studio/domain';
 import {
   UnknownProductError,
@@ -39,6 +41,7 @@ import {
   DuplicateRegisteredRepositoryError,
   RepositoryIdentityMismatchError,
   UnknownRepositoryError,
+  UnknownRepositorySnapshotError,
   UnsupportedRepositoryProviderError
 } from '../application/use-cases/product/RepositoryErrors.js';
 import {
@@ -947,6 +950,37 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
         code: 'REPOSITORY_NOT_FOUND',
         message: redactSensitiveText(error.message),
         details: { repositoryId: error.repositoryId, productId: error.productId }
+      }
+    };
+  }
+
+  if (error instanceof UnknownRepositorySnapshotError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'REPOSITORY_SNAPSHOT_NOT_FOUND',
+        message: redactSensitiveText(error.message),
+        details: { snapshotId: error.snapshotId, repositoryId: error.repositoryId }
+      }
+    };
+  }
+
+  if (error instanceof InvalidSnapshotCitationError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'INVALID_SNAPSHOT_CITATION',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof UngroundedCapabilityClaimError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'UNGROUNDED_CAPABILITY_CLAIM',
+        message: redactSensitiveText(error.message)
       }
     };
   }

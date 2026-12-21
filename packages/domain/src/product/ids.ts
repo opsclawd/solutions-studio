@@ -3,6 +3,7 @@ import { DomainError, EmptyIdentifierError } from '../requirements/errors.js';
 export type ProductId = string & { readonly __brand: 'ProductId' };
 export type InitiativeId = string & { readonly __brand: 'InitiativeId' };
 export type RegisteredRepositoryId = string & { readonly __brand: 'RegisteredRepositoryId' };
+export type RepositorySnapshotId = string & { readonly __brand: 'RepositorySnapshotId' };
 export type DesignArtifactId = string & { readonly __brand: 'DesignArtifactId' };
 export type DesignArtifactRevisionId = string & { readonly __brand: 'DesignArtifactRevisionId' };
 
@@ -30,6 +31,10 @@ export function createInitiativeId(value: string): InitiativeId {
 
 export function createRegisteredRepositoryId(value: string): RegisteredRepositoryId {
   return assertValidIdentifier(value, 'RegisteredRepositoryId') as RegisteredRepositoryId;
+}
+
+export function createRepositorySnapshotId(value: string): RepositorySnapshotId {
+  return assertValidIdentifier(value, 'RepositorySnapshotId') as RepositorySnapshotId;
 }
 
 export function createDesignArtifactId(value: string): DesignArtifactId {

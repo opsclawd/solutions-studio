@@ -73,6 +73,13 @@ import {
   createInitiativeId,
   createRegisteredRepository,
   createRegisteredRepositoryId,
+  createRepositoryContextSnapshot,
+  createRepositorySnapshotId,
+  type RepositoryContextSnapshot,
+  type RepositorySnapshotId,
+  type RepositorySnapshotManifest,
+  type RepositoryCapabilityMap,
+  type RepositoryDesignEvidence,
   createLegacyProduct,
   createLegacyInitiative,
   isReservedLegacyProductId,
@@ -660,6 +667,20 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         typeof raw.lastRefreshedAt === 'string' ? createInstant(raw.lastRefreshedAt) : undefined,
       lastVerifiedCommitSha:
         typeof raw.lastVerifiedCommitSha === 'string' ? raw.lastVerifiedCommitSha : undefined,
+      lastObservedCommitSha:
+        typeof raw.lastObservedCommitSha === 'string' ? raw.lastObservedCommitSha : undefined,
+      lastObservedIssuesSnapshotHash:
+        typeof raw.lastObservedIssuesSnapshotHash === 'string'
+          ? raw.lastObservedIssuesSnapshotHash
+          : undefined,
+      lastObservedPullRequestsSnapshotHash:
+        typeof raw.lastObservedPullRequestsSnapshotHash === 'string'
+          ? raw.lastObservedPullRequestsSnapshotHash
+          : undefined,
+      lastStalenessCheckedAt:
+        typeof raw.lastStalenessCheckedAt === 'string'
+          ? createInstant(raw.lastStalenessCheckedAt)
+          : undefined,
       lastRefreshErrorCode:
         typeof raw.lastRefreshErrorCode === 'string' ? raw.lastRefreshErrorCode : undefined,
       lastRefreshErrorMessage:
@@ -768,6 +789,116 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       );
       await writeJsonAtomic(filePath, repository);
     });
+  }
+
+  // --- REPOSITORY CONTEXT SNAPSHOTS (WRITE-ONCE IMMUTABLE) ---
+
+  private normalizeRepositoryContextSnapshot(
+    raw: Record<string, unknown>
+  ): RepositoryContextSnapshot {
+    return createRepositoryContextSnapshot({
+      id: createRepositorySnapshotId(String(raw.id)),
+      productId: createProductId(String(raw.productId)),
+      repositoryId: createRegisteredRepositoryId(String(raw.repositoryId)),
+      provider: raw.provider as RepositoryProvider,
+      repositorySlug: String(raw.repositorySlug),
+      branch: String(raw.branch),
+      commitSha: String(raw.commitSha),
+      sequenceNumber: Number(raw.sequenceNumber),
+      ...(typeof raw.previousSnapshotId === 'string'
+        ? { previousSnapshotId: createRepositorySnapshotId(raw.previousSnapshotId) }
+        : {}),
+      capturedAt: createInstant(String(raw.capturedAt)),
+      capturedBy: createActorId(String(raw.capturedBy)),
+      manifestDigest: String(raw.manifestDigest),
+      manifest: raw.manifest as RepositorySnapshotManifest,
+      capabilityMap: raw.capabilityMap as RepositoryCapabilityMap,
+      designEvidence: raw.designEvidence as RepositoryDesignEvidence
+    });
+  }
+
+  async saveRepositoryContextSnapshot(snapshot: RepositoryContextSnapshot): Promise<void> {
+    assertSafeIdentifier(snapshot.id, 'snapshotId');
+    assertSafeIdentifier(snapshot.productId, 'productId');
+    assertSafeIdentifier(snapshot.repositoryId, 'repositoryId');
+    await this.acquireFileLock(`repository-snapshots:${snapshot.repositoryId}`, async () => {
+      const filePath = resolveStorePath(
+        this.baseDir,
+        'repository-snapshots',
+        `${snapshot.id}.json`
+      );
+      const existing = await readJson<Record<string, unknown>>(filePath);
+      if (existing) {
+        throw new ImmutableRecordConflictError(
+          `repository-snapshots/${snapshot.id}`,
+          `Repository context snapshot '${snapshot.id}' already exists`
+        );
+      }
+      const existingForRepo = await this.listRepositoryContextSnapshots(
+        snapshot.productId,
+        snapshot.repositoryId
+      );
+      if (existingForRepo.some((s) => s.sequenceNumber === snapshot.sequenceNumber)) {
+        throw new ImmutableRecordConflictError(
+          `repository-snapshots/${snapshot.id}`,
+          `Repository context snapshot sequence ${snapshot.sequenceNumber} already exists for '${snapshot.repositoryId}'`
+        );
+      }
+      await writeJsonExclusive(filePath, snapshot);
+    });
+  }
+
+  async getRepositoryContextSnapshot(
+    id: RepositorySnapshotId | string,
+    productId?: ProductId | string
+  ): Promise<RepositoryContextSnapshot | undefined> {
+    assertSafeIdentifier(id, 'snapshotId');
+    const filePath = resolveStorePath(this.baseDir, 'repository-snapshots', `${id.trim()}.json`);
+    const raw = await readJson<Record<string, unknown>>(filePath);
+    if (!raw) return undefined;
+    const snapshot = this.normalizeRepositoryContextSnapshot(raw);
+    if (productId !== undefined && snapshot.productId !== productId.trim()) {
+      return undefined;
+    }
+    return snapshot;
+  }
+
+  async listRepositoryContextSnapshots(
+    productId: ProductId | string,
+    repositoryId: RegisteredRepositoryId | string
+  ): Promise<readonly RepositoryContextSnapshot[]> {
+    assertSafeIdentifier(productId, 'productId');
+    assertSafeIdentifier(repositoryId, 'repositoryId');
+    const dir = path.resolve(this.baseDir, 'repository-snapshots');
+    let files: string[];
+    try {
+      files = await fs.readdir(dir);
+    } catch {
+      return Object.freeze([]);
+    }
+    const snapshots: RepositoryContextSnapshot[] = [];
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      const raw = await readJson<Record<string, unknown>>(path.resolve(dir, file));
+      if (!raw) continue;
+      const snapshot = this.normalizeRepositoryContextSnapshot(raw);
+      if (
+        snapshot.productId === productId.trim() &&
+        snapshot.repositoryId === repositoryId.trim()
+      ) {
+        snapshots.push(snapshot);
+      }
+    }
+    snapshots.sort((a, b) => b.sequenceNumber - a.sequenceNumber);
+    return Object.freeze(snapshots);
+  }
+
+  async getLatestRepositoryContextSnapshot(
+    productId: ProductId | string,
+    repositoryId: RegisteredRepositoryId | string
+  ): Promise<RepositoryContextSnapshot | undefined> {
+    const snapshots = await this.listRepositoryContextSnapshots(productId, repositoryId);
+    return snapshots[0];
   }
 
   // --- SCOPED BINARY OBJECTS ---

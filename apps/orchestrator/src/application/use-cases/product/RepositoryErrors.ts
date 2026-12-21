@@ -42,3 +42,16 @@ export class RepositoryIdentityMismatchError extends ProductApplicationError {
     );
   }
 }
+
+export class UnknownRepositorySnapshotError extends ProductApplicationError {
+  constructor(
+    public readonly snapshotId: string,
+    public readonly repositoryId?: string
+  ) {
+    super(
+      repositoryId
+        ? `Unknown repository snapshot '${snapshotId}' for repository '${repositoryId}'`
+        : `Unknown repository snapshot: '${snapshotId}'`
+    );
+  }
+}
