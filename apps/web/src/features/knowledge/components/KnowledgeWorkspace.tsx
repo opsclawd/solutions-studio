@@ -7,8 +7,10 @@ import type {
   ProductDto,
   SourceCategoryDto,
   SourceDetailResponseDto,
+  SourceImpactResponseDto,
   SourceIntakeLimitsDto,
   SourceIntakeMethodDto,
+  SourceRevisionDiffResponseDto,
   SourceSummaryDto
 } from '@solutions-studio/contracts';
 import { getProductDetail } from '../../products/api/productsApi';
@@ -16,9 +18,13 @@ import { ScopeHeaderBar } from '../../products/components/ScopeHeaderBar';
 import { ApiError } from '../../review/api/client';
 import {
   appendSourceRevision,
+  archiveSource,
   createSource,
+  diffSourceRevisions,
   getSource,
+  getSourceImpact,
   listSources,
+  setActiveSourceRevision,
   updateSourceMetadata
 } from '../api/sourcesApi';
 
@@ -120,10 +126,25 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
     undefined
   );
 
+  // Lineage, diff, locators, impact, and archival state
+  const [detailTab, setDetailTab] = useState<'content' | 'diff' | 'locators' | 'impact'>('content');
+  const [diffFromRevisionId, setDiffFromRevisionId] = useState<string>('');
+  const [diffToRevisionId, setDiffToRevisionId] = useState<string>('');
+  const [diffResult, setDiffResult] = useState<SourceRevisionDiffResponseDto | undefined>(
+    undefined
+  );
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [impactResult, setImpactResult] = useState<SourceImpactResponseDto | undefined>(undefined);
+  const [impactLoading, setImpactLoading] = useState(false);
+  const [showArchiveForm, setShowArchiveForm] = useState(false);
+  const [archiveRationale, setArchiveRationale] = useState('');
+
   const isReadOnly = useMemo(() => {
     if (!product) return true;
     return product.lifecycleState === 'ARCHIVED' || product.isLegacy === true;
   }, [product]);
+
+  const isSourceArchived = sourceDetail?.source.lifecycleState === 'ARCHIVED';
 
   const activeInitiatives = useMemo(
     () => initiatives.filter((i) => i.lifecycleState !== 'ARCHIVED' && !i.isLegacy),
@@ -167,12 +188,93 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
         setEditTitle(detail.source.title);
         setEditCategory(detail.source.category);
         setEditDescription(detail.source.description ?? '');
+        if (detail.revisions.length >= 2) {
+          setDiffFromRevisionId((prev) => prev || detail.revisions[1]!.id);
+          setDiffToRevisionId((prev) => prev || detail.revisions[0]!.id);
+        } else if (detail.revisions.length === 1) {
+          setDiffFromRevisionId(detail.revisions[0]!.id);
+          setDiffToRevisionId(detail.revisions[0]!.id);
+        }
       } catch (err) {
         setError(formatError(err));
       }
     },
     [productId]
   );
+
+  const handleSetActiveRevision = useCallback(
+    async (revisionId: string) => {
+      if (!productId || !sourceDetail) return;
+      setSubmitting(true);
+      setError(null);
+      setNotice(null);
+      try {
+        await setActiveSourceRevision(productId, sourceDetail.source.id, { revisionId });
+        setNotice(`Active revision switched to ${revisionId}.`);
+        await refreshSources();
+        await loadSourceDetail(sourceDetail.source.id, revisionId);
+      } catch (err) {
+        setError(formatError(err));
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [productId, sourceDetail, refreshSources, loadSourceDetail]
+  );
+
+  const handleArchiveSource = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!productId || !sourceDetail) return;
+      setSubmitting(true);
+      setError(null);
+      setNotice(null);
+      try {
+        await archiveSource(productId, sourceDetail.source.id, { rationale: archiveRationale });
+        setNotice(`Source '${sourceDetail.source.title}' archived.`);
+        setShowArchiveForm(false);
+        setArchiveRationale('');
+        await refreshSources();
+        await loadSourceDetail(sourceDetail.source.id);
+      } catch (err) {
+        setError(formatError(err));
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [productId, sourceDetail, archiveRationale, refreshSources, loadSourceDetail]
+  );
+
+  const handleLoadDiff = useCallback(
+    async (fromId: string, toId: string) => {
+      if (!productId || !sourceDetail || !fromId || !toId) return;
+      setDiffLoading(true);
+      setError(null);
+      try {
+        const res = await diffSourceRevisions(productId, sourceDetail.source.id, fromId, toId);
+        setDiffResult(res);
+      } catch (err) {
+        setError(formatError(err));
+      } finally {
+        setDiffLoading(false);
+      }
+    },
+    [productId, sourceDetail]
+  );
+
+  const handleLoadImpact = useCallback(async () => {
+    if (!productId || !sourceDetail) return;
+    setImpactLoading(true);
+    setError(null);
+    try {
+      const res = await getSourceImpact(productId, sourceDetail.source.id);
+      setImpactResult(res);
+    } catch (err) {
+      setError(formatError(err));
+    } finally {
+      setImpactLoading(false);
+    }
+  }, [productId, sourceDetail]);
 
   useEffect(() => {
     setSelectedSourceId(undefined);
@@ -636,12 +738,24 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
               >
                 <div className="flex flex-wrap items-start justify-between gap-4 border-b border-gray-100 pb-4">
                   <div>
-                    <h2
-                      className="text-xl font-bold text-gray-900"
-                      data-testid="detail-source-title"
-                    >
-                      {sourceDetail.source.title}
-                    </h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2
+                        className="text-xl font-bold text-gray-900"
+                        data-testid="detail-source-title"
+                      >
+                        {sourceDetail.source.title}
+                      </h2>
+                      <span
+                        data-testid="source-lifecycle-badge"
+                        className={`px-2 py-0.5 rounded text-xs font-semibold ${
+                          isSourceArchived
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        }`}
+                      >
+                        {sourceDetail.source.lifecycleState ?? 'ACTIVE'}
+                      </span>
+                    </div>
                     <div className="text-xs text-gray-500 mt-1 space-x-2">
                       <span>ID: {sourceDetail.source.id}</span>
                       <span>·</span>
@@ -654,8 +768,64 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
                         {sourceDetail.source.description}
                       </p>
                     )}
+                    {isSourceArchived && sourceDetail.source.archiveRationale && (
+                      <p
+                        data-testid="source-archive-rationale"
+                        className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2.5 py-1.5 mt-2"
+                      >
+                        Archived: {sourceDetail.source.archiveRationale}
+                      </p>
+                    )}
                   </div>
+                  {!isReadOnly && !isSourceArchived && (
+                    <button
+                      type="button"
+                      data-testid="open-archive-source-btn"
+                      onClick={() => setShowArchiveForm((v) => !v)}
+                      className="px-3 py-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold"
+                    >
+                      Archive Source
+                    </button>
+                  )}
                 </div>
+
+                {showArchiveForm && !isReadOnly && !isSourceArchived && (
+                  <form
+                    onSubmit={handleArchiveSource}
+                    data-testid="archive-source-form"
+                    className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-2"
+                  >
+                    <label className="block text-xs font-semibold text-red-900">
+                      Archive Rationale (one-way; preserves historical revisions)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      data-testid="archive-rationale-input"
+                      value={archiveRationale}
+                      onChange={(e) => setArchiveRationale(e.target.value)}
+                      placeholder="Explain why this source is being archived..."
+                      className="w-full px-3 py-1.5 border border-red-300 rounded-lg text-sm bg-white"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        data-testid="confirm-archive-source-btn"
+                        className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-semibold disabled:opacity-50"
+                      >
+                        Confirm Archive
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowArchiveForm(false)}
+                        className="px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-xs text-gray-700"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {/* Revision switcher + provenance */}
                 <div className="space-y-3">
@@ -664,23 +834,52 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
                       Revisions:
                     </span>
                     {sourceDetail.revisions.map((rev) => {
-                      const active = rev.id === sourceDetail.activeRevision.id;
+                      const viewing = rev.id === sourceDetail.activeRevision.id;
+                      const status = rev.status ?? 'ACTIVE';
                       return (
                         <button
                           key={rev.id}
                           type="button"
                           data-testid={`revision-tab-R${rev.revision}`}
                           onClick={() => void loadSourceDetail(sourceDetail.source.id, rev.id)}
-                          className={`px-2.5 py-1 rounded text-xs font-semibold ${
-                            active
+                          className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1.5 ${
+                            viewing
                               ? 'bg-indigo-600 text-white'
                               : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                           }`}
                         >
-                          R{rev.revision}
+                          <span>R{rev.revision}</span>
+                          <span
+                            className={`text-[10px] px-1 rounded ${
+                              viewing
+                                ? 'bg-indigo-500 text-white'
+                                : status === 'ACTIVE'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : status === 'ARCHIVED'
+                                    ? 'bg-red-100 text-red-800'
+                                    : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {status}
+                          </span>
                         </button>
                       );
                     })}
+                    {!isReadOnly &&
+                      !isSourceArchived &&
+                      sourceDetail.activeRevision.status !== 'ACTIVE' && (
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          data-testid="set-active-revision-btn"
+                          onClick={() =>
+                            void handleSetActiveRevision(sourceDetail.activeRevision.id)
+                          }
+                          className="ml-auto px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold disabled:opacity-50"
+                        >
+                          Set R{sourceDetail.activeRevision.revision} as Active Authority
+                        </button>
+                      )}
                   </div>
 
                   <div
@@ -690,7 +889,10 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
                     <div>
                       <span className="text-slate-500">Revision:</span>{' '}
                       <strong>R{sourceDetail.activeRevision.revision}</strong> (
-                      {sourceDetail.activeRevision.id})
+                      {sourceDetail.activeRevision.id}) ·{' '}
+                      <span data-testid="active-revision-status">
+                        {sourceDetail.activeRevision.status ?? 'ACTIVE'}
+                      </span>
                     </div>
                     <div>
                       <span className="text-slate-500">SHA-256:</span>{' '}
@@ -698,6 +900,20 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
                         {sourceDetail.activeRevision.contentHash}
                       </code>
                     </div>
+                    {sourceDetail.activeRevision.supersedes && (
+                      <div>
+                        <span className="text-slate-500">Supersedes:</span>{' '}
+                        <span className="font-mono">{sourceDetail.activeRevision.supersedes}</span>
+                      </div>
+                    )}
+                    {sourceDetail.activeRevision.supersededBy && (
+                      <div>
+                        <span className="text-slate-500">Superseded By:</span>{' '}
+                        <span className="font-mono">
+                          {sourceDetail.activeRevision.supersededBy}
+                        </span>
+                      </div>
+                    )}
                     {sourceDetail.activeRevision.originalFilename && (
                       <div>
                         <span className="text-slate-500">Filename:</span>{' '}
@@ -724,26 +940,217 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
                   </div>
                 </div>
 
-                {/* Inert text display */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-gray-700 uppercase">
-                      Immutable Revision Content
-                    </span>
-                    <span className="text-[11px] px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                      Untrusted evidence — displayed as inert text
-                    </span>
-                  </div>
-                  <pre
-                    data-testid="source-inert-content"
-                    className="bg-slate-900 text-slate-100 p-4 rounded-lg text-xs font-mono whitespace-pre-wrap break-words max-h-96 overflow-y-auto"
+                {/* Detail sub-tabs: Content, Diff, Locators, Impact */}
+                <div className="flex flex-wrap gap-2 border-b border-gray-200 pb-2">
+                  <button
+                    type="button"
+                    data-testid="detail-tab-content"
+                    onClick={() => setDetailTab('content')}
+                    className={`px-3 py-1 rounded text-xs font-semibold ${
+                      detailTab === 'content'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-gray-100 text-gray-700'
+                    }`}
                   >
-                    {sourceDetail.activeRevision.rawText}
-                  </pre>
+                    Content
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="detail-tab-diff"
+                    onClick={() => {
+                      setDetailTab('diff');
+                      if (diffFromRevisionId && diffToRevisionId) {
+                        void handleLoadDiff(diffFromRevisionId, diffToRevisionId);
+                      }
+                    }}
+                    className={`px-3 py-1 rounded text-xs font-semibold ${
+                      detailTab === 'diff' ? 'bg-slate-900 text-white' : 'bg-gray-100 text-gray-700'
+                    }`}
+                  >
+                    Revision Diff
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="detail-tab-locators"
+                    onClick={() => setDetailTab('locators')}
+                    className={`px-3 py-1 rounded text-xs font-semibold ${
+                      detailTab === 'locators'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-gray-100 text-gray-700'
+                    }`}
+                  >
+                    Locators ({sourceDetail.activeRevision.locatorCount})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="detail-tab-impact"
+                    onClick={() => {
+                      setDetailTab('impact');
+                      void handleLoadImpact();
+                    }}
+                    className={`px-3 py-1 rounded text-xs font-semibold ${
+                      detailTab === 'impact'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-gray-100 text-gray-700'
+                    }`}
+                  >
+                    Affected Baselines &amp; Stale Context
+                  </button>
                 </div>
 
+                {detailTab === 'content' && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-gray-700 uppercase">
+                        Immutable Revision Content
+                      </span>
+                      <span className="text-[11px] px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                        Untrusted evidence — displayed as inert text
+                      </span>
+                    </div>
+                    <pre
+                      data-testid="source-inert-content"
+                      className="bg-slate-900 text-slate-100 p-4 rounded-lg text-xs font-mono whitespace-pre-wrap break-words max-h-96 overflow-y-auto"
+                    >
+                      {sourceDetail.activeRevision.rawText}
+                    </pre>
+                  </div>
+                )}
+
+                {detailTab === 'diff' && (
+                  <div data-testid="source-diff-panel" className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <select
+                        data-testid="diff-from-select"
+                        value={diffFromRevisionId}
+                        onChange={(e) => setDiffFromRevisionId(e.target.value)}
+                        className="px-2 py-1 border border-gray-300 rounded bg-white"
+                      >
+                        {sourceDetail.revisions.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            From R{r.revision} ({r.id})
+                          </option>
+                        ))}
+                      </select>
+                      <span>→</span>
+                      <select
+                        data-testid="diff-to-select"
+                        value={diffToRevisionId}
+                        onChange={(e) => setDiffToRevisionId(e.target.value)}
+                        className="px-2 py-1 border border-gray-300 rounded bg-white"
+                      >
+                        {sourceDetail.revisions.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            To R{r.revision} ({r.id})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        data-testid="compare-revisions-btn"
+                        onClick={() => void handleLoadDiff(diffFromRevisionId, diffToRevisionId)}
+                        className="px-3 py-1 bg-indigo-600 text-white rounded font-semibold"
+                      >
+                        Compare
+                      </button>
+                    </div>
+                    {diffLoading && <p className="text-xs text-gray-500">Computing diff...</p>}
+                    {diffResult && (
+                      <div className="space-y-3 text-xs">
+                        <div className="flex flex-wrap gap-3 text-gray-600">
+                          <span>+{diffResult.addedLineCount} lines</span>
+                          <span>-{diffResult.removedLineCount} lines</span>
+                          <span>+{diffResult.addedLocators.length} locators</span>
+                          <span>-{diffResult.removedLocators.length} locators</span>
+                          <span>~{diffResult.changedLocators.length} changed locators</span>
+                        </div>
+                        {diffResult.hunks.length === 0 ? (
+                          <p className="text-gray-500 italic">No line differences.</p>
+                        ) : (
+                          <pre className="bg-slate-900 text-slate-100 p-3 rounded-lg font-mono text-[11px] overflow-x-auto max-h-80">
+                            {diffResult.hunks
+                              .flatMap((h) => [
+                                `@@ -${h.oldStart},${h.oldCount} +${h.newStart},${h.newCount} @@`,
+                                ...h.lines.map(
+                                  (l) =>
+                                    `${l.kind === 'added' ? '+' : l.kind === 'removed' ? '-' : ' '} ${l.text}`
+                                )
+                              ])
+                              .join('\n')}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {detailTab === 'locators' && (
+                  <div data-testid="source-locators-panel" className="space-y-2 text-xs">
+                    {(sourceDetail.activeRevision.locators ?? []).map((loc) => (
+                      <div
+                        key={loc.locator}
+                        className="border border-gray-200 rounded-lg p-3 bg-gray-50 space-y-1"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <code className="font-mono font-semibold text-indigo-700">
+                            {loc.locator}
+                          </code>
+                          <span className="text-gray-500">
+                            Lines {loc.startLine}–{loc.endLine} · {loc.headingPath}
+                          </span>
+                        </div>
+                        <pre className="bg-white p-2 rounded border border-gray-200 text-[11px] font-mono whitespace-pre-wrap">
+                          {loc.text}
+                        </pre>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {detailTab === 'impact' && (
+                  <div data-testid="source-impact-panel" className="space-y-3 text-xs">
+                    {impactLoading && <p className="text-gray-500">Loading impact...</p>}
+                    {impactResult && (
+                      <div className="space-y-3">
+                        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                          <strong>Stale references:</strong>{' '}
+                          {impactResult.staleness.staleReferenceCount} ·{' '}
+                          <strong>Affected baselines:</strong>{' '}
+                          {impactResult.affectedBaselines.length} ·{' '}
+                          <strong>Affected candidate requirements:</strong>{' '}
+                          {impactResult.affectedRequirementRevisions.length}
+                        </div>
+                        {impactResult.affectedBaselines.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="font-semibold text-gray-800">
+                              Baselines (remain intact):
+                            </div>
+                            {impactResult.affectedBaselines.map((b) => (
+                              <div
+                                key={b.baselineId}
+                                className="flex items-center justify-between border border-gray-200 rounded px-3 py-1.5"
+                              >
+                                <span className="font-mono">{b.baselineId}</span>
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                    b.isStale
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-emerald-100 text-emerald-800'
+                                  }`}
+                                >
+                                  {b.isStale ? 'Stale Evidence' : 'Current'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Metadata Edit & Append Revision */}
-                {!isReadOnly && (
+                {!isReadOnly && !isSourceArchived && (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-gray-100">
                     <form onSubmit={handleUpdateMetadata} className="space-y-3">
                       <h3 className="text-xs font-bold text-gray-900 uppercase tracking-wide">

@@ -4,6 +4,8 @@ export * from './EvidenceLocator.js';
 export * from './EvidenceReference.js';
 export * from './Source.js';
 export * from './SourceRevision.js';
+export * from './SourceDiff.js';
+export * from './SourceStaleness.js';
 export * from './RequirementOrigin.js';
 export * from './RequirementReviewState.js';
 export * from './RequirementResolutionState.js';

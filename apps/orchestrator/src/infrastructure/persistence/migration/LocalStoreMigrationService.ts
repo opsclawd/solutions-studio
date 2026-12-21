@@ -236,6 +236,12 @@ export class LocalStoreMigrationService {
             title?: string;
             category?: string;
             description?: string;
+            lifecycleState?: string;
+            activeRevisionId?: string;
+            latestRevisionId?: string;
+            archivedAt?: string;
+            archivedBy?: string;
+            archiveRationale?: string;
             createdAt?: string;
             createdBy?: string;
             updatedAt?: string;
@@ -244,9 +250,12 @@ export class LocalStoreMigrationService {
           await this.targetDb.query(
             `INSERT INTO sources (
                id, source_type, product_id, initiative_id, scope_kind,
-               title, category, description, created_at, created_by, updated_at, updated_by
+               title, category, description, lifecycle_state, active_revision_id,
+               archived_at, archived_by, archive_rationale,
+               created_at, created_by, updated_at, updated_by
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, NOW()), $10, $11, $12) ON CONFLICT (id) DO NOTHING;`,
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, $10, $11, $12, COALESCE($13, NOW()), $14, $15, $16)
+             ON CONFLICT (id) DO NOTHING;`,
             [
               rec.revision.sourceId,
               rec.sourceType ?? 'sop',
@@ -256,6 +265,10 @@ export class LocalStoreMigrationService {
               sourceIndex?.title ?? null,
               sourceIndex?.category ?? null,
               sourceIndex?.description ?? null,
+              sourceIndex?.lifecycleState ?? 'ACTIVE',
+              sourceIndex?.archivedAt ?? null,
+              sourceIndex?.archivedBy ?? null,
+              sourceIndex?.archiveRationale ?? null,
               sourceIndex?.createdAt ?? rec.revision.capturedAt ?? null,
               sourceIndex?.createdBy ?? null,
               sourceIndex?.updatedAt ?? null,
@@ -297,6 +310,22 @@ export class LocalStoreMigrationService {
     }
     const sourceIndexFiles = await this.listJsonFiles('source-index');
     counts.sources = sourceIndexFiles.length;
+    if (!this.dryRun) {
+      for (const idxFile of sourceIndexFiles) {
+        const sourceId = path.basename(idxFile, '.json');
+        const sourceIndex = await this.readJsonFile<{
+          activeRevisionId?: string;
+          latestRevisionId?: string;
+        }>(idxFile);
+        const activeRevId = sourceIndex?.activeRevisionId ?? sourceIndex?.latestRevisionId;
+        if (activeRevId) {
+          await this.targetDb.query(
+            `UPDATE sources SET active_revision_id = $2 WHERE id = $1 AND active_revision_id IS NULL;`,
+            [sourceId, activeRevId]
+          );
+        }
+      }
+    }
 
     // 1b. Scoped Binary Objects
     const binaryObjFiles = await this.listJsonFiles('binary-objects');

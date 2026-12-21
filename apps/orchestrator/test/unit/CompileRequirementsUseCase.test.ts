@@ -1091,6 +1091,7 @@ Hope this meets your requirements!`;
         throw operationalErrorA;
       },
       resolveLocator: repo.resolveLocator.bind(repo),
+      getSourceForScope: repo.getSourceForScope.bind(repo),
       saveRequirementRevision: repo.saveRequirementRevision.bind(repo),
       saveCandidateFinding: repo.saveCandidateFinding.bind(repo)
     } as unknown as FilesystemRequirementsRepository;
@@ -1110,6 +1111,7 @@ Hope this meets your requirements!`;
       resolveLocator: async () => {
         throw operationalErrorB;
       },
+      getSourceForScope: repo.getSourceForScope.bind(repo),
       saveRequirementRevision: repo.saveRequirementRevision.bind(repo),
       saveCandidateFinding: repo.saveCandidateFinding.bind(repo)
     } as unknown as FilesystemRequirementsRepository;

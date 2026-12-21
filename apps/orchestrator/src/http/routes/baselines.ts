@@ -16,6 +16,7 @@ import type { GetAuthorityBundleUseCase } from '../../application/use-cases/GetA
 import type { RecordEngineeringDecisionUseCase } from '../../application/use-cases/RecordEngineeringDecisionUseCase.js';
 import type { GetEngineeringDecisionsUseCase } from '../../application/use-cases/GetEngineeringDecisionsUseCase.js';
 import type { ComputeRequirementCoverageUseCase } from '../../application/use-cases/ComputeRequirementCoverageUseCase.js';
+import type { EvaluateBaselineSourceStalenessUseCase } from '../../application/use-cases/product/SourceLineageUseCases.js';
 import type { IAuthorizationPolicy } from '../../application/ports/identity/IAuthorizationPolicy.js';
 import { AuthenticationError } from '../../application/ports/identity/IdentityErrors.js';
 import { UnknownProjectionError } from '../../application/use-cases/DiscoveryErrors.js';
@@ -36,6 +37,7 @@ export interface BaselinesRoutesOptions {
   readonly recordEngineeringDecisionUseCase?: RecordEngineeringDecisionUseCase;
   readonly getEngineeringDecisionsUseCase?: GetEngineeringDecisionsUseCase;
   readonly computeRequirementCoverageUseCase?: ComputeRequirementCoverageUseCase;
+  readonly evaluateBaselineSourceStalenessUseCase?: EvaluateBaselineSourceStalenessUseCase;
   readonly authorizer?: IAuthorizationPolicy;
   readonly repository?: IRequirementsRepository;
 }
@@ -322,6 +324,28 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
           scope
         });
         return reply.status(200).send(mapBaselineRequirementCoverageToDto(result));
+      }
+    );
+  }
+
+  if (options.evaluateBaselineSourceStalenessUseCase) {
+    const evaluateBaselineSourceStalenessUseCase = options.evaluateBaselineSourceStalenessUseCase;
+    app.get<{
+      Params: z.infer<typeof baselineParamsSchema>;
+    }>(
+      '/api/baselines/:baselineId/source-staleness',
+      {
+        schema: {
+          params: baselineParamsSchema
+        }
+      },
+      async (request, reply) => {
+        const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
+        const result = await evaluateBaselineSourceStalenessUseCase.execute({
+          baselineId: request.params.baselineId,
+          scope
+        });
+        return reply.status(200).send(result);
       }
     );
   }

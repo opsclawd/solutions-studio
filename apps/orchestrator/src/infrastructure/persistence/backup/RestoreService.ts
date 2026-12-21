@@ -171,6 +171,7 @@ export class RestoreService {
         DELETE FROM requirement_revisions;
         DELETE FROM requirements;
         DELETE FROM scoped_binary_objects;
+        UPDATE sources SET active_revision_id = NULL;
         DELETE FROM source_revisions;
         DELETE FROM sources;
         DELETE FROM initiatives;
@@ -289,14 +290,17 @@ export class RestoreService {
         );
       }
 
-      // 2. sources
-      for (const row of await loadRows('sources')) {
+      // 2. sources (two-phase active_revision_id to satisfy circular FK with source_revisions)
+      const sourceRows = await loadRows('sources');
+      for (const row of sourceRows) {
         await tx.query(
           `INSERT INTO sources (
              id, source_type, product_id, initiative_id, scope_kind,
-             title, category, description, created_at, created_by, updated_at, updated_by
+             title, category, description, lifecycle_state, active_revision_id,
+             archived_at, archived_by, archive_rationale,
+             created_at, created_by, updated_at, updated_by
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, NOW()), $10, $11, $12);`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, $10, $11, $12, COALESCE($13, NOW()), $14, $15, $16);`,
           [
             row.id,
             row.source_type,
@@ -306,6 +310,10 @@ export class RestoreService {
             row.title ?? null,
             row.category ?? null,
             row.description ?? null,
+            row.lifecycle_state ?? 'ACTIVE',
+            row.archived_at ?? null,
+            row.archived_by ?? null,
+            row.archive_rationale ?? null,
             row.created_at ?? null,
             row.created_by ?? null,
             row.updated_at ?? null,
@@ -345,6 +353,15 @@ export class RestoreService {
             row.captured_by ?? null
           ]
         );
+      }
+
+      for (const row of sourceRows) {
+        if (row.active_revision_id) {
+          await tx.query(`UPDATE sources SET active_revision_id = $2 WHERE id = $1;`, [
+            row.id,
+            row.active_revision_id
+          ]);
+        }
       }
 
       // 3b. scoped_binary_objects

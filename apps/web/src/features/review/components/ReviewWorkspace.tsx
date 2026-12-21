@@ -298,6 +298,33 @@ export function ReviewWorkspace({ baselineId, productId, initiativeId }: ReviewW
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
+        {/* Stale Source Evidence Banner (non-destructive) */}
+        {data?.sourceStaleness?.isStale && (
+          <div
+            data-testid="review-stale-sources-banner"
+            className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 shadow-xs"
+          >
+            <div className="font-semibold text-amber-900">
+              Stale Source Evidence Detected ({data.sourceStaleness.staleReferenceCount} reference
+              {data.sourceStaleness.staleReferenceCount === 1 ? '' : 's'})
+            </div>
+            <p className="mt-1 text-amber-800">
+              One or more candidate requirements or findings reference superseded or archived source
+              revisions. Approved baselines remain intact and unchanged.
+            </p>
+            <ul className="mt-2 space-y-1 font-mono text-[11px]">
+              {data.sourceStaleness.staleInputs.map((stale) => (
+                <li key={`${stale.sourceId}-${stale.referencedRevisionId}`}>
+                  <span className="font-semibold">{stale.sourceTitle ?? stale.sourceId}</span> (
+                  {stale.cause}): referenced{' '}
+                  <span className="underline">{stale.referencedRevisionId}</span>
+                  {stale.activeRevisionId ? ` -> active ${stale.activeRevisionId}` : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {/* Error Banners */}
         {error && <ErrorBanner error={error} onReload={refresh} />}
 

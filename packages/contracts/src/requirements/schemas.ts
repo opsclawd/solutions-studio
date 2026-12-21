@@ -392,7 +392,46 @@ export const EvidenceExcerptDtoSchema = z.object({
   blockLabelSource: z.enum(['explicit-section', 'sequential-ordinal']).optional(),
   text: z.string(),
   startLine: z.number().int().positive(),
-  endLine: z.number().int().positive()
+  endLine: z.number().int().positive(),
+  sourceId: z.string().min(1).optional(),
+  sourceTitle: z.string().min(1).optional(),
+  sourceType: SourceTypeSchema.optional(),
+  sourceCategory: z.string().min(1).optional(),
+  revisionNumber: z.number().int().min(1).optional(),
+  contentHash: z.string().min(1).optional(),
+  revisionStatus: z.enum(['ACTIVE', 'SUPERSEDED', 'ARCHIVED']).optional(),
+  activeRevisionId: z.string().min(1).optional(),
+  supersedes: z.string().min(1).optional(),
+  isStale: z.boolean().optional()
+});
+
+export const SourceStalenessCauseSchema = z.enum([
+  'SOURCE_REVISION_SUPERSEDED',
+  'SOURCE_ARCHIVED',
+  'SOURCE_ACTIVE_REVISION_CHANGED'
+]);
+
+export const StaleSourceInputDtoSchema = z.object({
+  sourceId: z.string().min(1),
+  sourceTitle: z.string().min(1).optional(),
+  sourceType: SourceTypeSchema,
+  sourceCategory: z.string().min(1).optional(),
+  referencedRevisionId: z.string().min(1),
+  referencedRevisionNumber: z.number().int().min(1).optional(),
+  referencedContentHash: z.string().min(1).optional(),
+  cause: SourceStalenessCauseSchema,
+  activeRevisionId: z.string().min(1).optional(),
+  activeRevisionNumber: z.number().int().min(1).optional(),
+  activeContentHash: z.string().min(1).optional(),
+  affectedRequirementRevisionIds: z.array(z.string().min(1)),
+  affectedFindingIds: z.array(z.string().min(1)),
+  affectedLocators: z.array(z.string().min(1))
+});
+
+export const SourceEvidenceStalenessReportDtoSchema = z.object({
+  isStale: z.boolean(),
+  staleReferenceCount: z.number().int().nonnegative(),
+  staleInputs: z.array(StaleSourceInputDtoSchema)
 });
 
 export const RevisionLineageEntryDtoSchema = z.object({
@@ -408,7 +447,8 @@ export const RequirementsReviewStateDtoSchema = z.object({
   evidenceExcerpts: z.array(EvidenceExcerptDtoSchema),
   projections: z.array(ProjectionRecordDtoSchema),
   revisionLineage: z.array(RevisionLineageEntryDtoSchema),
-  availableBaselines: z.array(z.string().min(1)).optional()
+  availableBaselines: z.array(z.string().min(1)).optional(),
+  sourceStaleness: SourceEvidenceStalenessReportDtoSchema.optional()
 });
 
 export const DiscoveryDiscoveredBySchema = z.enum(['human', 'artifact-validation']);

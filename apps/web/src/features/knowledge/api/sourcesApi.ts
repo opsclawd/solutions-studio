@@ -1,12 +1,21 @@
 import type {
   AppendSourceRevisionRequestDto,
   AppendSourceRevisionResponseDto,
+  ArchiveSourceRequestDto,
+  ArchiveSourceResponseDto,
   CreateSourceRequestDto,
   CreateSourceResponseDto,
   ListSourcesResponseDto,
+  ResolveSourceLocatorResponseDto,
+  ResolveSourceSelectionRequestDto,
+  ResolveSourceSelectionResponseDto,
+  SetActiveSourceRevisionRequestDto,
+  SetActiveSourceRevisionResponseDto,
   SourceCategoryDto,
   SourceDetailResponseDto,
+  SourceImpactResponseDto,
   SourceRevisionDetailDto,
+  SourceRevisionDiffResponseDto,
   SourceSummaryDto,
   UpdateSourceMetadataRequestDto
 } from '@solutions-studio/contracts';
@@ -96,6 +105,89 @@ export async function updateSourceMetadata(
     `/api/products/${encodeURIComponent(productId)}/sources/${encodeURIComponent(sourceId)}`,
     {
       method: 'PATCH',
+      body: JSON.stringify(body),
+      scope: { productId }
+    }
+  );
+}
+
+export async function setActiveSourceRevision(
+  productId: string,
+  sourceId: string,
+  body: SetActiveSourceRevisionRequestDto
+): Promise<SetActiveSourceRevisionResponseDto> {
+  return apiClient<SetActiveSourceRevisionResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/sources/${encodeURIComponent(sourceId)}/active-revision`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      scope: { productId }
+    }
+  );
+}
+
+export async function archiveSource(
+  productId: string,
+  sourceId: string,
+  body: ArchiveSourceRequestDto
+): Promise<ArchiveSourceResponseDto> {
+  return apiClient<ArchiveSourceResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/sources/${encodeURIComponent(sourceId)}/archive`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      scope: { productId }
+    }
+  );
+}
+
+export async function diffSourceRevisions(
+  productId: string,
+  sourceId: string,
+  fromRevisionId: string,
+  toRevisionId: string
+): Promise<SourceRevisionDiffResponseDto> {
+  const params = new URLSearchParams({
+    fromRevisionId,
+    toRevisionId
+  });
+  return apiClient<SourceRevisionDiffResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/sources/${encodeURIComponent(sourceId)}/diff?${params.toString()}`,
+    { scope: { productId } }
+  );
+}
+
+export async function getSourceImpact(
+  productId: string,
+  sourceId: string
+): Promise<SourceImpactResponseDto> {
+  return apiClient<SourceImpactResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/sources/${encodeURIComponent(sourceId)}/impact`,
+    { scope: { productId } }
+  );
+}
+
+export async function resolveSourceLocator(
+  productId: string,
+  sourceId: string,
+  revisionId: string,
+  locator: string
+): Promise<ResolveSourceLocatorResponseDto> {
+  const params = new URLSearchParams({ locator });
+  return apiClient<ResolveSourceLocatorResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/sources/${encodeURIComponent(sourceId)}/revisions/${encodeURIComponent(revisionId)}/locators/resolve?${params.toString()}`,
+    { scope: { productId } }
+  );
+}
+
+export async function resolveSourceSelection(
+  productId: string,
+  body: ResolveSourceSelectionRequestDto
+): Promise<ResolveSourceSelectionResponseDto> {
+  return apiClient<ResolveSourceSelectionResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/sources/resolve-selection`,
+    {
+      method: 'POST',
       body: JSON.stringify(body),
       scope: { productId }
     }

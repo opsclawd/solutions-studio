@@ -103,3 +103,61 @@ export class UnsupportedSourceFormatError extends DomainError {
     super(message);
   }
 }
+
+export class ArchivedSourceMutationError extends DomainError {
+  constructor(
+    public readonly sourceId: string,
+    public readonly operation: string
+  ) {
+    super(
+      `Cannot ${operation} on archived source '${sourceId}'; archived sources remain immutable and readable for historical provenance`
+    );
+  }
+}
+
+export class ArchivedSourceAuthorityError extends DomainError {
+  constructor(
+    public readonly sourceId: string,
+    public readonly revisionId?: string
+  ) {
+    super(
+      revisionId
+        ? `Source revision '${revisionId}' belongs to archived source '${sourceId}' and cannot be used as current planning authority`
+        : `Source '${sourceId}' is archived and cannot be used as current planning authority`
+    );
+  }
+}
+
+export class SupersededSourceRevisionError extends DomainError {
+  constructor(
+    public readonly sourceId: string,
+    public readonly revisionId: string,
+    public readonly activeRevisionId?: string
+  ) {
+    super(
+      activeRevisionId
+        ? `Source revision '${revisionId}' of source '${sourceId}' is superseded by active revision '${activeRevisionId}' and cannot be used as current planning authority`
+        : `Source revision '${revisionId}' of source '${sourceId}' is superseded and cannot be used as current planning authority`
+    );
+  }
+}
+
+export class InvalidSourceSupersessionError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class InvalidSourceLocatorError extends DomainError {
+  constructor(
+    public readonly locator: string,
+    public readonly revisionId?: string,
+    reason?: string
+  ) {
+    super(
+      revisionId
+        ? `Invalid or unresolved source locator '${locator}' for revision '${revisionId}'${reason ? `: ${reason}` : ''}`
+        : `Invalid source locator '${locator}'${reason ? `: ${reason}` : ''}`
+    );
+  }
+}

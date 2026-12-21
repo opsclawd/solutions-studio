@@ -5,3 +5,4 @@ export * from './MigrateLegacyScopeUseCase.js';
 export * from './ScopedBinaryObjectUseCase.js';
 export * from './SourceErrors.js';
 export * from './SourceUseCases.js';
+export * from './SourceLineageUseCases.js';

@@ -57,6 +57,10 @@ import {
   type GovernanceApprovalStatus,
   type SourceType,
   type SourceCategory,
+  type SourceLifecycleState,
+  ArchivedSourceMutationError,
+  InvalidSourceSupersessionError,
+  validateSourceArchiveRationale,
   type ActorId,
   type Instant,
   type BacklogExportMapping,
@@ -97,6 +101,8 @@ import {
   type SourceRevisionRecord,
   type CaptureSourceRevisionInput,
   type UpdateSourceMetadataInput,
+  type SetActiveSourceRevisionInput,
+  type ArchiveSourceInput,
   type ListSourcesInProductFilter,
   type LocatorIndexEntry,
   type ReconciliationRecord,
@@ -157,12 +163,17 @@ export interface FilesystemRequirementsRepositoryOptions {
 
 interface SourceIndexData {
   latestRevisionId?: string;
+  activeRevisionId?: string;
   revisionIds: string[];
   scope?: PlanningScope;
   sourceType?: SourceType;
   title?: string;
   category?: SourceCategory;
   description?: string;
+  lifecycleState?: SourceLifecycleState;
+  archivedAt?: Instant;
+  archivedBy?: ActorId;
+  archiveRationale?: string;
   createdAt?: Instant;
   createdBy?: ActorId;
   updatedAt?: Instant;
@@ -1440,6 +1451,20 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
           `Source '${input.sourceId}' already belongs to a different scope ('${existingScope.productId}')`
         );
       }
+      if (sourceIndex.lifecycleState === 'ARCHIVED') {
+        throw new ArchivedSourceMutationError(input.sourceId, 'append a revision');
+      }
+    }
+
+    const currentActiveId = sourceIndex.activeRevisionId ?? sourceIndex.latestRevisionId;
+    if (currentActiveId) {
+      const activeRecord = await this.getSourceRevision(
+        createSourceRevisionId(currentActiveId),
+        effectiveScope
+      );
+      if (activeRecord && activeRecord.revision.contentHash === contentHash) {
+        return activeRecord;
+      }
     }
 
     let nextRevisionNumber = 1;
@@ -1451,14 +1476,24 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         effectiveScope
       );
       if (latestRecord) {
-        if (latestRecord.revision.contentHash === contentHash) {
-          return latestRecord;
-        }
         nextRevisionNumber = latestRecord.revision.revision + 1;
-        supersedesRevisionId = latestRecord.revision.id;
       } else {
         nextRevisionNumber = sourceIndex.revisionIds.length + 1;
       }
+    }
+
+    if (input.supersedesRevisionId !== undefined) {
+      if (
+        sourceIndex.revisionIds.length === 0 ||
+        !sourceIndex.revisionIds.includes(input.supersedesRevisionId)
+      ) {
+        throw new InvalidSourceSupersessionError(
+          `Supersedes revision '${input.supersedesRevisionId}' does not belong to source '${input.sourceId}'`
+        );
+      }
+      supersedesRevisionId = input.supersedesRevisionId;
+    } else if (currentActiveId) {
+      supersedesRevisionId = createSourceRevisionId(currentActiveId);
     }
 
     const newRevisionId = createSourceRevisionId(`${input.sourceId}-R${nextRevisionNumber}`);
@@ -1509,9 +1544,11 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     const isInitial = sourceIndex.revisionIds.length === 0;
     const updatedSourceIndex: SourceIndexData = {
       latestRevisionId: newRevisionId,
+      activeRevisionId: newRevisionId,
       revisionIds: [...sourceIndex.revisionIds, newRevisionId],
       scope: effectiveScope,
       sourceType: sourceIndex.sourceType ?? input.sourceType,
+      lifecycleState: sourceIndex.lifecycleState ?? 'ACTIVE',
       ...(isInitial
         ? {
             ...(input.title !== undefined ? { title: input.title } : {}),
@@ -1557,6 +1594,15 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       latestRevision = latestRec?.revision;
     }
 
+    const activeRevisionId = index.activeRevisionId
+      ? createSourceRevisionId(index.activeRevisionId)
+      : latestRevision?.id;
+    let activeRevision: SourceRevision | undefined = latestRevision;
+    if (activeRevisionId && activeRevisionId !== latestRevision?.id) {
+      const activeRec = await this.getSourceRevision(activeRevisionId, scope);
+      activeRevision = activeRec?.revision ?? latestRevision;
+    }
+
     return Object.freeze({
       id: sourceId,
       sourceType: index.sourceType ?? 'knowledge-document',
@@ -1564,12 +1610,18 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       title: index.title ?? sourceId,
       category: index.category ?? 'other',
       ...(index.description !== undefined ? { description: index.description } : {}),
+      lifecycleState: index.lifecycleState ?? 'ACTIVE',
+      ...(activeRevisionId !== undefined ? { activeRevisionId } : {}),
+      ...(index.archivedAt !== undefined ? { archivedAt: index.archivedAt } : {}),
+      ...(index.archivedBy !== undefined ? { archivedBy: index.archivedBy } : {}),
+      ...(index.archiveRationale !== undefined ? { archiveRationale: index.archiveRationale } : {}),
       ...(index.createdAt !== undefined ? { createdAt: index.createdAt } : {}),
       ...(index.createdBy !== undefined ? { createdBy: index.createdBy } : {}),
       ...(index.updatedAt !== undefined ? { updatedAt: index.updatedAt } : {}),
       ...(index.updatedBy !== undefined ? { updatedBy: index.updatedBy } : {}),
       revisionCount: index.revisionIds.length,
-      ...(latestRevision !== undefined ? { latestRevision } : {})
+      ...(latestRevision !== undefined ? { latestRevision } : {}),
+      ...(activeRevision !== undefined ? { activeRevision } : {})
     });
   }
 
@@ -1612,6 +1664,24 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     return this.hydrateSourceRecordFromIndex(sourceId, index);
   }
 
+  async getSourceForScope(
+    sourceId: SourceId,
+    scope: PlanningScope
+  ): Promise<SourceRecord | undefined> {
+    assertSafeIdentifier(sourceId, 'sourceId');
+    const validatedScope = validatePlanningScope(scope);
+    const sourceIndexPath = resolveStorePath(this.baseDir, 'source-index', `${sourceId}.json`);
+    const index = await readJson<SourceIndexData>(sourceIndexPath);
+    if (!index) {
+      return undefined;
+    }
+    const recordScope = index.scope ?? LEGACY_PRODUCT_SCOPE;
+    if (!isPlanningScopeVisible(recordScope, validatedScope)) {
+      return undefined;
+    }
+    return this.hydrateSourceRecordFromIndex(sourceId, index);
+  }
+
   async listSourcesInProduct(
     productId: ProductId,
     filter?: ListSourcesInProductFilter
@@ -1637,6 +1707,9 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       if (filter?.category !== undefined && category !== filter.category) {
         continue;
       }
+      if (filter?.includeArchived === false && index.lifecycleState === 'ARCHIVED') {
+        continue;
+      }
       matched.push(await this.hydrateSourceRecordFromIndex(sourceId, index));
     }
     matched.sort((a, b) => {
@@ -1652,7 +1725,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
   async listSourcesForScope(
     scope: PlanningScope,
-    filter?: { readonly category?: SourceCategory }
+    filter?: { readonly category?: SourceCategory; readonly includeArchived?: boolean }
   ): Promise<readonly SourceRecord[]> {
     const validatedScope = validatePlanningScope(scope);
     const all = await this.listAllSourceIndexes();
@@ -1664,6 +1737,9 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       }
       const category = index.category ?? 'other';
       if (filter?.category !== undefined && category !== filter.category) {
+        continue;
+      }
+      if (filter?.includeArchived === false && index.lifecycleState === 'ARCHIVED') {
         continue;
       }
       matched.push(await this.hydrateSourceRecordFromIndex(sourceId, index));
@@ -1691,6 +1767,9 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     if (!index || (index.scope ?? LEGACY_PRODUCT_SCOPE).productId !== input.productId) {
       throw new Error(`Source '${input.sourceId}' not found in product '${input.productId}'`);
     }
+    if (index.lifecycleState === 'ARCHIVED') {
+      throw new ArchivedSourceMutationError(input.sourceId, 'update metadata');
+    }
 
     const nextDescription =
       input.description === null
@@ -1711,6 +1790,68 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       delete updated.description;
     }
 
+    await writeJsonAtomic(sourceIndexPath, updated);
+    return this.hydrateSourceRecordFromIndex(input.sourceId, updated);
+  }
+
+  async setActiveSourceRevision(input: SetActiveSourceRevisionInput): Promise<SourceRecord> {
+    assertSafeIdentifier(input.sourceId, 'sourceId');
+    assertSafeIdentifier(input.productId, 'productId');
+    assertSafeIdentifier(input.revisionId, 'revisionId');
+    const sourceIndexPath = resolveStorePath(
+      this.baseDir,
+      'source-index',
+      `${input.sourceId}.json`
+    );
+    const index = await readJson<SourceIndexData>(sourceIndexPath);
+    if (!index || (index.scope ?? LEGACY_PRODUCT_SCOPE).productId !== input.productId) {
+      throw new Error(`Source '${input.sourceId}' not found in product '${input.productId}'`);
+    }
+    if (index.lifecycleState === 'ARCHIVED') {
+      throw new ArchivedSourceMutationError(input.sourceId, 'change active revision');
+    }
+    if (!index.revisionIds.includes(input.revisionId)) {
+      throw new InvalidSourceSupersessionError(
+        `Revision '${input.revisionId}' does not belong to source '${input.sourceId}' in product '${input.productId}'`
+      );
+    }
+
+    const updated: SourceIndexData = {
+      ...index,
+      activeRevisionId: input.revisionId,
+      updatedAt: input.updatedAt,
+      updatedBy: input.updatedBy
+    };
+    await writeJsonAtomic(sourceIndexPath, updated);
+    return this.hydrateSourceRecordFromIndex(input.sourceId, updated);
+  }
+
+  async archiveSource(input: ArchiveSourceInput): Promise<SourceRecord> {
+    assertSafeIdentifier(input.sourceId, 'sourceId');
+    assertSafeIdentifier(input.productId, 'productId');
+    const rationale = validateSourceArchiveRationale(input.rationale);
+    const sourceIndexPath = resolveStorePath(
+      this.baseDir,
+      'source-index',
+      `${input.sourceId}.json`
+    );
+    const index = await readJson<SourceIndexData>(sourceIndexPath);
+    if (!index || (index.scope ?? LEGACY_PRODUCT_SCOPE).productId !== input.productId) {
+      throw new Error(`Source '${input.sourceId}' not found in product '${input.productId}'`);
+    }
+    if (index.lifecycleState === 'ARCHIVED') {
+      throw new ArchivedSourceMutationError(input.sourceId, 'archive');
+    }
+
+    const updated: SourceIndexData = {
+      ...index,
+      lifecycleState: 'ARCHIVED',
+      archivedAt: input.archivedAt,
+      archivedBy: input.archivedBy,
+      archiveRationale: rationale,
+      updatedAt: input.archivedAt,
+      updatedBy: input.archivedBy
+    };
     await writeJsonAtomic(sourceIndexPath, updated);
     return this.hydrateSourceRecordFromIndex(input.sourceId, updated);
   }

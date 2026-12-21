@@ -17,6 +17,11 @@ import {
   CrossScopeOwnershipError,
   RepositoryProductMismatchError,
   ArchivedScopeMutationError,
+  ArchivedSourceAuthorityError,
+  ArchivedSourceMutationError,
+  InvalidSourceLocatorError,
+  InvalidSourceSupersessionError,
+  SupersededSourceRevisionError,
   InvalidProductLifecycleTransitionError,
   InvalidInitiativeLifecycleTransitionError,
   ImplementationRepositoryRequiredError,
@@ -1015,6 +1020,75 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
           scopeKind: error.scopeKind,
           entityId: error.entityId,
           operation: error.operation
+        }
+      }
+    };
+  }
+
+  if (error instanceof ArchivedSourceMutationError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ARCHIVED_SOURCE_MUTATION',
+        message: error.message,
+        details: {
+          sourceId: error.sourceId,
+          operation: error.operation
+        }
+      }
+    };
+  }
+
+  if (error instanceof ArchivedSourceAuthorityError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ARCHIVED_SOURCE_AUTHORITY',
+        message: error.message,
+        details: {
+          sourceId: error.sourceId,
+          ...(error.revisionId !== undefined ? { revisionId: error.revisionId } : {})
+        }
+      }
+    };
+  }
+
+  if (error instanceof SupersededSourceRevisionError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'SUPERSEDED_SOURCE_REVISION',
+        message: error.message,
+        details: {
+          sourceId: error.sourceId,
+          revisionId: error.revisionId,
+          ...(error.activeRevisionId !== undefined
+            ? { activeRevisionId: error.activeRevisionId }
+            : {})
+        }
+      }
+    };
+  }
+
+  if (error instanceof InvalidSourceSupersessionError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'INVALID_SOURCE_SUPERSESSION',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof InvalidSourceLocatorError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'UNRESOLVED_LOCATOR',
+        message: error.message,
+        details: {
+          locator: error.locator,
+          ...(error.revisionId !== undefined ? { revisionId: error.revisionId } : {})
         }
       }
     };

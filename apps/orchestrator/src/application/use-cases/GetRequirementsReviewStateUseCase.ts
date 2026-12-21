@@ -1,11 +1,19 @@
 import {
+  LEGACY_PRODUCT_SCOPE,
+  classifySourceRevisionStatus,
   createRequirementsBaselineId,
   createSourceRevisionId,
+  evaluateSourceEvidenceStaleness,
   type InitiativeScope,
   type RequirementsBaseline,
   type RequirementsBaselineId,
   type RequirementRevision,
-  type CandidateFinding
+  type CandidateFinding,
+  type SourceEvidenceStalenessReport,
+  type SourceRevisionId,
+  type SourceRevisionStatus,
+  type SourceStalenessLookupEntry,
+  type SourceType
 } from '@solutions-studio/domain';
 import type {
   IRequirementsRepository,
@@ -27,6 +35,16 @@ export interface EvidenceExcerpt {
   readonly text: string;
   readonly startLine: number;
   readonly endLine: number;
+  readonly sourceId?: string;
+  readonly sourceTitle?: string;
+  readonly sourceType?: SourceType;
+  readonly sourceCategory?: string;
+  readonly revisionNumber?: number;
+  readonly contentHash?: string;
+  readonly revisionStatus?: SourceRevisionStatus;
+  readonly activeRevisionId?: string;
+  readonly supersedes?: string;
+  readonly isStale?: boolean;
 }
 
 export interface RevisionLineageEntry {
@@ -43,6 +61,7 @@ export interface RequirementsReviewState {
   readonly projections: readonly ProjectionRecord[];
   readonly revisionLineage: readonly RevisionLineageEntry[];
   readonly availableBaselines?: readonly string[];
+  readonly sourceStaleness?: SourceEvidenceStalenessReport;
 }
 
 export interface GetRequirementsReviewStateInput {
@@ -176,18 +195,64 @@ export class GetRequirementsReviewStateUseCase {
 
     const seenExcerptKeys = new Set<string>();
     const evidenceExcerpts: EvidenceExcerpt[] = [];
+    const lookupCache = new Map<SourceRevisionId, SourceStalenessLookupEntry | null>();
+
+    const resolveLookupEntry = async (
+      sourceRevisionId: SourceRevisionId
+    ): Promise<SourceStalenessLookupEntry | undefined> => {
+      if (lookupCache.has(sourceRevisionId)) {
+        return lookupCache.get(sourceRevisionId) ?? undefined;
+      }
+      const revRec = await this.repository.getSourceRevision(sourceRevisionId, input.scope);
+      if (!revRec) {
+        lookupCache.set(sourceRevisionId, null);
+        return undefined;
+      }
+      const effectiveScope = input.scope ?? revRec.revision.scope ?? LEGACY_PRODUCT_SCOPE;
+      const source = await this.repository.getSourceForScope(
+        revRec.revision.sourceId,
+        effectiveScope
+      );
+      if (!source) {
+        lookupCache.set(sourceRevisionId, null);
+        return undefined;
+      }
+      const activeRev = source.activeRevision ?? source.latestRevision;
+      const entry: SourceStalenessLookupEntry = {
+        source: {
+          id: source.id,
+          title: source.title,
+          sourceType: source.sourceType,
+          category: source.category,
+          lifecycleState: source.lifecycleState,
+          activeRevisionId: source.activeRevisionId
+        },
+        referencedRevision: revRec.revision,
+        ...(activeRev !== undefined ? { activeRevision: activeRev } : {})
+      };
+      lookupCache.set(sourceRevisionId, entry);
+      return entry;
+    };
 
     const collectRef = async (sourceRevisionId: string, locator: string) => {
       const key = `${sourceRevisionId}::${locator}`;
       if (seenExcerptKeys.has(key)) return;
       seenExcerptKeys.add(key);
 
-      const entry = await this.repository.resolveLocator(
-        createSourceRevisionId(sourceRevisionId),
-        locator,
-        input.scope
-      );
+      const typedRevId = createSourceRevisionId(sourceRevisionId);
+      const [entry, lookupEntry, revRec] = await Promise.all([
+        this.repository.resolveLocator(typedRevId, locator, input.scope),
+        resolveLookupEntry(typedRevId),
+        this.repository.getSourceRevision(typedRevId, input.scope)
+      ]);
       if (entry) {
+        const revisionStatus = lookupEntry
+          ? classifySourceRevisionStatus(
+              lookupEntry.source,
+              lookupEntry.referencedRevision.id,
+              lookupEntry.activeRevision?.id
+            )
+          : undefined;
         evidenceExcerpts.push({
           sourceRevisionId,
           locator: entry.locator,
@@ -196,7 +261,29 @@ export class GetRequirementsReviewStateUseCase {
           blockLabelSource: entry.blockLabelSource,
           text: entry.text,
           startLine: entry.startLine,
-          endLine: entry.endLine
+          endLine: entry.endLine,
+          ...(lookupEntry
+            ? {
+                sourceId: lookupEntry.source.id,
+                ...(lookupEntry.source.title !== undefined
+                  ? { sourceTitle: lookupEntry.source.title }
+                  : {}),
+                sourceType: lookupEntry.source.sourceType,
+                ...(lookupEntry.source.category !== undefined
+                  ? { sourceCategory: lookupEntry.source.category }
+                  : {}),
+                revisionNumber: lookupEntry.referencedRevision.revision,
+                contentHash: lookupEntry.referencedRevision.contentHash,
+                revisionStatus,
+                ...(lookupEntry.source.activeRevisionId !== undefined
+                  ? { activeRevisionId: lookupEntry.source.activeRevisionId }
+                  : {}),
+                ...(revRec?.revision.supersedes !== undefined
+                  ? { supersedes: revRec.revision.supersedes }
+                  : {}),
+                isStale: revisionStatus !== undefined && revisionStatus !== 'ACTIVE'
+              }
+            : {})
         });
       }
     };
@@ -213,6 +300,12 @@ export class GetRequirementsReviewStateUseCase {
       }
     }
 
+    const sourceStaleness = evaluateSourceEvidenceStaleness({
+      requirementRevisions: revisions,
+      findings: inScopeFindings,
+      resolveRevision: (revId) => lookupCache.get(revId) ?? undefined
+    });
+
     return {
       baseline,
       requirementRevisions: Object.freeze(revisions),
@@ -221,7 +314,8 @@ export class GetRequirementsReviewStateUseCase {
       evidenceExcerpts: Object.freeze(evidenceExcerpts),
       projections: Object.freeze([...allProjections]),
       revisionLineage: Object.freeze(revisionLineage),
-      availableBaselines: Object.freeze(allBaselines.map((b) => b.id))
+      availableBaselines: Object.freeze(allBaselines.map((b) => b.id)),
+      sourceStaleness
     };
   }
 }

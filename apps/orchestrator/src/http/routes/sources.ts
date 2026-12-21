@@ -1,9 +1,18 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { InvalidScopeError } from '@solutions-studio/domain';
+import {
+  InvalidScopeError,
+  classifySourceRevisionStatus,
+  createInitiativeScope,
+  createProductId,
+  createProductScope
+} from '@solutions-studio/domain';
 import {
   AppendSourceRevisionRequestDtoSchema,
+  ArchiveSourceRequestDtoSchema,
   CreateSourceRequestDtoSchema,
+  ResolveSourceSelectionRequestDtoSchema,
+  SetActiveSourceRevisionRequestDtoSchema,
   SourceCategorySchema,
   UpdateSourceMetadataRequestDtoSchema
 } from '@solutions-studio/contracts';
@@ -20,6 +29,15 @@ import type {
   ListSourcesUseCase,
   UpdateSourceMetadataUseCase
 } from '../../application/use-cases/product/SourceUseCases.js';
+import type {
+  ArchiveSourceUseCase,
+  DiffSourceRevisionsUseCase,
+  GetSourceImpactUseCase,
+  ListSourceLocatorsUseCase,
+  ResolvePlanningSourceSelectionUseCase,
+  ResolveSourceLocatorUseCase,
+  SetActiveSourceRevisionUseCase
+} from '../../application/use-cases/product/SourceLineageUseCases.js';
 
 export interface SourcesRoutesOptions {
   readonly createSourceUseCase: CreateSourceUseCase;
@@ -28,6 +46,13 @@ export interface SourcesRoutesOptions {
   readonly getSourceRevisionUseCase: GetSourceRevisionUseCase;
   readonly appendSourceRevisionUseCase: AppendSourceRevisionUseCase;
   readonly updateSourceMetadataUseCase: UpdateSourceMetadataUseCase;
+  readonly setActiveSourceRevisionUseCase?: SetActiveSourceRevisionUseCase;
+  readonly archiveSourceUseCase?: ArchiveSourceUseCase;
+  readonly diffSourceRevisionsUseCase?: DiffSourceRevisionsUseCase;
+  readonly listSourceLocatorsUseCase?: ListSourceLocatorsUseCase;
+  readonly resolveSourceLocatorUseCase?: ResolveSourceLocatorUseCase;
+  readonly getSourceImpactUseCase?: GetSourceImpactUseCase;
+  readonly resolvePlanningSourceSelectionUseCase?: ResolvePlanningSourceSelectionUseCase;
   readonly authorizer?: IAuthorizationPolicy;
 }
 
@@ -80,7 +105,27 @@ function assertHeaderProductMatchesPath(request: FastifyRequest, productId: stri
   }
 }
 
-function formatRevisionSummary(rec: SourceRevisionRecord['revision']) {
+function buildSupersededByMap(
+  revisions: readonly SourceRevisionRecord['revision'][]
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const rev of revisions) {
+    if (rev.supersedes) {
+      map.set(rev.supersedes, rev.id);
+    }
+  }
+  return map;
+}
+
+function formatRevisionSummary(
+  rec: SourceRevisionRecord['revision'],
+  source?: SourceRecord,
+  supersededByMap?: ReadonlyMap<string, string>
+) {
+  const status = source
+    ? classifySourceRevisionStatus(source, rec.id, source.latestRevision?.id)
+    : undefined;
+  const supersededBy = supersededByMap?.get(rec.id);
   return {
     id: rec.id,
     sourceId: rec.sourceId,
@@ -88,6 +133,8 @@ function formatRevisionSummary(rec: SourceRevisionRecord['revision']) {
     contentHash: rec.contentHash,
     capturedAt: rec.capturedAt,
     ...(rec.supersedes !== undefined ? { supersedes: rec.supersedes } : {}),
+    ...(supersededBy !== undefined ? { supersededBy } : {}),
+    ...(status !== undefined ? { status } : {}),
     ...(rec.originalFilename !== undefined ? { originalFilename: rec.originalFilename } : {}),
     ...(rec.mimeType !== undefined ? { mimeType: rec.mimeType } : {}),
     ...(rec.byteCount !== undefined ? { byteCount: rec.byteCount } : {}),
@@ -104,13 +151,18 @@ function formatSourceSummary(source: SourceRecord) {
     title: source.title,
     category: source.category,
     ...(source.description !== undefined ? { description: source.description } : {}),
+    lifecycleState: source.lifecycleState,
+    ...(source.activeRevisionId !== undefined ? { activeRevisionId: source.activeRevisionId } : {}),
+    ...(source.archivedAt !== undefined ? { archivedAt: source.archivedAt } : {}),
+    ...(source.archivedBy !== undefined ? { archivedBy: source.archivedBy } : {}),
+    ...(source.archiveRationale !== undefined ? { archiveRationale: source.archiveRationale } : {}),
     ...(source.createdAt !== undefined ? { createdAt: source.createdAt } : {}),
     ...(source.createdBy !== undefined ? { createdBy: source.createdBy } : {}),
     ...(source.updatedAt !== undefined ? { updatedAt: source.updatedAt } : {}),
     ...(source.updatedBy !== undefined ? { updatedBy: source.updatedBy } : {}),
     revisionCount: source.revisionCount,
     ...(source.latestRevision !== undefined
-      ? { latestRevision: formatRevisionSummary(source.latestRevision) }
+      ? { latestRevision: formatRevisionSummary(source.latestRevision, source) }
       : {})
   };
 }
@@ -206,13 +258,18 @@ export async function sourcesRoutes(
       ...(headerInitiativeId !== undefined ? { headerInitiativeId } : {})
     });
 
+    const supersededByMap = buildSupersededByMap(result.revisions);
+
     return reply.status(200).send({
       source: formatSourceSummary(result.source),
-      revisions: result.revisions.map(formatRevisionSummary),
+      revisions: result.revisions.map((rev) =>
+        formatRevisionSummary(rev, result.source, supersededByMap)
+      ),
       activeRevision: {
-        ...formatRevisionSummary(result.activeRevision.revision),
+        ...formatRevisionSummary(result.activeRevision.revision, result.source, supersededByMap),
         rawText: result.activeRevision.rawText,
-        locatorCount: result.activeRevision.locatorIndex.length
+        locatorCount: result.activeRevision.locatorIndex.length,
+        locators: [...result.activeRevision.locatorIndex]
       }
     });
   });
@@ -234,7 +291,8 @@ export async function sourcesRoutes(
       return reply.status(200).send({
         ...formatRevisionSummary(rev.revision),
         rawText: rev.rawText,
-        locatorCount: rev.locatorIndex.length
+        locatorCount: rev.locatorIndex.length,
+        locators: [...rev.locatorIndex]
       });
     }
   );
@@ -254,6 +312,9 @@ export async function sourcesRoutes(
       ...(body.intakeMethod !== undefined ? { intakeMethod: body.intakeMethod } : {}),
       ...(body.originalFilename !== undefined ? { originalFilename: body.originalFilename } : {}),
       ...(body.mimeType !== undefined ? { mimeType: body.mimeType } : {}),
+      ...(body.supersedesRevisionId !== undefined
+        ? { supersedesRevisionId: body.supersedesRevisionId }
+        : {}),
       content: body.content,
       actorId: request.actor?.id ?? 'operator',
       ...(headerInitiativeId !== undefined ? { headerInitiativeId } : {})
@@ -261,7 +322,7 @@ export async function sourcesRoutes(
 
     return reply.status(result.deduplicated ? 200 : 201).send({
       source: formatSourceSummary(result.source),
-      revision: formatRevisionSummary(result.revisionRecord.revision),
+      revision: formatRevisionSummary(result.revisionRecord.revision, result.source),
       rawText: result.revisionRecord.rawText,
       locatorCount: result.revisionRecord.locatorIndex.length,
       deduplicated: result.deduplicated
@@ -291,4 +352,207 @@ export async function sourcesRoutes(
       source: formatSourceSummary(updated)
     });
   });
+
+  if (options.setActiveSourceRevisionUseCase) {
+    const useCase = options.setActiveSourceRevisionUseCase;
+    app.post(
+      '/api/products/:productId/sources/:sourceId/active-revision',
+      async (request, reply) => {
+        if (options.authorizer) {
+          options.authorizer.authorize(request.actor!, 'product:manage');
+        }
+        const params = SourceParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const headerInitiativeId = readOptionalHeader(request, 'x-initiative-id');
+        const body = SetActiveSourceRevisionRequestDtoSchema.parse(request.body);
+
+        const result = await useCase.execute({
+          productId: params.productId,
+          sourceId: params.sourceId,
+          revisionId: body.revisionId,
+          actorId: request.actor?.id ?? 'operator',
+          ...(headerInitiativeId !== undefined ? { headerInitiativeId } : {})
+        });
+
+        return reply.status(200).send({
+          source: formatSourceSummary(result.source),
+          activeRevision: {
+            ...formatRevisionSummary(result.activeRevision.revision, result.source),
+            rawText: result.activeRevision.rawText,
+            locatorCount: result.activeRevision.locatorIndex.length,
+            locators: [...result.activeRevision.locatorIndex]
+          }
+        });
+      }
+    );
+  }
+
+  if (options.archiveSourceUseCase) {
+    const useCase = options.archiveSourceUseCase;
+    app.post('/api/products/:productId/sources/:sourceId/archive', async (request, reply) => {
+      if (options.authorizer) {
+        options.authorizer.authorize(request.actor!, 'product:manage');
+      }
+      const params = SourceParamsSchema.parse(request.params);
+      assertHeaderProductMatchesPath(request, params.productId);
+      const headerInitiativeId = readOptionalHeader(request, 'x-initiative-id');
+      const body = ArchiveSourceRequestDtoSchema.parse(request.body);
+
+      const archived = await useCase.execute({
+        productId: params.productId,
+        sourceId: params.sourceId,
+        rationale: body.rationale,
+        actorId: request.actor?.id ?? 'operator',
+        ...(headerInitiativeId !== undefined ? { headerInitiativeId } : {})
+      });
+
+      return reply.status(200).send({
+        source: formatSourceSummary(archived)
+      });
+    });
+  }
+
+  if (options.diffSourceRevisionsUseCase) {
+    const useCase = options.diffSourceRevisionsUseCase;
+    const DiffQuerySchema = z.object({
+      fromRevisionId: z.string().min(1),
+      toRevisionId: z.string().min(1)
+    });
+    app.get('/api/products/:productId/sources/:sourceId/diff', async (request, reply) => {
+      const params = SourceParamsSchema.parse(request.params);
+      assertHeaderProductMatchesPath(request, params.productId);
+      const headerInitiativeId = readOptionalHeader(request, 'x-initiative-id');
+      const query = DiffQuerySchema.parse(request.query ?? {});
+
+      const diff = await useCase.execute({
+        productId: params.productId,
+        sourceId: params.sourceId,
+        fromRevisionId: query.fromRevisionId,
+        toRevisionId: query.toRevisionId,
+        ...(headerInitiativeId !== undefined ? { headerInitiativeId } : {})
+      });
+
+      return reply.status(200).send(diff);
+    });
+  }
+
+  if (options.listSourceLocatorsUseCase) {
+    const useCase = options.listSourceLocatorsUseCase;
+    app.get(
+      '/api/products/:productId/sources/:sourceId/revisions/:revisionId/locators',
+      async (request, reply) => {
+        const params = SourceRevisionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const headerInitiativeId = readOptionalHeader(request, 'x-initiative-id');
+
+        const result = await useCase.execute({
+          productId: params.productId,
+          sourceId: params.sourceId,
+          revisionId: params.revisionId,
+          ...(headerInitiativeId !== undefined ? { headerInitiativeId } : {})
+        });
+
+        return reply.status(200).send({
+          sourceId: result.source.id,
+          revisionId: result.revision.revision.id,
+          revision: result.revision.revision.revision,
+          contentHash: result.revision.revision.contentHash,
+          status: result.status,
+          locators: [...result.revision.locatorIndex]
+        });
+      }
+    );
+  }
+
+  if (options.resolveSourceLocatorUseCase) {
+    const useCase = options.resolveSourceLocatorUseCase;
+    const ResolveLocatorQuerySchema = z.object({
+      locator: z.string()
+    });
+    app.get(
+      '/api/products/:productId/sources/:sourceId/revisions/:revisionId/locators/resolve',
+      async (request, reply) => {
+        const params = SourceRevisionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const headerInitiativeId = readOptionalHeader(request, 'x-initiative-id');
+        const query = ResolveLocatorQuerySchema.parse(request.query ?? {});
+
+        const result = await useCase.execute({
+          productId: params.productId,
+          sourceId: params.sourceId,
+          revisionId: params.revisionId,
+          locator: query.locator,
+          ...(headerInitiativeId !== undefined ? { headerInitiativeId } : {})
+        });
+
+        return reply.status(200).send({
+          sourceId: result.source.id,
+          revisionId: result.revision.revision.id,
+          revision: result.revision.revision.revision,
+          contentHash: result.revision.revision.contentHash,
+          status: result.status,
+          locator: result.locator
+        });
+      }
+    );
+  }
+
+  if (options.getSourceImpactUseCase) {
+    const useCase = options.getSourceImpactUseCase;
+    app.get('/api/products/:productId/sources/:sourceId/impact', async (request, reply) => {
+      const params = SourceParamsSchema.parse(request.params);
+      assertHeaderProductMatchesPath(request, params.productId);
+      const headerInitiativeId = readOptionalHeader(request, 'x-initiative-id');
+
+      const result = await useCase.execute({
+        productId: params.productId,
+        sourceId: params.sourceId,
+        ...(headerInitiativeId !== undefined ? { headerInitiativeId } : {})
+      });
+
+      return reply.status(200).send({
+        source: formatSourceSummary(result.source),
+        affectedBaselines: [...result.affectedBaselines],
+        affectedRequirementRevisions: [...result.affectedRequirementRevisions],
+        staleness: result.staleness
+      });
+    });
+  }
+
+  if (options.resolvePlanningSourceSelectionUseCase) {
+    const useCase = options.resolvePlanningSourceSelectionUseCase;
+    app.post('/api/products/:productId/sources/resolve-selection', async (request, reply) => {
+      const params = ProductParamsSchema.parse(request.params);
+      assertHeaderProductMatchesPath(request, params.productId);
+      const headerInitiativeId = readOptionalHeader(request, 'x-initiative-id');
+      const body = ResolveSourceSelectionRequestDtoSchema.parse(request.body);
+
+      if (
+        headerInitiativeId !== undefined &&
+        body.initiativeId !== undefined &&
+        body.initiativeId !== headerInitiativeId
+      ) {
+        throw new InvalidScopeError(
+          `X-Initiative-Id header ('${headerInitiativeId}') conflicts with body initiativeId ('${body.initiativeId}')`
+        );
+      }
+      const effectiveInitiativeId = body.initiativeId ?? headerInitiativeId;
+      const productId = createProductId(params.productId);
+      const scope = effectiveInitiativeId
+        ? createInitiativeScope(productId, effectiveInitiativeId)
+        : createProductScope(productId);
+
+      const result = await useCase.execute({
+        scope,
+        selections: body.selections,
+        selectionMode: body.selectionMode
+      });
+
+      return reply.status(200).send({
+        selectionMode: result.selectionMode,
+        resolvedSelections: [...result.resolvedSelections],
+        staleness: result.staleness
+      });
+    });
+  }
 }
