@@ -72,7 +72,7 @@ test.describe('Product Knowledge Intake and Source Management', () => {
     await expect(page.getByTestId('sources-list')).toContainText('DESIGN.md');
 
     // Select DESIGN.md again after reload
-    await page.getByTestId('sources-list').getByText('DESIGN.md').click();
+    await page.getByTestId('sources-list').getByText('DESIGN.md', { exact: true }).first().click();
     await expect(page.getByTestId('detail-source-title')).toHaveText('DESIGN.md');
     await expect(page.getByTestId('active-revision-hash')).toHaveText(r1Hash!);
 
