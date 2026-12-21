@@ -79,6 +79,7 @@ import {
   createProductId,
   createInitiative,
   createInitiativeId,
+  createRegisteredRepository,
   createRegisteredRepositoryId,
   createLegacyProduct,
   createLegacyInitiative,
@@ -96,6 +97,12 @@ import {
   type Initiative,
   type InitiativeId,
   type InitiativeLifecycleState,
+  type RegisteredRepository,
+  type RegisteredRepositoryId,
+  type RepositoryProvider,
+  type RegisteredRepositoryStatus,
+  type RepositoryRefreshStatus,
+  type RepositoryVisibility,
   type PlanningScope,
   type InitiativeScope,
   type DesignArtifactKind,
@@ -581,6 +588,246 @@ export class PostgresRequirementsRepository
         initiative.archivedBy ?? null,
         initiative.archiveRationale ?? null,
         initiative.productId
+      ]
+    );
+  }
+
+  // --- REGISTERED REPOSITORIES ---
+
+  private mapRegisteredRepositoryRow(row: {
+    id: string;
+    product_id: string;
+    provider: string;
+    repository_slug: string;
+    external_repository_id: string | null;
+    default_branch: string | null;
+    visibility: string | null;
+    access_mode: string;
+    status: string;
+    refresh_status: string;
+    last_verified_at: string | Date | null;
+    last_refreshed_at: string | Date | null;
+    last_verified_commit_sha: string | null;
+    last_refresh_error_code: string | null;
+    last_refresh_error_message: string | null;
+    registered_at: string | Date;
+    registered_by: string;
+    archived_at: string | Date | null;
+    archived_by: string | null;
+    archive_rationale: string | null;
+  }): RegisteredRepository {
+    const toIso = (val: string | Date): string => (val instanceof Date ? val.toISOString() : val);
+    return createRegisteredRepository({
+      id: createRegisteredRepositoryId(row.id),
+      productId: createProductId(row.product_id),
+      provider: row.provider as RepositoryProvider,
+      repositorySlug: row.repository_slug,
+      externalRepositoryId: row.external_repository_id ?? undefined,
+      defaultBranch: row.default_branch ?? undefined,
+      visibility: (row.visibility as RepositoryVisibility | null) ?? undefined,
+      accessMode: 'read-only',
+      status: row.status as RegisteredRepositoryStatus,
+      refreshStatus: row.refresh_status as RepositoryRefreshStatus,
+      lastVerifiedAt: row.last_verified_at ? createInstant(toIso(row.last_verified_at)) : undefined,
+      lastRefreshedAt: row.last_refreshed_at
+        ? createInstant(toIso(row.last_refreshed_at))
+        : undefined,
+      lastVerifiedCommitSha: row.last_verified_commit_sha ?? undefined,
+      lastRefreshErrorCode: row.last_refresh_error_code ?? undefined,
+      lastRefreshErrorMessage: row.last_refresh_error_message ?? undefined,
+      registeredAt: createInstant(toIso(row.registered_at)),
+      registeredBy: createActorId(row.registered_by),
+      archivedAt: row.archived_at ? createInstant(toIso(row.archived_at)) : undefined,
+      archivedBy: row.archived_by ? createActorId(row.archived_by) : undefined,
+      archiveRationale: row.archive_rationale ?? undefined
+    });
+  }
+
+  async saveRegisteredRepository(repository: RegisteredRepository): Promise<void> {
+    try {
+      await this.activeDb.query(
+        `INSERT INTO registered_repositories (
+          id, product_id, provider, repository_slug, external_repository_id,
+          default_branch, visibility, access_mode, status, refresh_status,
+          last_verified_at, last_refreshed_at, last_verified_commit_sha,
+          last_refresh_error_code, last_refresh_error_message,
+          registered_at, registered_by, archived_at, archived_by, archive_rationale
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20);`,
+        [
+          repository.id,
+          repository.productId,
+          repository.provider,
+          repository.repositorySlug,
+          repository.externalRepositoryId ?? null,
+          repository.defaultBranch ?? null,
+          repository.visibility ?? null,
+          repository.accessMode,
+          repository.status,
+          repository.refreshStatus ?? 'PENDING',
+          repository.lastVerifiedAt ?? null,
+          repository.lastRefreshedAt ?? null,
+          repository.lastVerifiedCommitSha ?? null,
+          repository.lastRefreshErrorCode ?? null,
+          repository.lastRefreshErrorMessage ?? null,
+          repository.registeredAt,
+          repository.registeredBy,
+          repository.archivedAt ?? null,
+          repository.archivedBy ?? null,
+          repository.archiveRationale ?? null
+        ]
+      );
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        throw new ImmutableRecordConflictError(
+          `registered_repositories/${repository.id}`,
+          `Registered repository '${repository.id}' or active slug '${repository.repositorySlug}' already exists`
+        );
+      }
+      throw err;
+    }
+  }
+
+  async getRegisteredRepository(
+    id: RegisteredRepositoryId | string,
+    productId?: ProductId | string
+  ): Promise<RegisteredRepository | undefined> {
+    assertSafeIdentifier(id, 'repositoryId');
+    const params: unknown[] = [id.trim()];
+    let sql = `SELECT * FROM registered_repositories WHERE id = $1`;
+    if (productId !== undefined) {
+      assertSafeIdentifier(productId, 'productId');
+      sql += ` AND product_id = $2`;
+      params.push(productId.trim());
+    }
+    const result = await this.activeDb.query<{
+      id: string;
+      product_id: string;
+      provider: string;
+      repository_slug: string;
+      external_repository_id: string | null;
+      default_branch: string | null;
+      visibility: string | null;
+      access_mode: string;
+      status: string;
+      refresh_status: string;
+      last_verified_at: string | Date | null;
+      last_refreshed_at: string | Date | null;
+      last_verified_commit_sha: string | null;
+      last_refresh_error_code: string | null;
+      last_refresh_error_message: string | null;
+      registered_at: string | Date;
+      registered_by: string;
+      archived_at: string | Date | null;
+      archived_by: string | null;
+      archive_rationale: string | null;
+    }>(`${sql};`, params);
+    if (result.rows.length === 0) return undefined;
+    return this.mapRegisteredRepositoryRow(result.rows[0]);
+  }
+
+  async getRegisteredRepositoryBySlug(
+    productId: ProductId | string,
+    provider: RepositoryProvider,
+    repositorySlug: string
+  ): Promise<RegisteredRepository | undefined> {
+    assertSafeIdentifier(productId, 'productId');
+    const result = await this.activeDb.query<{
+      id: string;
+      product_id: string;
+      provider: string;
+      repository_slug: string;
+      external_repository_id: string | null;
+      default_branch: string | null;
+      visibility: string | null;
+      access_mode: string;
+      status: string;
+      refresh_status: string;
+      last_verified_at: string | Date | null;
+      last_refreshed_at: string | Date | null;
+      last_verified_commit_sha: string | null;
+      last_refresh_error_code: string | null;
+      last_refresh_error_message: string | null;
+      registered_at: string | Date;
+      registered_by: string;
+      archived_at: string | Date | null;
+      archived_by: string | null;
+      archive_rationale: string | null;
+    }>(
+      `SELECT * FROM registered_repositories
+       WHERE product_id = $1 AND provider = $2 AND LOWER(repository_slug) = LOWER($3) AND status = 'ACTIVE';`,
+      [productId.trim(), provider, repositorySlug.trim()]
+    );
+    if (result.rows.length === 0) return undefined;
+    return this.mapRegisteredRepositoryRow(result.rows[0]);
+  }
+
+  async listRegisteredRepositories(
+    productId: ProductId | string,
+    options?: { readonly includeArchived?: boolean }
+  ): Promise<readonly RegisteredRepository[]> {
+    assertSafeIdentifier(productId, 'productId');
+    const includeArchived = options?.includeArchived ?? false;
+    const sql = includeArchived
+      ? `SELECT * FROM registered_repositories WHERE product_id = $1 ORDER BY registered_at ASC, id ASC;`
+      : `SELECT * FROM registered_repositories WHERE product_id = $1 AND status = 'ACTIVE' ORDER BY registered_at ASC, id ASC;`;
+    const result = await this.activeDb.query<{
+      id: string;
+      product_id: string;
+      provider: string;
+      repository_slug: string;
+      external_repository_id: string | null;
+      default_branch: string | null;
+      visibility: string | null;
+      access_mode: string;
+      status: string;
+      refresh_status: string;
+      last_verified_at: string | Date | null;
+      last_refreshed_at: string | Date | null;
+      last_verified_commit_sha: string | null;
+      last_refresh_error_code: string | null;
+      last_refresh_error_message: string | null;
+      registered_at: string | Date;
+      registered_by: string;
+      archived_at: string | Date | null;
+      archived_by: string | null;
+      archive_rationale: string | null;
+    }>(sql, [productId.trim()]);
+    return Object.freeze(result.rows.map((r) => this.mapRegisteredRepositoryRow(r)));
+  }
+
+  async updateRegisteredRepository(repository: RegisteredRepository): Promise<void> {
+    await this.activeDb.query(
+      `UPDATE registered_repositories
+       SET external_repository_id = $3,
+           default_branch = $4,
+           visibility = $5,
+           status = $6,
+           refresh_status = $7,
+           last_verified_at = $8,
+           last_refreshed_at = $9,
+           last_verified_commit_sha = $10,
+           last_refresh_error_code = $11,
+           last_refresh_error_message = $12,
+           archived_at = $13,
+           archived_by = $14,
+           archive_rationale = $15
+       WHERE id = $1 AND product_id = $2;`,
+      [
+        repository.id,
+        repository.productId,
+        repository.externalRepositoryId ?? null,
+        repository.defaultBranch ?? null,
+        repository.visibility ?? null,
+        repository.status,
+        repository.refreshStatus ?? 'PENDING',
+        repository.lastVerifiedAt ?? null,
+        repository.lastRefreshedAt ?? null,
+        repository.lastVerifiedCommitSha ?? null,
+        repository.lastRefreshErrorCode ?? null,
+        repository.lastRefreshErrorMessage ?? null,
+        repository.archivedAt ?? null,
+        repository.archivedBy ?? null,
+        repository.archiveRationale ?? null
       ]
     );
   }

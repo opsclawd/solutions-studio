@@ -175,6 +175,7 @@ export class RestoreService {
         DELETE FROM source_revisions;
         DELETE FROM sources;
         DELETE FROM initiatives;
+        DELETE FROM registered_repositories;
         DELETE FROM products;
         DELETE FROM schema_migrations;
       `);
@@ -248,7 +249,43 @@ export class RestoreService {
         );
       }
 
-      // 1c. initiatives
+      // 1c. registered_repositories
+      const registeredRepoRows = await loadRows('registered_repositories');
+      for (const row of registeredRepoRows) {
+        await tx.query(
+          `INSERT INTO registered_repositories (
+             id, product_id, provider, repository_slug, external_repository_id,
+             default_branch, visibility, access_mode, status, refresh_status,
+             last_verified_at, last_refreshed_at, last_verified_commit_sha,
+             last_refresh_error_code, last_refresh_error_message,
+             registered_at, registered_by, archived_at, archived_by, archive_rationale
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20);`,
+          [
+            row.id,
+            row.product_id,
+            row.provider,
+            row.repository_slug,
+            row.external_repository_id ?? null,
+            row.default_branch ?? null,
+            row.visibility ?? null,
+            row.access_mode ?? 'read-only',
+            row.status,
+            row.refresh_status ?? 'PENDING',
+            row.last_verified_at ?? null,
+            row.last_refreshed_at ?? null,
+            row.last_verified_commit_sha ?? null,
+            row.last_refresh_error_code ?? null,
+            row.last_refresh_error_message ?? null,
+            row.registered_at,
+            row.registered_by,
+            row.archived_at ?? null,
+            row.archived_by ?? null,
+            row.archive_rationale ?? null
+          ]
+        );
+      }
+
+      // 1d. initiatives
       const initiativeRows = await loadRows('initiatives');
       for (const row of initiativeRows) {
         await tx.query(

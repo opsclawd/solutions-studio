@@ -11,7 +11,11 @@ import {
   createInstant,
   createProduct,
   createProductId,
-  createRegisteredRepository
+  createRegisteredRepository,
+  markRepositoryRefreshStale,
+  recordRepositoryVerificationFailure,
+  recordRepositoryVerificationSuccess,
+  validateCommitSha
 } from '../../../src/index.js';
 
 describe('RegisteredRepository entity', () => {
@@ -156,5 +160,70 @@ describe('RegisteredRepository entity', () => {
     expect(() => archiveRegisteredRepository(archived, { archivedBy: 'founder-1' })).toThrow(
       ArchivedScopeMutationError
     );
+  });
+
+  it('validates commit SHAs and records verification success, failure, and stale transitions', () => {
+    const validSha = '0123456789abcdef0123456789abcdef01234567';
+    expect(validateCommitSha(` ${validSha} `)).toBe(validSha);
+    expect(() => validateCommitSha('main')).toThrow(DomainError);
+    expect(() => validateCommitSha('0123456789ABCDEF0123456789abcdef01234567')).toThrow(
+      DomainError
+    );
+    expect(() => validateCommitSha('012345')).toThrow(DomainError);
+
+    const repo = createRegisteredRepository({
+      id: 'repo-1',
+      productId: 'prod-1',
+      provider: 'github',
+      repositorySlug: 'acme/alpha-app',
+      registeredBy: 'founder-1'
+    });
+    expect(repo.refreshStatus).toBe('PENDING');
+
+    const verifiedAt = createInstant('2026-01-02T00:00:00.000Z');
+    const verified = recordRepositoryVerificationSuccess(repo, {
+      externalRepositoryId: '987654',
+      defaultBranch: 'main',
+      visibility: 'private',
+      commitSha: validSha,
+      verifiedAt
+    });
+    expect(verified.refreshStatus).toBe('VERIFIED');
+    expect(verified.externalRepositoryId).toBe('987654');
+    expect(verified.visibility).toBe('private');
+    expect(verified.lastVerifiedCommitSha).toBe(validSha);
+    expect(verified.lastVerifiedAt).toBe(verifiedAt);
+    expect(verified.lastRefreshedAt).toBe(verifiedAt);
+
+    const failedAt = createInstant('2026-01-03T00:00:00.000Z');
+    const failed = recordRepositoryVerificationFailure(verified, {
+      errorCode: 'REPOSITORY_RATE_LIMITED',
+      errorMessage: 'Rate limit exceeded',
+      failedAt
+    });
+    expect(failed.refreshStatus).toBe('FAILED');
+    expect(failed.lastRefreshErrorCode).toBe('REPOSITORY_RATE_LIMITED');
+    expect(failed.lastRefreshErrorMessage).toBe('Rate limit exceeded');
+    expect(failed.lastVerifiedCommitSha).toBe(validSha);
+
+    const stale = markRepositoryRefreshStale(failed);
+    expect(stale.refreshStatus).toBe('STALE');
+
+    const archived = archiveRegisteredRepository(stale, { archivedBy: 'founder-1' });
+    expect(() =>
+      recordRepositoryVerificationSuccess(archived, {
+        externalRepositoryId: '987654',
+        defaultBranch: 'main',
+        visibility: 'public',
+        commitSha: validSha
+      })
+    ).toThrow(ArchivedScopeMutationError);
+    expect(() =>
+      recordRepositoryVerificationFailure(archived, {
+        errorCode: 'ERR',
+        errorMessage: 'msg'
+      })
+    ).toThrow(ArchivedScopeMutationError);
+    expect(() => markRepositoryRefreshStale(archived)).toThrow(ArchivedScopeMutationError);
   });
 });

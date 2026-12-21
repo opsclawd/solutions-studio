@@ -36,6 +36,12 @@ import {
   UnknownScopedBinaryObjectError
 } from '../application/use-cases/product/ProductErrors.js';
 import {
+  DuplicateRegisteredRepositoryError,
+  RepositoryIdentityMismatchError,
+  UnknownRepositoryError,
+  UnsupportedRepositoryProviderError
+} from '../application/use-cases/product/RepositoryErrors.js';
+import {
   EmptySourceContentError,
   SourceContentTooLargeError,
   SourceLimitExceededError,
@@ -109,6 +115,19 @@ import {
   NonZeroExitError,
   GenerationGatewayError
 } from '../application/ports/generation/GenerationErrors.js';
+import {
+  RepositoryAccessDeniedError,
+  RepositoryInvalidIdentifierError,
+  RepositoryMutationForbiddenError,
+  RepositoryNotAllowlistedError,
+  RepositoryNotFoundError,
+  RepositoryRateLimitError,
+  RepositoryReaderError,
+  RepositoryTimeoutError,
+  RepositoryUnavailableError,
+  RepositoryUnsafeEndpointError,
+  RepositoryUnsafePathError
+} from '../application/ports/repository/RepositoryReaderErrors.js';
 import { redactSensitiveText } from '../application/ports/observability/RedactionUtils.js';
 
 export interface MappedErrorResponse {
@@ -917,6 +936,163 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
       body: {
         code: 'CONCURRENCY_CONFLICT',
         message: error.message
+      }
+    };
+  }
+
+  if (error instanceof UnknownRepositoryError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'REPOSITORY_NOT_FOUND',
+        message: redactSensitiveText(error.message),
+        details: { repositoryId: error.repositoryId, productId: error.productId }
+      }
+    };
+  }
+
+  if (error instanceof DuplicateRegisteredRepositoryError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'DUPLICATE_REGISTERED_REPOSITORY',
+        message: redactSensitiveText(error.message),
+        details: {
+          productId: error.productId,
+          provider: error.provider,
+          repositorySlug: error.repositorySlug
+        }
+      }
+    };
+  }
+
+  if (error instanceof UnsupportedRepositoryProviderError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'UNSUPPORTED_REPOSITORY_PROVIDER',
+        message: redactSensitiveText(error.message),
+        details: { provider: error.provider }
+      }
+    };
+  }
+
+  if (error instanceof RepositoryIdentityMismatchError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'REPOSITORY_IDENTITY_MISMATCH',
+        message: redactSensitiveText(error.message),
+        details: {
+          repositoryId: error.repositoryId,
+          expectedExternalId: error.expectedExternalId,
+          observedExternalId: error.observedExternalId
+        }
+      }
+    };
+  }
+
+  if (error instanceof RepositoryNotAllowlistedError) {
+    return {
+      statusCode: 403,
+      body: {
+        code: 'REPOSITORY_NOT_ALLOWLISTED',
+        message: redactSensitiveText(error.message),
+        details: { repositorySlug: error.repositorySlug }
+      }
+    };
+  }
+
+  if (error instanceof RepositoryAccessDeniedError) {
+    return {
+      statusCode: 403,
+      body: {
+        code: 'REPOSITORY_ACCESS_DENIED',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof RepositoryNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'REPOSITORY_NOT_FOUND',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof RepositoryRateLimitError) {
+    return {
+      statusCode: 429,
+      body: {
+        code: 'REPOSITORY_RATE_LIMITED',
+        message: redactSensitiveText(error.message),
+        ...(error.retryAfterSeconds !== undefined
+          ? { details: { retryAfterSeconds: error.retryAfterSeconds } }
+          : {})
+      }
+    };
+  }
+
+  if (error instanceof RepositoryUnsafeEndpointError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'REPOSITORY_UNSAFE_ENDPOINT',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof RepositoryUnsafePathError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'REPOSITORY_UNSAFE_PATH',
+        message: redactSensitiveText(error.message),
+        details: { unsafePath: error.unsafePath }
+      }
+    };
+  }
+
+  if (error instanceof RepositoryInvalidIdentifierError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'REPOSITORY_INVALID_IDENTIFIER',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof RepositoryTimeoutError) {
+    return {
+      statusCode: 504,
+      body: {
+        code: 'REPOSITORY_TIMEOUT',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof RepositoryMutationForbiddenError) {
+    return {
+      statusCode: 403,
+      body: {
+        code: 'REPOSITORY_MUTATION_FORBIDDEN',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof RepositoryUnavailableError || error instanceof RepositoryReaderError) {
+    return {
+      statusCode: 502,
+      body: {
+        code: 'REPOSITORY_UNAVAILABLE',
+        message: redactSensitiveText(error.message)
       }
     };
   }
