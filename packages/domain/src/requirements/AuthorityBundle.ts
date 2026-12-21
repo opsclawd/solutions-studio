@@ -2,6 +2,11 @@ import type { RequirementsBaseline } from './RequirementsBaseline.js';
 import type { RequirementRevision } from './RequirementRevision.js';
 import type { PolicyConstraintRevision } from './PolicyConstraintRevision.js';
 import { DomainError } from './errors.js';
+import { resolveInitiativeScope } from '../product/Scope.js';
+import {
+  assertPolicyConstraintVisibleToInitiative,
+  assertSameInitiativeScope
+} from '../product/ScopeInvariants.js';
 
 export interface AuthorityBundle {
   readonly baseline: RequirementsBaseline;
@@ -56,6 +61,23 @@ export function createAuthorityBundle(params: {
         `Policy constraint revision ${pol.id} in AuthorityBundle must have state=ACCEPTED`
       );
     }
+  }
+
+  // Invariant 4: Scope ownership consistency across baseline, requirements, and policy constraints
+  const effectiveScope = resolveInitiativeScope(params.baseline.scope);
+  for (const req of requirements) {
+    assertSameInitiativeScope(
+      effectiveScope,
+      req.scope,
+      `AuthorityBundle requirement revision '${req.id}'`
+    );
+  }
+  for (const pol of policyConstraints) {
+    assertPolicyConstraintVisibleToInitiative(
+      pol.scope,
+      effectiveScope,
+      `AuthorityBundle policy constraint revision '${pol.id}'`
+    );
   }
 
   return Object.freeze({

@@ -17,6 +17,10 @@ import {
 import type { BacklogExportMappingId } from './ids.js';
 import { createBacklogExportMappingId } from './ids.js';
 import { InvalidBacklogMappingError } from './errors.js';
+import type { InitiativeScope } from '../product/Scope.js';
+import { resolveInitiativeScope } from '../product/Scope.js';
+import type { RegisteredRepositoryId } from '../product/ids.js';
+import { createRegisteredRepositoryId } from '../product/ids.js';
 
 export interface BacklogExportHistoryEntry {
   readonly exportVersion: number;
@@ -53,6 +57,8 @@ export interface BacklogExportMapping {
   readonly exportedBy: ActorId;
   readonly metadata?: Readonly<Record<string, unknown>>;
   readonly history?: readonly BacklogExportHistoryEntry[];
+  readonly scope?: InitiativeScope;
+  readonly targetRepositoryId?: RegisteredRepositoryId;
 }
 
 export interface CreateBacklogExportMappingParams {
@@ -74,6 +80,8 @@ export interface CreateBacklogExportMappingParams {
   readonly exportedBy: ActorId | string;
   readonly metadata?: Readonly<Record<string, unknown>>;
   readonly history?: readonly BacklogExportHistoryEntry[];
+  readonly scope?: InitiativeScope;
+  readonly targetRepositoryId?: RegisteredRepositoryId | string;
 }
 
 const SHA256_REGEX = /^[a-f0-9]{64}$/i;
@@ -364,6 +372,12 @@ export function createBacklogExportMapping(
     metadata = Object.freeze({ ...params.metadata });
   }
 
+  const scope = params.scope !== undefined ? resolveInitiativeScope(params.scope) : undefined;
+  const targetRepositoryId =
+    params.targetRepositoryId !== undefined
+      ? createRegisteredRepositoryId(params.targetRepositoryId)
+      : undefined;
+
   return Object.freeze({
     id,
     storyId,
@@ -382,6 +396,8 @@ export function createBacklogExportMapping(
     exportedAt,
     exportedBy,
     metadata,
-    history: frozenHistory
+    history: frozenHistory,
+    ...(scope !== undefined ? { scope } : {}),
+    ...(targetRepositoryId !== undefined ? { targetRepositoryId } : {})
   });
 }

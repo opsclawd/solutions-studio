@@ -4,6 +4,11 @@ import {
   BaselineExportStalenessReportDtoSchema
 } from '../backlog/schemas.js';
 import {
+  BinaryEvidenceDescriptorDtoSchema,
+  InitiativeScopeDtoSchema,
+  PlanningScopeDtoSchema
+} from '../product/schemas.js';
+import {
   REQUIREMENT_CATEGORIES,
   REQUIREMENT_ORIGINS,
   CANDIDATE_REQUIREMENT_ORIGINS,
@@ -35,7 +40,8 @@ export const PolicyConstraintRevisionDtoSchema = z.object({
   state: PolicyConstraintStateSchema,
   createdAt: InstantDtoSchema,
   createdBy: z.string().min(1),
-  supersedes: z.string().min(1).optional()
+  supersedes: z.string().min(1).optional(),
+  scope: PlanningScopeDtoSchema.optional()
 });
 
 export const CreatePolicyConstraintRevisionRequestDtoSchema = z.object({
@@ -61,11 +67,13 @@ export const EvidenceReferenceDtoSchema = z.object({
 
 export const SourceDtoSchema = z.object({
   id: z.string().min(1),
-  sourceType: SourceTypeSchema
+  sourceType: SourceTypeSchema,
+  scope: PlanningScopeDtoSchema.optional()
 });
 
 export const RequirementDtoSchema = z.object({
-  id: z.string().min(1)
+  id: z.string().min(1),
+  scope: InitiativeScopeDtoSchema.optional()
 });
 
 export const SourceRevisionDtoSchema = z.object({
@@ -75,7 +83,9 @@ export const SourceRevisionDtoSchema = z.object({
   contentHash: z.string().min(1),
   capturedAt: InstantDtoSchema,
   verifiedAt: InstantDtoSchema.optional(),
-  supersedes: z.string().min(1).optional()
+  supersedes: z.string().min(1).optional(),
+  scope: PlanningScopeDtoSchema.optional(),
+  binaryEvidence: BinaryEvidenceDescriptorDtoSchema.optional()
 });
 
 export const RequirementRevisionDtoSchema = z.object({
@@ -94,7 +104,8 @@ export const RequirementRevisionDtoSchema = z.object({
   originatingProjectionId: z.string().min(1).optional(),
   affectedActors: z.array(z.string().min(1)).optional(),
   dependencies: z.array(z.string().min(1)).optional(),
-  supersedes: z.string().min(1).optional()
+  supersedes: z.string().min(1).optional(),
+  scope: InitiativeScopeDtoSchema.optional()
 });
 
 export const RequirementsBaselineDtoSchema = z.object({
@@ -102,7 +113,8 @@ export const RequirementsBaselineDtoSchema = z.object({
   requirementRevisions: z.array(z.string().min(1)),
   policyConstraintRevisions: z.array(z.string().min(1)).optional(),
   createdAt: InstantDtoSchema,
-  createdBy: z.string().min(1)
+  createdBy: z.string().min(1),
+  scope: InitiativeScopeDtoSchema.optional()
 });
 
 export const ListRequirementsBaselinesResponseDtoSchema = z.array(RequirementsBaselineDtoSchema);
@@ -117,7 +129,8 @@ export const CandidateFindingDtoSchema = z.object({
   rationale: z.string().optional(),
   actorId: z.string().min(1).optional(),
   baselineId: z.string().min(1).optional(),
-  originatingProjectionId: z.string().min(1).optional()
+  originatingProjectionId: z.string().min(1).optional(),
+  scope: InitiativeScopeDtoSchema.optional()
 });
 
 export const CandidateEvidenceRefDtoSchema = EvidenceReferenceDtoSchema;
@@ -270,6 +283,7 @@ export const ProjectionMetadataDtoSchema = z.object({
   policyConstraintRevisionIds: z.array(z.string().min(1)).optional(),
   engineeringDecisionIds: z.array(z.string().min(1)).optional(),
   artifactType: z.string().min(1),
+  scope: InitiativeScopeDtoSchema.optional(),
   declaredProvenance: z.object({
     baselineId: z.string().min(1),
     requirementRevisionIds: z.array(z.string().min(1)).min(1),
@@ -298,7 +312,8 @@ export const ProjectionRecordDtoSchema = z.object({
   artifactType: z.string().min(1),
   content: z.string().min(1),
   metadata: ProjectionMetadataDtoSchema,
-  createdAt: InstantDtoSchema
+  createdAt: InstantDtoSchema,
+  scope: InitiativeScopeDtoSchema.optional()
 });
 
 export const AcceptRequirementRequestDtoSchema = z.object({
@@ -448,7 +463,8 @@ export const EngineeringDecisionDtoSchema = z.object({
   acceptedBy: z.string().min(1).optional(),
   acceptedAt: InstantDtoSchema.optional(),
   supersedes: z.string().min(1).optional(),
-  transitionRationale: z.string().min(1).optional()
+  transitionRationale: z.string().min(1).optional(),
+  scope: InitiativeScopeDtoSchema.optional()
 });
 
 export const CreateEngineeringDecisionRequestDtoSchema = z.object({
@@ -511,7 +527,8 @@ export const StoryDtoSchema = z.object({
   dependencies: z.array(z.string().min(1)).optional(),
   version: z.number().int().positive().optional(),
   metadata: ProjectionMetadataDtoSchema.optional(),
-  createdAt: InstantDtoSchema
+  createdAt: InstantDtoSchema,
+  scope: InitiativeScopeDtoSchema.optional()
 });
 
 export const GenerateStoryRequestDtoSchema = z.object({
