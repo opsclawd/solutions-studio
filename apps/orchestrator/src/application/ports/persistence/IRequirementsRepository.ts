@@ -19,6 +19,9 @@ import type {
   EngineeringDecision,
   EngineeringDecisionState,
   SourceType,
+  SourceCategory,
+  SourceIntakeMethod,
+  KnowledgeSourceMimeType,
   FindingDisposition,
   RequirementReviewState,
   RequirementResolutionState,
@@ -75,6 +78,44 @@ export interface CaptureSourceRevisionInput {
   readonly capturedAt?: Instant;
   readonly actorId?: ActorId;
   readonly scope?: PlanningScope;
+  readonly title?: string;
+  readonly category?: SourceCategory;
+  readonly description?: string;
+  readonly originalFilename?: string;
+  readonly mimeType?: KnowledgeSourceMimeType;
+  readonly intakeMethod?: SourceIntakeMethod;
+  readonly byteCount?: number;
+}
+
+export interface SourceRecord {
+  readonly id: SourceId;
+  readonly sourceType: SourceType;
+  readonly scope: PlanningScope;
+  readonly title: string;
+  readonly category: SourceCategory;
+  readonly description?: string;
+  readonly createdAt?: Instant;
+  readonly createdBy?: ActorId;
+  readonly updatedAt?: Instant;
+  readonly updatedBy?: ActorId;
+  readonly revisionCount: number;
+  readonly latestRevision?: SourceRevision;
+}
+
+export interface UpdateSourceMetadataInput {
+  readonly sourceId: SourceId;
+  readonly productId: ProductId;
+  readonly title?: string;
+  readonly category?: SourceCategory;
+  readonly description?: string | null;
+  readonly updatedAt: Instant;
+  readonly updatedBy: ActorId;
+}
+
+export interface ListSourcesInProductFilter {
+  readonly scopeKind?: 'product' | 'initiative';
+  readonly initiativeId?: InitiativeId;
+  readonly category?: SourceCategory;
 }
 
 export interface FindingReconciliationRecord {
@@ -239,6 +280,17 @@ export interface IRequirementsRepository {
   migrateLegacyRecordsToScope(plan: LegacyScopeMigrationPlan): Promise<LegacyMigrationCounts>;
 
   captureSourceRevision(input: CaptureSourceRevisionInput): Promise<SourceRevisionRecord>;
+  getSource(sourceId: SourceId, productId: ProductId): Promise<SourceRecord | undefined>;
+  listSourcesInProduct(
+    productId: ProductId,
+    filter?: ListSourcesInProductFilter
+  ): Promise<readonly SourceRecord[]>;
+  listSourcesForScope(
+    scope: PlanningScope,
+    filter?: { readonly category?: SourceCategory }
+  ): Promise<readonly SourceRecord[]>;
+  updateSourceMetadata(input: UpdateSourceMetadataInput): Promise<SourceRecord>;
+  countSourcesInProduct(productId: ProductId): Promise<number>;
   getSourceRevision(
     id: SourceRevisionId,
     scope?: PlanningScope

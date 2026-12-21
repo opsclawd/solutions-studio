@@ -87,7 +87,15 @@ import {
   GetInitiativeUseCase,
   UpdateInitiativeUseCase,
   ArchiveInitiativeUseCase,
-  MigrateLegacyScopeUseCase
+  MigrateLegacyScopeUseCase,
+  CreateSourceUseCase,
+  ListSourcesUseCase,
+  GetSourceUseCase,
+  GetSourceRevisionUseCase,
+  AppendSourceRevisionUseCase,
+  UpdateSourceMetadataUseCase,
+  resolveSourceIntakeLimits,
+  type SourceIntakeLimits
 } from '../application/use-cases/product/index.js';
 import { buildServer } from './server.js';
 
@@ -120,6 +128,7 @@ export interface ComposeHttpServerOptions {
   readonly openApiValidatorGateway?: IOpenApiValidatorGateway;
   readonly gherkinValidatorGateway?: IGherkinValidatorGateway;
   readonly fastifyOptions?: FastifyServerOptions;
+  readonly sourceIntakeLimits?: Partial<SourceIntakeLimits>;
   // Use cases overrides (e.g. for testing)
   readonly compileUseCase?: CompileRequirementsUseCase;
   readonly reconcileUseCase?: ReconcileRequirementsUseCase;
@@ -529,6 +538,16 @@ export function composeOrchestratorHttpServer(
   const updateInitiativeUseCase = new UpdateInitiativeUseCase(repository);
   const archiveInitiativeUseCase = new ArchiveInitiativeUseCase(repository);
   const migrateLegacyScopeUseCase = new MigrateLegacyScopeUseCase(repository);
+  const sourceIntakeLimits = resolveSourceIntakeLimits(options.sourceIntakeLimits);
+  const createSourceUseCase = new CreateSourceUseCase(repository, sourceIntakeLimits);
+  const listSourcesUseCase = new ListSourcesUseCase(repository, sourceIntakeLimits);
+  const getSourceUseCase = new GetSourceUseCase(repository);
+  const getSourceRevisionUseCase = new GetSourceRevisionUseCase(repository);
+  const appendSourceRevisionUseCase = new AppendSourceRevisionUseCase(
+    repository,
+    sourceIntakeLimits
+  );
+  const updateSourceMetadataUseCase = new UpdateSourceMetadataUseCase(repository);
 
   const dbClient: ISqlDatabaseClient | undefined =
     options.dbClient ??
@@ -597,7 +616,13 @@ export function composeOrchestratorHttpServer(
       getInitiativeUseCase,
       updateInitiativeUseCase,
       archiveInitiativeUseCase,
-      migrateLegacyScopeUseCase
+      migrateLegacyScopeUseCase,
+      createSourceUseCase,
+      listSourcesUseCase,
+      getSourceUseCase,
+      getSourceRevisionUseCase,
+      appendSourceRevisionUseCase,
+      updateSourceMetadataUseCase
     },
     options.fastifyOptions
   );

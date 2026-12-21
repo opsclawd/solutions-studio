@@ -43,6 +43,7 @@ import { dependencyGraphRoutes } from './routes/dependency-graph.js';
 import { handoffRoutes } from './routes/handoff.js';
 import { governanceRoutes } from './routes/governance.js';
 import { productsRoutes } from './routes/products.js';
+import { sourcesRoutes } from './routes/sources.js';
 import type {
   CreateProductUseCase,
   ListProductsUseCase,
@@ -54,7 +55,13 @@ import type {
   GetInitiativeUseCase,
   UpdateInitiativeUseCase,
   ArchiveInitiativeUseCase,
-  MigrateLegacyScopeUseCase
+  MigrateLegacyScopeUseCase,
+  CreateSourceUseCase,
+  ListSourcesUseCase,
+  GetSourceUseCase,
+  GetSourceRevisionUseCase,
+  AppendSourceRevisionUseCase,
+  UpdateSourceMetadataUseCase
 } from '../application/use-cases/product/index.js';
 import type { ExportBacklogUseCase } from '../application/use-cases/ExportBacklogUseCase.js';
 import type { EvaluateExportStalenessUseCase } from '../application/use-cases/EvaluateExportStalenessUseCase.js';
@@ -125,6 +132,12 @@ export interface OrchestratorServerDependencies {
   readonly updateInitiativeUseCase?: UpdateInitiativeUseCase;
   readonly archiveInitiativeUseCase?: ArchiveInitiativeUseCase;
   readonly migrateLegacyScopeUseCase?: MigrateLegacyScopeUseCase;
+  readonly createSourceUseCase?: CreateSourceUseCase;
+  readonly listSourcesUseCase?: ListSourcesUseCase;
+  readonly getSourceUseCase?: GetSourceUseCase;
+  readonly getSourceRevisionUseCase?: GetSourceRevisionUseCase;
+  readonly appendSourceRevisionUseCase?: AppendSourceRevisionUseCase;
+  readonly updateSourceMetadataUseCase?: UpdateSourceMetadataUseCase;
 }
 
 export function buildServer(
@@ -631,6 +644,25 @@ export function buildServer(
       updateInitiativeUseCase: deps.updateInitiativeUseCase,
       archiveInitiativeUseCase: deps.archiveInitiativeUseCase,
       migrateLegacyScopeUseCase: deps.migrateLegacyScopeUseCase,
+      authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.createSourceUseCase &&
+    deps.listSourcesUseCase &&
+    deps.getSourceUseCase &&
+    deps.getSourceRevisionUseCase &&
+    deps.appendSourceRevisionUseCase &&
+    deps.updateSourceMetadataUseCase
+  ) {
+    app.register(sourcesRoutes, {
+      createSourceUseCase: deps.createSourceUseCase,
+      listSourcesUseCase: deps.listSourcesUseCase,
+      getSourceUseCase: deps.getSourceUseCase,
+      getSourceRevisionUseCase: deps.getSourceRevisionUseCase,
+      appendSourceRevisionUseCase: deps.appendSourceRevisionUseCase,
+      updateSourceMetadataUseCase: deps.updateSourceMetadataUseCase,
       authorizer: deps.authorizer
     });
   }

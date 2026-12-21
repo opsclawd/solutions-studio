@@ -232,23 +232,43 @@ export class LocalStoreMigrationService {
             contentType: 'text/markdown',
             contentHash
           });
+          const sourceIndex = await this.readJsonFile<{
+            title?: string;
+            category?: string;
+            description?: string;
+            createdAt?: string;
+            createdBy?: string;
+            updatedAt?: string;
+            updatedBy?: string;
+          }>(path.join(this.sourceDir, 'source-index', `${rec.revision.sourceId}.json`));
           await this.targetDb.query(
-            `INSERT INTO sources (id, source_type, product_id, initiative_id, scope_kind)
-             VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING;`,
+            `INSERT INTO sources (
+               id, source_type, product_id, initiative_id, scope_kind,
+               title, category, description, created_at, created_by, updated_at, updated_by
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, NOW()), $10, $11, $12) ON CONFLICT (id) DO NOTHING;`,
             [
               rec.revision.sourceId,
               rec.sourceType ?? 'sop',
               scopeCols.productId,
               scopeCols.initiativeId,
-              scopeCols.scopeKind
+              scopeCols.scopeKind,
+              sourceIndex?.title ?? null,
+              sourceIndex?.category ?? null,
+              sourceIndex?.description ?? null,
+              sourceIndex?.createdAt ?? rec.revision.capturedAt ?? null,
+              sourceIndex?.createdBy ?? null,
+              sourceIndex?.updatedAt ?? null,
+              sourceIndex?.updatedBy ?? null
             ]
           );
           await this.targetDb.query(
             `INSERT INTO source_revisions (
                id, source_id, revision, content_hash, captured_at, verified_at,
                supersedes, source_type, raw_text, payload_ref, locator_index,
-               product_id, initiative_id, scope_kind
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+               product_id, initiative_id, scope_kind,
+               original_filename, mime_type, byte_count, intake_method, captured_by
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
              ON CONFLICT (id) DO NOTHING;`,
             [
               rec.revision.id,
@@ -264,7 +284,12 @@ export class LocalStoreMigrationService {
               JSON.stringify(rec.locatorIndex ?? []),
               scopeCols.productId,
               scopeCols.initiativeId,
-              scopeCols.scopeKind
+              scopeCols.scopeKind,
+              rec.revision.originalFilename ?? null,
+              rec.revision.mimeType ?? null,
+              rec.revision.byteCount ?? null,
+              rec.revision.intakeMethod ?? null,
+              rec.revision.capturedBy ?? null
             ]
           );
         }

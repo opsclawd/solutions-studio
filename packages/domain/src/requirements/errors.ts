@@ -82,3 +82,24 @@ export class StoryDependencyCycleError extends StoryDependencyGraphError {
     super(`Dependency cycle detected: [${cycle.join(' -> ')}]`);
   }
 }
+
+export class EmptySourceContentError extends DomainError {
+  constructor(message = 'Source content must be non-empty after trimming whitespace') {
+    super(message);
+  }
+}
+
+export class UnsafeSourceFilenameError extends DomainError {
+  constructor(
+    public readonly filename: string,
+    reason: string
+  ) {
+    super(`Unsafe source filename '${filename}': ${reason}`);
+  }
+}
+
+export class UnsupportedSourceFormatError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}

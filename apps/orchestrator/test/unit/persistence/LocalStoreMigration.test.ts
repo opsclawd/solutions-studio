@@ -276,4 +276,44 @@ describe('LocalStoreMigrationService', () => {
     const secondReport = await migration.migrate();
     expect(secondReport.verified).toBe(true);
   }, 30000);
+
+  it('migrates legacy source-index JSON without createdAt without violating NOT NULL constraint', async () => {
+    const sourceId = createSourceId('SRC-LEGACY-001');
+    const sourceRevRec = await sourceRepo.captureSourceRevision({
+      sourceId,
+      sourceType: 'sop',
+      markdownText: '# Legacy SOP\nContent without createdAt in index.'
+    });
+
+    // Simulate pre-#122 source-index/<sourceId>.json lacking createdAt/createdBy/updatedAt/updatedBy
+    const sourceIndexPath = path.join(tempDir, 'source-index', `${sourceId}.json`);
+    const rawIndex = JSON.parse(await fs.readFile(sourceIndexPath, 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    delete rawIndex.createdAt;
+    delete rawIndex.createdBy;
+    delete rawIndex.updatedAt;
+    delete rawIndex.updatedBy;
+    await fs.writeFile(sourceIndexPath, JSON.stringify(rawIndex, null, 2), 'utf8');
+
+    const migration = new LocalStoreMigrationService({
+      sourceDir: tempDir,
+      targetRepo,
+      targetDb: dbClient,
+      targetObjectStore: objectStore
+    });
+
+    const report = await migration.migrate();
+    expect(report.verified).toBe(true);
+    expect(report.recordCounts.sources).toBe(1);
+    expect(report.recordCounts.sourceRevisions).toBe(1);
+
+    const rows = await dbClient.query<{ created_at: Date | string }>(
+      `SELECT created_at FROM sources WHERE id = $1;`,
+      [sourceId]
+    );
+    expect(rows.rows).toHaveLength(1);
+    expect(new Date(rows.rows[0].created_at).toISOString()).toBe(sourceRevRec.revision.capturedAt);
+  }, 30000);
 });

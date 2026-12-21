@@ -9,7 +9,7 @@ export interface ScopeHeaderBarProps {
   readonly productId?: string;
   readonly initiativeId?: string;
   readonly baselineId?: string;
-  readonly currentView: 'review' | 'handoff';
+  readonly currentView: 'review' | 'handoff' | 'knowledge';
 }
 
 export function ScopeHeaderBar({
@@ -66,17 +66,21 @@ export function ScopeHeaderBar({
           ← Products
         </Link>
         <span className="text-slate-500">|</span>
-        {productId && initiativeId ? (
+        {productId ? (
           <>
             <span>
               <span className="text-slate-400">Product:</span>{' '}
               <strong className="text-white">{product?.name ?? productId}</strong>
             </span>
-            <span className="text-slate-500">/</span>
-            <span>
-              <span className="text-slate-400">Initiative:</span>{' '}
-              <strong className="text-white">{initiative?.name ?? initiativeId}</strong>
-            </span>
+            {initiativeId && (
+              <>
+                <span className="text-slate-500">/</span>
+                <span>
+                  <span className="text-slate-400">Initiative:</span>{' '}
+                  <strong className="text-white">{initiative?.name ?? initiativeId}</strong>
+                </span>
+              </>
+            )}
             {isReadOnly ? (
               <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/30 font-semibold">
                 {product?.isLegacy ? 'LEGACY READ-ONLY' : 'ARCHIVED READ-ONLY'}
@@ -98,6 +102,16 @@ export function ScopeHeaderBar({
       </div>
 
       <div className="flex items-center gap-3">
+        <Link
+          href={`/knowledge${qs ? `?${qs}` : ''}`}
+          className={`px-2.5 py-1 rounded transition ${
+            currentView === 'knowledge'
+              ? 'bg-indigo-600 text-white font-semibold'
+              : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          Knowledge
+        </Link>
         <Link
           href={`/review${qs ? `?${qs}` : ''}`}
           className={`px-2.5 py-1 rounded transition ${
