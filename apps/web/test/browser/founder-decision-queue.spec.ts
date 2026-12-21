@@ -44,15 +44,16 @@ test.describe('Founder Decision Queue & Authenticated Authority', () => {
       {
         title: 'Billing Export',
         markdownText:
-          '# Billing Export\nOperators can trigger billing export of all customer invoices.'
+          '# Billing Export\n\nOperators can trigger billing export of all customer invoices.'
       },
       {
-        title: 'Account Cleanup',
-        markdownText: '# Account Cleanup\nOperators can purge inactive accounts on demand.'
+        title: 'Purge Inactive Accounts',
+        markdownText:
+          '# Purge Inactive Accounts\n\nOperators can purge inactive accounts on demand.'
       },
       {
-        title: 'Token Management',
-        markdownText: '# Token Management\nOperators can revoke active API tokens immediately.'
+        title: 'Revoke API Tokens',
+        markdownText: '# Revoke API Tokens\n\nOperators can revoke active API tokens immediately.'
       }
     ];
     for (const src of seededSources) {
