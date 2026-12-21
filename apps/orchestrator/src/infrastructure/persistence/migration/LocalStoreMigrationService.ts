@@ -584,11 +584,11 @@ export class LocalStoreMigrationService {
           );
           await this.targetDb.query(
             `INSERT INTO requirement_revisions (
-               id, requirement_id, revision, statement, category, origin,
+               id, requirement_id, revision, statement, category, origin, evidence_basis,
                review_state, resolution_state, evidence, rationale, actor_id,
                baseline_id, originating_projection_id, affected_actors,
                dependencies, supersedes, product_id, initiative_id
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
              ON CONFLICT (id) DO NOTHING;`,
             [
               rev.id,
@@ -597,6 +597,7 @@ export class LocalStoreMigrationService {
               rev.statement,
               rev.category,
               rev.origin,
+              rev.evidenceBasis ?? null,
               rev.reviewState,
               rev.resolutionState,
               JSON.stringify(rev.evidence ?? []),

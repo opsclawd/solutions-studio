@@ -38,7 +38,7 @@ describe('SchemaMigrationRunner', () => {
 
     const statusAfter = await runner.status();
     expect(statusAfter.pendingCount).toBe(0);
-    expect(statusAfter.currentVersion).toBe(13);
+    expect(statusAfter.currentVersion).toBe(14);
 
     // Verify tables exist
     const tables = await db.query<{ tablename: string }>(

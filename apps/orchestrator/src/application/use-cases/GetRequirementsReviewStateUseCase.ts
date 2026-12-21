@@ -285,6 +285,48 @@ export class GetRequirementsReviewStateUseCase {
               }
             : {})
         });
+      } else if (locator.startsWith('design:') || locator.startsWith('repo:')) {
+        const isDesign = locator.startsWith('design:');
+        const revisionStatus = lookupEntry
+          ? classifySourceRevisionStatus(
+              lookupEntry.source,
+              lookupEntry.referencedRevision.id,
+              lookupEntry.activeRevision?.id
+            )
+          : undefined;
+        evidenceExcerpts.push({
+          sourceRevisionId,
+          locator,
+          headingPath: isDesign ? 'Design Artifact' : 'Repository Snapshot',
+          blockLabel: locator,
+          text: isDesign
+            ? `Design evidence reference: ${locator}`
+            : `Repository snapshot evidence reference: ${locator}`,
+          startLine: 1,
+          endLine: 1,
+          ...(lookupEntry
+            ? {
+                sourceId: lookupEntry.source.id,
+                ...(lookupEntry.source.title !== undefined
+                  ? { sourceTitle: lookupEntry.source.title }
+                  : {}),
+                sourceType: lookupEntry.source.sourceType,
+                ...(lookupEntry.source.category !== undefined
+                  ? { sourceCategory: lookupEntry.source.category }
+                  : {}),
+                revisionNumber: lookupEntry.referencedRevision.revision,
+                contentHash: lookupEntry.referencedRevision.contentHash,
+                revisionStatus,
+                ...(lookupEntry.source.activeRevisionId !== undefined
+                  ? { activeRevisionId: lookupEntry.source.activeRevisionId }
+                  : {}),
+                ...(revRec?.revision.supersedes !== undefined
+                  ? { supersedes: revRec.revision.supersedes }
+                  : {}),
+                isStale: revisionStatus !== undefined && revisionStatus !== 'ACTIVE'
+              }
+            : {})
+        });
       }
     };
 

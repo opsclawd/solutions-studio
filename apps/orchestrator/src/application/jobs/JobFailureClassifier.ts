@@ -1,17 +1,36 @@
 import {
   ArchivedScopeMutationError,
+  ArchivedSourceAuthorityError,
   CrossScopeOwnershipError,
   DomainError,
+  HumanActorRequiredForApprovalError,
   InvalidJobCheckpointError,
   InvalidScopeError,
   JobCancelledError,
   LegacyScopeAssignmentError,
   MAX_JOB_FAILURE_MESSAGE_LENGTH,
+  RequiredContextBudgetExceededError,
+  RequiredContextUnavailableError,
   StaleJobAttemptError,
+  SupersededSourceRevisionError,
   type Instant,
   type JobAttemptId,
   type TypedJobFailure
 } from '@solutions-studio/domain';
+import {
+  FabricatedVisualObservationError,
+  IncompleteCompilationContextError,
+  InvalidCandidateReferenceError,
+  InvalidEvidencelessOriginError,
+  MalformedGenerationOutputError,
+  UnknownSourceRevisionError,
+  UnresolvedLocatorError,
+  UnresolvedRequirementKeyError
+} from '../use-cases/CompileRequirementsErrors.js';
+import {
+  ContextEvidenceIntegrityError,
+  UnknownContextManifestError
+} from '../use-cases/product/ContextAssemblyErrors.js';
 import { ProviderRateLimitError } from '../ports/backlog/BacklogExportErrors.js';
 import {
   AuthenticationOrConfigError,
@@ -146,6 +165,65 @@ export function classifyJobFailure(
       ...base,
       category: 'checkpoint-corruption',
       code: 'CHECKPOINT_INVALID',
+      retryable: false
+    });
+  }
+
+  if (error instanceof MalformedGenerationOutputError) {
+    return Object.freeze({
+      ...base,
+      category: 'validation-error',
+      code: 'MALFORMED_GENERATION_OUTPUT',
+      retryable: true
+    });
+  }
+
+  if (error instanceof FabricatedVisualObservationError) {
+    return Object.freeze({
+      ...base,
+      category: 'validation-error',
+      code: 'FABRICATED_VISUAL_OBSERVATION',
+      retryable: false
+    });
+  }
+
+  if (
+    error instanceof UnknownSourceRevisionError ||
+    error instanceof UnresolvedLocatorError ||
+    error instanceof InvalidEvidencelessOriginError ||
+    error instanceof UnresolvedRequirementKeyError ||
+    error instanceof InvalidCandidateReferenceError
+  ) {
+    return Object.freeze({
+      ...base,
+      category: 'validation-error',
+      code: 'INVALID_CANDIDATE_REFERENCE',
+      retryable: false
+    });
+  }
+
+  if (
+    error instanceof IncompleteCompilationContextError ||
+    error instanceof RequiredContextUnavailableError ||
+    error instanceof RequiredContextBudgetExceededError ||
+    error instanceof ContextEvidenceIntegrityError ||
+    error instanceof UnknownContextManifestError ||
+    error instanceof ArchivedSourceAuthorityError ||
+    error instanceof SupersededSourceRevisionError
+  ) {
+    return Object.freeze({
+      ...base,
+      category: 'validation-error',
+      code: 'INCOMPLETE_COMPILATION_CONTEXT',
+      retryable: false
+    });
+  }
+
+  if (error instanceof HumanActorRequiredForApprovalError) {
+    return Object.freeze({
+      ...base,
+      category: 'validation-error',
+      code: 'HUMAN_ACTOR_REQUIRED',
       retryable: false
     });
   }

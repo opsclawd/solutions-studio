@@ -6,13 +6,16 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import type {
   BackgroundJobAttemptDto,
   BackgroundJobDto,
+  CandidateFindingDto,
   ContextManifestSummaryDto,
-  DiscoverySessionDto
+  DiscoverySessionDto,
+  RequirementRevisionDto
 } from '@solutions-studio/contracts';
 import { ScopeHeaderBar } from '../../products/components/ScopeHeaderBar';
 import { listContextManifests } from '../../knowledge/api/contextManifestsApi';
 import {
   cancelBackgroundJob,
+  compileDiscoverySession,
   getDiscoverySession,
   listDiscoverySessions,
   resumeBackgroundJob,
@@ -53,6 +56,10 @@ export function DiscoveryWorkspace({
   );
   const [latestJob, setLatestJob] = useState<BackgroundJobDto | undefined>(undefined);
   const [attempts, setAttempts] = useState<readonly BackgroundJobAttemptDto[]>([]);
+  const [compiledRequirements, setCompiledRequirements] = useState<
+    readonly RequirementRevisionDto[]
+  >([]);
+  const [compiledFindings, setCompiledFindings] = useState<readonly CandidateFindingDto[]>([]);
 
   const [title, setTitle] = useState('');
   const [featureIntentSummary, setFeatureIntentSummary] = useState('');
@@ -102,6 +109,8 @@ export function DiscoveryWorkspace({
         setSelectedSession(detail.session);
         setLatestJob(detail.latestJob);
         setAttempts(detail.attempts);
+        setCompiledRequirements(detail.compiledRequirements ?? []);
+        setCompiledFindings(detail.compiledFindings ?? []);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load discovery session detail');
       }
@@ -120,6 +129,8 @@ export function DiscoveryWorkspace({
       setSelectedSession(undefined);
       setLatestJob(undefined);
       setAttempts([]);
+      setCompiledRequirements([]);
+      setCompiledFindings([]);
     }
   }, [loadSessionDetail, productId, selectedSessionId]);
 
@@ -184,6 +195,8 @@ export function DiscoveryWorkspace({
       setSelectedSession(res.session);
       setLatestJob(res.job);
       setAttempts([]);
+      setCompiledRequirements([]);
+      setCompiledFindings([]);
       selectSessionInUrl(res.session.id);
       await loadSessionsAndManifests();
     } catch (err) {
@@ -220,6 +233,29 @@ export function DiscoveryWorkspace({
       await loadSessionsAndManifests();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to resume job');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleRecompile = async () => {
+    if (!selectedSession) return;
+    setBusyAction(true);
+    setError(undefined);
+    setBanner(undefined);
+    try {
+      const res = await compileDiscoverySession(productId, selectedSession.id, {}, initiativeId);
+      setBanner(
+        res.idempotentReplay
+          ? `Idempotent replay: reused compile job ${res.job.id}`
+          : `Started repeat compilation job ${res.job.id}`
+      );
+      setSelectedSession(res.session);
+      setLatestJob(res.job);
+      await loadSessionDetail(selectedSession.id);
+      await loadSessionsAndManifests();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to re-compile discovery session');
     } finally {
       setBusyAction(false);
     }
@@ -423,10 +459,20 @@ export function DiscoveryWorkspace({
                         {selectedSession.featureIntentDigest.slice(0, 12)}…
                       </code>
                     </span>
+                    {selectedSession.featureIntentSourceRevisionId && (
+                      <span>
+                        Intent Revision:{' '}
+                        <code className="text-gray-700" data-testid="intent-source-revision-id">
+                          {selectedSession.featureIntentSourceRevisionId}
+                        </code>
+                      </span>
+                    )}
                     {selectedSession.contextManifestId && (
                       <span>
                         Pinned Context:{' '}
-                        <code className="text-gray-700">{selectedSession.contextManifestId}</code>
+                        <code className="text-gray-700" data-testid="session-context-manifest-id">
+                          {selectedSession.contextManifestId}
+                        </code>
                       </span>
                     )}
                     <span>
@@ -434,6 +480,31 @@ export function DiscoveryWorkspace({
                       <strong className="text-gray-700">{selectedSession.jobIds.length}</strong>
                     </span>
                   </div>
+
+                  {selectedSession.scope.kind === 'initiative' && (
+                    <div className="flex flex-wrap items-center gap-3 pt-2">
+                      <button
+                        type="button"
+                        disabled={
+                          busyAction ||
+                          latestJob?.status === 'queued' ||
+                          latestJob?.status === 'running'
+                        }
+                        onClick={() => void handleRecompile()}
+                        data-testid="recompile-discovery-button"
+                        className="px-3 py-1.5 text-xs font-semibold bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        Re-compile Candidates
+                      </button>
+                      <Link
+                        href={`/review?productId=${encodeURIComponent(productId)}&initiativeId=${encodeURIComponent(selectedSession.scope.initiativeId)}`}
+                        data-testid="open-review-workspace-link"
+                        className="px-3 py-1.5 text-xs font-semibold border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50"
+                      >
+                        Open Review Workspace
+                      </Link>
+                    </div>
+                  )}
                 </div>
 
                 {latestJob && (
@@ -444,6 +515,67 @@ export function DiscoveryWorkspace({
                     onCancel={handleCancelJob}
                     onResume={handleResumeJob}
                   />
+                )}
+
+                {selectedSession.scope.kind === 'initiative' && (
+                  <div
+                    data-testid="compiled-candidates-panel"
+                    className="bg-white border border-gray-200 rounded-xl p-5 space-y-3 shadow-sm"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-bold text-gray-900">
+                        Compiled Candidate Requirements ({compiledRequirements.length})
+                      </h3>
+                      <span className="text-xs text-gray-500">
+                        Findings: {compiledFindings.length}
+                      </span>
+                    </div>
+
+                    {compiledRequirements.length === 0 ? (
+                      <p className="text-xs text-gray-500">
+                        No compiled candidate requirements yet.
+                      </p>
+                    ) : (
+                      <ul className="space-y-2" data-testid="compiled-requirements-list">
+                        {compiledRequirements.map((req) => (
+                          <li
+                            key={req.id}
+                            data-testid={`compiled-req-${req.id}`}
+                            className="p-3 border border-gray-200 rounded-lg space-y-1.5"
+                          >
+                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                                {req.category}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">
+                                {req.origin}
+                              </span>
+                              {req.evidenceBasis && (
+                                <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 font-semibold">
+                                  {req.evidenceBasis}
+                                </span>
+                              )}
+                              <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-semibold">
+                                {req.reviewState} / {req.resolutionState}
+                              </span>
+                              <span className="font-mono text-gray-400 ml-auto">
+                                {req.id} (rev {req.revision})
+                              </span>
+                            </div>
+                            <p className="text-sm text-gray-900">{req.statement}</p>
+                            {req.evidence.length > 0 && (
+                              <div className="text-[11px] text-gray-500 font-mono">
+                                Evidence:{' '}
+                                {req.evidence
+                                  .map((e) => `${e.sourceRevisionId}:${e.locator}`)
+                                  .join(', ')}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 )}
               </>
             ) : (

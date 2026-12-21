@@ -1,5 +1,11 @@
-import type { ActorId, Instant } from '../requirements/ids.js';
-import type { ContextManifestId } from '../product/ids.js';
+import type { ActorId, Instant, SourceId, SourceRevisionId } from '../requirements/ids.js';
+import type {
+  ContextManifestId,
+  DesignArtifactRevisionId,
+  RegisteredRepositoryId,
+  RepositorySnapshotId
+} from '../product/ids.js';
+import type { ConfirmedDesignObservation } from '../discovery/ConfirmedDesignObservation.js';
 import { CONTEXT_OPERATION_TYPES } from '../product/ContextManifest.js';
 import type { PlanningScope } from '../product/Scope.js';
 import { isLegacyScope, validatePlanningScope } from '../product/Scope.js';
@@ -41,6 +47,7 @@ export const JOB_FAILURE_CATEGORIES = [
 export type JobFailureCategory = (typeof JOB_FAILURE_CATEGORIES)[number];
 
 export const JOB_RESULT_REFERENCE_KINDS = [
+  'source-revision',
   'context-manifest',
   'discovery-session',
   'requirement-revision',
@@ -80,6 +87,21 @@ export interface JobModelRuntime {
   readonly modelId?: string;
 }
 
+export interface JobCompilationConfig {
+  readonly featureIntentSourceId?: SourceId;
+  readonly featureIntentSourceRevisionId?: SourceRevisionId;
+  readonly repositoryId?: RegisteredRepositoryId;
+  readonly repositorySnapshotId?: RepositorySnapshotId;
+  readonly requiredSourceIds?: readonly SourceId[];
+  readonly excludedSourceIds?: readonly SourceId[];
+  readonly selectedSourceRevisionIds?: Readonly<Record<string, SourceRevisionId>>;
+  readonly productDesignSystemRevisionId?: DesignArtifactRevisionId;
+  readonly initiativeDesignPackageRevisionId?: DesignArtifactRevisionId;
+  readonly requireDesignArtifacts?: boolean;
+  readonly requireRepositorySnapshot?: boolean;
+  readonly confirmedDesignObservations?: readonly ConfirmedDesignObservation[];
+}
+
 export interface JobInputManifest {
   readonly operationType: JobKind;
   readonly scope: PlanningScope;
@@ -89,6 +111,7 @@ export interface JobInputManifest {
   readonly inputDigest: string;
   readonly parametersSummary: string;
   readonly modelRuntime?: JobModelRuntime;
+  readonly compilationConfig?: JobCompilationConfig;
 }
 
 export interface JobResultReference {
@@ -231,6 +254,7 @@ export function createJobInputManifest(input: {
   readonly inputDigest: string;
   readonly parametersSummary: string;
   readonly modelRuntime?: JobModelRuntime;
+  readonly compilationConfig?: JobCompilationConfig;
 }): JobInputManifest {
   const scope = assertNonLegacyJobScope(input.scope);
 
@@ -275,6 +299,75 @@ export function createJobInputManifest(input: {
           modelRuntime: Object.freeze({
             ...(input.modelRuntime.providerId ? { providerId: input.modelRuntime.providerId } : {}),
             ...(input.modelRuntime.modelId ? { modelId: input.modelRuntime.modelId } : {})
+          })
+        }
+      : {}),
+    ...(input.compilationConfig
+      ? {
+          compilationConfig: Object.freeze({
+            ...(input.compilationConfig.featureIntentSourceId
+              ? { featureIntentSourceId: input.compilationConfig.featureIntentSourceId }
+              : {}),
+            ...(input.compilationConfig.featureIntentSourceRevisionId
+              ? {
+                  featureIntentSourceRevisionId:
+                    input.compilationConfig.featureIntentSourceRevisionId
+                }
+              : {}),
+            ...(input.compilationConfig.repositoryId
+              ? { repositoryId: input.compilationConfig.repositoryId }
+              : {}),
+            ...(input.compilationConfig.repositorySnapshotId
+              ? { repositorySnapshotId: input.compilationConfig.repositorySnapshotId }
+              : {}),
+            ...(input.compilationConfig.requiredSourceIds
+              ? {
+                  requiredSourceIds: Object.freeze([...input.compilationConfig.requiredSourceIds])
+                }
+              : {}),
+            ...(input.compilationConfig.excludedSourceIds
+              ? {
+                  excludedSourceIds: Object.freeze([...input.compilationConfig.excludedSourceIds])
+                }
+              : {}),
+            ...(input.compilationConfig.selectedSourceRevisionIds
+              ? {
+                  selectedSourceRevisionIds: Object.freeze({
+                    ...input.compilationConfig.selectedSourceRevisionIds
+                  })
+                }
+              : {}),
+            ...(input.compilationConfig.productDesignSystemRevisionId
+              ? {
+                  productDesignSystemRevisionId:
+                    input.compilationConfig.productDesignSystemRevisionId
+                }
+              : {}),
+            ...(input.compilationConfig.initiativeDesignPackageRevisionId
+              ? {
+                  initiativeDesignPackageRevisionId:
+                    input.compilationConfig.initiativeDesignPackageRevisionId
+                }
+              : {}),
+            ...(input.compilationConfig.requireDesignArtifacts !== undefined
+              ? {
+                  requireDesignArtifacts: input.compilationConfig.requireDesignArtifacts
+                }
+              : {}),
+            ...(input.compilationConfig.requireRepositorySnapshot !== undefined
+              ? {
+                  requireRepositorySnapshot: input.compilationConfig.requireRepositorySnapshot
+                }
+              : {}),
+            ...(input.compilationConfig.confirmedDesignObservations
+              ? {
+                  confirmedDesignObservations: Object.freeze(
+                    input.compilationConfig.confirmedDesignObservations.map((obs) =>
+                      Object.freeze({ ...obs })
+                    )
+                  )
+                }
+              : {})
           })
         }
       : {})

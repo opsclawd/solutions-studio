@@ -2,6 +2,8 @@ import type {
   BackgroundJobDetailResponseDto,
   BackgroundJobDto,
   CancelBackgroundJobRequestDto,
+  CompileDiscoverySessionRequestDto,
+  CompileDiscoverySessionResponseDto,
   DiscoverySessionDetailResponseDto,
   DiscoverySessionStatusDto,
   JobKindDto,
@@ -38,6 +40,22 @@ export async function startDiscoverySession(
       method: 'POST',
       body: JSON.stringify(body),
       scope: { productId, ...(body.initiativeId ? { initiativeId: body.initiativeId } : {}) }
+    }
+  );
+}
+
+export async function compileDiscoverySession(
+  productId: string,
+  sessionId: string,
+  body: CompileDiscoverySessionRequestDto = {},
+  initiativeId?: string
+): Promise<CompileDiscoverySessionResponseDto> {
+  return apiClient<CompileDiscoverySessionResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/compile`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
     }
   );
 }

@@ -10,6 +10,7 @@ import {
   type BackgroundJobId,
   type DiscoverySession,
   type DiscoverySessionId,
+  type IdempotencyKey,
   type Instant,
   type JobAttemptId,
   type JobKind,
@@ -28,6 +29,7 @@ import type { ISqlDatabaseClient } from '../../../application/ports/persistence/
 import {
   BackgroundJobNotFoundError,
   DiscoverySessionNotFoundError,
+  type AttachJobToSessionAtomicInput,
   type BackgroundJobFilter,
   type ClaimNextQueuedJobInput,
   type CommitJobCheckpointInput,
@@ -166,6 +168,137 @@ export class PostgresBackgroundJobRepository implements IBackgroundJobRepository
       job: existingJob,
       idempotentReplay: true
     };
+  }
+
+  async findJobByIdempotencyKey(
+    scope: PlanningScope,
+    kind: JobKind,
+    idempotencyKey: IdempotencyKey
+  ): Promise<BackgroundJob | undefined> {
+    const idempotencyScopeKey = buildIdempotencyScopeKey(scope, kind, idempotencyKey);
+    if (!idempotencyScopeKey) {
+      return undefined;
+    }
+    const existingJobRes = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM background_jobs WHERE idempotency_scope_key = $1`,
+      [idempotencyScopeKey]
+    );
+    if (existingJobRes.rows.length === 0) {
+      return undefined;
+    }
+    return parseJsonPayload<BackgroundJob>(existingJobRes.rows[0].payload_json);
+  }
+
+  async attachJobToSessionAtomic(
+    input: AttachJobToSessionAtomicInput
+  ): Promise<CreateSessionAndJobAtomicResult> {
+    const idempotencyScopeKey = buildIdempotencyScopeKey(
+      input.job.scope,
+      input.job.kind,
+      input.job.idempotencyKey
+    );
+
+    try {
+      return await this.db.transaction(async (client) => {
+        if (idempotencyScopeKey) {
+          const existingJob = await this.findReplayByIdempotencyKey(
+            client,
+            idempotencyScopeKey,
+            input.job.inputManifest.inputDigest,
+            input.job.idempotencyKey ?? ''
+          );
+          if (existingJob) {
+            return this.resolveSessionForReplay(client, existingJob, input.sessionId);
+          }
+        }
+
+        const res = await client.query<PayloadRow>(
+          `SELECT payload_json FROM discovery_sessions WHERE id = $1 AND product_id = $2 FOR UPDATE`,
+          [input.sessionId, input.productId]
+        );
+        if (res.rows.length === 0) {
+          throw new DiscoverySessionNotFoundError(input.sessionId);
+        }
+
+        const current = parseJsonPayload<DiscoverySession>(res.rows[0].payload_json);
+        const restSession = { ...current };
+        delete (restSession as { waitingDecisionSummary?: unknown }).waitingDecisionSummary;
+
+        const updatedSession: DiscoverySession = Object.freeze({
+          ...restSession,
+          ...(input.featureIntentSummary !== undefined
+            ? { featureIntentSummary: input.featureIntentSummary }
+            : {}),
+          ...(input.featureIntentDigest !== undefined
+            ? { featureIntentDigest: input.featureIntentDigest }
+            : {}),
+          ...(input.featureIntentSourceRevisionId !== undefined
+            ? { featureIntentSourceRevisionId: input.featureIntentSourceRevisionId }
+            : {}),
+          ...(input.contextManifestId !== undefined
+            ? { contextManifestId: input.contextManifestId }
+            : {}),
+          ...(input.contextManifestHash !== undefined
+            ? { contextManifestHash: input.contextManifestHash }
+            : {}),
+          status: 'active',
+          latestJobId: input.job.id,
+          jobIds: Object.freeze(
+            current.jobIds.includes(input.job.id)
+              ? current.jobIds
+              : [...current.jobIds, input.job.id]
+          ),
+          updatedAt: input.job.createdAt,
+          version: current.version + 1
+        });
+
+        await client.query(
+          `UPDATE discovery_sessions
+           SET feature_intent_digest = $1,
+               context_manifest_id = $2,
+               context_manifest_hash = $3,
+               status = $4,
+               latest_job_id = $5,
+               updated_at = $6::timestamptz,
+               version = $7,
+               payload_json = $8::jsonb
+           WHERE id = $9 AND product_id = $10`,
+          [
+            updatedSession.featureIntentDigest,
+            updatedSession.contextManifestId ?? null,
+            updatedSession.contextManifestHash ?? null,
+            updatedSession.status,
+            updatedSession.latestJobId ?? null,
+            updatedSession.updatedAt,
+            updatedSession.version,
+            JSON.stringify(updatedSession),
+            updatedSession.id,
+            updatedSession.scope.productId
+          ]
+        );
+
+        await this.insertBackgroundJob(client, input.job, idempotencyScopeKey);
+
+        return {
+          session: updatedSession,
+          job: input.job,
+          idempotentReplay: false
+        };
+      });
+    } catch (error) {
+      if (idempotencyScopeKey && isUniqueViolationError(error)) {
+        const existingJob = await this.findReplayByIdempotencyKey(
+          this.db,
+          idempotencyScopeKey,
+          input.job.inputManifest.inputDigest,
+          input.job.idempotencyKey ?? ''
+        );
+        if (existingJob) {
+          return this.resolveSessionForReplay(this.db, existingJob, input.sessionId);
+        }
+      }
+      throw error;
+    }
   }
 
   async createSessionAndJobAtomic(
@@ -1126,13 +1259,19 @@ export class PostgresBackgroundJobRepository implements IBackgroundJobRepository
     }
     await client.query(
       `UPDATE discovery_sessions
-       SET status = $1,
-           latest_job_id = $2,
-           updated_at = $3::timestamptz,
-           version = $4,
-           payload_json = $5::jsonb
-       WHERE id = $6 AND product_id = $7`,
+       SET feature_intent_digest = $1,
+           context_manifest_id = $2,
+           context_manifest_hash = $3,
+           status = $4,
+           latest_job_id = $5,
+           updated_at = $6::timestamptz,
+           version = $7,
+           payload_json = $8::jsonb
+       WHERE id = $9 AND product_id = $10`,
       [
+        synced.featureIntentDigest,
+        synced.contextManifestId ?? null,
+        synced.contextManifestHash ?? null,
         synced.status,
         synced.latestJobId ?? null,
         synced.updatedAt,

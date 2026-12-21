@@ -4,7 +4,9 @@ import type {
   BackgroundJobDetailResponseDtoSchema,
   BackgroundJobDtoSchema,
   CancelBackgroundJobRequestDtoSchema,
+  ConfirmedDesignObservationDtoSchema,
   JobAttemptOutcomeSchema,
+  JobCompilationConfigDtoSchema,
   JobFailureCategorySchema,
   JobInputManifestDtoSchema,
   JobKindSchema,
@@ -27,6 +29,8 @@ export type JobResultReferenceKindDto = z.infer<typeof JobResultReferenceKindSch
 export type JobStageCheckpointStatusDto = z.infer<typeof JobStageCheckpointStatusSchema>;
 export type JobAttemptOutcomeDto = z.infer<typeof JobAttemptOutcomeSchema>;
 export type JobModelRuntimeDto = z.infer<typeof JobModelRuntimeDtoSchema>;
+export type ConfirmedDesignObservationDto = z.infer<typeof ConfirmedDesignObservationDtoSchema>;
+export type JobCompilationConfigDto = z.infer<typeof JobCompilationConfigDtoSchema>;
 export type JobInputManifestDto = z.infer<typeof JobInputManifestDtoSchema>;
 export type JobResultReferenceDto = z.infer<typeof JobResultReferenceDtoSchema>;
 export type JobStageCheckpointDto = z.infer<typeof JobStageCheckpointDtoSchema>;

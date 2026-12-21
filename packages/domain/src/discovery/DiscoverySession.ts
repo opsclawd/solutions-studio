@@ -1,4 +1,4 @@
-import type { ActorId, Instant } from '../requirements/ids.js';
+import type { ActorId, Instant, SourceId, SourceRevisionId } from '../requirements/ids.js';
 import type { ContextManifestId } from '../product/ids.js';
 import type { PlanningScope } from '../product/Scope.js';
 import { DomainError } from '../requirements/errors.js';
@@ -35,6 +35,8 @@ export interface DiscoverySession {
   readonly title: string;
   readonly featureIntentSummary: string;
   readonly featureIntentDigest: string;
+  readonly featureIntentSourceId?: SourceId;
+  readonly featureIntentSourceRevisionId?: SourceRevisionId;
   readonly contextManifestId?: ContextManifestId;
   readonly contextManifestHash?: string;
   readonly status: DiscoverySessionStatus;
@@ -54,6 +56,8 @@ export function createDiscoverySession(input: {
   readonly title: string;
   readonly featureIntentSummary: string;
   readonly featureIntentDigest: string;
+  readonly featureIntentSourceId?: SourceId;
+  readonly featureIntentSourceRevisionId?: SourceRevisionId;
   readonly contextManifestId?: ContextManifestId;
   readonly contextManifestHash?: string;
   readonly latestJobId?: BackgroundJobId;
@@ -109,6 +113,10 @@ export function createDiscoverySession(input: {
     title,
     featureIntentSummary,
     featureIntentDigest: input.featureIntentDigest,
+    ...(input.featureIntentSourceId ? { featureIntentSourceId: input.featureIntentSourceId } : {}),
+    ...(input.featureIntentSourceRevisionId
+      ? { featureIntentSourceRevisionId: input.featureIntentSourceRevisionId }
+      : {}),
     ...(input.contextManifestId ? { contextManifestId: input.contextManifestId } : {}),
     ...(input.contextManifestHash ? { contextManifestHash: input.contextManifestHash } : {}),
     status: 'active',
@@ -177,16 +185,27 @@ export function syncDiscoverySessionWithJob(
         })
       : undefined;
 
+  const mergedResultRefs = mergeResultRefs(session.resultRefs, job.resultRefs);
+  const contextManifestRef = [...mergedResultRefs]
+    .reverse()
+    .find((ref) => ref.kind === 'context-manifest');
+
   const restSession = { ...session };
   delete (restSession as { waitingDecisionSummary?: WaitingDecisionSummary })
     .waitingDecisionSummary;
 
   return Object.freeze({
     ...restSession,
+    ...(contextManifestRef
+      ? {
+          contextManifestId: contextManifestRef.id as ContextManifestId,
+          ...(contextManifestRef.digest ? { contextManifestHash: contextManifestRef.digest } : {})
+        }
+      : {}),
     status: nextStatus,
     latestJobId: job.id,
     jobIds,
-    resultRefs: mergeResultRefs(session.resultRefs, job.resultRefs),
+    resultRefs: mergedResultRefs,
     ...(waitingDecisionSummary ? { waitingDecisionSummary } : {}),
     updatedAt: job.updatedAt,
     version: session.version + 1

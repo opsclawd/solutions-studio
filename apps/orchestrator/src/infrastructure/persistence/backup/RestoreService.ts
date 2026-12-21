@@ -667,11 +667,11 @@ export class RestoreService {
       for (const row of await loadRows('requirement_revisions')) {
         await tx.query(
           `INSERT INTO requirement_revisions (
-             id, requirement_id, revision, statement, category, origin,
+             id, requirement_id, revision, statement, category, origin, evidence_basis,
              review_state, resolution_state, evidence, rationale, actor_id,
              baseline_id, originating_projection_id, affected_actors, dependencies, supersedes,
              product_id, initiative_id
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19);`,
           [
             row.id,
             row.requirement_id,
@@ -679,6 +679,7 @@ export class RestoreService {
             row.statement,
             row.category,
             row.origin,
+            row.evidence_basis ?? null,
             row.review_state,
             row.resolution_state,
             jsonCol(row.evidence),

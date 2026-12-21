@@ -139,11 +139,12 @@ import { GenerationContextRelevanceAdvisor } from '../infrastructure/context/Gen
 import type { IBackgroundJobRepository } from '../application/ports/persistence/IBackgroundJobRepository.js';
 import { PostgresBackgroundJobRepository } from '../infrastructure/persistence/postgres/PostgresBackgroundJobRepository.js';
 import { FilesystemBackgroundJobRepository } from '../infrastructure/persistence/filesystem/FilesystemBackgroundJobRepository.js';
-import { BaselineDiscoveryStagePipeline } from '../application/jobs/BaselineDiscoveryStagePipeline.js';
+import { DiscoveryCompilationStagePipeline } from '../application/jobs/DiscoveryCompilationStagePipeline.js';
 import { BackgroundJobWorker } from '../application/jobs/BackgroundJobWorker.js';
 import type { IJobStagePipeline } from '../application/jobs/IJobStagePipeline.js';
 import type { JobKind } from '@solutions-studio/domain';
 import {
+  CompileDiscoverySessionUseCase,
   StartDiscoverySessionUseCase,
   ListDiscoverySessionsUseCase,
   GetDiscoverySessionUseCase,
@@ -274,6 +275,7 @@ export interface ComposedHttpServer {
   readonly jobRepository: IBackgroundJobRepository;
   readonly backgroundJobWorker: BackgroundJobWorker;
   readonly startDiscoverySessionUseCase: StartDiscoverySessionUseCase;
+  readonly compileDiscoverySessionUseCase: CompileDiscoverySessionUseCase;
   readonly listDiscoverySessionsUseCase: ListDiscoverySessionsUseCase;
   readonly getDiscoverySessionUseCase: GetDiscoverySessionUseCase;
   readonly listBackgroundJobsUseCase: ListBackgroundJobsUseCase;
@@ -706,10 +708,18 @@ export function composeOrchestratorHttpServer(
       ? new PostgresBackgroundJobRepository(dbClient)
       : new FilesystemBackgroundJobRepository(storeDir));
 
-  const discoveryPipeline = new BaselineDiscoveryStagePipeline(repository);
+  const discoveryPipeline = new DiscoveryCompilationStagePipeline(
+    repository,
+    assembleProductContextUseCase,
+    getContextManifestUseCase,
+    compileUseCase
+  );
   const backgroundJobWorker = new BackgroundJobWorker({
     jobRepository,
-    pipelines: new Map<JobKind, IJobStagePipeline>([['discovery', discoveryPipeline]]),
+    pipelines: new Map<JobKind, IJobStagePipeline>([
+      ['discovery', discoveryPipeline],
+      ['requirements-compile', discoveryPipeline]
+    ]),
     operationalLogger,
     telemetryRegistry
   });
@@ -722,6 +732,7 @@ export function composeOrchestratorHttpServer(
   };
 
   const startDiscoverySessionUseCase = new StartDiscoverySessionUseCase(discoveryUseCaseDeps);
+  const compileDiscoverySessionUseCase = new CompileDiscoverySessionUseCase(discoveryUseCaseDeps);
   const listDiscoverySessionsUseCase = new ListDiscoverySessionsUseCase(discoveryUseCaseDeps);
   const getDiscoverySessionUseCase = new GetDiscoverySessionUseCase(discoveryUseCaseDeps);
   const listBackgroundJobsUseCase = new ListBackgroundJobsUseCase(discoveryUseCaseDeps);
@@ -816,6 +827,7 @@ export function composeOrchestratorHttpServer(
       listContextManifestsUseCase,
       getContextManifestUseCase,
       startDiscoverySessionUseCase,
+      compileDiscoverySessionUseCase,
       listDiscoverySessionsUseCase,
       getDiscoverySessionUseCase,
       listBackgroundJobsUseCase,
@@ -899,6 +911,7 @@ export function composeOrchestratorHttpServer(
     jobRepository,
     backgroundJobWorker,
     startDiscoverySessionUseCase,
+    compileDiscoverySessionUseCase,
     listDiscoverySessionsUseCase,
     getDiscoverySessionUseCase,
     listBackgroundJobsUseCase,
