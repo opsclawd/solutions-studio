@@ -13,6 +13,10 @@ import {
   createRequirementsBaseline,
   createFindingId,
   createCandidateFinding,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
+  type InitiativeScope,
   now
 } from '@solutions-studio/domain';
 import { FilesystemRequirementsRepository } from '../../../src/infrastructure/persistence/filesystem/FilesystemRequirementsRepository.js';
@@ -27,10 +31,28 @@ describe('HTTP Boundary: Authentication & Capability Enforcement', () => {
   let fakeGen: FakeGenerationGateway;
   let fakeLinter: FakeMermaidLinterGateway;
   let app: FastifyInstance;
+  let scope: InitiativeScope;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'auth-enforcement-test-'));
     repo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const product = createProduct({
+      id: 'PROD-AUTH-TEST',
+      name: 'Auth Test Product',
+      slug: 'auth-test-product',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveProduct(product);
+    const initiative = createInitiative({
+      id: 'INIT-AUTH-TEST',
+      productId: product.id,
+      name: 'Auth Test Initiative',
+      slug: 'auth-test-initiative',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveInitiative(initiative);
+    scope = createInitiativeScope(product.id, initiative.id);
+
     fakeGen = new FakeGenerationGateway();
     fakeLinter = new FakeMermaidLinterGateway();
     fakeGen.setDefaultResponse('graph TD;\n  A[Start] --> B[Finish];');
@@ -56,6 +78,23 @@ describe('HTTP Boundary: Authentication & Capability Enforcement', () => {
     });
     app = composed.app;
     await app.ready();
+    const origInject = app.inject.bind(app);
+    app.inject = ((opts: Record<string, unknown> | string) => {
+      if (typeof opts === 'string') {
+        return origInject({
+          url: opts,
+          headers: { 'x-product-id': scope.productId, 'x-initiative-id': scope.initiativeId }
+        });
+      }
+      return origInject({
+        ...opts,
+        headers: {
+          'x-product-id': scope.productId,
+          'x-initiative-id': scope.initiativeId,
+          ...(opts.headers as Record<string, unknown> | undefined)
+        }
+      });
+    }) as typeof app.inject;
     return app;
   }
 
@@ -69,7 +108,8 @@ describe('HTTP Boundary: Authentication & Capability Enforcement', () => {
       category: 'business-rule',
       origin: 'ASSUMED',
       reviewState: 'ACCEPTED',
-      resolutionState: 'CLEAR'
+      resolutionState: 'CLEAR',
+      scope
     });
     await repo.saveRequirementRevision(reqAudited);
     await repo.appendReconciliationRecord({
@@ -82,7 +122,8 @@ describe('HTTP Boundary: Authentication & Capability Enforcement', () => {
       newReviewState: 'ACCEPTED',
       rationale: 'Initial audit approved',
       actorId: createActorId('initial-reviewer'),
-      recordedAt: now()
+      recordedAt: now(),
+      scope
     });
 
     // 2. Pending requirement for testing reconcile actions
@@ -94,7 +135,8 @@ describe('HTTP Boundary: Authentication & Capability Enforcement', () => {
       category: 'business-rule',
       origin: 'ASSUMED',
       reviewState: 'PENDING',
-      resolutionState: 'UNRESOLVED'
+      resolutionState: 'UNRESOLVED',
+      scope
     });
     await repo.saveRequirementRevision(reqPending);
 
@@ -102,7 +144,8 @@ describe('HTTP Boundary: Authentication & Capability Enforcement', () => {
     const baseline = createRequirementsBaseline({
       id: createRequirementsBaselineId('BASE-100'),
       requirements: [reqAudited],
-      createdBy: createReviewerId('initial-author')
+      createdBy: createReviewerId('initial-author'),
+      scope
     });
     await repo.saveRequirementsBaseline(baseline);
 
@@ -114,7 +157,8 @@ describe('HTTP Boundary: Authentication & Capability Enforcement', () => {
       evidence: [],
       discoveredBy: 'artifact-validation',
       disposition: 'OPEN',
-      rationale: 'Unauthenticated endpoint found'
+      rationale: 'Unauthenticated endpoint found',
+      scope
     });
     await repo.saveCandidateFinding(finding);
   }
@@ -367,7 +411,8 @@ describe('HTTP Boundary: Authentication & Capability Enforcement', () => {
       // Verify recorded audit history in repository has the authenticated actor ID
       const history = await repo.listReconciliationRecords(
         'requirement',
-        createRequirementId('REQ-200')
+        createRequirementId('REQ-200'),
+        scope
       );
       expect(history.length).toBeGreaterThan(0);
       expect(history[history.length - 1].actorId).toBe('lead-reviewer');
@@ -430,7 +475,7 @@ describe('HTTP Boundary: Authentication & Capability Enforcement', () => {
       expect(res.statusCode).toBe(200);
       const data = res.json();
       expect(data.actorId).toBe('lead-reviewer');
-      const saved = await repo.getRequirementRevision(createRequirementRevisionId(data.id));
+      const saved = await repo.getRequirementRevision(createRequirementRevisionId(data.id), scope);
       expect(saved?.actorId).toBe('lead-reviewer');
     });
 

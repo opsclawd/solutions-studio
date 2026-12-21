@@ -7,14 +7,17 @@ import {
   ResolveRequirementRequestDtoSchema
 } from '@solutions-studio/contracts';
 import { createSourceRevisionId, createEvidenceLocator } from '@solutions-studio/domain';
+import type { IRequirementsRepository } from '../../application/ports/persistence/IRequirementsRepository.js';
 import type { ReconcileRequirementsUseCase } from '../../application/use-cases/ReconcileRequirementsUseCase.js';
 import type { IAuthorizationPolicy } from '../../application/ports/identity/IAuthorizationPolicy.js';
 import { AuthenticationError } from '../../application/ports/identity/IdentityErrors.js';
 import { mapRequirementRevisionToDto } from '../dto-mappers.js';
+import { resolveInitiativeRequestScope } from '../scopeResolver.js';
 
 export interface RequirementsRoutesOptions {
   readonly reconcileUseCase: ReconcileRequirementsUseCase;
   readonly authorizer?: IAuthorizationPolicy;
+  readonly repository?: IRequirementsRepository;
 }
 
 const revisionParamsSchema = z.object({
@@ -44,11 +47,13 @@ export const requirementsRoutes: FastifyPluginAsync<RequirementsRoutesOptions> =
         options.authorizer.authorize(request.actor, 'requirements:reconcile');
       }
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
       const actorId = request.actor?.id ?? request.body.actorId;
       const result = await options.reconcileUseCase.acceptRequirement({
         revisionId: request.params.revisionId,
         ...request.body,
-        actorId
+        actorId,
+        scope
       });
       return reply.status(200).send(mapRequirementRevisionToDto(result));
     }
@@ -73,11 +78,13 @@ export const requirementsRoutes: FastifyPluginAsync<RequirementsRoutesOptions> =
         options.authorizer.authorize(request.actor, 'requirements:reconcile');
       }
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
       const actorId = request.actor?.id ?? request.body.actorId;
       const result = await options.reconcileUseCase.rejectRequirement({
         revisionId: request.params.revisionId,
         ...request.body,
-        actorId
+        actorId,
+        scope
       });
       return reply.status(200).send(mapRequirementRevisionToDto(result));
     }
@@ -102,6 +109,7 @@ export const requirementsRoutes: FastifyPluginAsync<RequirementsRoutesOptions> =
         options.authorizer.authorize(request.actor, 'requirements:reconcile');
       }
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
       const actorId = request.actor?.id ?? request.body.actorId;
       const evidence = request.body.evidence?.map((e) => ({
         sourceRevisionId: createSourceRevisionId(e.sourceRevisionId),
@@ -112,7 +120,8 @@ export const requirementsRoutes: FastifyPluginAsync<RequirementsRoutesOptions> =
         revisionId: request.params.revisionId,
         ...request.body,
         evidence,
-        actorId
+        actorId,
+        scope
       });
       return reply.status(200).send(mapRequirementRevisionToDto(result));
     }
@@ -137,11 +146,13 @@ export const requirementsRoutes: FastifyPluginAsync<RequirementsRoutesOptions> =
         options.authorizer.authorize(request.actor, 'requirements:reconcile');
       }
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
       const actorId = request.actor?.id ?? request.body.actorId;
       const result = await options.reconcileUseCase.resolveRequirement({
         revisionId: request.params.revisionId,
         ...request.body,
-        actorId
+        actorId,
+        scope
       });
       return reply.status(200).send(mapRequirementRevisionToDto(result));
     }

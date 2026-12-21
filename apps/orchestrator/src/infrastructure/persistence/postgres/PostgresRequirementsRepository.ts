@@ -67,7 +67,33 @@ import {
   type BacklogExportMapping,
   type BacklogExportMappingId,
   type BacklogExportHistoryEntry,
-  createBacklogExportMapping
+  createBacklogExportMapping,
+  createProduct,
+  createProductId,
+  createInitiative,
+  createInitiativeId,
+  createRegisteredRepositoryId,
+  createLegacyProduct,
+  createLegacyInitiative,
+  isReservedLegacyProductId,
+  isReservedLegacyInitiativeId,
+  validateLegacyScopeMigration,
+  validatePlanningScope,
+  CrossScopeOwnershipError,
+  InvalidScopeError,
+  LEGACY_PRODUCT_ID,
+  LEGACY_INITIATIVE_ID,
+  type Product,
+  type ProductId,
+  type ProductLifecycleState,
+  type Initiative,
+  type InitiativeId,
+  type InitiativeLifecycleState,
+  type PlanningScope,
+  type InitiativeScope,
+  type DesignArtifactKind,
+  type DesignEvidenceMimeType,
+  type LegacyScopeMigrationPlan
 } from '@solutions-studio/domain';
 import {
   ImmutableRecordConflictError,
@@ -80,7 +106,10 @@ import {
   type FindingReconciliationRecord,
   type RequirementReconciliationRecord,
   type ProjectionRecord,
-  type StoryRecord
+  type StoryRecord,
+  type ScopedBinaryObjectRecord,
+  type SaveScopedBinaryObjectInput,
+  type LegacyMigrationCounts
 } from '../../../application/ports/persistence/IRequirementsRepository.js';
 import type { IObjectStore } from '../../../application/ports/persistence/IObjectStore.js';
 import type { ISqlDatabaseClient } from '../../../application/ports/persistence/ISqlDatabaseClient.js';
@@ -109,6 +138,17 @@ import {
 } from '@solutions-studio/contracts';
 import { computeContentHash, deriveLocatorIndex } from '../markdown/deriveLocatorIndex.js';
 import { SchemaMigrationRunner } from './SchemaMigrationRunner.js';
+import {
+  buildRelocatedBinaryObjectKey,
+  columnsToInitiativeScope,
+  columnsToPlanningScope,
+  isPlanningScopeVisible,
+  planningScopeToColumns,
+  resolveEffectiveInitiativeScope,
+  resolveEffectivePlanningScope,
+  validateScopedBinaryObjectRecordAndContent
+} from '../scopePersistenceHelpers.js';
+import { createHash } from 'node:crypto';
 
 export interface PostgresRequirementsRepositoryOptions {
   readonly db: ISqlDatabaseClient;
@@ -147,18 +187,1288 @@ export class PostgresRequirementsRepository
     this.objectStore = options.objectStore;
   }
 
+  private buildPlanningScopeCondition(
+    scope: PlanningScope,
+    paramIndex: number,
+    alias = ''
+  ): { readonly clause: string; readonly params: readonly unknown[] } {
+    const prefix = alias ? `${alias}.` : '';
+    if (scope.kind === 'product') {
+      return {
+        clause: `(${prefix}product_id = $${paramIndex} AND ${prefix}scope_kind = 'product' AND ${prefix}initiative_id IS NULL)`,
+        params: [scope.productId]
+      };
+    }
+    return {
+      clause: `(${prefix}product_id = $${paramIndex} AND ((${prefix}scope_kind = 'product' AND ${prefix}initiative_id IS NULL) OR (${prefix}scope_kind = 'initiative' AND ${prefix}initiative_id = $${paramIndex + 1})))`,
+      params: [scope.productId, scope.initiativeId]
+    };
+  }
+
+  private mapProductRow(row: {
+    id: string;
+    name: string;
+    slug: string;
+    description: string | null;
+    lifecycle_state: string;
+    is_legacy: boolean;
+    created_at: string | Date;
+    created_by: string;
+    updated_at: string | Date;
+    archived_at: string | Date | null;
+    archived_by: string | null;
+    archive_rationale: string | null;
+  }): Product {
+    const toIso = (val: string | Date): string => (val instanceof Date ? val.toISOString() : val);
+    if (row.is_legacy || isReservedLegacyProductId(row.id)) {
+      return createLegacyProduct({
+        name: row.name,
+        description: row.description ?? undefined,
+        createdAt: createInstant(toIso(row.created_at)),
+        createdBy: createActorId(row.created_by)
+      });
+    }
+    return createProduct({
+      id: createProductId(row.id),
+      name: row.name,
+      slug: row.slug,
+      description: row.description ?? undefined,
+      lifecycleState: row.lifecycle_state as ProductLifecycleState,
+      createdAt: createInstant(toIso(row.created_at)),
+      createdBy: createActorId(row.created_by),
+      updatedAt: createInstant(toIso(row.updated_at)),
+      archivedAt: row.archived_at ? createInstant(toIso(row.archived_at)) : undefined,
+      archivedBy: row.archived_by ? createActorId(row.archived_by) : undefined,
+      archiveRationale: row.archive_rationale ?? undefined
+    });
+  }
+
+  private mapInitiativeRow(row: {
+    id: string;
+    product_id: string;
+    name: string;
+    slug: string;
+    description: string | null;
+    lifecycle_state: string;
+    selected_repository_id: string | null;
+    is_legacy: boolean;
+    created_at: string | Date;
+    created_by: string;
+    updated_at: string | Date;
+    archived_at: string | Date | null;
+    archived_by: string | null;
+    archive_rationale: string | null;
+  }): Initiative {
+    const toIso = (val: string | Date): string => (val instanceof Date ? val.toISOString() : val);
+    if (row.is_legacy || isReservedLegacyInitiativeId(row.id)) {
+      return createLegacyInitiative({
+        name: row.name,
+        description: row.description ?? undefined,
+        createdAt: createInstant(toIso(row.created_at)),
+        createdBy: createActorId(row.created_by)
+      });
+    }
+    return createInitiative({
+      id: createInitiativeId(row.id),
+      productId: createProductId(row.product_id),
+      name: row.name,
+      slug: row.slug,
+      description: row.description ?? undefined,
+      lifecycleState: row.lifecycle_state as InitiativeLifecycleState,
+      selectedRepositoryId: row.selected_repository_id
+        ? createRegisteredRepositoryId(row.selected_repository_id)
+        : undefined,
+      createdAt: createInstant(toIso(row.created_at)),
+      createdBy: createActorId(row.created_by),
+      updatedAt: createInstant(toIso(row.updated_at)),
+      archivedAt: row.archived_at ? createInstant(toIso(row.archived_at)) : undefined,
+      archivedBy: row.archived_by ? createActorId(row.archived_by) : undefined,
+      archiveRationale: row.archive_rationale ?? undefined
+    });
+  }
+
+  // --- PRODUCTS & INITIATIVES ---
+
+  async saveProduct(product: Product): Promise<void> {
+    try {
+      await this.activeDb.query(
+        `INSERT INTO products (
+          id, name, slug, description, lifecycle_state, is_legacy,
+          created_at, created_by, updated_at, archived_at, archived_by, archive_rationale
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);`,
+        [
+          product.id,
+          product.name,
+          product.slug,
+          product.description ?? null,
+          product.lifecycleState,
+          product.isLegacy === true,
+          product.createdAt,
+          product.createdBy,
+          product.updatedAt,
+          product.archivedAt ?? null,
+          product.archivedBy ?? null,
+          product.archiveRationale ?? null
+        ]
+      );
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        throw new ImmutableRecordConflictError(
+          `products/${product.id}`,
+          `Product '${product.id}' or slug '${product.slug}' already exists`
+        );
+      }
+      throw err;
+    }
+  }
+
+  async getProduct(id: ProductId | string): Promise<Product | undefined> {
+    assertSafeIdentifier(id, 'productId');
+    const result = await this.activeDb.query<{
+      id: string;
+      name: string;
+      slug: string;
+      description: string | null;
+      lifecycle_state: string;
+      is_legacy: boolean;
+      created_at: string | Date;
+      created_by: string;
+      updated_at: string | Date;
+      archived_at: string | Date | null;
+      archived_by: string | null;
+      archive_rationale: string | null;
+    }>(`SELECT * FROM products WHERE id = $1;`, [id.trim()]);
+    if (result.rows.length === 0) return undefined;
+    return this.mapProductRow(result.rows[0]);
+  }
+
+  async getProductBySlug(slug: string): Promise<Product | undefined> {
+    assertSafeIdentifier(slug, 'slug');
+    const result = await this.activeDb.query<{
+      id: string;
+      name: string;
+      slug: string;
+      description: string | null;
+      lifecycle_state: string;
+      is_legacy: boolean;
+      created_at: string | Date;
+      created_by: string;
+      updated_at: string | Date;
+      archived_at: string | Date | null;
+      archived_by: string | null;
+      archive_rationale: string | null;
+    }>(`SELECT * FROM products WHERE slug = $1;`, [slug.trim()]);
+    if (result.rows.length === 0) return undefined;
+    return this.mapProductRow(result.rows[0]);
+  }
+
+  async listProducts(options?: {
+    readonly includeArchived?: boolean;
+    readonly includeLegacy?: boolean;
+  }): Promise<readonly Product[]> {
+    const includeArchived = options?.includeArchived ?? true;
+    const includeLegacy = options?.includeLegacy ?? true;
+    const conditions: string[] = [];
+    if (!includeArchived) {
+      conditions.push(`lifecycle_state = 'ACTIVE'`);
+    }
+    if (!includeLegacy) {
+      conditions.push(`is_legacy = FALSE`);
+    }
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const result = await this.activeDb.query<{
+      id: string;
+      name: string;
+      slug: string;
+      description: string | null;
+      lifecycle_state: string;
+      is_legacy: boolean;
+      created_at: string | Date;
+      created_by: string;
+      updated_at: string | Date;
+      archived_at: string | Date | null;
+      archived_by: string | null;
+      archive_rationale: string | null;
+    }>(`SELECT * FROM products ${whereClause} ORDER BY is_legacy ASC, created_at ASC, id ASC;`);
+    return Object.freeze(result.rows.map((r) => this.mapProductRow(r)));
+  }
+
+  async updateProduct(product: Product): Promise<void> {
+    await this.activeDb.query(
+      `UPDATE products
+       SET name = $2,
+           slug = $3,
+           description = $4,
+           lifecycle_state = $5,
+           updated_at = $6,
+           archived_at = $7,
+           archived_by = $8,
+           archive_rationale = $9
+       WHERE id = $1;`,
+      [
+        product.id,
+        product.name,
+        product.slug,
+        product.description ?? null,
+        product.lifecycleState,
+        product.updatedAt,
+        product.archivedAt ?? null,
+        product.archivedBy ?? null,
+        product.archiveRationale ?? null
+      ]
+    );
+  }
+
+  async saveInitiative(initiative: Initiative): Promise<void> {
+    try {
+      await this.activeDb.query(
+        `INSERT INTO initiatives (
+          id, product_id, name, slug, description, lifecycle_state,
+          selected_repository_id, is_legacy, created_at, created_by, updated_at,
+          archived_at, archived_by, archive_rationale
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);`,
+        [
+          initiative.id,
+          initiative.productId,
+          initiative.name,
+          initiative.slug,
+          initiative.description ?? null,
+          initiative.lifecycleState,
+          initiative.selectedRepositoryId ?? null,
+          initiative.isLegacy === true,
+          initiative.createdAt,
+          initiative.createdBy,
+          initiative.updatedAt,
+          initiative.archivedAt ?? null,
+          initiative.archivedBy ?? null,
+          initiative.archiveRationale ?? null
+        ]
+      );
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        throw new ImmutableRecordConflictError(
+          `initiatives/${initiative.id}`,
+          `Initiative '${initiative.id}' or slug '${initiative.slug}' already exists`
+        );
+      }
+      throw err;
+    }
+  }
+
+  async getInitiative(
+    id: InitiativeId | string,
+    productId?: ProductId | string
+  ): Promise<Initiative | undefined> {
+    assertSafeIdentifier(id, 'initiativeId');
+    const params: unknown[] = [id.trim()];
+    let sql = `SELECT * FROM initiatives WHERE id = $1`;
+    if (productId !== undefined) {
+      assertSafeIdentifier(productId, 'productId');
+      sql += ` AND product_id = $2`;
+      params.push(productId.trim());
+    }
+    const result = await this.activeDb.query<{
+      id: string;
+      product_id: string;
+      name: string;
+      slug: string;
+      description: string | null;
+      lifecycle_state: string;
+      selected_repository_id: string | null;
+      is_legacy: boolean;
+      created_at: string | Date;
+      created_by: string;
+      updated_at: string | Date;
+      archived_at: string | Date | null;
+      archived_by: string | null;
+      archive_rationale: string | null;
+    }>(sql + ';', params);
+    if (result.rows.length === 0) return undefined;
+    return this.mapInitiativeRow(result.rows[0]);
+  }
+
+  async getInitiativeBySlug(
+    productId: ProductId | string,
+    slug: string
+  ): Promise<Initiative | undefined> {
+    assertSafeIdentifier(productId, 'productId');
+    assertSafeIdentifier(slug, 'slug');
+    const result = await this.activeDb.query<{
+      id: string;
+      product_id: string;
+      name: string;
+      slug: string;
+      description: string | null;
+      lifecycle_state: string;
+      selected_repository_id: string | null;
+      is_legacy: boolean;
+      created_at: string | Date;
+      created_by: string;
+      updated_at: string | Date;
+      archived_at: string | Date | null;
+      archived_by: string | null;
+      archive_rationale: string | null;
+    }>(`SELECT * FROM initiatives WHERE product_id = $1 AND slug = $2;`, [
+      productId.trim(),
+      slug.trim()
+    ]);
+    if (result.rows.length === 0) return undefined;
+    return this.mapInitiativeRow(result.rows[0]);
+  }
+
+  async listInitiatives(
+    productId: ProductId | string,
+    options?: { readonly includeArchived?: boolean }
+  ): Promise<readonly Initiative[]> {
+    assertSafeIdentifier(productId, 'productId');
+    const includeArchived = options?.includeArchived ?? true;
+    const sql = includeArchived
+      ? `SELECT * FROM initiatives WHERE product_id = $1 ORDER BY created_at ASC, id ASC;`
+      : `SELECT * FROM initiatives WHERE product_id = $1 AND lifecycle_state != 'ARCHIVED' ORDER BY created_at ASC, id ASC;`;
+    const result = await this.activeDb.query<{
+      id: string;
+      product_id: string;
+      name: string;
+      slug: string;
+      description: string | null;
+      lifecycle_state: string;
+      selected_repository_id: string | null;
+      is_legacy: boolean;
+      created_at: string | Date;
+      created_by: string;
+      updated_at: string | Date;
+      archived_at: string | Date | null;
+      archived_by: string | null;
+      archive_rationale: string | null;
+    }>(sql, [productId.trim()]);
+    return Object.freeze(result.rows.map((r) => this.mapInitiativeRow(r)));
+  }
+
+  async updateInitiative(initiative: Initiative): Promise<void> {
+    await this.activeDb.query(
+      `UPDATE initiatives
+       SET name = $2,
+           slug = $3,
+           description = $4,
+           lifecycle_state = $5,
+           selected_repository_id = $6,
+           updated_at = $7,
+           archived_at = $8,
+           archived_by = $9,
+           archive_rationale = $10
+       WHERE id = $1 AND product_id = $11;`,
+      [
+        initiative.id,
+        initiative.name,
+        initiative.slug,
+        initiative.description ?? null,
+        initiative.lifecycleState,
+        initiative.selectedRepositoryId ?? null,
+        initiative.updatedAt,
+        initiative.archivedAt ?? null,
+        initiative.archivedBy ?? null,
+        initiative.archiveRationale ?? null,
+        initiative.productId
+      ]
+    );
+  }
+
+  // --- SCOPED BINARY OBJECTS ---
+
+  private mapScopedBinaryObjectRow(row: {
+    id: string;
+    product_id: string;
+    initiative_id: string | null;
+    scope_kind: string;
+    object_key: string;
+    original_path: string;
+    mime_type: string;
+    byte_count: number | string;
+    content_hash: string;
+    artifact_kind: string | null;
+    source_revision_id: string | null;
+    metadata: string | Record<string, unknown> | null;
+    created_at: string | Date;
+    created_by: string;
+  }): ScopedBinaryObjectRecord {
+    const parsedMeta =
+      typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata ?? undefined);
+    return Object.freeze({
+      id: row.id,
+      productId: createProductId(row.product_id),
+      ...(row.initiative_id ? { initiativeId: createInitiativeId(row.initiative_id) } : {}),
+      scopeKind: row.scope_kind as 'product' | 'initiative',
+      objectKey: row.object_key,
+      originalPath: row.original_path,
+      mimeType: row.mime_type as DesignEvidenceMimeType,
+      byteCount: Number(row.byte_count),
+      contentHash: row.content_hash,
+      ...(row.artifact_kind ? { artifactKind: row.artifact_kind as DesignArtifactKind } : {}),
+      ...(row.source_revision_id
+        ? { sourceRevisionId: createSourceRevisionId(row.source_revision_id) }
+        : {}),
+      ...(parsedMeta && Object.keys(parsedMeta).length > 0 ? { metadata: parsedMeta } : {}),
+      createdAt: createInstant(
+        row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at
+      ),
+      createdBy: createActorId(row.created_by)
+    });
+  }
+
+  async saveScopedBinaryObject(
+    input: SaveScopedBinaryObjectInput
+  ): Promise<ScopedBinaryObjectRecord> {
+    const { record, content } = input;
+    validateScopedBinaryObjectRecordAndContent(record, content);
+
+    const scope: PlanningScope =
+      record.scopeKind === 'initiative'
+        ? columnsToInitiativeScope(record.productId, record.initiativeId)
+        : columnsToPlanningScope(record.productId, null, 'product');
+
+    return this.activeDb.transaction(async (tx) => {
+      if (record.sourceRevisionId) {
+        const srcRes = await tx.query<{
+          product_id: string;
+          initiative_id: string | null;
+          scope_kind: string;
+        }>(`SELECT product_id, initiative_id, scope_kind FROM source_revisions WHERE id = $1;`, [
+          record.sourceRevisionId
+        ]);
+        if (srcRes.rows.length === 0) {
+          throw new CrossScopeOwnershipError(
+            `Referenced sourceRevisionId '${record.sourceRevisionId}' does not exist`
+          );
+        }
+        const srcScope = columnsToPlanningScope(
+          srcRes.rows[0].product_id,
+          srcRes.rows[0].initiative_id,
+          srcRes.rows[0].scope_kind
+        );
+        if (!isPlanningScopeVisible(srcScope, scope)) {
+          throw new CrossScopeOwnershipError(
+            `SourceRevision '${record.sourceRevisionId}' is not visible to binary object scope '${record.productId}'`
+          );
+        }
+      }
+
+      await this.objectStore.putObject(record.objectKey, content, {
+        contentType: record.mimeType,
+        contentHash: record.contentHash
+      });
+
+      try {
+        await tx.query(
+          `INSERT INTO scoped_binary_objects (
+            id, product_id, initiative_id, scope_kind, object_key, original_path,
+            mime_type, byte_count, content_hash, artifact_kind, source_revision_id,
+            metadata, created_at, created_by
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);`,
+          [
+            record.id,
+            record.productId,
+            record.initiativeId ?? null,
+            record.scopeKind,
+            record.objectKey,
+            record.originalPath,
+            record.mimeType,
+            record.byteCount,
+            record.contentHash,
+            record.artifactKind ?? null,
+            record.sourceRevisionId ?? null,
+            JSON.stringify(record.metadata ?? {}),
+            record.createdAt,
+            record.createdBy
+          ]
+        );
+      } catch (err) {
+        if (isDuplicateKeyError(err)) {
+          throw new ImmutableRecordConflictError(
+            `scoped-binary-objects/${record.id}`,
+            `Scoped binary object '${record.id}' or objectKey '${record.objectKey}' already exists`
+          );
+        }
+        throw err;
+      }
+
+      return record;
+    });
+  }
+
+  async getScopedBinaryObject(
+    id: string,
+    scope: PlanningScope
+  ): Promise<ScopedBinaryObjectRecord | undefined> {
+    assertSafeIdentifier(id, 'binaryObjectId');
+    const validatedScope = validatePlanningScope(scope);
+    const cond = this.buildPlanningScopeCondition(validatedScope, 2);
+    const result = await this.activeDb.query<{
+      id: string;
+      product_id: string;
+      initiative_id: string | null;
+      scope_kind: string;
+      object_key: string;
+      original_path: string;
+      mime_type: string;
+      byte_count: number | string;
+      content_hash: string;
+      artifact_kind: string | null;
+      source_revision_id: string | null;
+      metadata: string | Record<string, unknown> | null;
+      created_at: string | Date;
+      created_by: string;
+    }>(`SELECT * FROM scoped_binary_objects WHERE id = $1 AND ${cond.clause};`, [
+      id.trim(),
+      ...cond.params
+    ]);
+    if (result.rows.length === 0) return undefined;
+    return this.mapScopedBinaryObjectRow(result.rows[0]);
+  }
+
+  async getScopedBinaryObjectContent(
+    id: string,
+    scope: PlanningScope
+  ): Promise<
+    { readonly record: ScopedBinaryObjectRecord; readonly content: Uint8Array } | undefined
+  > {
+    const record = await this.getScopedBinaryObject(id, scope);
+    if (!record) return undefined;
+    const content = await this.objectStore.getObject(record.objectKey);
+    if (!content) {
+      throw new InvalidScopeError(
+        `Missing backing binary blob at '${record.objectKey}' for scoped binary object '${record.id}'`
+      );
+    }
+    const measuredHash = createHash('sha256').update(content).digest('hex');
+    if (content.byteLength !== record.byteCount || measuredHash !== record.contentHash) {
+      throw new InvalidScopeError(
+        `Integrity check failed for scoped binary object '${record.id}' at '${record.objectKey}'`
+      );
+    }
+    return { record, content };
+  }
+
+  async listScopedBinaryObjects(
+    scope: PlanningScope
+  ): Promise<readonly ScopedBinaryObjectRecord[]> {
+    const validatedScope = validatePlanningScope(scope);
+    const cond = this.buildPlanningScopeCondition(validatedScope, 1);
+    const result = await this.activeDb.query<{
+      id: string;
+      product_id: string;
+      initiative_id: string | null;
+      scope_kind: string;
+      object_key: string;
+      original_path: string;
+      mime_type: string;
+      byte_count: number | string;
+      content_hash: string;
+      artifact_kind: string | null;
+      source_revision_id: string | null;
+      metadata: string | Record<string, unknown> | null;
+      created_at: string | Date;
+      created_by: string;
+    }>(
+      `SELECT * FROM scoped_binary_objects WHERE ${cond.clause} ORDER BY created_at ASC, id ASC;`,
+      [...cond.params]
+    );
+    return Object.freeze(result.rows.map((r) => this.mapScopedBinaryObjectRow(r)));
+  }
+
+  // --- LEGACY MIGRATION ---
+
+  async listLegacyEntityIds(sourceScope: PlanningScope): Promise<readonly string[]> {
+    const validated = validatePlanningScope(sourceScope);
+    if (validated.productId !== LEGACY_PRODUCT_ID) {
+      throw new InvalidScopeError('listLegacyEntityIds requires a reserved legacy sourceScope');
+    }
+    const ids = new Set<string>();
+    const addIds = async (sql: string, params: readonly unknown[]) => {
+      const res = await this.activeDb.query<{ id: string }>(sql, [...params]);
+      for (const row of res.rows) ids.add(row.id);
+    };
+
+    await addIds(`SELECT id FROM sources WHERE product_id = $1 AND scope_kind = 'product'`, [
+      LEGACY_PRODUCT_ID
+    ]);
+    await addIds(
+      `SELECT id FROM source_revisions WHERE product_id = $1 AND scope_kind = 'product'`,
+      [LEGACY_PRODUCT_ID]
+    );
+    await addIds(
+      `SELECT id FROM policy_constraints WHERE product_id = $1 AND scope_kind = 'product'`,
+      [LEGACY_PRODUCT_ID]
+    );
+    await addIds(
+      `SELECT id FROM policy_constraint_revisions WHERE product_id = $1 AND scope_kind = 'product'`,
+      [LEGACY_PRODUCT_ID]
+    );
+    await addIds(
+      `SELECT id FROM scoped_binary_objects WHERE product_id = $1 AND scope_kind = 'product'`,
+      [LEGACY_PRODUCT_ID]
+    );
+
+    if (validated.kind === 'initiative') {
+      const initTables = [
+        'sources',
+        'source_revisions',
+        'policy_constraints',
+        'policy_constraint_revisions',
+        'requirements',
+        'requirement_revisions',
+        'candidate_findings',
+        'reconciliation_records',
+        'baselines',
+        'engineering_decisions',
+        'projections',
+        'stories',
+        'backlog_export_mappings',
+        'backlog_export_history',
+        'scoped_binary_objects'
+      ];
+      for (const table of initTables) {
+        await addIds(`SELECT id FROM ${table} WHERE product_id = $1 AND initiative_id = $2`, [
+          LEGACY_PRODUCT_ID,
+          LEGACY_INITIATIVE_ID
+        ]);
+      }
+    }
+
+    return Object.freeze(Array.from(ids));
+  }
+
+  async migrateLegacyRecordsToScope(
+    plan: LegacyScopeMigrationPlan
+  ): Promise<LegacyMigrationCounts> {
+    const validatedPlan = validateLegacyScopeMigration(plan);
+    const selectedSet = new Set(validatedPlan.preservedEntityIds);
+
+    return this.activeDb.transaction(async (tx) => {
+      const targetProdRes = await tx.query<{
+        id: string;
+        lifecycle_state: string;
+        is_legacy: boolean;
+      }>(`SELECT id, lifecycle_state, is_legacy FROM products WHERE id = $1;`, [
+        validatedPlan.targetProduct.id
+      ]);
+      if (targetProdRes.rows.length === 0) {
+        throw new InvalidScopeError(
+          `Target product '${validatedPlan.targetProduct.id}' does not exist`
+        );
+      }
+      if (targetProdRes.rows[0].is_legacy || targetProdRes.rows[0].lifecycle_state !== 'ACTIVE') {
+        throw new InvalidScopeError(
+          `Target product '${validatedPlan.targetProduct.id}' must be ACTIVE and non-legacy`
+        );
+      }
+
+      if (validatedPlan.targetInitiative) {
+        const targetInitRes = await tx.query<{
+          id: string;
+          product_id: string;
+          lifecycle_state: string;
+          is_legacy: boolean;
+        }>(`SELECT id, product_id, lifecycle_state, is_legacy FROM initiatives WHERE id = $1;`, [
+          validatedPlan.targetInitiative.id
+        ]);
+        if (targetInitRes.rows.length === 0) {
+          throw new InvalidScopeError(
+            `Target initiative '${validatedPlan.targetInitiative.id}' does not exist`
+          );
+        }
+        if (targetInitRes.rows[0].product_id !== validatedPlan.targetProduct.id) {
+          throw new CrossScopeOwnershipError(
+            `Target initiative '${validatedPlan.targetInitiative.id}' does not belong to product '${validatedPlan.targetProduct.id}'`
+          );
+        }
+        if (
+          targetInitRes.rows[0].is_legacy ||
+          targetInitRes.rows[0].lifecycle_state === 'ARCHIVED'
+        ) {
+          throw new InvalidScopeError(
+            `Target initiative '${validatedPlan.targetInitiative.id}' must not be archived or legacy`
+          );
+        }
+      }
+
+      const parseJsonArray = (val: unknown): string[] => {
+        if (Array.isArray(val)) return val.map(String);
+        if (typeof val === 'string') {
+          try {
+            const parsed = JSON.parse(val);
+            return Array.isArray(parsed) ? parsed.map(String) : [];
+          } catch {
+            return [];
+          }
+        }
+        return [];
+      };
+
+      const requireSelected = (depId: string | null | undefined, context: string) => {
+        if (depId && !selectedSet.has(depId)) {
+          throw new InvalidScopeError(
+            `Legacy migration referential closure failed: ${context} references '${depId}' which is missing from preservedEntityIds`
+          );
+        }
+      };
+
+      // Load legacy product-scope & initiative-scope records for closure validation
+      const legacySources = (
+        await tx.query<{ id: string }>(`SELECT id FROM sources WHERE product_id = $1`, [
+          LEGACY_PRODUCT_ID
+        ])
+      ).rows;
+      const legacySourceRevs = (
+        await tx.query<{ id: string; source_id: string; supersedes: string | null }>(
+          `SELECT id, source_id, supersedes FROM source_revisions WHERE product_id = $1`,
+          [LEGACY_PRODUCT_ID]
+        )
+      ).rows;
+      const legacyPolicyConstraints = (
+        await tx.query<{ id: string }>(`SELECT id FROM policy_constraints WHERE product_id = $1`, [
+          LEGACY_PRODUCT_ID
+        ])
+      ).rows;
+      const legacyPolicyRevs = (
+        await tx.query<{ id: string; policy_constraint_id: string; supersedes: string | null }>(
+          `SELECT id, policy_constraint_id, supersedes FROM policy_constraint_revisions WHERE product_id = $1`,
+          [LEGACY_PRODUCT_ID]
+        )
+      ).rows;
+      const legacyBinaryObjects = (
+        await tx.query<{
+          id: string;
+          product_id: string;
+          initiative_id: string | null;
+          scope_kind: string;
+          object_key: string;
+          original_path: string;
+          mime_type: string;
+          byte_count: number | string;
+          content_hash: string;
+          artifact_kind: string | null;
+          source_revision_id: string | null;
+          metadata: string | Record<string, unknown> | null;
+          created_at: string | Date;
+          created_by: string;
+        }>(`SELECT * FROM scoped_binary_objects WHERE product_id = $1`, [LEGACY_PRODUCT_ID])
+      ).rows;
+
+      const legacySourceIds = new Set(legacySources.map((r) => r.id));
+      const legacySourceRevIds = new Set(legacySourceRevs.map((r) => r.id));
+      const legacyPolicyIds = new Set(legacyPolicyConstraints.map((r) => r.id));
+      const legacyPolicyRevIds = new Set(legacyPolicyRevs.map((r) => r.id));
+
+      for (const sr of legacySourceRevs) {
+        if (selectedSet.has(sr.id)) {
+          if (legacySourceIds.has(sr.source_id))
+            requireSelected(sr.source_id, `source_revision ${sr.id}`);
+          if (sr.supersedes && legacySourceRevIds.has(sr.supersedes)) {
+            requireSelected(sr.supersedes, `source_revision ${sr.id} supersedes`);
+          }
+        } else if (selectedSet.has(sr.source_id)) {
+          requireSelected(sr.id, `source ${sr.source_id}`);
+        }
+      }
+
+      for (const pr of legacyPolicyRevs) {
+        if (selectedSet.has(pr.id)) {
+          if (legacyPolicyIds.has(pr.policy_constraint_id)) {
+            requireSelected(pr.policy_constraint_id, `policy_constraint_revision ${pr.id}`);
+          }
+          if (pr.supersedes && legacyPolicyRevIds.has(pr.supersedes)) {
+            requireSelected(pr.supersedes, `policy_constraint_revision ${pr.id} supersedes`);
+          }
+        } else if (selectedSet.has(pr.policy_constraint_id)) {
+          requireSelected(pr.id, `policy_constraint ${pr.policy_constraint_id}`);
+        }
+      }
+
+      for (const bo of legacyBinaryObjects) {
+        if (
+          selectedSet.has(bo.id) &&
+          bo.source_revision_id &&
+          legacySourceRevIds.has(bo.source_revision_id)
+        ) {
+          requireSelected(bo.source_revision_id, `scoped_binary_object ${bo.id}`);
+        }
+      }
+
+      const legacyReqs = (
+        await tx.query<{ id: string }>(
+          `SELECT id FROM requirements WHERE product_id = $1 AND initiative_id = $2`,
+          [LEGACY_PRODUCT_ID, LEGACY_INITIATIVE_ID]
+        )
+      ).rows;
+      const legacyReqRevs = (
+        await tx.query<{
+          id: string;
+          requirement_id: string;
+          evidence: unknown;
+          baseline_id: string | null;
+          originating_projection_id: string | null;
+          supersedes: string | null;
+        }>(
+          `SELECT id, requirement_id, evidence, baseline_id, originating_projection_id, supersedes FROM requirement_revisions WHERE product_id = $1 AND initiative_id = $2`,
+          [LEGACY_PRODUCT_ID, LEGACY_INITIATIVE_ID]
+        )
+      ).rows;
+      const legacyFindings = (
+        await tx.query<{
+          id: string;
+          affected_requirement_revisions: unknown;
+          evidence: unknown;
+          baseline_id: string | null;
+          originating_projection_id: string | null;
+        }>(
+          `SELECT id, affected_requirement_revisions, evidence, baseline_id, originating_projection_id FROM candidate_findings WHERE product_id = $1 AND initiative_id = $2`,
+          [LEGACY_PRODUCT_ID, LEGACY_INITIATIVE_ID]
+        )
+      ).rows;
+      const legacyRecs = (
+        await tx.query<{
+          id: string;
+          entity_type: string;
+          entity_id: string;
+          requirement_revision_id: string | null;
+        }>(
+          `SELECT id, entity_type, entity_id, requirement_revision_id FROM reconciliation_records WHERE product_id = $1 AND initiative_id = $2`,
+          [LEGACY_PRODUCT_ID, LEGACY_INITIATIVE_ID]
+        )
+      ).rows;
+      const legacyBaselines = (
+        await tx.query<{
+          id: string;
+          requirement_revisions: unknown;
+          policy_constraint_revisions: unknown;
+        }>(
+          `SELECT id, requirement_revisions, policy_constraint_revisions FROM baselines WHERE product_id = $1 AND initiative_id = $2`,
+          [LEGACY_PRODUCT_ID, LEGACY_INITIATIVE_ID]
+        )
+      ).rows;
+      const legacyDecisions = (
+        await tx.query<{
+          id: string;
+          baseline_id: string;
+          requirement_revision_ids: unknown;
+          policy_constraint_revision_ids: unknown;
+          supersedes: string | null;
+        }>(
+          `SELECT id, baseline_id, requirement_revision_ids, policy_constraint_revision_ids, supersedes FROM engineering_decisions WHERE product_id = $1 AND initiative_id = $2`,
+          [LEGACY_PRODUCT_ID, LEGACY_INITIATIVE_ID]
+        )
+      ).rows;
+      const legacyProjections = (
+        await tx.query<{
+          id: string;
+          baseline_id: string;
+          requirement_revision_ids: unknown;
+          policy_constraint_revision_ids: unknown;
+          engineering_decision_ids: unknown;
+        }>(
+          `SELECT id, baseline_id, requirement_revision_ids, policy_constraint_revision_ids, engineering_decision_ids FROM projections WHERE product_id = $1 AND initiative_id = $2`,
+          [LEGACY_PRODUCT_ID, LEGACY_INITIATIVE_ID]
+        )
+      ).rows;
+      const legacyStories = (
+        await tx.query<{
+          id: string;
+          baseline_id: string;
+          projection_id: string;
+          requirement_revision_ids: unknown;
+          policy_constraint_revision_ids: unknown;
+          dependencies: unknown;
+        }>(
+          `SELECT id, baseline_id, projection_id, requirement_revision_ids, policy_constraint_revision_ids, dependencies FROM stories WHERE product_id = $1 AND initiative_id = $2`,
+          [LEGACY_PRODUCT_ID, LEGACY_INITIATIVE_ID]
+        )
+      ).rows;
+      const legacyMappings = (
+        await tx.query<{
+          id: string;
+          story_id: string;
+          baseline_id: string;
+          requirement_revision_ids: unknown;
+          policy_constraint_revision_ids: unknown;
+        }>(
+          `SELECT id, story_id, baseline_id, requirement_revision_ids, policy_constraint_revision_ids FROM backlog_export_mappings WHERE product_id = $1 AND initiative_id = $2`,
+          [LEGACY_PRODUCT_ID, LEGACY_INITIATIVE_ID]
+        )
+      ).rows;
+      const legacyHistory = (
+        await tx.query<{
+          id: string;
+          mapping_id: string;
+          baseline_id: string;
+          story_id: string;
+        }>(
+          `SELECT id, mapping_id, baseline_id, story_id FROM backlog_export_history WHERE product_id = $1 AND initiative_id = $2`,
+          [LEGACY_PRODUCT_ID, LEGACY_INITIATIVE_ID]
+        )
+      ).rows;
+
+      const legacyReqIds = new Set(legacyReqs.map((r) => r.id));
+      const legacyReqRevIds = new Set(legacyReqRevs.map((r) => r.id));
+      const legacyFindingIds = new Set(legacyFindings.map((r) => r.id));
+      const legacyBaselineIds = new Set(legacyBaselines.map((r) => r.id));
+      const legacyDecisionIds = new Set(legacyDecisions.map((r) => r.id));
+      const legacyProjectionIds = new Set(legacyProjections.map((r) => r.id));
+      const legacyStoryIds = new Set(legacyStories.map((r) => r.id));
+      const legacyMappingIds = new Set(legacyMappings.map((r) => r.id));
+
+      const parseEvidenceSourceRevIds = (evRaw: unknown): string[] => {
+        const arr = typeof evRaw === 'string' ? JSON.parse(evRaw) : evRaw;
+        if (!Array.isArray(arr)) return [];
+        return arr
+          .map((e) =>
+            e && typeof e === 'object'
+              ? (e as { sourceRevisionId?: string }).sourceRevisionId
+              : undefined
+          )
+          .filter((id): id is string => typeof id === 'string');
+      };
+
+      if (validatedPlan.sourceScope.kind === 'product') {
+        // Ensure no remaining legacy initiative entity references a migrating product-scope revision
+        const checkNotReferenced = (id: string, context: string) => {
+          if (selectedSet.has(id)) {
+            throw new InvalidScopeError(
+              `Cannot migrate product-scope '${id}' without initiative-scope migration: referenced by ${context}`
+            );
+          }
+        };
+        for (const rr of legacyReqRevs) {
+          for (const srId of parseEvidenceSourceRevIds(rr.evidence)) {
+            checkNotReferenced(srId, `requirement_revision ${rr.id}`);
+          }
+        }
+        for (const f of legacyFindings) {
+          for (const srId of parseEvidenceSourceRevIds(f.evidence)) {
+            checkNotReferenced(srId, `candidate_finding ${f.id}`);
+          }
+        }
+        for (const b of legacyBaselines) {
+          for (const polId of parseJsonArray(b.policy_constraint_revisions)) {
+            checkNotReferenced(polId, `baseline ${b.id}`);
+          }
+        }
+      } else {
+        // Initiative-scope migration: validate full referential closure across all selected records
+        for (const rr of legacyReqRevs) {
+          if (selectedSet.has(rr.id)) {
+            if (legacyReqIds.has(rr.requirement_id)) {
+              requireSelected(rr.requirement_id, `requirement_revision ${rr.id}`);
+            }
+            if (rr.supersedes && legacyReqRevIds.has(rr.supersedes)) {
+              requireSelected(rr.supersedes, `requirement_revision ${rr.id} supersedes`);
+            }
+            if (rr.baseline_id && legacyBaselineIds.has(rr.baseline_id)) {
+              requireSelected(rr.baseline_id, `requirement_revision ${rr.id} baseline`);
+            }
+            if (
+              rr.originating_projection_id &&
+              legacyProjectionIds.has(rr.originating_projection_id)
+            ) {
+              requireSelected(
+                rr.originating_projection_id,
+                `requirement_revision ${rr.id} projection`
+              );
+            }
+            for (const srId of parseEvidenceSourceRevIds(rr.evidence)) {
+              if (legacySourceRevIds.has(srId)) {
+                requireSelected(srId, `requirement_revision ${rr.id} evidence`);
+              }
+            }
+          } else if (selectedSet.has(rr.requirement_id)) {
+            requireSelected(rr.id, `requirement ${rr.requirement_id}`);
+          }
+        }
+
+        for (const f of legacyFindings) {
+          if (selectedSet.has(f.id)) {
+            for (const rrId of parseJsonArray(f.affected_requirement_revisions)) {
+              if (legacyReqRevIds.has(rrId)) {
+                requireSelected(rrId, `candidate_finding ${f.id} affected_requirement_revision`);
+              }
+            }
+            for (const srId of parseEvidenceSourceRevIds(f.evidence)) {
+              if (legacySourceRevIds.has(srId)) {
+                requireSelected(srId, `candidate_finding ${f.id} evidence`);
+              }
+            }
+            if (f.baseline_id && legacyBaselineIds.has(f.baseline_id)) {
+              requireSelected(f.baseline_id, `candidate_finding ${f.id} baseline`);
+            }
+            if (
+              f.originating_projection_id &&
+              legacyProjectionIds.has(f.originating_projection_id)
+            ) {
+              requireSelected(f.originating_projection_id, `candidate_finding ${f.id} projection`);
+            }
+          }
+        }
+
+        for (const rec of legacyRecs) {
+          if (selectedSet.has(rec.id)) {
+            if (rec.entity_type === 'requirement' && legacyReqIds.has(rec.entity_id)) {
+              requireSelected(rec.entity_id, `reconciliation_record ${rec.id}`);
+            }
+            if (rec.entity_type === 'finding' && legacyFindingIds.has(rec.entity_id)) {
+              requireSelected(rec.entity_id, `reconciliation_record ${rec.id}`);
+            }
+            if (rec.requirement_revision_id && legacyReqRevIds.has(rec.requirement_revision_id)) {
+              requireSelected(rec.requirement_revision_id, `reconciliation_record ${rec.id}`);
+            }
+          } else if (
+            (rec.entity_type === 'requirement' && selectedSet.has(rec.entity_id)) ||
+            (rec.entity_type === 'finding' && selectedSet.has(rec.entity_id))
+          ) {
+            requireSelected(rec.id, `reconciliation history for ${rec.entity_id}`);
+          }
+        }
+
+        for (const b of legacyBaselines) {
+          if (selectedSet.has(b.id)) {
+            for (const rrId of parseJsonArray(b.requirement_revisions)) {
+              if (legacyReqRevIds.has(rrId)) requireSelected(rrId, `baseline ${b.id}`);
+            }
+            for (const polId of parseJsonArray(b.policy_constraint_revisions)) {
+              if (legacyPolicyRevIds.has(polId)) requireSelected(polId, `baseline ${b.id}`);
+            }
+          }
+        }
+
+        for (const ed of legacyDecisions) {
+          if (selectedSet.has(ed.id)) {
+            if (legacyBaselineIds.has(ed.baseline_id)) {
+              requireSelected(ed.baseline_id, `engineering_decision ${ed.id}`);
+            }
+            for (const rrId of parseJsonArray(ed.requirement_revision_ids)) {
+              if (legacyReqRevIds.has(rrId)) requireSelected(rrId, `engineering_decision ${ed.id}`);
+            }
+            for (const polId of parseJsonArray(ed.policy_constraint_revision_ids)) {
+              if (legacyPolicyRevIds.has(polId))
+                requireSelected(polId, `engineering_decision ${ed.id}`);
+            }
+            if (ed.supersedes && legacyDecisionIds.has(ed.supersedes)) {
+              requireSelected(ed.supersedes, `engineering_decision ${ed.id} supersedes`);
+            }
+          }
+        }
+
+        for (const p of legacyProjections) {
+          if (selectedSet.has(p.id)) {
+            if (legacyBaselineIds.has(p.baseline_id)) {
+              requireSelected(p.baseline_id, `projection ${p.id}`);
+            }
+            for (const rrId of parseJsonArray(p.requirement_revision_ids)) {
+              if (legacyReqRevIds.has(rrId)) requireSelected(rrId, `projection ${p.id}`);
+            }
+            for (const polId of parseJsonArray(p.policy_constraint_revision_ids)) {
+              if (legacyPolicyRevIds.has(polId)) requireSelected(polId, `projection ${p.id}`);
+            }
+            for (const edId of parseJsonArray(p.engineering_decision_ids)) {
+              if (legacyDecisionIds.has(edId)) requireSelected(edId, `projection ${p.id}`);
+            }
+          }
+        }
+
+        for (const s of legacyStories) {
+          if (selectedSet.has(s.id)) {
+            if (legacyBaselineIds.has(s.baseline_id))
+              requireSelected(s.baseline_id, `story ${s.id}`);
+            if (legacyProjectionIds.has(s.projection_id))
+              requireSelected(s.projection_id, `story ${s.id}`);
+            for (const rrId of parseJsonArray(s.requirement_revision_ids)) {
+              if (legacyReqRevIds.has(rrId)) requireSelected(rrId, `story ${s.id}`);
+            }
+            for (const polId of parseJsonArray(s.policy_constraint_revision_ids)) {
+              if (legacyPolicyRevIds.has(polId)) requireSelected(polId, `story ${s.id}`);
+            }
+            for (const depId of parseJsonArray(s.dependencies)) {
+              if (legacyStoryIds.has(depId)) requireSelected(depId, `story ${s.id} dependency`);
+            }
+          }
+        }
+
+        for (const m of legacyMappings) {
+          if (selectedSet.has(m.id)) {
+            if (legacyStoryIds.has(m.story_id))
+              requireSelected(m.story_id, `backlog_export_mapping ${m.id}`);
+            if (legacyBaselineIds.has(m.baseline_id))
+              requireSelected(m.baseline_id, `backlog_export_mapping ${m.id}`);
+            for (const rrId of parseJsonArray(m.requirement_revision_ids)) {
+              if (legacyReqRevIds.has(rrId))
+                requireSelected(rrId, `backlog_export_mapping ${m.id}`);
+            }
+            for (const polId of parseJsonArray(m.policy_constraint_revision_ids)) {
+              if (legacyPolicyRevIds.has(polId))
+                requireSelected(polId, `backlog_export_mapping ${m.id}`);
+            }
+          }
+        }
+
+        for (const h of legacyHistory) {
+          if (selectedSet.has(h.id)) {
+            if (legacyMappingIds.has(h.mapping_id))
+              requireSelected(h.mapping_id, `backlog_export_history ${h.id}`);
+            if (legacyBaselineIds.has(h.baseline_id))
+              requireSelected(h.baseline_id, `backlog_export_history ${h.id}`);
+            if (legacyStoryIds.has(h.story_id))
+              requireSelected(h.story_id, `backlog_export_history ${h.id}`);
+          } else if (selectedSet.has(h.mapping_id)) {
+            requireSelected(h.id, `backlog_export_mapping ${h.mapping_id} history`);
+          }
+        }
+      }
+
+      const idsParam = Array.from(selectedSet);
+      const targetProdId = validatedPlan.targetProduct.id;
+      const targetInitId = validatedPlan.targetInitiative?.id ?? null;
+
+      const updateProductScopeTable = async (table: string): Promise<number> => {
+        if (idsParam.length === 0) return 0;
+        const placeholders = idsParam.map((_, i) => `$${i + 3}`).join(', ');
+        const res = await tx.query(
+          `UPDATE ${table}
+           SET product_id = $1, initiative_id = NULL, scope_kind = 'product'
+           WHERE product_id = $2 AND scope_kind = 'product' AND id IN (${placeholders});`,
+          [targetProdId, LEGACY_PRODUCT_ID, ...idsParam]
+        );
+        return res.rowCount ?? 0;
+      };
+
+      const updateInitiativeScopeTable = async (table: string): Promise<number> => {
+        if (idsParam.length === 0 || !targetInitId) return 0;
+        const placeholders = idsParam.map((_, i) => `$${i + 5}`).join(', ');
+        const res = await tx.query(
+          `UPDATE ${table}
+           SET product_id = $1, initiative_id = $2
+           WHERE product_id = $3 AND initiative_id = $4 AND id IN (${placeholders});`,
+          [targetProdId, targetInitId, LEGACY_PRODUCT_ID, LEGACY_INITIATIVE_ID, ...idsParam]
+        );
+        return res.rowCount ?? 0;
+      };
+
+      const sources = await updateProductScopeTable('sources');
+      const sourceRevisions = await updateProductScopeTable('source_revisions');
+      const policyConstraints = await updateProductScopeTable('policy_constraints');
+      const policyConstraintRevisions = await updateProductScopeTable(
+        'policy_constraint_revisions'
+      );
+
+      let requirements = 0;
+      let requirementRevisions = 0;
+      let candidateFindings = 0;
+      let reconciliationRecords = 0;
+      let baselines = 0;
+      let engineeringDecisions = 0;
+      let projections = 0;
+      let stories = 0;
+      let backlogExportMappings = 0;
+      let backlogExportHistory = 0;
+
+      if (validatedPlan.sourceScope.kind === 'initiative' && targetInitId) {
+        requirements = await updateInitiativeScopeTable('requirements');
+        requirementRevisions = await updateInitiativeScopeTable('requirement_revisions');
+        candidateFindings = await updateInitiativeScopeTable('candidate_findings');
+        reconciliationRecords = await updateInitiativeScopeTable('reconciliation_records');
+        baselines = await updateInitiativeScopeTable('baselines');
+        engineeringDecisions = await updateInitiativeScopeTable('engineering_decisions');
+        projections = await updateInitiativeScopeTable('projections');
+        stories = await updateInitiativeScopeTable('stories');
+        backlogExportMappings = await updateInitiativeScopeTable('backlog_export_mappings');
+        backlogExportHistory = await updateInitiativeScopeTable('backlog_export_history');
+      }
+
+      let scopedBinaryObjects = 0;
+      for (const boRow of legacyBinaryObjects) {
+        if (!selectedSet.has(boRow.id)) continue;
+        if (validatedPlan.sourceScope.kind === 'product' && boRow.scope_kind !== 'product')
+          continue;
+        const mapped = this.mapScopedBinaryObjectRow(boRow);
+        const newInitId = mapped.scopeKind === 'initiative' ? targetInitId : null;
+        const newKey = buildRelocatedBinaryObjectKey(mapped, targetProdId, newInitId ?? undefined);
+        const blob = await this.objectStore.getObject(mapped.objectKey);
+        if (blob) {
+          await this.objectStore.putObject(newKey, blob, {
+            contentType: mapped.mimeType,
+            contentHash: mapped.contentHash
+          });
+        }
+        await tx.query(
+          `UPDATE scoped_binary_objects
+           SET product_id = $2, initiative_id = $3, object_key = $4
+           WHERE id = $1;`,
+          [mapped.id, targetProdId, newInitId, newKey]
+        );
+        if (blob && newKey !== mapped.objectKey) {
+          await this.objectStore.deleteObject(mapped.objectKey);
+        }
+        scopedBinaryObjects++;
+      }
+
+      return Object.freeze({
+        sources,
+        sourceRevisions,
+        policyConstraints,
+        policyConstraintRevisions,
+        requirements,
+        requirementRevisions,
+        candidateFindings,
+        reconciliationRecords,
+        baselines,
+        engineeringDecisions,
+        projections,
+        stories,
+        backlogExportMappings,
+        backlogExportHistory,
+        scopedBinaryObjects
+      });
+    });
+  }
+
   // --- SOURCE REVISIONS ---
 
   async captureSourceRevision(input: CaptureSourceRevisionInput): Promise<SourceRevisionRecord> {
     assertSafeIdentifier(input.sourceId, 'sourceId');
     const contentHash = computeContentHash(input.markdownText);
+    const { productId, initiativeId, scopeKind, planningScope } = planningScopeToColumns(
+      input.scope,
+      'product'
+    );
 
     return this.activeDb.transaction(async (tx) => {
-      await tx.query(
-        `INSERT INTO sources (id, source_type) VALUES ($1, $2)
-         ON CONFLICT (id) DO NOTHING;`,
-        [input.sourceId, input.sourceType]
-      );
+      const existingSource = await tx.query<{
+        product_id: string;
+        initiative_id: string | null;
+        scope_kind: string;
+      }>(`SELECT product_id, initiative_id, scope_kind FROM sources WHERE id = $1;`, [
+        input.sourceId
+      ]);
+      if (existingSource.rows.length > 0) {
+        const existingScope = columnsToPlanningScope(
+          existingSource.rows[0].product_id,
+          existingSource.rows[0].initiative_id,
+          existingSource.rows[0].scope_kind
+        );
+        if (
+          existingScope.productId !== productId ||
+          existingScope.kind !== scopeKind ||
+          (existingScope.kind === 'initiative' && existingScope.initiativeId !== initiativeId)
+        ) {
+          throw new CrossScopeOwnershipError(
+            `Source '${input.sourceId}' already belongs to a different scope ('${existingScope.productId}')`
+          );
+        }
+      } else {
+        await tx.query(
+          `INSERT INTO sources (id, source_type, product_id, initiative_id, scope_kind)
+           VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (id) DO NOTHING;`,
+          [input.sourceId, input.sourceType, productId, initiativeId, scopeKind]
+        );
+      }
 
       const latestQuery = await tx.query<{
         id: string;
@@ -167,16 +1477,20 @@ export class PostgresRequirementsRepository
       }>(
         `SELECT id, revision, content_hash
          FROM source_revisions
-         WHERE source_id = $1
+         WHERE source_id = $1 AND product_id = $2
          ORDER BY revision DESC
          LIMIT 1;`,
-        [input.sourceId]
+        [input.sourceId, productId]
       );
 
       if (latestQuery.rows.length > 0) {
         const latest = latestQuery.rows[0];
         if (latest.content_hash === contentHash) {
-          const existing = await this.getSourceRevision(createSourceRevisionId(latest.id), tx);
+          const existing = await this.getSourceRevision(
+            createSourceRevisionId(latest.id),
+            planningScope,
+            tx
+          );
           if (existing) {
             return existing;
           }
@@ -200,8 +1514,9 @@ export class PostgresRequirementsRepository
         await tx.query(
           `INSERT INTO source_revisions (
              id, source_id, revision, content_hash, captured_at, supersedes,
-             source_type, raw_text, payload_ref, locator_index
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);`,
+             source_type, raw_text, payload_ref, locator_index,
+             product_id, initiative_id, scope_kind
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);`,
           [
             newRevisionId,
             input.sourceId,
@@ -212,7 +1527,10 @@ export class PostgresRequirementsRepository
             input.sourceType,
             input.markdownText,
             blobKey,
-            JSON.stringify(locatorIndex)
+            JSON.stringify(locatorIndex),
+            productId,
+            initiativeId,
+            scopeKind
           ]
         );
       } catch (err) {
@@ -231,7 +1549,8 @@ export class PostgresRequirementsRepository
         revision: nextRevisionNumber,
         contentHash,
         capturedAt,
-        supersedes: supersedesRevisionId ? createSourceRevisionId(supersedesRevisionId) : undefined
+        supersedes: supersedesRevisionId ? createSourceRevisionId(supersedesRevisionId) : undefined,
+        scope: planningScope
       });
 
       return Object.freeze({
@@ -245,9 +1564,12 @@ export class PostgresRequirementsRepository
 
   async getSourceRevision(
     id: SourceRevisionId,
+    scope?: PlanningScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<SourceRevisionRecord | undefined> {
     assertSafeIdentifier(id, 'sourceRevisionId');
+    const effectiveScope = resolveEffectivePlanningScope(scope, 'initiative');
+    const cond = this.buildPlanningScopeCondition(effectiveScope, 2);
     const result = await executor.query<{
       id: string;
       source_id: string;
@@ -260,7 +1582,10 @@ export class PostgresRequirementsRepository
       raw_text?: string | null;
       payload_ref?: string | null;
       locator_index: string | readonly LocatorIndexEntry[];
-    }>(`SELECT * FROM source_revisions WHERE id = $1;`, [id]);
+      product_id: string;
+      initiative_id: string | null;
+      scope_kind: string;
+    }>(`SELECT * FROM source_revisions WHERE id = $1 AND ${cond.clause};`, [id, ...cond.params]);
 
     if (result.rows.length === 0) {
       return undefined;
@@ -297,7 +1622,8 @@ export class PostgresRequirementsRepository
                 : String(row.verified_at)
             )
           : undefined,
-        supersedes: row.supersedes ? createSourceRevisionId(row.supersedes) : undefined
+        supersedes: row.supersedes ? createSourceRevisionId(row.supersedes) : undefined,
+        scope: columnsToPlanningScope(row.product_id, row.initiative_id, row.scope_kind)
       }),
       rawText,
       locatorIndex: Object.freeze(
@@ -318,9 +1644,12 @@ export class PostgresRequirementsRepository
 
   async listSourceRevisions(
     sourceId: SourceId,
+    scope?: PlanningScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly SourceRevision[]> {
     assertSafeIdentifier(sourceId, 'sourceId');
+    const effectiveScope = resolveEffectivePlanningScope(scope, 'initiative');
+    const cond = this.buildPlanningScopeCondition(effectiveScope, 2);
     const result = await executor.query<{
       id: string;
       source_id: string;
@@ -329,7 +1658,13 @@ export class PostgresRequirementsRepository
       captured_at: string | Date;
       verified_at?: string | Date | null;
       supersedes?: string | null;
-    }>(`SELECT * FROM source_revisions WHERE source_id = $1 ORDER BY revision ASC;`, [sourceId]);
+      product_id: string;
+      initiative_id: string | null;
+      scope_kind: string;
+    }>(
+      `SELECT * FROM source_revisions WHERE source_id = $1 AND ${cond.clause} ORDER BY revision ASC;`,
+      [sourceId, ...cond.params]
+    );
 
     return Object.freeze(
       result.rows.map((row) =>
@@ -348,7 +1683,8 @@ export class PostgresRequirementsRepository
                   : String(row.verified_at)
               )
             : undefined,
-          supersedes: row.supersedes ? createSourceRevisionId(row.supersedes) : undefined
+          supersedes: row.supersedes ? createSourceRevisionId(row.supersedes) : undefined,
+          scope: columnsToPlanningScope(row.product_id, row.initiative_id, row.scope_kind)
         })
       )
     );
@@ -356,26 +1692,30 @@ export class PostgresRequirementsRepository
 
   async getLatestSourceRevision(
     sourceId: SourceId,
+    scope?: PlanningScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<SourceRevisionRecord | undefined> {
     assertSafeIdentifier(sourceId, 'sourceId');
+    const effectiveScope = resolveEffectivePlanningScope(scope, 'initiative');
+    const cond = this.buildPlanningScopeCondition(effectiveScope, 2);
     const result = await executor.query<{ id: string }>(
-      `SELECT id FROM source_revisions WHERE source_id = $1 ORDER BY revision DESC LIMIT 1;`,
-      [sourceId]
+      `SELECT id FROM source_revisions WHERE source_id = $1 AND ${cond.clause} ORDER BY revision DESC LIMIT 1;`,
+      [sourceId, ...cond.params]
     );
     if (result.rows.length === 0) {
       return undefined;
     }
-    return this.getSourceRevision(createSourceRevisionId(result.rows[0].id), executor);
+    return this.getSourceRevision(createSourceRevisionId(result.rows[0].id), scope, executor);
   }
 
   async resolveLocator(
     sourceRevisionId: SourceRevisionId,
     locator: EvidenceLocator | string,
+    scope?: PlanningScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<LocatorIndexEntry | undefined> {
     assertSafeIdentifier(sourceRevisionId, 'sourceRevisionId');
-    const record = await this.getSourceRevision(sourceRevisionId, executor);
+    const record = await this.getSourceRevision(sourceRevisionId, scope, executor);
     if (!record) {
       return undefined;
     }
@@ -390,10 +1730,27 @@ export class PostgresRequirementsRepository
   ): Promise<void> {
     assertSafeIdentifier(revision.id, 'requirementRevisionId');
     assertSafeIdentifier(revision.requirementId, 'requirementId');
+    const scope = resolveEffectiveInitiativeScope(revision.scope);
 
-    await executor.query(`INSERT INTO requirements (id) VALUES ($1) ON CONFLICT (id) DO NOTHING;`, [
-      revision.requirementId
-    ]);
+    const existingReq = await executor.query<{ product_id: string; initiative_id: string }>(
+      `SELECT product_id, initiative_id FROM requirements WHERE id = $1;`,
+      [revision.requirementId]
+    );
+    if (existingReq.rows.length > 0) {
+      if (
+        existingReq.rows[0].product_id !== scope.productId ||
+        existingReq.rows[0].initiative_id !== scope.initiativeId
+      ) {
+        throw new CrossScopeOwnershipError(
+          `Requirement '${revision.requirementId}' belongs to '${existingReq.rows[0].product_id}/${existingReq.rows[0].initiative_id}', not '${scope.productId}/${scope.initiativeId}'`
+        );
+      }
+    } else {
+      await executor.query(
+        `INSERT INTO requirements (id, product_id, initiative_id) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING;`,
+        [revision.requirementId, scope.productId, scope.initiativeId]
+      );
+    }
 
     try {
       await executor.query(
@@ -401,8 +1758,8 @@ export class PostgresRequirementsRepository
            id, requirement_id, revision, statement, category, origin,
            review_state, resolution_state, evidence, rationale, actor_id,
            baseline_id, originating_projection_id, affected_actors,
-           dependencies, supersedes
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
+           dependencies, supersedes, product_id, initiative_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);`,
         [
           revision.id,
           revision.requirementId,
@@ -419,7 +1776,9 @@ export class PostgresRequirementsRepository
           revision.originatingProjectionId ?? null,
           revision.affectedActors ? JSON.stringify(revision.affectedActors) : null,
           revision.dependencies ? JSON.stringify(revision.dependencies) : null,
-          revision.supersedes ?? null
+          revision.supersedes ?? null,
+          scope.productId,
+          scope.initiativeId
         ]
       );
     } catch (err) {
@@ -435,9 +1794,11 @@ export class PostgresRequirementsRepository
 
   async getRequirementRevision(
     id: RequirementRevisionId,
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<RequirementRevision | undefined> {
     assertSafeIdentifier(id, 'requirementRevisionId');
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{
       id: string;
       requirement_id: string;
@@ -455,7 +1816,12 @@ export class PostgresRequirementsRepository
       affected_actors?: string | string[] | null;
       dependencies?: string | string[] | null;
       supersedes?: string | null;
-    }>(`SELECT * FROM requirement_revisions WHERE id = $1;`, [id]);
+      product_id: string;
+      initiative_id: string;
+    }>(
+      `SELECT * FROM requirement_revisions WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`,
+      [id, effectiveScope.productId, effectiveScope.initiativeId]
+    );
 
     if (result.rows.length === 0) {
       return undefined;
@@ -494,23 +1860,32 @@ export class PostgresRequirementsRepository
       originatingProjectionId: row.originating_projection_id ?? undefined,
       affectedActors: rawAffectedActors?.map((a: string) => createActorId(a)),
       dependencies: rawDependencies?.map((d: string) => createRequirementId(d)),
-      supersedes: row.supersedes ? createRequirementRevisionId(row.supersedes) : undefined
+      supersedes: row.supersedes ? createRequirementRevisionId(row.supersedes) : undefined,
+      scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
     });
   }
 
   async listRequirementRevisions(
     requirementId: RequirementId,
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly RequirementRevision[]> {
     assertSafeIdentifier(requirementId, 'requirementId');
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{ id: string }>(
-      `SELECT id FROM requirement_revisions WHERE requirement_id = $1 ORDER BY revision ASC;`,
-      [requirementId]
+      `SELECT id FROM requirement_revisions
+       WHERE requirement_id = $1 AND product_id = $2 AND initiative_id = $3
+       ORDER BY revision ASC;`,
+      [requirementId, effectiveScope.productId, effectiveScope.initiativeId]
     );
 
     const revisions: RequirementRevision[] = [];
     for (const row of result.rows) {
-      const rev = await this.getRequirementRevision(createRequirementRevisionId(row.id), executor);
+      const rev = await this.getRequirementRevision(
+        createRequirementRevisionId(row.id),
+        effectiveScope,
+        executor
+      );
       if (rev) {
         revisions.push(rev);
       }
@@ -519,10 +1894,13 @@ export class PostgresRequirementsRepository
   }
 
   async listRequirementIds(
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly RequirementId[]> {
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{ id: string }>(
-      `SELECT id FROM requirements ORDER BY id ASC;`
+      `SELECT id FROM requirements WHERE product_id = $1 AND initiative_id = $2 ORDER BY id ASC;`,
+      [effectiveScope.productId, effectiveScope.initiativeId]
     );
     return Object.freeze(result.rows.map((r) => createRequirementId(r.id)));
   }
@@ -599,7 +1977,13 @@ export class PostgresRequirementsRepository
       );
     }
 
-    const history = await this.listReconciliationRecords('requirement', record.entityId, executor);
+    const effectiveScope = resolveEffectiveInitiativeScope(rev.scope ?? record.scope);
+    const history = await this.listReconciliationRecords(
+      'requirement',
+      record.entityId,
+      effectiveScope,
+      executor
+    );
     if (history.length === 0) {
       if (record.previousReviewState !== undefined) {
         throw new Error(
@@ -632,7 +2016,7 @@ export class PostgresRequirementsRepository
         }
       } else {
         const sourceRev = rev.supersedes
-          ? await this.getRequirementRevision(rev.supersedes, executor)
+          ? await this.getRequirementRevision(rev.supersedes, effectiveScope, executor)
           : rev;
         if (sourceRev && record.previousResolutionState !== sourceRev.resolutionState) {
           throw new Error(
@@ -655,20 +2039,38 @@ export class PostgresRequirementsRepository
       throw new Error('Reconciliation record rationale must be a non-empty string');
     }
 
+    const effectiveScope = resolveEffectiveInitiativeScope(successor.scope ?? record.scope);
+
     return this.activeDb.transaction(async (tx) => {
-      await tx.query(`INSERT INTO requirements (id) VALUES ($1) ON CONFLICT (id) DO NOTHING;`, [
-        successor.requirementId
-      ]);
-      await tx.query(`SELECT id FROM requirements WHERE id = $1 FOR UPDATE;`, [
-        successor.requirementId
-      ]);
+      const existingReq = await tx.query<{ product_id: string; initiative_id: string }>(
+        `SELECT product_id, initiative_id FROM requirements WHERE id = $1 FOR UPDATE;`,
+        [successor.requirementId]
+      );
+      if (existingReq.rows.length > 0) {
+        if (
+          existingReq.rows[0].product_id !== effectiveScope.productId ||
+          existingReq.rows[0].initiative_id !== effectiveScope.initiativeId
+        ) {
+          throw new CrossScopeOwnershipError(
+            `Requirement '${successor.requirementId}' belongs to '${existingReq.rows[0].product_id}/${existingReq.rows[0].initiative_id}', not '${effectiveScope.productId}/${effectiveScope.initiativeId}'`
+          );
+        }
+      } else {
+        await tx.query(
+          `INSERT INTO requirements (id, product_id, initiative_id) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING;`,
+          [successor.requirementId, effectiveScope.productId, effectiveScope.initiativeId]
+        );
+        await tx.query(`SELECT id FROM requirements WHERE id = $1 FOR UPDATE;`, [
+          successor.requirementId
+        ]);
+      }
 
       const latestQuery = await tx.query<{ id: string }>(
         `SELECT id FROM requirement_revisions
-         WHERE requirement_id = $1
+         WHERE requirement_id = $1 AND product_id = $2 AND initiative_id = $3
          ORDER BY revision DESC
          LIMIT 1 FOR UPDATE;`,
-        [successor.requirementId]
+        [successor.requirementId, effectiveScope.productId, effectiveScope.initiativeId]
       );
       const latest = latestQuery.rows.length > 0 ? latestQuery.rows[0] : undefined;
       const expectedId = expectedCurrentRevisionId ?? successor.supersedes;
@@ -691,8 +2093,8 @@ export class PostgresRequirementsRepository
            id, requirement_id, revision, statement, category, origin,
            review_state, resolution_state, evidence, rationale, actor_id,
            baseline_id, originating_projection_id, affected_actors,
-           dependencies, supersedes
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
+           dependencies, supersedes, product_id, initiative_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);`,
         [
           successor.id,
           successor.requirementId,
@@ -709,7 +2111,9 @@ export class PostgresRequirementsRepository
           successor.originatingProjectionId ?? null,
           successor.affectedActors ? JSON.stringify(successor.affectedActors) : null,
           successor.dependencies ? JSON.stringify(successor.dependencies) : null,
-          successor.supersedes ?? null
+          successor.supersedes ?? null,
+          effectiveScope.productId,
+          effectiveScope.initiativeId
         ]
       );
 
@@ -717,8 +2121,9 @@ export class PostgresRequirementsRepository
         `INSERT INTO reconciliation_records (
            id, entity_type, entity_id, requirement_revision_id, action,
            previous_review_state, new_review_state, previous_resolution_state,
-           new_resolution_state, rationale, actor_id, recorded_at
-         ) VALUES ($1, 'requirement', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
+           new_resolution_state, rationale, actor_id, recorded_at,
+           product_id, initiative_id
+         ) VALUES ($1, 'requirement', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);`,
         [
           record.id,
           record.entityId,
@@ -730,7 +2135,9 @@ export class PostgresRequirementsRepository
           record.newResolutionState ?? null,
           record.rationale,
           record.actorId ?? null,
-          record.recordedAt
+          record.recordedAt,
+          effectiveScope.productId,
+          effectiveScope.initiativeId
         ]
       );
     });
@@ -748,13 +2155,15 @@ export class PostgresRequirementsRepository
         `Cannot create candidate finding directly with non-OPEN disposition: '${finding.disposition}'. Initial findings must be created with disposition 'OPEN'.`
       );
     }
+    const scope = resolveEffectiveInitiativeScope(finding.scope);
 
     try {
       await executor.query(
         `INSERT INTO candidate_findings (
            id, type, affected_requirement_revisions, evidence, discovered_by,
-           disposition, rationale, actor_id, baseline_id, originating_projection_id, version
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1);`,
+           disposition, rationale, actor_id, baseline_id, originating_projection_id,
+           version, product_id, initiative_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11, $12);`,
         [
           finding.id,
           finding.type,
@@ -765,7 +2174,9 @@ export class PostgresRequirementsRepository
           finding.rationale ?? null,
           finding.actorId ?? null,
           finding.baselineId ?? null,
-          finding.originatingProjectionId ?? null
+          finding.originatingProjectionId ?? null,
+          scope.productId,
+          scope.initiativeId
         ]
       );
     } catch (err) {
@@ -781,9 +2192,11 @@ export class PostgresRequirementsRepository
 
   async getCandidateFinding(
     id: FindingId,
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<CandidateFinding | undefined> {
     assertSafeIdentifier(id, 'findingId');
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{
       id: string;
       type: string;
@@ -795,7 +2208,12 @@ export class PostgresRequirementsRepository
       actor_id?: string | null;
       baseline_id?: string | null;
       originating_projection_id?: string | null;
-    }>(`SELECT * FROM candidate_findings WHERE id = $1;`, [id]);
+      product_id: string;
+      initiative_id: string;
+    }>(
+      `SELECT * FROM candidate_findings WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`,
+      [id, effectiveScope.productId, effectiveScope.initiativeId]
+    );
 
     if (result.rows.length === 0) {
       return undefined;
@@ -824,19 +2242,23 @@ export class PostgresRequirementsRepository
       rationale: row.rationale ?? undefined,
       actorId: row.actor_id ? createActorId(row.actor_id) : undefined,
       baselineId: row.baseline_id ? createRequirementsBaselineId(row.baseline_id) : undefined,
-      originatingProjectionId: row.originating_projection_id ?? undefined
+      originatingProjectionId: row.originating_projection_id ?? undefined,
+      scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
     });
   }
 
   async listCandidateFindings(
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly CandidateFinding[]> {
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{ id: string }>(
-      `SELECT id FROM candidate_findings ORDER BY id ASC;`
+      `SELECT id FROM candidate_findings WHERE product_id = $1 AND initiative_id = $2 ORDER BY id ASC;`,
+      [effectiveScope.productId, effectiveScope.initiativeId]
     );
     const findings: CandidateFinding[] = [];
     for (const row of result.rows) {
-      const f = await this.getCandidateFinding(createFindingId(row.id), executor);
+      const f = await this.getCandidateFinding(createFindingId(row.id), effectiveScope, executor);
       if (f) {
         findings.push(f);
       }
@@ -861,7 +2283,13 @@ export class PostgresRequirementsRepository
       );
     }
 
-    const history = await this.listReconciliationRecords('finding', record.entityId, executor);
+    const effectiveScope = resolveEffectiveInitiativeScope(finding.scope ?? record.scope);
+    const history = await this.listReconciliationRecords(
+      'finding',
+      record.entityId,
+      effectiveScope,
+      executor
+    );
     if (history.length > 0) {
       const lastRecord = history[history.length - 1];
       if (record.previousDisposition !== lastRecord.newDisposition) {
@@ -892,9 +2320,14 @@ export class PostgresRequirementsRepository
       throw new Error('Reconciliation record rationale must be a non-empty string');
     }
 
+    const effectiveScope = resolveEffectiveInitiativeScope(finding.scope ?? record.scope);
+
     return this.activeDb.transaction(async (tx) => {
-      await tx.query('SELECT id FROM candidate_findings WHERE id = $1 FOR UPDATE;', [finding.id]);
-      const current = await this.getCandidateFinding(finding.id, tx);
+      await tx.query(
+        'SELECT id FROM candidate_findings WHERE id = $1 AND product_id = $2 AND initiative_id = $3 FOR UPDATE;',
+        [finding.id, effectiveScope.productId, effectiveScope.initiativeId]
+      );
+      const current = await this.getCandidateFinding(finding.id, effectiveScope, tx);
       if (!current) {
         throw new Error(`Referenced finding '${finding.id}' does not exist`);
       }
@@ -981,8 +2414,15 @@ export class PostgresRequirementsRepository
       const updateResult = await tx.query(
         `UPDATE candidate_findings
          SET disposition = $1, rationale = $2, version = version + 1, updated_at = NOW()
-         WHERE id = $3 AND disposition = $4;`,
-        [finding.disposition, finding.rationale ?? null, finding.id, expectedDisp]
+         WHERE id = $3 AND disposition = $4 AND product_id = $5 AND initiative_id = $6;`,
+        [
+          finding.disposition,
+          finding.rationale ?? null,
+          finding.id,
+          expectedDisp,
+          effectiveScope.productId,
+          effectiveScope.initiativeId
+        ]
       );
 
       if (updateResult.rowCount === 0) {
@@ -997,8 +2437,8 @@ export class PostgresRequirementsRepository
       await tx.query(
         `INSERT INTO reconciliation_records (
            id, entity_type, entity_id, previous_disposition, new_disposition,
-           rationale, actor_id, recorded_at
-         ) VALUES ($1, 'finding', $2, $3, $4, $5, $6, $7);`,
+           rationale, actor_id, recorded_at, product_id, initiative_id
+         ) VALUES ($1, 'finding', $2, $3, $4, $5, $6, $7, $8, $9);`,
         [
           record.id,
           record.entityId,
@@ -1006,7 +2446,9 @@ export class PostgresRequirementsRepository
           record.newDisposition,
           record.rationale,
           record.actorId ?? null,
-          record.recordedAt
+          record.recordedAt,
+          effectiveScope.productId,
+          effectiveScope.initiativeId
         ]
       );
     });
@@ -1022,10 +2464,11 @@ export class PostgresRequirementsRepository
       throw new Error('Reconciliation record rationale must be a non-empty string');
     }
     assertSafeIdentifier(record.id, 'reconciliationRecordId');
+    const effectiveScope = resolveEffectiveInitiativeScope(record.scope);
 
     if (record.entityType === 'finding') {
       assertSafeIdentifier(record.entityId, 'findingId');
-      const finding = await this.getCandidateFinding(record.entityId, executor);
+      const finding = await this.getCandidateFinding(record.entityId, effectiveScope, executor);
       if (!finding) {
         throw new Error(`Referenced finding '${record.entityId}' does not exist`);
       }
@@ -1034,8 +2477,8 @@ export class PostgresRequirementsRepository
       await executor.query(
         `INSERT INTO reconciliation_records (
            id, entity_type, entity_id, previous_disposition, new_disposition,
-           rationale, actor_id, recorded_at
-         ) VALUES ($1, 'finding', $2, $3, $4, $5, $6, $7);`,
+           rationale, actor_id, recorded_at, product_id, initiative_id
+         ) VALUES ($1, 'finding', $2, $3, $4, $5, $6, $7, $8, $9);`,
         [
           record.id,
           record.entityId,
@@ -1043,14 +2486,20 @@ export class PostgresRequirementsRepository
           record.newDisposition,
           record.rationale,
           record.actorId ?? null,
-          record.recordedAt
+          record.recordedAt,
+          effectiveScope.productId,
+          effectiveScope.initiativeId
         ]
       );
     } else if (record.entityType === 'requirement') {
       assertSafeIdentifier(record.entityId, 'requirementId');
       assertSafeIdentifier(record.requirementRevisionId, 'requirementRevisionId');
 
-      const rev = await this.getRequirementRevision(record.requirementRevisionId, executor);
+      const rev = await this.getRequirementRevision(
+        record.requirementRevisionId,
+        effectiveScope,
+        executor
+      );
       if (!rev) {
         throw new Error(
           `Referenced requirement revision '${record.requirementRevisionId}' does not exist`
@@ -1062,8 +2511,9 @@ export class PostgresRequirementsRepository
         `INSERT INTO reconciliation_records (
            id, entity_type, entity_id, requirement_revision_id, action,
            previous_review_state, new_review_state, previous_resolution_state,
-           new_resolution_state, rationale, actor_id, recorded_at
-         ) VALUES ($1, 'requirement', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
+           new_resolution_state, rationale, actor_id, recorded_at,
+           product_id, initiative_id
+         ) VALUES ($1, 'requirement', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);`,
         [
           record.id,
           record.entityId,
@@ -1075,7 +2525,9 @@ export class PostgresRequirementsRepository
           record.newResolutionState ?? null,
           record.rationale,
           record.actorId ?? null,
-          record.recordedAt
+          record.recordedAt,
+          effectiveScope.productId,
+          effectiveScope.initiativeId
         ]
       );
     } else {
@@ -1086,24 +2538,29 @@ export class PostgresRequirementsRepository
   async listReconciliationRecords(
     entityType: 'finding',
     entityId: FindingId,
+    scope?: InitiativeScope,
     executor?: ISqlDatabaseClient
   ): Promise<readonly FindingReconciliationRecord[]>;
   async listReconciliationRecords(
     entityType: 'requirement',
     entityId: RequirementId,
+    scope?: InitiativeScope,
     executor?: ISqlDatabaseClient
   ): Promise<readonly RequirementReconciliationRecord[]>;
   async listReconciliationRecords(
     entityType: 'finding' | 'requirement',
     entityId: FindingId | RequirementId,
+    scope?: InitiativeScope,
     executor?: ISqlDatabaseClient
   ): Promise<readonly ReconciliationRecord[]>;
   async listReconciliationRecords(
     entityType: 'finding' | 'requirement',
     entityId: FindingId | RequirementId,
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly ReconciliationRecord[]> {
     assertSafeIdentifier(entityId, entityType === 'finding' ? 'findingId' : 'requirementId');
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{
       id: string;
       entity_type: string;
@@ -1119,11 +2576,13 @@ export class PostgresRequirementsRepository
       rationale: string;
       actor_id?: string | null;
       recorded_at: string | Date;
+      product_id: string;
+      initiative_id: string;
     }>(
       `SELECT * FROM reconciliation_records
-       WHERE entity_type = $1 AND entity_id = $2
+       WHERE entity_type = $1 AND entity_id = $2 AND product_id = $3 AND initiative_id = $4
        ORDER BY recorded_at ASC, id ASC;`,
-      [entityType, entityId]
+      [entityType, entityId, effectiveScope.productId, effectiveScope.initiativeId]
     );
 
     return Object.freeze(
@@ -1131,6 +2590,7 @@ export class PostgresRequirementsRepository
         const recordedAt = createInstant(
           row.recorded_at instanceof Date ? row.recorded_at.toISOString() : row.recorded_at
         );
+        const rowScope = columnsToInitiativeScope(row.product_id, row.initiative_id);
         if (row.entity_type === 'finding') {
           const rec: FindingReconciliationRecord = {
             id: row.id,
@@ -1140,7 +2600,8 @@ export class PostgresRequirementsRepository
             newDisposition: row.new_disposition as FindingDisposition,
             rationale: row.rationale,
             actorId: row.actor_id ? createActorId(row.actor_id) : undefined,
-            recordedAt
+            recordedAt,
+            scope: rowScope
           };
           return rec;
         } else {
@@ -1162,7 +2623,8 @@ export class PostgresRequirementsRepository
               : undefined,
             rationale: row.rationale,
             actorId: row.actor_id ? createActorId(row.actor_id) : undefined,
-            recordedAt
+            recordedAt,
+            scope: rowScope
           };
           return rec;
         }
@@ -1171,8 +2633,10 @@ export class PostgresRequirementsRepository
   }
 
   async listAllReconciliationRecords(
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly ReconciliationRecord[]> {
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{
       id: string;
       entity_type: string;
@@ -1188,13 +2652,21 @@ export class PostgresRequirementsRepository
       rationale: string;
       actor_id?: string | null;
       recorded_at: string | Date;
-    }>(`SELECT * FROM reconciliation_records ORDER BY recorded_at ASC, id ASC;`);
+      product_id: string;
+      initiative_id: string;
+    }>(
+      `SELECT * FROM reconciliation_records
+       WHERE product_id = $1 AND initiative_id = $2
+       ORDER BY recorded_at ASC, id ASC;`,
+      [effectiveScope.productId, effectiveScope.initiativeId]
+    );
 
     return Object.freeze(
       result.rows.map((row) => {
         const recordedAt = createInstant(
           row.recorded_at instanceof Date ? row.recorded_at.toISOString() : row.recorded_at
         );
+        const rowScope = columnsToInitiativeScope(row.product_id, row.initiative_id);
         if (row.entity_type === 'finding') {
           const rec: FindingReconciliationRecord = {
             id: row.id,
@@ -1204,7 +2676,8 @@ export class PostgresRequirementsRepository
             newDisposition: row.new_disposition as FindingDisposition,
             rationale: row.rationale,
             actorId: row.actor_id ? createActorId(row.actor_id) : undefined,
-            recordedAt
+            recordedAt,
+            scope: rowScope
           };
           return rec;
         } else {
@@ -1226,7 +2699,8 @@ export class PostgresRequirementsRepository
               : undefined,
             rationale: row.rationale,
             actorId: row.actor_id ? createActorId(row.actor_id) : undefined,
-            recordedAt
+            recordedAt,
+            scope: rowScope
           };
           return rec;
         }
@@ -1242,6 +2716,7 @@ export class PostgresRequirementsRepository
     expectedLatestPolicyConstraintRevisionIds?: readonly PolicyConstraintRevisionId[]
   ): Promise<void> {
     assertSafeIdentifier(baseline.id, 'baselineId');
+    const scope = resolveEffectiveInitiativeScope(baseline.scope);
 
     return this.activeDb.transaction(async (tx) => {
       await tx.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;').catch(() => {});
@@ -1310,12 +2785,24 @@ export class PostgresRequirementsRepository
         const expectedRevId = createRequirementRevisionId(rawRevId);
         assertSafeIdentifier(expectedRevId, 'requirementRevisionId');
 
-        const revCheck = await tx.query<{ requirement_id: string }>(
-          `SELECT requirement_id FROM requirement_revisions WHERE id = $1;`,
+        const revCheck = await tx.query<{
+          requirement_id: string;
+          product_id: string;
+          initiative_id: string;
+        }>(
+          `SELECT requirement_id, product_id, initiative_id FROM requirement_revisions WHERE id = $1;`,
           [expectedRevId]
         );
         if (revCheck.rows.length === 0) {
           throw new UnknownRequirementRevisionError(expectedRevId);
+        }
+        if (
+          revCheck.rows[0].product_id !== scope.productId ||
+          revCheck.rows[0].initiative_id !== scope.initiativeId
+        ) {
+          throw new CrossScopeOwnershipError(
+            `Requirement revision '${expectedRevId}' belongs to '${revCheck.rows[0].product_id}/${revCheck.rows[0].initiative_id}', not '${scope.productId}/${scope.initiativeId}'`
+          );
         }
         const reqId = revCheck.rows[0].requirement_id;
 
@@ -1323,10 +2810,10 @@ export class PostgresRequirementsRepository
 
         const latestQuery = await tx.query<{ id: string }>(
           `SELECT id FROM requirement_revisions
-           WHERE requirement_id = $1
+           WHERE requirement_id = $1 AND product_id = $2 AND initiative_id = $3
            ORDER BY revision DESC
            LIMIT 1 FOR UPDATE;`,
-          [reqId]
+          [reqId, scope.productId, scope.initiativeId]
         );
         const latest = latestQuery.rows.length > 0 ? latestQuery.rows[0] : undefined;
         if (!latest || latest.id !== expectedRevId) {
@@ -1339,12 +2826,27 @@ export class PostgresRequirementsRepository
         const expectedPolRevId = createPolicyConstraintRevisionId(rawPolId);
         assertSafeIdentifier(expectedPolRevId, 'policyConstraintRevisionId');
 
-        const polCheck = await tx.query<{ policy_constraint_id: string }>(
-          `SELECT policy_constraint_id FROM policy_constraint_revisions WHERE id = $1;`,
+        const polCheck = await tx.query<{
+          policy_constraint_id: string;
+          product_id: string;
+          initiative_id: string | null;
+          scope_kind: string;
+        }>(
+          `SELECT policy_constraint_id, product_id, initiative_id, scope_kind FROM policy_constraint_revisions WHERE id = $1;`,
           [expectedPolRevId]
         );
         if (polCheck.rows.length === 0) {
           throw new UnknownPolicyConstraintRevisionError(expectedPolRevId);
+        }
+        const polScope = columnsToPlanningScope(
+          polCheck.rows[0].product_id,
+          polCheck.rows[0].initiative_id,
+          polCheck.rows[0].scope_kind
+        );
+        if (!isPlanningScopeVisible(polScope, scope)) {
+          throw new CrossScopeOwnershipError(
+            `Policy constraint revision '${expectedPolRevId}' is not visible to initiative scope '${scope.productId}/${scope.initiativeId}'`
+          );
         }
         const polId = polCheck.rows[0].policy_constraint_id;
 
@@ -1375,7 +2877,8 @@ export class PostgresRequirementsRepository
       }>(
         `SELECT id, type, affected_requirement_revisions, evidence, discovered_by, disposition, rationale
          FROM candidate_findings
-         WHERE disposition = 'OPEN';`
+         WHERE disposition = 'OPEN' AND product_id = $1 AND initiative_id = $2;`,
+        [scope.productId, scope.initiativeId]
       );
 
       // Build lineage closure for expected requirement revisions
@@ -1386,7 +2889,10 @@ export class PostgresRequirementsRepository
         while (curr) {
           const res: { rows: readonly { supersedes: string | null }[] } = await tx.query<{
             supersedes: string | null;
-          }>(`SELECT supersedes FROM requirement_revisions WHERE id = $1;`, [curr]);
+          }>(
+            `SELECT supersedes FROM requirement_revisions WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`,
+            [curr, scope.productId, scope.initiativeId]
+          );
           curr = res.rows.length > 0 && res.rows[0].supersedes ? res.rows[0].supersedes : null;
           if (curr) {
             if (closure.has(curr)) break;
@@ -1443,14 +2949,16 @@ export class PostgresRequirementsRepository
 
       try {
         await tx.query(
-          `INSERT INTO baselines (id, requirement_revisions, policy_constraint_revisions, created_at, created_by)
-           VALUES ($1, $2, $3, $4, $5);`,
+          `INSERT INTO baselines (id, requirement_revisions, policy_constraint_revisions, created_at, created_by, product_id, initiative_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7);`,
           [
             baseline.id,
             JSON.stringify(baseline.requirementRevisions),
             JSON.stringify(baseline.policyConstraintRevisions ?? []),
             baseline.createdAt,
-            baseline.createdBy
+            baseline.createdBy,
+            scope.productId,
+            scope.initiativeId
           ]
         );
       } catch (err) {
@@ -1481,35 +2989,61 @@ export class PostgresRequirementsRepository
       );
     }
     assertSafeIdentifier(baseline.id, 'baselineId');
+    const scope = resolveEffectiveInitiativeScope(baseline.scope);
     for (const reqRevId of baseline.requirementRevisions) {
       assertSafeIdentifier(reqRevId, 'requirementRevisionId');
-      const res = await this.activeDb.query(`SELECT 1 FROM requirement_revisions WHERE id = $1;`, [
-        reqRevId
-      ]);
+      const res = await this.activeDb.query<{ product_id: string; initiative_id: string }>(
+        `SELECT product_id, initiative_id FROM requirement_revisions WHERE id = $1;`,
+        [reqRevId]
+      );
       if (res.rows.length === 0) {
         throw new UnknownRequirementRevisionError(reqRevId);
+      }
+      if (
+        res.rows[0].product_id !== scope.productId ||
+        res.rows[0].initiative_id !== scope.initiativeId
+      ) {
+        throw new CrossScopeOwnershipError(
+          `Requirement revision '${reqRevId}' belongs to '${res.rows[0].product_id}/${res.rows[0].initiative_id}', not '${scope.productId}/${scope.initiativeId}'`
+        );
       }
     }
     for (const polRevId of baseline.policyConstraintRevisions ?? []) {
       assertSafeIdentifier(polRevId, 'policyConstraintRevisionId');
-      const res = await this.activeDb.query(
-        `SELECT 1 FROM policy_constraint_revisions WHERE id = $1;`,
+      const res = await this.activeDb.query<{
+        product_id: string;
+        initiative_id: string | null;
+        scope_kind: string;
+      }>(
+        `SELECT product_id, initiative_id, scope_kind FROM policy_constraint_revisions WHERE id = $1;`,
         [polRevId]
       );
       if (res.rows.length === 0) {
         throw new UnknownPolicyConstraintRevisionError(polRevId);
       }
+      const polScope = columnsToPlanningScope(
+        res.rows[0].product_id,
+        res.rows[0].initiative_id,
+        res.rows[0].scope_kind
+      );
+      if (!isPlanningScopeVisible(polScope, scope)) {
+        throw new CrossScopeOwnershipError(
+          `Policy constraint revision '${polRevId}' is not visible to initiative scope '${scope.productId}/${scope.initiativeId}'`
+        );
+      }
     }
     try {
       await this.activeDb.query(
-        `INSERT INTO baselines (id, requirement_revisions, policy_constraint_revisions, created_at, created_by)
-         VALUES ($1, $2, $3, $4, $5);`,
+        `INSERT INTO baselines (id, requirement_revisions, policy_constraint_revisions, created_at, created_by, product_id, initiative_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7);`,
         [
           baseline.id,
           JSON.stringify(baseline.requirementRevisions),
           JSON.stringify(baseline.policyConstraintRevisions ?? []),
           baseline.createdAt,
-          baseline.createdBy
+          baseline.createdBy,
+          scope.productId,
+          scope.initiativeId
         ]
       );
     } catch (err) {
@@ -1525,16 +3059,24 @@ export class PostgresRequirementsRepository
 
   async getRequirementsBaseline(
     id: RequirementsBaselineId,
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<RequirementsBaseline | undefined> {
     assertSafeIdentifier(id, 'baselineId');
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{
       id: string;
       requirement_revisions: string | string[];
       policy_constraint_revisions?: string | string[] | null;
       created_at: string | Date;
       created_by: string;
-    }>(`SELECT * FROM baselines WHERE id = $1;`, [id]);
+      product_id: string;
+      initiative_id: string;
+    }>(`SELECT * FROM baselines WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`, [
+      id,
+      effectiveScope.productId,
+      effectiveScope.initiativeId
+    ]);
 
     if (result.rows.length === 0) {
       return undefined;
@@ -1562,19 +3104,27 @@ export class PostgresRequirementsRepository
       createdAt: createInstant(
         row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at
       ),
-      createdBy: createReviewerId(row.created_by)
+      createdBy: createReviewerId(row.created_by),
+      scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
     });
   }
 
   async listRequirementsBaselines(
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly RequirementsBaseline[]> {
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{ id: string }>(
-      `SELECT id FROM baselines ORDER BY created_at ASC, id ASC;`
+      `SELECT id FROM baselines WHERE product_id = $1 AND initiative_id = $2 ORDER BY created_at ASC, id ASC;`,
+      [effectiveScope.productId, effectiveScope.initiativeId]
     );
     const baselines: RequirementsBaseline[] = [];
     for (const row of result.rows) {
-      const b = await this.getRequirementsBaseline(createRequirementsBaselineId(row.id), executor);
+      const b = await this.getRequirementsBaseline(
+        createRequirementsBaselineId(row.id),
+        effectiveScope,
+        executor
+      );
       if (b) {
         baselines.push(b);
       }
@@ -1590,18 +3140,47 @@ export class PostgresRequirementsRepository
   ): Promise<void> {
     assertSafeIdentifier(revision.id, 'policyConstraintRevisionId');
     assertSafeIdentifier(revision.policyConstraintId, 'policyConstraintId');
-
-    await executor.query(
-      `INSERT INTO policy_constraints (id) VALUES ($1) ON CONFLICT (id) DO NOTHING;`,
-      [revision.policyConstraintId]
+    const { productId, initiativeId, scopeKind } = planningScopeToColumns(
+      revision.scope,
+      'product'
     );
+
+    const existingPol = await executor.query<{
+      product_id: string;
+      initiative_id: string | null;
+      scope_kind: string;
+    }>(`SELECT product_id, initiative_id, scope_kind FROM policy_constraints WHERE id = $1;`, [
+      revision.policyConstraintId
+    ]);
+    if (existingPol.rows.length > 0) {
+      const existingScope = columnsToPlanningScope(
+        existingPol.rows[0].product_id,
+        existingPol.rows[0].initiative_id,
+        existingPol.rows[0].scope_kind
+      );
+      if (
+        existingScope.productId !== productId ||
+        existingScope.kind !== scopeKind ||
+        (existingScope.kind === 'initiative' && existingScope.initiativeId !== initiativeId)
+      ) {
+        throw new CrossScopeOwnershipError(
+          `Policy constraint '${revision.policyConstraintId}' already belongs to a different scope ('${existingScope.productId}')`
+        );
+      }
+    } else {
+      await executor.query(
+        `INSERT INTO policy_constraints (id, product_id, initiative_id, scope_kind)
+         VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING;`,
+        [revision.policyConstraintId, productId, initiativeId, scopeKind]
+      );
+    }
 
     const latestQuery = await executor.query<{ id: string }>(
       `SELECT id FROM policy_constraint_revisions
-       WHERE policy_constraint_id = $1
+       WHERE policy_constraint_id = $1 AND product_id = $2
        ORDER BY revision DESC
        LIMIT 1;`,
-      [revision.policyConstraintId]
+      [revision.policyConstraintId, productId]
     );
     const latest = latestQuery.rows.length > 0 ? latestQuery.rows[0] : undefined;
 
@@ -1617,8 +3196,8 @@ export class PostgresRequirementsRepository
       await executor.query(
         `INSERT INTO policy_constraint_revisions (
            id, policy_constraint_id, revision, statement, authority_reference,
-           state, created_at, created_by, supersedes
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
+           state, created_at, created_by, supersedes, product_id, initiative_id, scope_kind
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);`,
         [
           revision.id,
           revision.policyConstraintId,
@@ -1628,7 +3207,10 @@ export class PostgresRequirementsRepository
           revision.state,
           revision.createdAt,
           revision.createdBy,
-          revision.supersedes ?? null
+          revision.supersedes ?? null,
+          productId,
+          initiativeId,
+          scopeKind
         ]
       );
     } catch (err) {
@@ -1644,9 +3226,12 @@ export class PostgresRequirementsRepository
 
   async getPolicyConstraintRevision(
     id: PolicyConstraintRevisionId,
+    scope?: PlanningScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<PolicyConstraintRevision | undefined> {
     assertSafeIdentifier(id, 'policyConstraintRevisionId');
+    const effectiveScope = resolveEffectivePlanningScope(scope, 'initiative');
+    const cond = this.buildPlanningScopeCondition(effectiveScope, 2);
     const result = await executor.query<{
       id: string;
       policy_constraint_id: string;
@@ -1657,7 +3242,13 @@ export class PostgresRequirementsRepository
       created_at: string | Date;
       created_by: string;
       supersedes?: string | null;
-    }>(`SELECT * FROM policy_constraint_revisions WHERE id = $1;`, [id]);
+      product_id: string;
+      initiative_id: string | null;
+      scope_kind: string;
+    }>(`SELECT * FROM policy_constraint_revisions WHERE id = $1 AND ${cond.clause};`, [
+      id,
+      ...cond.params
+    ]);
 
     if (result.rows.length === 0) {
       return undefined;
@@ -1675,26 +3266,31 @@ export class PostgresRequirementsRepository
         row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at
       ),
       createdBy: row.created_by,
-      supersedes: row.supersedes ? createPolicyConstraintRevisionId(row.supersedes) : undefined
+      supersedes: row.supersedes ? createPolicyConstraintRevisionId(row.supersedes) : undefined,
+      scope: columnsToPlanningScope(row.product_id, row.initiative_id, row.scope_kind)
     });
   }
 
   async listPolicyConstraintRevisions(
     policyConstraintId: PolicyConstraintId,
+    scope?: PlanningScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly PolicyConstraintRevision[]> {
     assertSafeIdentifier(policyConstraintId, 'policyConstraintId');
+    const effectiveScope = resolveEffectivePlanningScope(scope, 'initiative');
+    const cond = this.buildPlanningScopeCondition(effectiveScope, 2);
     const result = await executor.query<{ id: string }>(
       `SELECT id FROM policy_constraint_revisions
-       WHERE policy_constraint_id = $1
+       WHERE policy_constraint_id = $1 AND ${cond.clause}
        ORDER BY revision ASC;`,
-      [policyConstraintId]
+      [policyConstraintId, ...cond.params]
     );
 
     const revisions: PolicyConstraintRevision[] = [];
     for (const row of result.rows) {
       const rev = await this.getPolicyConstraintRevision(
         createPolicyConstraintRevisionId(row.id),
+        effectiveScope,
         executor
       );
       if (rev) {
@@ -1705,10 +3301,14 @@ export class PostgresRequirementsRepository
   }
 
   async listPolicyConstraintIds(
+    scope?: PlanningScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly PolicyConstraintId[]> {
+    const effectiveScope = resolveEffectivePlanningScope(scope, 'initiative');
+    const cond = this.buildPlanningScopeCondition(effectiveScope, 1);
     const result = await executor.query<{ id: string }>(
-      `SELECT id FROM policy_constraints ORDER BY id ASC;`
+      `SELECT id FROM policy_constraints WHERE ${cond.clause} ORDER BY id ASC;`,
+      [...cond.params]
     );
     return Object.freeze(result.rows.map((r) => createPolicyConstraintId(r.id)));
   }
@@ -1721,14 +3321,16 @@ export class PostgresRequirementsRepository
   ): Promise<void> {
     assertSafeIdentifier(decision.id, 'engineeringDecisionId');
     assertSafeIdentifier(decision.baselineId, 'baselineId');
+    const scope = resolveEffectiveInitiativeScope(decision.scope);
 
     try {
       await executor.query(
         `INSERT INTO engineering_decisions (
            id, baseline_id, statement, rationale, requirement_revision_ids,
            policy_constraint_revision_ids, state, created_at, created_by,
-           accepted_by, accepted_at, supersedes, transition_rationale, version
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1);`,
+           accepted_by, accepted_at, supersedes, transition_rationale, version,
+           product_id, initiative_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $15);`,
         [
           decision.id,
           decision.baselineId,
@@ -1742,7 +3344,9 @@ export class PostgresRequirementsRepository
           decision.acceptedBy ?? null,
           decision.acceptedAt ?? null,
           decision.supersedes ?? null,
-          decision.transitionRationale ?? null
+          decision.transitionRationale ?? null,
+          scope.productId,
+          scope.initiativeId
         ]
       );
     } catch (err) {
@@ -1761,12 +3365,14 @@ export class PostgresRequirementsRepository
     expectedCurrentState?: EngineeringDecisionState
   ): Promise<void> {
     assertSafeIdentifier(decision.id, 'engineeringDecisionId');
+    const scope = resolveEffectiveInitiativeScope(decision.scope);
 
     return this.activeDb.transaction(async (tx) => {
-      await tx.query('SELECT id FROM engineering_decisions WHERE id = $1 FOR UPDATE;', [
-        decision.id
-      ]);
-      const current = await this.getEngineeringDecision(decision.id, tx);
+      await tx.query(
+        'SELECT id FROM engineering_decisions WHERE id = $1 AND product_id = $2 AND initiative_id = $3 FOR UPDATE;',
+        [decision.id, scope.productId, scope.initiativeId]
+      );
+      const current = await this.getEngineeringDecision(decision.id, scope, tx);
       if (!current) {
         throw new UnknownEngineeringDecisionError(decision.id);
       }
@@ -1784,13 +3390,13 @@ export class PostgresRequirementsRepository
                  policy_constraint_revision_ids = $4, state = $5, accepted_by = $6,
                  accepted_at = $7, supersedes = $8, transition_rationale = $9,
                  version = version + 1, updated_at = NOW()
-             WHERE id = $10 AND state = $11;`
+             WHERE id = $10 AND product_id = $11 AND initiative_id = $12 AND state = $13;`
           : `UPDATE engineering_decisions
              SET statement = $1, rationale = $2, requirement_revision_ids = $3,
                  policy_constraint_revision_ids = $4, state = $5, accepted_by = $6,
                  accepted_at = $7, supersedes = $8, transition_rationale = $9,
                  version = version + 1, updated_at = NOW()
-             WHERE id = $10;`;
+             WHERE id = $10 AND product_id = $11 AND initiative_id = $12;`;
 
       const params = [
         decision.statement,
@@ -1802,7 +3408,9 @@ export class PostgresRequirementsRepository
         decision.acceptedAt ?? null,
         decision.supersedes ?? null,
         decision.transitionRationale ?? null,
-        decision.id
+        decision.id,
+        scope.productId,
+        scope.initiativeId
       ];
       if (expectedCurrentState !== undefined) {
         params.push(expectedCurrentState);
@@ -1819,9 +3427,11 @@ export class PostgresRequirementsRepository
 
   async getEngineeringDecision(
     id: EngineeringDecisionId,
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<EngineeringDecision | undefined> {
     assertSafeIdentifier(id, 'engineeringDecisionId');
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{
       id: string;
       baseline_id: string;
@@ -1836,7 +3446,12 @@ export class PostgresRequirementsRepository
       accepted_at?: string | Date | null;
       supersedes?: string | null;
       transition_rationale?: string | null;
-    }>(`SELECT * FROM engineering_decisions WHERE id = $1;`, [id]);
+      product_id: string;
+      initiative_id: string;
+    }>(
+      `SELECT * FROM engineering_decisions WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`,
+      [id, effectiveScope.productId, effectiveScope.initiativeId]
+    );
 
     if (result.rows.length === 0) {
       return undefined;
@@ -1875,7 +3490,8 @@ export class PostgresRequirementsRepository
           )
         : undefined,
       supersedes: row.supersedes ? createEngineeringDecisionId(row.supersedes) : undefined,
-      transitionRationale: row.transition_rationale ?? undefined
+      transitionRationale: row.transition_rationale ?? undefined,
+      scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
     });
   }
 
@@ -1883,12 +3499,14 @@ export class PostgresRequirementsRepository
     filter?: {
       baselineId?: RequirementsBaselineId;
       state?: EngineeringDecisionState;
+      scope?: InitiativeScope;
     },
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly EngineeringDecision[]> {
+    const effectiveScope = resolveEffectiveInitiativeScope(filter?.scope);
     let query = `SELECT id FROM engineering_decisions`;
-    const conditions: string[] = [];
-    const params: unknown[] = [];
+    const conditions: string[] = [`product_id = $1`, `initiative_id = $2`];
+    const params: unknown[] = [effectiveScope.productId, effectiveScope.initiativeId];
 
     if (filter?.baselineId) {
       conditions.push(`baseline_id = $${params.length + 1}`);
@@ -1906,7 +3524,11 @@ export class PostgresRequirementsRepository
     const result = await executor.query<{ id: string }>(query, params);
     const decisions: EngineeringDecision[] = [];
     for (const row of result.rows) {
-      const d = await this.getEngineeringDecision(createEngineeringDecisionId(row.id), executor);
+      const d = await this.getEngineeringDecision(
+        createEngineeringDecisionId(row.id),
+        effectiveScope,
+        executor
+      );
       if (d) {
         decisions.push(d);
       }
@@ -2037,6 +3659,7 @@ export class PostgresRequirementsRepository
   ): Promise<void> {
     assertSafeIdentifier(projection.id, 'projectionId');
     assertSafeIdentifier(projection.baselineId, 'baselineId');
+    const scope = resolveEffectiveInitiativeScope(projection.scope);
 
     const blobKey = `projections/${projection.id}.artifact`;
     await this.objectStore.putObject(blobKey, projection.content, {
@@ -2048,8 +3671,8 @@ export class PostgresRequirementsRepository
         `INSERT INTO projections (
            id, baseline_id, requirement_revision_ids, policy_constraint_revision_ids,
            engineering_decision_ids, artifact_type, content, payload_ref, metadata,
-           created_at, version
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1);`,
+           created_at, version, product_id, initiative_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11, $12);`,
         [
           projection.id,
           projection.baselineId,
@@ -2064,7 +3687,9 @@ export class PostgresRequirementsRepository
           projection.content,
           blobKey,
           JSON.stringify(projection.metadata),
-          projection.createdAt
+          projection.createdAt,
+          scope.productId,
+          scope.initiativeId
         ]
       );
     } catch (err) {
@@ -2085,6 +3710,7 @@ export class PostgresRequirementsRepository
   ): Promise<void> {
     assertSafeIdentifier(projection.id, 'projectionId');
     assertSafeIdentifier(projection.baselineId, 'baselineId');
+    const scope = resolveEffectiveInitiativeScope(projection.scope);
 
     const blobKey = `projections/${projection.id}.artifact`;
     await this.objectStore.putObject(blobKey, projection.content, {
@@ -2098,12 +3724,12 @@ export class PostgresRequirementsRepository
            SET baseline_id = $1, requirement_revision_ids = $2, policy_constraint_revision_ids = $3,
                engineering_decision_ids = $4, artifact_type = $5, content = $6, payload_ref = $7,
                metadata = $8, version = version + 1
-           WHERE id = $9 AND version = $10;`
+           WHERE id = $9 AND product_id = $10 AND initiative_id = $11 AND version = $12;`
         : `UPDATE projections
            SET baseline_id = $1, requirement_revision_ids = $2, policy_constraint_revision_ids = $3,
                engineering_decision_ids = $4, artifact_type = $5, content = $6, payload_ref = $7,
                metadata = $8, version = version + 1
-           WHERE id = $9;`;
+           WHERE id = $9 AND product_id = $10 AND initiative_id = $11;`;
 
     const params: unknown[] = [
       projection.baselineId,
@@ -2116,7 +3742,9 @@ export class PostgresRequirementsRepository
       projection.content,
       blobKey,
       JSON.stringify(projection.metadata),
-      projection.id
+      projection.id,
+      scope.productId,
+      scope.initiativeId
     ];
     if (expVer !== undefined) {
       params.push(expVer);
@@ -2124,7 +3752,7 @@ export class PostgresRequirementsRepository
 
     const res = await executor.query(updateQuery, params);
     if (res.rowCount === 0) {
-      const existing = await this.getProjectionRecord(projection.id, executor);
+      const existing = await this.getProjectionRecord(projection.id, scope, executor);
       if (!existing) {
         throw new Error(`Projection '${projection.id}' not found`);
       }
@@ -2136,9 +3764,11 @@ export class PostgresRequirementsRepository
 
   async getProjectionRecord(
     id: string,
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<ProjectionRecord | undefined> {
     assertSafeIdentifier(id, 'projectionId');
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{
       id: string;
       baseline_id: string;
@@ -2151,7 +3781,13 @@ export class PostgresRequirementsRepository
       metadata: string | unknown;
       created_at: string | Date;
       version?: number | null;
-    }>(`SELECT * FROM projections WHERE id = $1;`, [id]);
+      product_id: string;
+      initiative_id: string;
+    }>(`SELECT * FROM projections WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`, [
+      id,
+      effectiveScope.productId,
+      effectiveScope.initiativeId
+    ]);
 
     if (result.rows.length === 0) {
       return undefined;
@@ -2200,23 +3836,28 @@ export class PostgresRequirementsRepository
       version: row.version ?? 1,
       createdAt: createInstant(
         row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at
-      )
+      ),
+      scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
     });
   }
 
   async listProjectionRecords(
     baselineId?: RequirementsBaselineId,
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly ProjectionRecord[]> {
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const query = baselineId
-      ? `SELECT id FROM projections WHERE baseline_id = $1 ORDER BY created_at ASC, id ASC;`
-      : `SELECT id FROM projections ORDER BY created_at ASC, id ASC;`;
-    const params = baselineId ? [baselineId] : [];
+      ? `SELECT id FROM projections WHERE baseline_id = $1 AND product_id = $2 AND initiative_id = $3 ORDER BY created_at ASC, id ASC;`
+      : `SELECT id FROM projections WHERE product_id = $1 AND initiative_id = $2 ORDER BY created_at ASC, id ASC;`;
+    const params = baselineId
+      ? [baselineId, effectiveScope.productId, effectiveScope.initiativeId]
+      : [effectiveScope.productId, effectiveScope.initiativeId];
     const result = await executor.query<{ id: string }>(query, params);
 
     const projections: ProjectionRecord[] = [];
     for (const row of result.rows) {
-      const p = await this.getProjectionRecord(row.id, executor);
+      const p = await this.getProjectionRecord(row.id, effectiveScope, executor);
       if (p) {
         projections.push(p);
       }
@@ -2229,14 +3870,15 @@ export class PostgresRequirementsRepository
   async saveStory(story: StoryRecord, executor: ISqlDatabaseClient = this.activeDb): Promise<void> {
     assertSafeIdentifier(story.id, 'storyId');
     assertSafeIdentifier(story.baselineId, 'baselineId');
+    const scope = resolveEffectiveInitiativeScope(story.scope);
 
     try {
       await executor.query(
         `INSERT INTO stories (
            id, baseline_id, projection_id, title, narrative, requirement_revision_ids,
            policy_constraint_revision_ids, scenarios, acceptance_criteria, gherkin_text,
-           metadata, created_at, dependencies, version
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1);`,
+           metadata, created_at, dependencies, version, product_id, initiative_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $15);`,
         [
           story.id,
           story.baselineId,
@@ -2252,7 +3894,9 @@ export class PostgresRequirementsRepository
           story.gherkinText,
           JSON.stringify(story.metadata),
           story.createdAt,
-          story.dependencies ? JSON.stringify(story.dependencies) : null
+          story.dependencies ? JSON.stringify(story.dependencies) : null,
+          scope.productId,
+          scope.initiativeId
         ]
       );
     } catch (err) {
@@ -2273,6 +3917,7 @@ export class PostgresRequirementsRepository
   ): Promise<void> {
     assertSafeIdentifier(story.id, 'storyId');
     assertSafeIdentifier(story.baselineId, 'baselineId');
+    const scope = resolveEffectiveInitiativeScope(story.scope);
 
     const expVer = expectedVersion ?? story.version;
     const updateQuery =
@@ -2282,13 +3927,13 @@ export class PostgresRequirementsRepository
                requirement_revision_ids = $5, policy_constraint_revision_ids = $6,
                scenarios = $7, acceptance_criteria = $8, gherkin_text = $9,
                metadata = $10, dependencies = $11, version = version + 1, updated_at = NOW()
-           WHERE id = $12 AND version = $13;`
+           WHERE id = $12 AND product_id = $13 AND initiative_id = $14 AND version = $15;`
         : `UPDATE stories
            SET baseline_id = $1, projection_id = $2, title = $3, narrative = $4,
                requirement_revision_ids = $5, policy_constraint_revision_ids = $6,
                scenarios = $7, acceptance_criteria = $8, gherkin_text = $9,
                metadata = $10, dependencies = $11, version = version + 1, updated_at = NOW()
-           WHERE id = $12;`;
+           WHERE id = $12 AND product_id = $13 AND initiative_id = $14;`;
 
     const params: unknown[] = [
       story.baselineId,
@@ -2302,7 +3947,9 @@ export class PostgresRequirementsRepository
       story.gherkinText,
       JSON.stringify(story.metadata),
       story.dependencies ? JSON.stringify(story.dependencies) : null,
-      story.id
+      story.id,
+      scope.productId,
+      scope.initiativeId
     ];
     if (expVer !== undefined) {
       params.push(expVer);
@@ -2310,7 +3957,7 @@ export class PostgresRequirementsRepository
 
     const res = await executor.query(updateQuery, params);
     if (res.rowCount === 0) {
-      const existing = await this.getStory(story.id, executor);
+      const existing = await this.getStory(story.id, scope, executor);
       if (!existing) {
         throw new Error(`Story '${story.id}' not found`);
       }
@@ -2329,6 +3976,16 @@ export class PostgresRequirementsRepository
     assertSafeIdentifier(story.baselineId, 'baselineId');
     assertSafeIdentifier(projection.id, 'projectionId');
     assertSafeIdentifier(projection.baselineId, 'baselineId');
+    const storyScope = resolveEffectiveInitiativeScope(story.scope);
+    const projScope = resolveEffectiveInitiativeScope(projection.scope);
+    if (
+      storyScope.productId !== projScope.productId ||
+      storyScope.initiativeId !== projScope.initiativeId
+    ) {
+      throw new CrossScopeOwnershipError(
+        `Story '${story.id}' scope does not match projection '${projection.id}' scope`
+      );
+    }
 
     await this.activeDb.transaction(async (tx) => {
       const expProjVer = options?.expectedProjectionVersion ?? projection.version;
@@ -2343,12 +4000,12 @@ export class PostgresRequirementsRepository
              SET baseline_id = $1, requirement_revision_ids = $2, policy_constraint_revision_ids = $3,
                  engineering_decision_ids = $4, artifact_type = $5, content = $6, payload_ref = $7,
                  metadata = $8, version = version + 1
-             WHERE id = $9 AND version = $10;`
+             WHERE id = $9 AND product_id = $10 AND initiative_id = $11 AND version = $12;`
           : `UPDATE projections
              SET baseline_id = $1, requirement_revision_ids = $2, policy_constraint_revision_ids = $3,
                  engineering_decision_ids = $4, artifact_type = $5, content = $6, payload_ref = $7,
                  metadata = $8, version = version + 1
-             WHERE id = $9;`;
+             WHERE id = $9 AND product_id = $10 AND initiative_id = $11;`;
 
       const projParams: unknown[] = [
         projection.baselineId,
@@ -2363,7 +4020,9 @@ export class PostgresRequirementsRepository
         projection.content,
         blobKey,
         JSON.stringify(projection.metadata),
-        projection.id
+        projection.id,
+        projScope.productId,
+        projScope.initiativeId
       ];
       if (expProjVer !== undefined) {
         projParams.push(expProjVer);
@@ -2371,7 +4030,7 @@ export class PostgresRequirementsRepository
 
       const projRes = await tx.query(projQuery, projParams);
       if (projRes.rowCount === 0) {
-        const existingProj = await this.getProjectionRecord(projection.id, tx);
+        const existingProj = await this.getProjectionRecord(projection.id, projScope, tx);
         if (!existingProj) {
           throw new Error(`Projection '${projection.id}' not found`);
         }
@@ -2388,13 +4047,13 @@ export class PostgresRequirementsRepository
                  requirement_revision_ids = $5, policy_constraint_revision_ids = $6,
                  scenarios = $7, acceptance_criteria = $8, gherkin_text = $9,
                  metadata = $10, dependencies = $11, version = version + 1, updated_at = NOW()
-             WHERE id = $12 AND version = $13;`
+             WHERE id = $12 AND product_id = $13 AND initiative_id = $14 AND version = $15;`
           : `UPDATE stories
              SET baseline_id = $1, projection_id = $2, title = $3, narrative = $4,
                  requirement_revision_ids = $5, policy_constraint_revision_ids = $6,
                  scenarios = $7, acceptance_criteria = $8, gherkin_text = $9,
                  metadata = $10, dependencies = $11, version = version + 1, updated_at = NOW()
-             WHERE id = $12;`;
+             WHERE id = $12 AND product_id = $13 AND initiative_id = $14;`;
 
       const storyParams: unknown[] = [
         story.baselineId,
@@ -2410,7 +4069,9 @@ export class PostgresRequirementsRepository
         story.gherkinText,
         JSON.stringify(story.metadata),
         story.dependencies ? JSON.stringify(story.dependencies) : null,
-        story.id
+        story.id,
+        storyScope.productId,
+        storyScope.initiativeId
       ];
       if (expStoryVer !== undefined) {
         storyParams.push(expStoryVer);
@@ -2418,7 +4079,7 @@ export class PostgresRequirementsRepository
 
       const storyRes = await tx.query(storyQuery, storyParams);
       if (storyRes.rowCount === 0) {
-        const existingStory = await this.getStory(story.id, tx);
+        const existingStory = await this.getStory(story.id, storyScope, tx);
         if (!existingStory) {
           throw new Error(`Story '${story.id}' not found`);
         }
@@ -2431,9 +4092,11 @@ export class PostgresRequirementsRepository
 
   async getStory(
     id: StoryId,
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<StoryRecord | undefined> {
     assertSafeIdentifier(id, 'storyId');
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{
       id: string;
       baseline_id: string;
@@ -2449,7 +4112,13 @@ export class PostgresRequirementsRepository
       created_at: string | Date;
       dependencies?: string | string[] | null;
       version?: number | null;
-    }>(`SELECT * FROM stories WHERE id = $1;`, [id]);
+      product_id: string;
+      initiative_id: string;
+    }>(`SELECT * FROM stories WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`, [
+      id,
+      effectiveScope.productId,
+      effectiveScope.initiativeId
+    ]);
 
     if (result.rows.length === 0) {
       return undefined;
@@ -2519,23 +4188,28 @@ export class PostgresRequirementsRepository
       ),
       dependencies: rawDeps
         ? Object.freeze((rawDeps as string[]).map((d) => createStoryId(d)))
-        : undefined
+        : undefined,
+      scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
     });
   }
 
   async listStories(
     baselineId?: RequirementsBaselineId,
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly StoryRecord[]> {
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const query = baselineId
-      ? `SELECT id FROM stories WHERE baseline_id = $1 ORDER BY created_at ASC, id ASC;`
-      : `SELECT id FROM stories ORDER BY created_at ASC, id ASC;`;
-    const params = baselineId ? [baselineId] : [];
+      ? `SELECT id FROM stories WHERE baseline_id = $1 AND product_id = $2 AND initiative_id = $3 ORDER BY created_at ASC, id ASC;`
+      : `SELECT id FROM stories WHERE product_id = $1 AND initiative_id = $2 ORDER BY created_at ASC, id ASC;`;
+    const params = baselineId
+      ? [baselineId, effectiveScope.productId, effectiveScope.initiativeId]
+      : [effectiveScope.productId, effectiveScope.initiativeId];
     const result = await executor.query<{ id: string }>(query, params);
 
     const stories: StoryRecord[] = [];
     for (const row of result.rows) {
-      const s = await this.getStory(createStoryId(row.id), executor);
+      const s = await this.getStory(createStoryId(row.id), effectiveScope, executor);
       if (s) {
         stories.push(s);
       }
@@ -2547,10 +4221,12 @@ export class PostgresRequirementsRepository
 
   async withBaselineLock<T>(
     baselineId: RequirementsBaselineId,
-    action: () => Promise<T>
+    action: () => Promise<T>,
+    scope?: InitiativeScope
   ): Promise<T> {
     assertSafeIdentifier(baselineId, 'baselineId');
-    const lockKey = `baseline:${baselineId}`;
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
+    const lockKey = `baseline:${effectiveScope.productId}:${effectiveScope.initiativeId}:${baselineId}`;
 
     const currentHeld = this.heldLocks.getStore();
     if (currentHeld?.has(lockKey)) {
@@ -2591,10 +4267,16 @@ export class PostgresRequirementsRepository
   }
 
   async withBacklogExportLock<T>(
-    key: { provider: string; externalContainer: string; storyId: StoryId | string },
+    key: {
+      provider: string;
+      externalContainer: string;
+      storyId: StoryId | string;
+      scope?: InitiativeScope;
+    },
     action: () => Promise<T>
   ): Promise<T> {
-    const lockKey = `bmap:${key.provider}:${key.externalContainer}:${key.storyId}`;
+    const effectiveScope = resolveEffectiveInitiativeScope(key.scope);
+    const lockKey = `bmap:${effectiveScope.productId}:${effectiveScope.initiativeId}:${key.provider}:${key.externalContainer}:${key.storyId}`;
     return this.db.withSession(async (sessionClient) => {
       return this.sessionContext.run(sessionClient, async () => {
         await sessionClient.query('SELECT pg_advisory_lock(hashtext($1));', [lockKey]);
@@ -3019,6 +4701,7 @@ export class PostgresRequirementsRepository
     assertSafeIdentifier(mapping.id, 'mappingId');
     assertSafeIdentifier(mapping.storyId, 'storyId');
     assertSafeIdentifier(mapping.baselineId, 'baselineId');
+    const scope = resolveEffectiveInitiativeScope(mapping.scope);
 
     await executor.query(
       `INSERT INTO backlog_export_mappings (
@@ -3027,8 +4710,8 @@ export class PostgresRequirementsRepository
          exported_at, exported_by, metadata, export_version, story_version,
          requirement_revision_ids, policy_constraint_revision_ids, history,
          export_content_hash_version, prerequisite_export_versions,
-         created_at, updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, NOW(), NOW());`,
+         product_id, initiative_id, created_at, updated_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, NOW(), NOW());`,
       [
         mapping.id,
         mapping.storyId,
@@ -3049,16 +4732,20 @@ export class PostgresRequirementsRepository
           : null,
         JSON.stringify(mapping.history ?? []),
         mapping.exportContentHashVersion ?? 1,
-        JSON.stringify(mapping.prerequisiteExportVersions ?? {})
+        JSON.stringify(mapping.prerequisiteExportVersions ?? {}),
+        scope.productId,
+        scope.initiativeId
       ]
     );
   }
 
   async getBacklogExportMapping(
     id: BacklogExportMappingId | string,
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<BacklogExportMapping | undefined> {
     assertSafeIdentifier(id, 'mappingId');
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{
       id: string;
       story_id: string;
@@ -3078,14 +4765,17 @@ export class PostgresRequirementsRepository
       history?: BacklogExportHistoryEntry[];
       export_content_hash_version?: number;
       prerequisite_export_versions?: Record<string, number> | null;
+      product_id: string;
+      initiative_id: string;
     }>(
       `SELECT id, story_id, baseline_id, provider, external_container,
               external_work_item_id, external_url, export_content_hash,
               exported_at, exported_by, metadata, export_version, story_version,
               requirement_revision_ids, policy_constraint_revision_ids, history,
-              export_content_hash_version, prerequisite_export_versions
-       FROM backlog_export_mappings WHERE id = $1;`,
-      [id]
+              export_content_hash_version, prerequisite_export_versions,
+              product_id, initiative_id
+       FROM backlog_export_mappings WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`,
+      [id, effectiveScope.productId, effectiveScope.initiativeId]
     );
     if (result.rows.length === 0) {
       return undefined;
@@ -3119,7 +4809,8 @@ export class PostgresRequirementsRepository
         typeof row.prerequisite_export_versions === 'object' &&
         Object.keys(row.prerequisite_export_versions).length > 0
           ? (row.prerequisite_export_versions as Record<string, number>)
-          : undefined
+          : undefined,
+      scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
     });
   }
 
@@ -3128,10 +4819,12 @@ export class PostgresRequirementsRepository
       provider: string;
       externalContainer: string;
       storyId: StoryId | string;
+      scope?: InitiativeScope;
     },
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<BacklogExportMapping | undefined> {
     assertSafeIdentifier(filter.storyId, 'storyId');
+    const effectiveScope = resolveEffectiveInitiativeScope(filter.scope);
     const result = await executor.query<{
       id: string;
       story_id: string;
@@ -3151,15 +4844,24 @@ export class PostgresRequirementsRepository
       history?: BacklogExportHistoryEntry[];
       export_content_hash_version?: number;
       prerequisite_export_versions?: Record<string, number> | null;
+      product_id: string;
+      initiative_id: string;
     }>(
       `SELECT id, story_id, baseline_id, provider, external_container,
               external_work_item_id, external_url, export_content_hash,
               exported_at, exported_by, metadata, export_version, story_version,
               requirement_revision_ids, policy_constraint_revision_ids, history,
-              export_content_hash_version, prerequisite_export_versions
+              export_content_hash_version, prerequisite_export_versions,
+              product_id, initiative_id
        FROM backlog_export_mappings
-       WHERE provider = $1 AND external_container = $2 AND story_id = $3;`,
-      [filter.provider, filter.externalContainer, filter.storyId]
+       WHERE provider = $1 AND external_container = $2 AND story_id = $3 AND product_id = $4 AND initiative_id = $5;`,
+      [
+        filter.provider,
+        filter.externalContainer,
+        filter.storyId,
+        effectiveScope.productId,
+        effectiveScope.initiativeId
+      ]
     );
     if (result.rows.length === 0) {
       return undefined;
@@ -3193,7 +4895,8 @@ export class PostgresRequirementsRepository
         typeof row.prerequisite_export_versions === 'object' &&
         Object.keys(row.prerequisite_export_versions).length > 0
           ? (row.prerequisite_export_versions as Record<string, number>)
-          : undefined
+          : undefined,
+      scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
     });
   }
 
@@ -3203,12 +4906,14 @@ export class PostgresRequirementsRepository
       storyId?: StoryId | string;
       provider?: string;
       externalContainer?: string;
+      scope?: InitiativeScope;
     },
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly BacklogExportMapping[]> {
-    const conditions: string[] = [];
-    const params: unknown[] = [];
-    let idx = 1;
+    const effectiveScope = resolveEffectiveInitiativeScope(filter?.scope);
+    const conditions: string[] = [`product_id = $1`, `initiative_id = $2`];
+    const params: unknown[] = [effectiveScope.productId, effectiveScope.initiativeId];
+    let idx = 3;
 
     if (filter?.baselineId) {
       conditions.push(`baseline_id = $${idx++}`);
@@ -3247,12 +4952,15 @@ export class PostgresRequirementsRepository
       history?: BacklogExportHistoryEntry[];
       export_content_hash_version?: number;
       prerequisite_export_versions?: Record<string, number> | null;
+      product_id: string;
+      initiative_id: string;
     }>(
       `SELECT id, story_id, baseline_id, provider, external_container,
               external_work_item_id, external_url, export_content_hash,
               exported_at, exported_by, metadata, export_version, story_version,
               requirement_revision_ids, policy_constraint_revision_ids, history,
-              export_content_hash_version, prerequisite_export_versions
+              export_content_hash_version, prerequisite_export_versions,
+              product_id, initiative_id
        FROM backlog_export_mappings
        ${whereClause}
        ORDER BY exported_at ASC, id ASC;`,
@@ -3291,7 +4999,8 @@ export class PostgresRequirementsRepository
             typeof row.prerequisite_export_versions === 'object' &&
             Object.keys(row.prerequisite_export_versions).length > 0
               ? (row.prerequisite_export_versions as Record<string, number>)
-              : undefined
+              : undefined,
+          scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
         })
       )
     );
@@ -3304,6 +5013,7 @@ export class PostgresRequirementsRepository
     assertSafeIdentifier(mapping.id, 'mappingId');
     assertSafeIdentifier(mapping.storyId, 'storyId');
     assertSafeIdentifier(mapping.baselineId, 'baselineId');
+    const scope = resolveEffectiveInitiativeScope(mapping.scope);
 
     await executor.transaction(async (tx) => {
       if (mapping.history && mapping.history.length > 0) {
@@ -3326,8 +5036,8 @@ export class PostgresRequirementsRepository
                story_version, requirement_revision_ids, policy_constraint_revision_ids,
                export_content_hash, exported_at, exported_by, external_work_item_id,
                external_url, update_rationale, export_content_hash_version,
-               prerequisite_export_versions, created_at
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW());`,
+               prerequisite_export_versions, product_id, initiative_id, created_at
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, NOW());`,
             [
               `${mapping.id}-v${snapshot.exportVersion}`,
               mapping.id,
@@ -3346,7 +5056,9 @@ export class PostgresRequirementsRepository
               snapshot.externalUrl ?? null,
               snapshot.updateRationale ?? null,
               snapshot.exportContentHashVersion ?? 1,
-              JSON.stringify(snapshot.prerequisiteExportVersions ?? {})
+              JSON.stringify(snapshot.prerequisiteExportVersions ?? {}),
+              scope.productId,
+              scope.initiativeId
             ]
           );
         }
@@ -3369,7 +5081,7 @@ export class PostgresRequirementsRepository
              export_content_hash_version = $13,
              prerequisite_export_versions = $14,
              updated_at = NOW()
-         WHERE id = $15;`,
+         WHERE id = $15 AND product_id = $16 AND initiative_id = $17;`,
         [
           mapping.baselineId,
           mapping.externalWorkItemId,
@@ -3387,7 +5099,9 @@ export class PostgresRequirementsRepository
           JSON.stringify(mapping.history ?? []),
           mapping.exportContentHashVersion ?? 1,
           JSON.stringify(mapping.prerequisiteExportVersions ?? {}),
-          mapping.id
+          mapping.id,
+          scope.productId,
+          scope.initiativeId
         ]
       );
       if (result.rowCount === 0) {
@@ -3398,9 +5112,11 @@ export class PostgresRequirementsRepository
 
   async listBacklogExportHistory(
     mappingId: BacklogExportMappingId | string,
+    scope?: InitiativeScope,
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly BacklogExportHistoryEntry[]> {
     assertSafeIdentifier(mappingId, 'mappingId');
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
     const result = await executor.query<{
       export_version: number;
       baseline_id: string;
@@ -3422,13 +5138,13 @@ export class PostgresRequirementsRepository
               external_work_item_id, external_url, update_rationale,
               export_content_hash_version, prerequisite_export_versions
        FROM backlog_export_history
-       WHERE mapping_id = $1
+       WHERE mapping_id = $1 AND product_id = $2 AND initiative_id = $3
        ORDER BY export_version ASC;`,
-      [mappingId]
+      [mappingId, effectiveScope.productId, effectiveScope.initiativeId]
     );
 
     if (result.rows.length === 0) {
-      const mapping = await this.getBacklogExportMapping(mappingId, executor);
+      const mapping = await this.getBacklogExportMapping(mappingId, effectiveScope, executor);
       return mapping?.history ?? Object.freeze([]);
     }
 

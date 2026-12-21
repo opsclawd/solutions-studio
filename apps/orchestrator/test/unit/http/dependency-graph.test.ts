@@ -11,6 +11,10 @@ import {
   createRequirementRevision,
   createRequirementsBaseline,
   createStoryId,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
+  type InitiativeScope,
   now
 } from '@solutions-studio/domain';
 import { StoryDependencyGraphDtoSchema, StoryDtoSchema } from '@solutions-studio/contracts';
@@ -26,10 +30,27 @@ describe('HTTP Boundary: Dependency Graph and Dependencies API', () => {
   let tempDir: string;
   let repo: FilesystemRequirementsRepository;
   let app: FastifyInstance;
+  let scope: InitiativeScope;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'http-dep-graph-test-'));
     repo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const product = createProduct({
+      id: 'PROD-DEP-TEST',
+      name: 'Dep Graph Test Product',
+      slug: 'dep-graph-test-product',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveProduct(product);
+    const initiative = createInitiative({
+      id: 'INIT-DEP-TEST',
+      productId: product.id,
+      name: 'Dep Graph Test Initiative',
+      slug: 'dep-graph-test-initiative',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveInitiative(initiative);
+    scope = createInitiativeScope(product.id, initiative.id);
 
     const composed = composeOrchestratorHttpServer({
       repository: repo,
@@ -41,6 +62,23 @@ describe('HTTP Boundary: Dependency Graph and Dependencies API', () => {
     });
     app = composed.app;
     await app.ready();
+    const origInject = app.inject.bind(app);
+    app.inject = ((opts: Record<string, unknown> | string) => {
+      if (typeof opts === 'string') {
+        return origInject({
+          url: opts,
+          headers: { 'x-product-id': product.id, 'x-initiative-id': initiative.id }
+        });
+      }
+      return origInject({
+        ...opts,
+        headers: {
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id,
+          ...(opts.headers as Record<string, unknown> | undefined)
+        }
+      });
+    }) as typeof app.inject;
   });
 
   afterEach(async () => {
@@ -58,7 +96,8 @@ describe('HTTP Boundary: Dependency Graph and Dependencies API', () => {
       origin: 'ASSUMED',
       reviewState: 'ACCEPTED',
       resolutionState: 'CLEAR',
-      evidence: []
+      evidence: [],
+      scope
     });
     await repo.saveRequirementRevision(rev);
 
@@ -67,7 +106,8 @@ describe('HTTP Boundary: Dependency Graph and Dependencies API', () => {
       requirements: [rev],
       policyConstraints: [],
       createdBy: createReviewerId('reviewer-1'),
-      createdAt: now()
+      createdAt: now(),
+      scope
     });
     await repo.saveRequirementsBaseline(baseline);
 
@@ -139,7 +179,8 @@ describe('HTTP Boundary: Dependency Graph and Dependencies API', () => {
       artifactType: 'stories',
       content: story1.gherkinText,
       metadata: mockMetadata,
-      createdAt: now()
+      createdAt: now(),
+      scope
     });
 
     await repo.saveProjectionRecord({
@@ -149,11 +190,12 @@ describe('HTTP Boundary: Dependency Graph and Dependencies API', () => {
       artifactType: 'stories',
       content: story2.gherkinText,
       metadata: mockMetadata,
-      createdAt: now()
+      createdAt: now(),
+      scope
     });
 
-    await repo.saveStory(story1);
-    await repo.saveStory(story2);
+    await repo.saveStory({ ...story1, scope });
+    await repo.saveStory({ ...story2, scope });
 
     return { baseline, story1, story2 };
   }

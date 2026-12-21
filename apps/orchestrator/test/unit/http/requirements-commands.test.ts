@@ -6,7 +6,11 @@ import type { FastifyInstance } from 'fastify';
 import {
   createRequirementId,
   createRequirementRevisionId,
-  createRequirementRevision
+  createRequirementRevision,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
+  type InitiativeScope
 } from '@solutions-studio/domain';
 import { RequirementRevisionDtoSchema } from '@solutions-studio/contracts';
 import { FilesystemRequirementsRepository } from '../../../src/infrastructure/persistence/filesystem/FilesystemRequirementsRepository.js';
@@ -18,10 +22,28 @@ describe('HTTP Boundary: Requirements Commands API', () => {
   let tempDir: string;
   let repo: FilesystemRequirementsRepository;
   let app: FastifyInstance;
+  let scope: InitiativeScope;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'http-req-test-'));
     repo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const product = createProduct({
+      id: 'PROD-REQ-TEST',
+      name: 'Req Test Product',
+      slug: 'req-test-product',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveProduct(product);
+    const initiative = createInitiative({
+      id: 'INIT-REQ-TEST',
+      productId: product.id,
+      name: 'Req Test Initiative',
+      slug: 'req-test-initiative',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveInitiative(initiative);
+    scope = createInitiativeScope(product.id, initiative.id);
+
     const composed = composeOrchestratorHttpServer({
       repository: repo,
       generationGateway: new FakeGenerationGateway(),
@@ -29,6 +51,23 @@ describe('HTTP Boundary: Requirements Commands API', () => {
     });
     app = composed.app;
     await app.ready();
+    const origInject = app.inject.bind(app);
+    app.inject = ((opts: Record<string, unknown> | string) => {
+      if (typeof opts === 'string') {
+        return origInject({
+          url: opts,
+          headers: { 'x-product-id': product.id, 'x-initiative-id': initiative.id }
+        });
+      }
+      return origInject({
+        ...opts,
+        headers: {
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id,
+          ...(opts.headers as Record<string, unknown> | undefined)
+        }
+      });
+    }) as typeof app.inject;
   });
 
   afterEach(async () => {
@@ -46,7 +85,8 @@ describe('HTTP Boundary: Requirements Commands API', () => {
       origin: 'ASSUMED',
       reviewState: 'PENDING',
       resolutionState: 'UNRESOLVED',
-      evidence: []
+      evidence: [],
+      scope
     });
     await repo.saveRequirementRevision(rev);
     return rev;
@@ -198,7 +238,8 @@ describe('HTTP Boundary: Requirements Commands API', () => {
         origin: 'ASSUMED',
         reviewState: 'PENDING',
         resolutionState: 'CLEAR',
-        evidence: []
+        evidence: [],
+        scope
       });
       await repo.saveRequirementRevision(rev);
 

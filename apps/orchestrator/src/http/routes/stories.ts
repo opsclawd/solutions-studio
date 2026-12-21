@@ -9,6 +9,7 @@ import {
   ListStoryReadinessReportsResponseDtoSchema,
   UpdateStoryDependenciesRequestDtoSchema
 } from '@solutions-studio/contracts';
+import type { IRequirementsRepository } from '../../application/ports/persistence/IRequirementsRepository.js';
 import type { GenerateStoriesProjectionUseCase } from '../../application/use-cases/GenerateStoriesProjectionUseCase.js';
 import type { GetStoriesUseCase } from '../../application/use-cases/GetStoriesUseCase.js';
 import type { EvaluateStoryReadinessUseCase } from '../../application/use-cases/EvaluateStoryReadinessUseCase.js';
@@ -17,6 +18,7 @@ import type { IAuthorizationPolicy } from '../../application/ports/identity/IAut
 import { AuthenticationError } from '../../application/ports/identity/IdentityErrors.js';
 import { UnknownStoryError } from '../../application/use-cases/StoryProjectionErrors.js';
 import { mapStoryRecordToDto, mapStoryReadinessReportToDto } from '../dto-mappers.js';
+import { resolveInitiativeRequestScope } from '../scopeResolver.js';
 
 export interface StoriesRoutesOptions {
   readonly generateStoriesProjectionUseCase: GenerateStoriesProjectionUseCase;
@@ -24,6 +26,7 @@ export interface StoriesRoutesOptions {
   readonly evaluateStoryReadinessUseCase?: EvaluateStoryReadinessUseCase;
   readonly updateStoryDependenciesUseCase?: UpdateStoryDependenciesUseCase;
   readonly authorizer?: IAuthorizationPolicy;
+  readonly repository?: IRequirementsRepository;
 }
 
 const baselineParamsSchema = z.object({
@@ -57,11 +60,13 @@ export const storiesRoutes: FastifyPluginAsync<StoriesRoutesOptions> = async (ap
         options.authorizer.authorize(request.actor, 'projection:generate');
       }
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
       const result = await options.generateStoriesProjectionUseCase.execute({
         baselineId: request.params.baselineId,
         prompt: request.body?.prompt,
         id: request.body?.id,
-        autoRecordDiscoveries: request.body?.autoRecordDiscoveries
+        autoRecordDiscoveries: request.body?.autoRecordDiscoveries,
+        scope
       });
       return reply.status(201).send(mapStoryRecordToDto(result.story));
     }
@@ -80,7 +85,8 @@ export const storiesRoutes: FastifyPluginAsync<StoriesRoutesOptions> = async (ap
       }
     },
     async (request, reply) => {
-      const stories = await options.getStoriesUseCase.listStories(request.params.baselineId);
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
+      const stories = await options.getStoriesUseCase.listStories(request.params.baselineId, scope);
       return reply.status(200).send(stories.map(mapStoryRecordToDto));
     }
   );
@@ -98,7 +104,8 @@ export const storiesRoutes: FastifyPluginAsync<StoriesRoutesOptions> = async (ap
       }
     },
     async (request, reply) => {
-      const story = await options.getStoriesUseCase.getStory(request.params.storyId);
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
+      const story = await options.getStoriesUseCase.getStory(request.params.storyId, scope);
       if (!story) {
         throw new UnknownStoryError(request.params.storyId);
       }
@@ -139,9 +146,11 @@ export const storiesRoutes: FastifyPluginAsync<StoriesRoutesOptions> = async (ap
         }
       },
       async (request, reply) => {
+        const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
         const report = await evaluateStoryReadinessUseCase.execute({
           storyId: request.params.storyId,
-          policy: request.query
+          policy: request.query,
+          scope
         });
         return reply.status(200).send(mapStoryReadinessReportToDto(report));
       }
@@ -162,9 +171,11 @@ export const storiesRoutes: FastifyPluginAsync<StoriesRoutesOptions> = async (ap
         }
       },
       async (request, reply) => {
+        const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
         const report = await evaluateStoryReadinessUseCase.execute({
           storyId: request.params.storyId,
-          policy: request.body
+          policy: request.body,
+          scope
         });
         return reply.status(200).send(mapStoryReadinessReportToDto(report));
       }
@@ -185,9 +196,11 @@ export const storiesRoutes: FastifyPluginAsync<StoriesRoutesOptions> = async (ap
         }
       },
       async (request, reply) => {
+        const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
         const reports = await evaluateStoryReadinessUseCase.executeForBaseline(
           request.params.baselineId,
-          request.query
+          request.query,
+          scope
         );
         return reply.status(200).send(reports.map(mapStoryReadinessReportToDto));
       }
@@ -218,9 +231,11 @@ export const storiesRoutes: FastifyPluginAsync<StoriesRoutesOptions> = async (ap
           options.authorizer.authorize(request.actor, 'backlog:export');
         }
 
+        const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
         const updated = await updateStoryDependenciesUseCase.execute({
           storyId: request.params.storyId,
-          dependencies: request.body.dependencies
+          dependencies: request.body.dependencies,
+          scope
         });
         return reply.status(200).send(mapStoryRecordToDto(updated));
       }

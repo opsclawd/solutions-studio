@@ -4,6 +4,7 @@ export const ACTOR_TYPES = ['human', 'system', 'agent'] as const;
 export type ActorType = (typeof ACTOR_TYPES)[number];
 
 export const APPLICATION_CAPABILITIES = [
+  'product:manage',
   'requirements:reconcile',
   'candidate:approve',
   'policy-constraint:author',

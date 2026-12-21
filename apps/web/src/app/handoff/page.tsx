@@ -5,6 +5,8 @@ interface HandoffPageProps {
   searchParams?: Promise<{
     baselineId?: string;
     candidateSha?: string;
+    productId?: string;
+    initiativeId?: string;
   }>;
 }
 
@@ -17,6 +19,8 @@ export default async function HandoffPage({ searchParams }: HandoffPageProps) {
       <EngineeringHandoffWorkspace
         baselineId={resolvedSearchParams?.baselineId}
         candidateSha={resolvedSearchParams?.candidateSha}
+        productId={resolvedSearchParams?.productId}
+        initiativeId={resolvedSearchParams?.initiativeId}
       />
     </Suspense>
   );

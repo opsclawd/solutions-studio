@@ -24,7 +24,8 @@ import {
   createPolicyConstraintRevision,
   createEngineeringDecision,
   transitionEngineeringDecision,
-  createStoryId
+  createStoryId,
+  LEGACY_INITIATIVE_SCOPE
 } from '@solutions-studio/domain';
 import { FilesystemRequirementsRepository } from '../../src/infrastructure/persistence/filesystem/FilesystemRequirementsRepository.js';
 import {
@@ -357,10 +358,10 @@ describe('FilesystemRequirementsRepository', () => {
     await repo.saveRequirementRevision(reqRev);
 
     const reloaded = await repo.getRequirementRevision(reqRev.id);
-    expect(reloaded).toEqual(reqRev);
+    expect(reloaded).toEqual({ ...reqRev, scope: LEGACY_INITIATIVE_SCOPE });
 
     const list = await repo.listRequirementRevisions(reqRev.requirementId);
-    expect(list).toEqual([reqRev]);
+    expect(list).toEqual([{ ...reqRev, scope: LEGACY_INITIATIVE_SCOPE }]);
   });
 
   it('persists and round-trips discovery context fields (baselineId, originatingProjectionId, actorId) on RequirementRevision and CandidateFinding', async () => {
@@ -464,10 +465,10 @@ describe('FilesystemRequirementsRepository', () => {
     await repo.saveCandidateFinding(finding);
 
     const reloaded = await repo.getCandidateFinding(finding.id);
-    expect(reloaded).toEqual(finding);
+    expect(reloaded).toEqual({ ...finding, scope: LEGACY_INITIATIVE_SCOPE });
 
     const list = await repo.listCandidateFindings();
-    expect(list).toEqual([finding]);
+    expect(list).toEqual([{ ...finding, scope: LEGACY_INITIATIVE_SCOPE }]);
   });
 
   it('persists and reloads RequirementsBaseline', async () => {
@@ -497,7 +498,7 @@ describe('FilesystemRequirementsRepository', () => {
     await repo.saveRequirementsBaseline(baseline);
 
     const reloaded = await repo.getRequirementsBaseline(baseline.id);
-    expect(reloaded).toEqual(baseline);
+    expect(reloaded).toEqual({ ...baseline, scope: LEGACY_INITIATIVE_SCOPE });
   });
 
   it('persists and reloads EvaluationRunRecord', async () => {
@@ -626,7 +627,10 @@ describe('FilesystemRequirementsRepository', () => {
     await repo.appendReconciliationRecord(rec2);
 
     const records = await repo.listReconciliationRecords('finding', findingId);
-    expect(records).toEqual([rec1, rec2]);
+    expect(records).toEqual([
+      { ...rec1, scope: LEGACY_INITIATIVE_SCOPE },
+      { ...rec2, scope: LEGACY_INITIATIVE_SCOPE }
+    ]);
   });
 
   it('records and lists requirement reconciliation records with conditional previousReviewState (Finding 2 fix)', async () => {
@@ -682,7 +686,10 @@ describe('FilesystemRequirementsRepository', () => {
     await repo.appendReconciliationRecord(rec2);
 
     const records = await repo.listReconciliationRecords('requirement', reqId);
-    expect(records).toEqual([rec1, rec2]);
+    expect(records).toEqual([
+      { ...rec1, scope: LEGACY_INITIATIVE_SCOPE },
+      { ...rec2, scope: LEGACY_INITIATIVE_SCOPE }
+    ]);
     expect(records[0].previousReviewState).toBeUndefined();
     expect(records[1].previousReviewState).toBe('ACCEPTED');
   });
@@ -736,8 +743,8 @@ describe('FilesystemRequirementsRepository', () => {
 
     const all = await repo.listAllReconciliationRecords();
     expect(all).toHaveLength(2);
-    expect(all[0]).toEqual(recFinding);
-    expect(all[1]).toEqual(recReq);
+    expect(all[0]).toEqual({ ...recFinding, scope: LEGACY_INITIATIVE_SCOPE });
+    expect(all[1]).toEqual({ ...recReq, scope: LEGACY_INITIATIVE_SCOPE });
   });
 
   describe('Path traversal and separator safety', () => {

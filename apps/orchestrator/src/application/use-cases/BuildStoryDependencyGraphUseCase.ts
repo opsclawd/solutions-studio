@@ -1,6 +1,7 @@
 import {
   createRequirementsBaselineId,
   buildStoryDependencyGraph,
+  type InitiativeScope,
   type Story,
   type StoryDependencyGraph,
   type StoryReadinessReport
@@ -18,6 +19,7 @@ export interface BuildStoryDependencyGraphInput {
   readonly strict?: boolean;
   readonly stories?: readonly StoryRecord[];
   readonly readinessReports?: readonly StoryReadinessReport[];
+  readonly scope?: InitiativeScope;
 }
 
 import { mapStoryRecordToDomainStory } from './storyMappers.js';
@@ -31,18 +33,21 @@ export class BuildStoryDependencyGraphUseCase {
 
   async execute(input: BuildStoryDependencyGraphInput): Promise<StoryDependencyGraph> {
     const baselineId = createRequirementsBaselineId(input.baselineId);
-    const baseline = await this.repository.getRequirementsBaseline(baselineId);
+    const baseline = await this.repository.getRequirementsBaseline(baselineId, input.scope);
     if (!baseline) {
       throw new UnknownRequirementsBaselineError(input.baselineId);
     }
 
-    const storyRecords = input.stories ?? (await this.repository.listStories(baselineId));
+    const storyRecords =
+      input.stories ?? (await this.repository.listStories(baselineId, input.scope));
     const stories: Story[] = storyRecords.map(mapStoryRecordToDomainStory);
 
     let readinessReports: readonly StoryReadinessReport[] | undefined = input.readinessReports;
     if (!readinessReports && input.includeReadiness && this.evaluateStoryReadinessUseCase) {
       readinessReports = await this.evaluateStoryReadinessUseCase.executeForBaseline(
-        input.baselineId
+        input.baselineId,
+        undefined,
+        input.scope
       );
     }
 

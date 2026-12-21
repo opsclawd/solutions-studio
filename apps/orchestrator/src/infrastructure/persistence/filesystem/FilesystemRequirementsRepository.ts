@@ -59,7 +59,33 @@ import {
   type BacklogExportMapping,
   type BacklogExportMappingId,
   type BacklogExportHistoryEntry,
-  createBacklogExportMapping
+  createBacklogExportMapping,
+  createProduct,
+  createProductId,
+  createInitiative,
+  createInitiativeId,
+  createRegisteredRepositoryId,
+  createLegacyProduct,
+  createLegacyInitiative,
+  isReservedLegacyProductId,
+  isReservedLegacyInitiativeId,
+  validateLegacyScopeMigration,
+  validatePlanningScope,
+  CrossScopeOwnershipError,
+  InvalidScopeError,
+  LEGACY_PRODUCT_ID,
+  LEGACY_INITIATIVE_ID,
+  LEGACY_PRODUCT_SCOPE,
+  LEGACY_INITIATIVE_SCOPE,
+  type Product,
+  type ProductId,
+  type ProductLifecycleState,
+  type Initiative,
+  type InitiativeId,
+  type InitiativeLifecycleState,
+  type PlanningScope,
+  type InitiativeScope,
+  type LegacyScopeMigrationPlan
 } from '@solutions-studio/domain';
 import {
   ImmutableRecordConflictError,
@@ -72,8 +98,22 @@ import {
   type FindingReconciliationRecord,
   type RequirementReconciliationRecord,
   type ProjectionRecord,
-  type StoryRecord
+  type StoryRecord,
+  type ScopedBinaryObjectRecord,
+  type SaveScopedBinaryObjectInput,
+  type LegacyMigrationCounts
 } from '../../../application/ports/persistence/IRequirementsRepository.js';
+import type { IObjectStore } from '../../../application/ports/persistence/IObjectStore.js';
+import { FilesystemObjectStore } from '../object-store/FilesystemObjectStore.js';
+import {
+  buildRelocatedBinaryObjectKey,
+  isInitiativeScopeMatch,
+  isPlanningScopeVisible,
+  resolveEffectiveInitiativeScope,
+  resolveEffectivePlanningScope,
+  validateScopedBinaryObjectRecordAndContent
+} from '../scopePersistenceHelpers.js';
+import { createHash } from 'node:crypto';
 import type { StorageHealthReport } from '../../../application/ports/persistence/IStorageHealthCheck.js';
 import {
   StaleRevisionTargetError,
@@ -106,6 +146,7 @@ import {
 
 export interface FilesystemRequirementsRepositoryOptions {
   readonly baseDir: string;
+  readonly objectStore?: IObjectStore;
 }
 
 interface SourceIndexData {
@@ -164,8 +205,9 @@ export function getEngineeringDecisionLockKey(id: string): string {
   return `decision:${id}`;
 }
 
-export function getBaselineLockKey(id: string): string {
-  return `baseline:${id}`;
+export function getBaselineLockKey(id: string, scope?: InitiativeScope): string {
+  const effectiveScope = resolveEffectiveInitiativeScope(scope);
+  return `baseline:${effectiveScope.productId}:${effectiveScope.initiativeId}:${id}`;
 }
 
 export function getApprovalLockKey(id: string): string {
@@ -182,11 +224,15 @@ export function getBacklogMappingLockKey(key: string): string {
 
 export class FilesystemRequirementsRepository implements IRequirementsRepository {
   private readonly baseDir: string;
+  readonly objectStore: IObjectStore;
   private readonly entityLocks = new Map<string, Promise<void>>();
   private readonly heldLocks = new AsyncLocalStorage<Set<string>>();
 
   constructor(options: FilesystemRequirementsRepositoryOptions) {
     this.baseDir = options.baseDir;
+    this.objectStore =
+      options.objectStore ??
+      new FilesystemObjectStore({ baseDir: path.join(this.baseDir, 'blobs') });
   }
 
   private async acquireEntityLock<T>(entityId: string, action: () => Promise<T>): Promise<T> {
@@ -282,25 +328,1114 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     }
   }
 
+  private async ensureLegacyWorkspaceMaterialized(): Promise<void> {
+    const legacyProdPath = resolveStorePath(this.baseDir, 'products', `${LEGACY_PRODUCT_ID}.json`);
+    const existingProd = await readJson<Record<string, unknown>>(legacyProdPath);
+    if (!existingProd) {
+      const legacyProduct = createLegacyProduct();
+      await writeJsonExclusive(legacyProdPath, legacyProduct).catch(() => {});
+    }
+
+    const legacyInitPath = resolveStorePath(
+      this.baseDir,
+      'initiatives',
+      `${LEGACY_INITIATIVE_ID}.json`
+    );
+    const existingInit = await readJson<Record<string, unknown>>(legacyInitPath);
+    if (!existingInit) {
+      const legacyInitiative = createLegacyInitiative();
+      await writeJsonExclusive(legacyInitPath, legacyInitiative).catch(() => {});
+    }
+  }
+
+  private async hasLegacyRecordsOnDisk(): Promise<boolean> {
+    const dirs = [
+      'source-revisions',
+      'requirements',
+      'requirement-revisions',
+      'candidate-findings',
+      'baselines',
+      'policy-constraints',
+      'policy-constraint-revisions',
+      'engineering-decisions',
+      'projections',
+      'stories',
+      'backlog-export-mappings'
+    ];
+    for (const dir of dirs) {
+      const fullDir = path.resolve(this.baseDir, dir);
+      try {
+        const entries = await fs.readdir(fullDir);
+        if (entries.some((e) => e.endsWith('.json') || e.endsWith('.jsonl'))) {
+          return true;
+        }
+      } catch {
+        // ignore missing dir
+      }
+    }
+    return false;
+  }
+
+  private normalizeProduct(raw: Record<string, unknown>): Product {
+    if (raw.isLegacy === true || isReservedLegacyProductId(String(raw.id ?? ''))) {
+      return createLegacyProduct({
+        name: typeof raw.name === 'string' ? raw.name : undefined,
+        description: typeof raw.description === 'string' ? raw.description : undefined,
+        createdAt: typeof raw.createdAt === 'string' ? createInstant(raw.createdAt) : undefined,
+        createdBy: typeof raw.createdBy === 'string' ? createActorId(raw.createdBy) : undefined
+      });
+    }
+    return createProduct({
+      id: createProductId(String(raw.id)),
+      name: String(raw.name),
+      slug: String(raw.slug),
+      description: typeof raw.description === 'string' ? raw.description : undefined,
+      lifecycleState: raw.lifecycleState as ProductLifecycleState,
+      createdAt: createInstant(String(raw.createdAt)),
+      createdBy: createActorId(String(raw.createdBy)),
+      updatedAt: createInstant(String(raw.updatedAt)),
+      archivedAt: typeof raw.archivedAt === 'string' ? createInstant(raw.archivedAt) : undefined,
+      archivedBy: typeof raw.archivedBy === 'string' ? createActorId(raw.archivedBy) : undefined,
+      archiveRationale: typeof raw.archiveRationale === 'string' ? raw.archiveRationale : undefined
+    });
+  }
+
+  private normalizeInitiative(raw: Record<string, unknown>): Initiative {
+    if (raw.isLegacy === true || isReservedLegacyInitiativeId(String(raw.id ?? ''))) {
+      return createLegacyInitiative({
+        name: typeof raw.name === 'string' ? raw.name : undefined,
+        description: typeof raw.description === 'string' ? raw.description : undefined,
+        createdAt: typeof raw.createdAt === 'string' ? createInstant(raw.createdAt) : undefined,
+        createdBy: typeof raw.createdBy === 'string' ? createActorId(raw.createdBy) : undefined
+      });
+    }
+    return createInitiative({
+      id: createInitiativeId(String(raw.id)),
+      productId: createProductId(String(raw.productId)),
+      name: String(raw.name),
+      slug: String(raw.slug),
+      description: typeof raw.description === 'string' ? raw.description : undefined,
+      lifecycleState: raw.lifecycleState as InitiativeLifecycleState,
+      selectedRepositoryId:
+        typeof raw.selectedRepositoryId === 'string'
+          ? createRegisteredRepositoryId(raw.selectedRepositoryId)
+          : undefined,
+      createdAt: createInstant(String(raw.createdAt)),
+      createdBy: createActorId(String(raw.createdBy)),
+      updatedAt: createInstant(String(raw.updatedAt)),
+      archivedAt: typeof raw.archivedAt === 'string' ? createInstant(raw.archivedAt) : undefined,
+      archivedBy: typeof raw.archivedBy === 'string' ? createActorId(raw.archivedBy) : undefined,
+      archiveRationale: typeof raw.archiveRationale === 'string' ? raw.archiveRationale : undefined
+    });
+  }
+
+  // --- PRODUCTS & INITIATIVES ---
+
+  async saveProduct(product: Product): Promise<void> {
+    assertSafeIdentifier(product.id, 'productId');
+    await this.acquireFileLock(`product:${product.id}`, async () => {
+      const existingBySlug = await this.getProductBySlug(product.slug);
+      if (existingBySlug) {
+        throw new ImmutableRecordConflictError(
+          `products/${product.id}`,
+          `Product slug '${product.slug}' already exists`
+        );
+      }
+      const filePath = resolveStorePath(this.baseDir, 'products', `${product.id}.json`);
+      const existing = await readJson<Record<string, unknown>>(filePath);
+      if (existing) {
+        throw new ImmutableRecordConflictError(
+          `products/${product.id}`,
+          `Product '${product.id}' already exists`
+        );
+      }
+      await writeJsonExclusive(filePath, product);
+    });
+  }
+
+  async getProduct(id: ProductId | string): Promise<Product | undefined> {
+    assertSafeIdentifier(id, 'productId');
+    if (isReservedLegacyProductId(id) && (await this.hasLegacyRecordsOnDisk())) {
+      await this.ensureLegacyWorkspaceMaterialized();
+    }
+    const filePath = resolveStorePath(this.baseDir, 'products', `${id.trim()}.json`);
+    const raw = await readJson<Record<string, unknown>>(filePath);
+    if (!raw) return undefined;
+    return this.normalizeProduct(raw);
+  }
+
+  async getProductBySlug(slug: string): Promise<Product | undefined> {
+    assertSafeIdentifier(slug, 'slug');
+    const all = await this.listProducts({ includeArchived: true, includeLegacy: true });
+    return all.find((p) => p.slug === slug.trim());
+  }
+
+  async listProducts(options?: {
+    readonly includeArchived?: boolean;
+    readonly includeLegacy?: boolean;
+  }): Promise<readonly Product[]> {
+    const includeArchived = options?.includeArchived ?? true;
+    const includeLegacy = options?.includeLegacy ?? true;
+    if (includeLegacy && (await this.hasLegacyRecordsOnDisk())) {
+      await this.ensureLegacyWorkspaceMaterialized();
+    }
+    const dir = path.resolve(this.baseDir, 'products');
+    let files: string[];
+    try {
+      files = await fs.readdir(dir);
+    } catch {
+      return Object.freeze([]);
+    }
+    const products: Product[] = [];
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      const raw = await readJson<Record<string, unknown>>(path.resolve(dir, file));
+      if (!raw) continue;
+      const product = this.normalizeProduct(raw);
+      if (!includeArchived && product.lifecycleState === 'ARCHIVED') continue;
+      if (!includeLegacy && product.isLegacy === true) continue;
+      products.push(product);
+    }
+    products.sort((a, b) => {
+      const legA = a.isLegacy ? 1 : 0;
+      const legB = b.isLegacy ? 1 : 0;
+      if (legA !== legB) return legA - legB;
+      return a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+    });
+    return Object.freeze(products);
+  }
+
+  async updateProduct(product: Product): Promise<void> {
+    assertSafeIdentifier(product.id, 'productId');
+    await this.acquireFileLock(`product:${product.id}`, async () => {
+      const filePath = resolveStorePath(this.baseDir, 'products', `${product.id}.json`);
+      await writeJsonAtomic(filePath, product);
+    });
+  }
+
+  async saveInitiative(initiative: Initiative): Promise<void> {
+    assertSafeIdentifier(initiative.id, 'initiativeId');
+    assertSafeIdentifier(initiative.productId, 'productId');
+    await this.acquireFileLock(`initiative:${initiative.id}`, async () => {
+      const existingBySlug = await this.getInitiativeBySlug(initiative.productId, initiative.slug);
+      if (existingBySlug) {
+        throw new ImmutableRecordConflictError(
+          `initiatives/${initiative.id}`,
+          `Initiative slug '${initiative.slug}' already exists in product '${initiative.productId}'`
+        );
+      }
+      const filePath = resolveStorePath(this.baseDir, 'initiatives', `${initiative.id}.json`);
+      const existing = await readJson<Record<string, unknown>>(filePath);
+      if (existing) {
+        throw new ImmutableRecordConflictError(
+          `initiatives/${initiative.id}`,
+          `Initiative '${initiative.id}' already exists`
+        );
+      }
+      await writeJsonExclusive(filePath, initiative);
+    });
+  }
+
+  async getInitiative(
+    id: InitiativeId | string,
+    productId?: ProductId | string
+  ): Promise<Initiative | undefined> {
+    assertSafeIdentifier(id, 'initiativeId');
+    if (isReservedLegacyInitiativeId(id) && (await this.hasLegacyRecordsOnDisk())) {
+      await this.ensureLegacyWorkspaceMaterialized();
+    }
+    const filePath = resolveStorePath(this.baseDir, 'initiatives', `${id.trim()}.json`);
+    const raw = await readJson<Record<string, unknown>>(filePath);
+    if (!raw) return undefined;
+    const initiative = this.normalizeInitiative(raw);
+    if (productId !== undefined && initiative.productId !== productId.trim()) {
+      return undefined;
+    }
+    return initiative;
+  }
+
+  async getInitiativeBySlug(
+    productId: ProductId | string,
+    slug: string
+  ): Promise<Initiative | undefined> {
+    assertSafeIdentifier(productId, 'productId');
+    assertSafeIdentifier(slug, 'slug');
+    const all = await this.listInitiatives(productId, { includeArchived: true });
+    return all.find((i) => i.slug === slug.trim());
+  }
+
+  async listInitiatives(
+    productId: ProductId | string,
+    options?: { readonly includeArchived?: boolean }
+  ): Promise<readonly Initiative[]> {
+    assertSafeIdentifier(productId, 'productId');
+    const includeArchived = options?.includeArchived ?? true;
+    if (isReservedLegacyProductId(productId) && (await this.hasLegacyRecordsOnDisk())) {
+      await this.ensureLegacyWorkspaceMaterialized();
+    }
+    const dir = path.resolve(this.baseDir, 'initiatives');
+    let files: string[];
+    try {
+      files = await fs.readdir(dir);
+    } catch {
+      return Object.freeze([]);
+    }
+    const initiatives: Initiative[] = [];
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      const raw = await readJson<Record<string, unknown>>(path.resolve(dir, file));
+      if (!raw) continue;
+      const initiative = this.normalizeInitiative(raw);
+      if (initiative.productId !== productId.trim()) continue;
+      if (!includeArchived && initiative.lifecycleState === 'ARCHIVED') continue;
+      initiatives.push(initiative);
+    }
+    initiatives.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    return Object.freeze(initiatives);
+  }
+
+  async updateInitiative(initiative: Initiative): Promise<void> {
+    assertSafeIdentifier(initiative.id, 'initiativeId');
+    await this.acquireFileLock(`initiative:${initiative.id}`, async () => {
+      const filePath = resolveStorePath(this.baseDir, 'initiatives', `${initiative.id}.json`);
+      await writeJsonAtomic(filePath, initiative);
+    });
+  }
+
+  // --- SCOPED BINARY OBJECTS ---
+
+  async saveScopedBinaryObject(
+    input: SaveScopedBinaryObjectInput
+  ): Promise<ScopedBinaryObjectRecord> {
+    const { record, content } = input;
+    assertSafeIdentifier(record.id, 'binaryObjectId');
+    validateScopedBinaryObjectRecordAndContent(record, content);
+
+    const scope: PlanningScope =
+      record.scopeKind === 'initiative'
+        ? resolveEffectiveInitiativeScope({
+            kind: 'initiative',
+            productId: record.productId,
+            initiativeId: record.initiativeId!
+          })
+        : resolveEffectivePlanningScope(
+            { kind: 'product', productId: record.productId },
+            'product'
+          );
+
+    return this.acquireFileLock(`binobj:${record.id}`, async () => {
+      if (record.sourceRevisionId) {
+        const srcRev = await this.getSourceRevision(record.sourceRevisionId, scope);
+        if (!srcRev) {
+          throw new CrossScopeOwnershipError(
+            `SourceRevision '${record.sourceRevisionId}' does not exist or is not visible to binary object scope '${record.productId}'`
+          );
+        }
+      }
+
+      const existingAll = await this.readAllBinaryObjectsRaw();
+      if (existingAll.some((o) => o.objectKey === record.objectKey && o.id !== record.id)) {
+        throw new ImmutableRecordConflictError(
+          `binary-objects/${record.id}`,
+          `Binary object key '${record.objectKey}' already exists`
+        );
+      }
+
+      const filePath = resolveStorePath(this.baseDir, 'binary-objects', `${record.id}.json`);
+      const existing = await readJson<ScopedBinaryObjectRecord>(filePath);
+      if (existing) {
+        throw new ImmutableRecordConflictError(
+          `binary-objects/${record.id}`,
+          `Scoped binary object '${record.id}' already exists`
+        );
+      }
+
+      await this.objectStore.putObject(record.objectKey, content, {
+        contentType: record.mimeType,
+        contentHash: record.contentHash
+      });
+      await writeJsonExclusive(filePath, record);
+      return record;
+    });
+  }
+
+  private async readAllBinaryObjectsRaw(): Promise<ScopedBinaryObjectRecord[]> {
+    const dir = path.resolve(this.baseDir, 'binary-objects');
+    let files: string[];
+    try {
+      files = await fs.readdir(dir);
+    } catch {
+      return [];
+    }
+    const items: ScopedBinaryObjectRecord[] = [];
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      const item = await readJson<ScopedBinaryObjectRecord>(path.resolve(dir, file));
+      if (item) items.push(item);
+    }
+    return items;
+  }
+
+  private getBinaryObjectScope(record: ScopedBinaryObjectRecord): PlanningScope {
+    return record.scopeKind === 'initiative'
+      ? resolveEffectiveInitiativeScope({
+          kind: 'initiative',
+          productId: record.productId,
+          initiativeId: record.initiativeId!
+        })
+      : resolveEffectivePlanningScope({ kind: 'product', productId: record.productId }, 'product');
+  }
+
+  async getScopedBinaryObject(
+    id: string,
+    scope: PlanningScope
+  ): Promise<ScopedBinaryObjectRecord | undefined> {
+    assertSafeIdentifier(id, 'binaryObjectId');
+    const validatedScope = validatePlanningScope(scope);
+    const filePath = resolveStorePath(this.baseDir, 'binary-objects', `${id.trim()}.json`);
+    const record = await readJson<ScopedBinaryObjectRecord>(filePath);
+    if (!record) return undefined;
+    if (!isPlanningScopeVisible(this.getBinaryObjectScope(record), validatedScope)) {
+      return undefined;
+    }
+    return record;
+  }
+
+  async getScopedBinaryObjectContent(
+    id: string,
+    scope: PlanningScope
+  ): Promise<
+    { readonly record: ScopedBinaryObjectRecord; readonly content: Uint8Array } | undefined
+  > {
+    const record = await this.getScopedBinaryObject(id, scope);
+    if (!record) return undefined;
+    const content = await this.objectStore.getObject(record.objectKey);
+    if (!content) {
+      throw new InvalidScopeError(
+        `Missing backing binary blob at '${record.objectKey}' for scoped binary object '${record.id}'`
+      );
+    }
+    const measuredHash = createHash('sha256').update(content).digest('hex');
+    if (content.byteLength !== record.byteCount || measuredHash !== record.contentHash) {
+      throw new InvalidScopeError(
+        `Integrity check failed for scoped binary object '${record.id}' at '${record.objectKey}'`
+      );
+    }
+    return { record, content };
+  }
+
+  async listScopedBinaryObjects(
+    scope: PlanningScope
+  ): Promise<readonly ScopedBinaryObjectRecord[]> {
+    const validatedScope = validatePlanningScope(scope);
+    const all = await this.readAllBinaryObjectsRaw();
+    const filtered = all.filter((r) =>
+      isPlanningScopeVisible(this.getBinaryObjectScope(r), validatedScope)
+    );
+    filtered.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    return Object.freeze(filtered);
+  }
+
+  // --- LEGACY MIGRATION ---
+
+  private async listJsonFilesInDir(subDir: string): Promise<string[]> {
+    const dir = path.resolve(this.baseDir, subDir);
+    try {
+      const entries = await fs.readdir(dir);
+      return entries.filter((e) => e.endsWith('.json')).map((e) => path.resolve(dir, e));
+    } catch {
+      return [];
+    }
+  }
+
+  async listLegacyEntityIds(sourceScope: PlanningScope): Promise<readonly string[]> {
+    const validated = validatePlanningScope(sourceScope);
+    if (validated.productId !== LEGACY_PRODUCT_ID) {
+      throw new InvalidScopeError('listLegacyEntityIds requires a reserved legacy sourceScope');
+    }
+    const ids = new Set<string>();
+
+    const checkProductDir = async (subDir: string) => {
+      for (const fp of await this.listJsonFilesInDir(subDir)) {
+        const raw = await readJson<{
+          id?: string;
+          scope?: PlanningScope;
+          revision?: { id?: string; scope?: PlanningScope };
+        }>(fp);
+        if (!raw) continue;
+        const sc = raw.revision?.scope ?? raw.scope ?? LEGACY_PRODUCT_SCOPE;
+        if (sc.productId === LEGACY_PRODUCT_ID && sc.kind === 'product') {
+          const id = raw.revision?.id ?? raw.id ?? path.basename(fp, '.json');
+          ids.add(id);
+        }
+      }
+    };
+
+    await checkProductDir('source-index');
+    await checkProductDir('source-revisions');
+    await checkProductDir('policy-constraint-index');
+    await checkProductDir('policy-constraint-revisions');
+
+    for (const bo of await this.readAllBinaryObjectsRaw()) {
+      if (bo.productId === LEGACY_PRODUCT_ID && bo.scopeKind === 'product') {
+        ids.add(bo.id);
+      }
+    }
+
+    if (validated.kind === 'initiative') {
+      const checkInitDir = async (subDir: string, defaultKind: 'product' | 'initiative') => {
+        for (const fp of await this.listJsonFilesInDir(subDir)) {
+          const raw = await readJson<{
+            id?: string;
+            scope?: PlanningScope;
+            revision?: { id?: string; scope?: PlanningScope };
+          }>(fp);
+          if (!raw) continue;
+          const sc =
+            raw.revision?.scope ??
+            raw.scope ??
+            (defaultKind === 'product' ? LEGACY_PRODUCT_SCOPE : LEGACY_INITIATIVE_SCOPE);
+          if (
+            sc.productId === LEGACY_PRODUCT_ID &&
+            sc.kind === 'initiative' &&
+            sc.initiativeId === LEGACY_INITIATIVE_ID
+          ) {
+            const id = raw.revision?.id ?? raw.id ?? path.basename(fp, '.json');
+            ids.add(id);
+          }
+        }
+      };
+
+      await checkInitDir('source-index', 'product');
+      await checkInitDir('source-revisions', 'product');
+      await checkInitDir('policy-constraint-index', 'product');
+      await checkInitDir('policy-constraint-revisions', 'product');
+      await checkInitDir('requirement-index', 'initiative');
+      await checkInitDir('requirement-revisions', 'initiative');
+      await checkInitDir('findings', 'initiative');
+      await checkInitDir('baselines', 'initiative');
+      await checkInitDir('engineering-decisions', 'initiative');
+      await checkInitDir('projections', 'initiative');
+      await checkInitDir('stories', 'initiative');
+      await checkInitDir('backlog-mappings', 'initiative');
+
+      for (const entityType of ['finding', 'requirement'] as const) {
+        const subDir = path.resolve(this.baseDir, 'reconciliation', entityType);
+        try {
+          const files = await fs.readdir(subDir);
+          for (const file of files) {
+            if (!file.endsWith('.jsonl')) continue;
+            const recs = await readJsonLines<ReconciliationRecord>(path.join(subDir, file));
+            for (const rec of recs) {
+              const sc = rec.scope ?? LEGACY_INITIATIVE_SCOPE;
+              if (sc.productId === LEGACY_PRODUCT_ID && sc.initiativeId === LEGACY_INITIATIVE_ID) {
+                ids.add(rec.id);
+              }
+            }
+          }
+        } catch {
+          // ignore missing dir
+        }
+      }
+
+      for (const bo of await this.readAllBinaryObjectsRaw()) {
+        if (bo.productId === LEGACY_PRODUCT_ID && bo.initiativeId === LEGACY_INITIATIVE_ID) {
+          ids.add(bo.id);
+        }
+      }
+    }
+
+    return Object.freeze(Array.from(ids));
+  }
+
+  async migrateLegacyRecordsToScope(
+    plan: LegacyScopeMigrationPlan
+  ): Promise<LegacyMigrationCounts> {
+    const validatedPlan = validateLegacyScopeMigration(plan);
+    const selectedSet = new Set(validatedPlan.preservedEntityIds);
+
+    const targetProduct = await this.getProduct(validatedPlan.targetProduct.id);
+    if (!targetProduct || targetProduct.isLegacy || targetProduct.lifecycleState !== 'ACTIVE') {
+      throw new InvalidScopeError(
+        `Target product '${validatedPlan.targetProduct.id}' must exist, be ACTIVE, and be non-legacy`
+      );
+    }
+
+    if (validatedPlan.targetInitiative) {
+      const targetInit = await this.getInitiative(validatedPlan.targetInitiative.id);
+      if (
+        !targetInit ||
+        targetInit.productId !== targetProduct.id ||
+        targetInit.isLegacy ||
+        targetInit.lifecycleState === 'ARCHIVED'
+      ) {
+        throw new InvalidScopeError(
+          `Target initiative '${validatedPlan.targetInitiative.id}' must exist under target product and not be archived/legacy`
+        );
+      }
+    }
+
+    const requireSelected = (depId: string | undefined, context: string) => {
+      if (depId && !selectedSet.has(depId)) {
+        throw new InvalidScopeError(
+          `Legacy migration referential closure failed: ${context} references '${depId}' which is missing from preservedEntityIds`
+        );
+      }
+    };
+
+    const readScopedRecords = async <T extends { id?: string; scope?: PlanningScope }>(
+      subDir: string,
+      defaultScope: PlanningScope
+    ): Promise<Array<{ filePath: string; id: string; data: T }>> => {
+      const files = await this.listJsonFilesInDir(subDir);
+      const out: Array<{ filePath: string; id: string; data: T }> = [];
+      for (const fp of files) {
+        const data = await readJson<T>(fp);
+        if (!data) continue;
+        const sc = data.scope ?? defaultScope;
+        if (sc.productId === LEGACY_PRODUCT_ID) {
+          out.push({ filePath: fp, id: data.id ?? path.basename(fp, '.json'), data });
+        }
+      }
+      return out;
+    };
+
+    const legacySources = await readScopedRecords<{ id?: string; scope?: PlanningScope }>(
+      'source-index',
+      LEGACY_PRODUCT_SCOPE
+    );
+    const legacySourceRevFiles = await this.listJsonFilesInDir('source-revisions');
+    const legacySourceRevs: Array<{
+      filePath: string;
+      id: string;
+      data: {
+        id: string;
+        sourceId: string;
+        supersedes?: string;
+        scope?: PlanningScope;
+        rawRecord: SourceRevisionRecord;
+      };
+    }> = [];
+    for (const fp of legacySourceRevFiles) {
+      const raw = await readJson<SourceRevisionRecord>(fp);
+      if (!raw) continue;
+      const sc = raw.revision.scope ?? LEGACY_PRODUCT_SCOPE;
+      if (sc.productId === LEGACY_PRODUCT_ID) {
+        legacySourceRevs.push({
+          filePath: fp,
+          id: raw.revision.id,
+          data: {
+            id: raw.revision.id,
+            sourceId: raw.revision.sourceId,
+            supersedes: raw.revision.supersedes,
+            scope: sc,
+            rawRecord: raw
+          }
+        });
+      }
+    }
+    const legacyPolicies = await readScopedRecords<{ id?: string; scope?: PlanningScope }>(
+      'policy-constraint-index',
+      LEGACY_PRODUCT_SCOPE
+    );
+    const legacyPolicyRevs = await readScopedRecords<{
+      id: string;
+      policyConstraintId: string;
+      supersedes?: string;
+      scope?: PlanningScope;
+    }>('policy-constraint-revisions', LEGACY_PRODUCT_SCOPE);
+    const legacyReqs = await readScopedRecords<{ id?: string; scope?: PlanningScope }>(
+      'requirement-index',
+      LEGACY_INITIATIVE_SCOPE
+    );
+    const legacyReqRevs = await readScopedRecords<{
+      id: string;
+      requirementId: string;
+      supersedes?: string;
+      baselineId?: string;
+      originatingProjectionId?: string;
+      evidence?: Array<{ sourceRevisionId: string }>;
+      scope?: PlanningScope;
+    }>('requirement-revisions', LEGACY_INITIATIVE_SCOPE);
+    const legacyFindings = await readScopedRecords<{
+      id: string;
+      affectedRequirementRevisions?: string[];
+      evidence?: Array<{ sourceRevisionId: string }>;
+      baselineId?: string;
+      originatingProjectionId?: string;
+      scope?: PlanningScope;
+    }>('findings', LEGACY_INITIATIVE_SCOPE);
+    const legacyBaselines = await readScopedRecords<{
+      id: string;
+      requirementRevisions?: string[];
+      policyConstraintRevisions?: string[];
+      scope?: PlanningScope;
+    }>('baselines', LEGACY_INITIATIVE_SCOPE);
+    const legacyDecisions = await readScopedRecords<{
+      id: string;
+      baselineId: string;
+      requirementRevisionIds?: string[];
+      policyConstraintRevisionIds?: string[];
+      supersedes?: string;
+      scope?: PlanningScope;
+    }>('engineering-decisions', LEGACY_INITIATIVE_SCOPE);
+    const legacyProjections = await readScopedRecords<{
+      id: string;
+      baselineId: string;
+      requirementRevisionIds?: string[];
+      policyConstraintRevisionIds?: string[];
+      engineeringDecisionIds?: string[];
+      scope?: PlanningScope;
+    }>('projections', LEGACY_INITIATIVE_SCOPE);
+    const legacyStories = await readScopedRecords<{
+      id: string;
+      baselineId: string;
+      projectionId: string;
+      requirementRevisionIds?: string[];
+      policyConstraintRevisionIds?: string[];
+      dependencies?: string[];
+      scope?: PlanningScope;
+    }>('stories', LEGACY_INITIATIVE_SCOPE);
+    const legacyMappings = await readScopedRecords<{
+      id: string;
+      storyId: string;
+      baselineId: string;
+      requirementRevisionIds?: string[];
+      policyConstraintRevisionIds?: string[];
+      scope?: PlanningScope;
+    }>('backlog-mappings', LEGACY_INITIATIVE_SCOPE);
+
+    const legacyRecs: ReconciliationRecord[] = [];
+    const recFiles: Array<{ filePath: string; lines: readonly ReconciliationRecord[] }> = [];
+    for (const entityType of ['finding', 'requirement'] as const) {
+      const subDir = path.resolve(this.baseDir, 'reconciliation', entityType);
+      try {
+        const files = await fs.readdir(subDir);
+        for (const file of files) {
+          if (!file.endsWith('.jsonl')) continue;
+          const fp = path.join(subDir, file);
+          const lines = await readJsonLines<ReconciliationRecord>(fp);
+          recFiles.push({ filePath: fp, lines });
+          for (const r of lines) {
+            if ((r.scope ?? LEGACY_INITIATIVE_SCOPE).productId === LEGACY_PRODUCT_ID) {
+              legacyRecs.push(r);
+            }
+          }
+        }
+      } catch {
+        // ignore missing dir
+      }
+    }
+    const legacyBinObjs = (await this.readAllBinaryObjectsRaw()).filter(
+      (b) => b.productId === LEGACY_PRODUCT_ID
+    );
+
+    const legacySourceIds = new Set(legacySources.map((r) => r.id));
+    const legacySourceRevIds = new Set(legacySourceRevs.map((r) => r.id));
+    const legacyPolicyIds = new Set(legacyPolicies.map((r) => r.id));
+    const legacyPolicyRevIds = new Set(legacyPolicyRevs.map((r) => r.id));
+    const legacyReqIds = new Set(legacyReqs.map((r) => r.id));
+    const legacyReqRevIds = new Set(legacyReqRevs.map((r) => r.id));
+    const legacyFindingIds = new Set(legacyFindings.map((r) => r.id));
+    const legacyBaselineIds = new Set(legacyBaselines.map((r) => r.id));
+    const legacyDecisionIds = new Set(legacyDecisions.map((r) => r.id));
+    const legacyProjectionIds = new Set(legacyProjections.map((r) => r.id));
+    const legacyStoryIds = new Set(legacyStories.map((r) => r.id));
+
+    for (const sr of legacySourceRevs) {
+      if (selectedSet.has(sr.id)) {
+        if (legacySourceIds.has(sr.data.sourceId))
+          requireSelected(sr.data.sourceId, `source_revision ${sr.id}`);
+        if (sr.data.supersedes && legacySourceRevIds.has(sr.data.supersedes)) {
+          requireSelected(sr.data.supersedes, `source_revision ${sr.id} supersedes`);
+        }
+      } else if (selectedSet.has(sr.data.sourceId)) {
+        requireSelected(sr.id, `source ${sr.data.sourceId}`);
+      }
+    }
+
+    for (const pr of legacyPolicyRevs) {
+      if (selectedSet.has(pr.id)) {
+        if (legacyPolicyIds.has(pr.data.policyConstraintId)) {
+          requireSelected(pr.data.policyConstraintId, `policy_constraint_revision ${pr.id}`);
+        }
+        if (pr.data.supersedes && legacyPolicyRevIds.has(pr.data.supersedes)) {
+          requireSelected(pr.data.supersedes, `policy_constraint_revision ${pr.id} supersedes`);
+        }
+      } else if (selectedSet.has(pr.data.policyConstraintId)) {
+        requireSelected(pr.id, `policy_constraint ${pr.data.policyConstraintId}`);
+      }
+    }
+
+    for (const bo of legacyBinObjs) {
+      if (
+        selectedSet.has(bo.id) &&
+        bo.sourceRevisionId &&
+        legacySourceRevIds.has(bo.sourceRevisionId)
+      ) {
+        requireSelected(bo.sourceRevisionId, `scoped_binary_object ${bo.id}`);
+      }
+    }
+
+    if (validatedPlan.sourceScope.kind === 'product') {
+      const checkNotReferenced = (id: string, context: string) => {
+        if (selectedSet.has(id)) {
+          throw new InvalidScopeError(
+            `Cannot migrate product-scope '${id}' without initiative-scope migration: referenced by ${context}`
+          );
+        }
+      };
+      for (const rr of legacyReqRevs) {
+        for (const ev of rr.data.evidence ?? []) {
+          checkNotReferenced(ev.sourceRevisionId, `requirement_revision ${rr.id}`);
+        }
+      }
+      for (const f of legacyFindings) {
+        for (const ev of f.data.evidence ?? []) {
+          checkNotReferenced(ev.sourceRevisionId, `candidate_finding ${f.id}`);
+        }
+      }
+      for (const b of legacyBaselines) {
+        for (const polId of b.data.policyConstraintRevisions ?? []) {
+          checkNotReferenced(polId, `baseline ${b.id}`);
+        }
+      }
+    } else {
+      for (const rr of legacyReqRevs) {
+        if (selectedSet.has(rr.id)) {
+          if (legacyReqIds.has(rr.data.requirementId)) {
+            requireSelected(rr.data.requirementId, `requirement_revision ${rr.id}`);
+          }
+          if (rr.data.supersedes && legacyReqRevIds.has(rr.data.supersedes)) {
+            requireSelected(rr.data.supersedes, `requirement_revision ${rr.id} supersedes`);
+          }
+          if (rr.data.baselineId && legacyBaselineIds.has(rr.data.baselineId)) {
+            requireSelected(rr.data.baselineId, `requirement_revision ${rr.id} baseline`);
+          }
+          if (
+            rr.data.originatingProjectionId &&
+            legacyProjectionIds.has(rr.data.originatingProjectionId)
+          ) {
+            requireSelected(
+              rr.data.originatingProjectionId,
+              `requirement_revision ${rr.id} projection`
+            );
+          }
+          for (const ev of rr.data.evidence ?? []) {
+            if (legacySourceRevIds.has(ev.sourceRevisionId)) {
+              requireSelected(ev.sourceRevisionId, `requirement_revision ${rr.id} evidence`);
+            }
+          }
+        } else if (selectedSet.has(rr.data.requirementId)) {
+          requireSelected(rr.id, `requirement ${rr.data.requirementId}`);
+        }
+      }
+
+      for (const f of legacyFindings) {
+        if (selectedSet.has(f.id)) {
+          for (const rrId of f.data.affectedRequirementRevisions ?? []) {
+            if (legacyReqRevIds.has(rrId)) requireSelected(rrId, `candidate_finding ${f.id}`);
+          }
+          for (const ev of f.data.evidence ?? []) {
+            if (legacySourceRevIds.has(ev.sourceRevisionId)) {
+              requireSelected(ev.sourceRevisionId, `candidate_finding ${f.id} evidence`);
+            }
+          }
+          if (f.data.baselineId && legacyBaselineIds.has(f.data.baselineId)) {
+            requireSelected(f.data.baselineId, `candidate_finding ${f.id} baseline`);
+          }
+          if (
+            f.data.originatingProjectionId &&
+            legacyProjectionIds.has(f.data.originatingProjectionId)
+          ) {
+            requireSelected(f.data.originatingProjectionId, `candidate_finding ${f.id} projection`);
+          }
+        }
+      }
+
+      for (const rec of legacyRecs) {
+        if (selectedSet.has(rec.id)) {
+          if (rec.entityType === 'requirement' && legacyReqIds.has(rec.entityId)) {
+            requireSelected(rec.entityId, `reconciliation_record ${rec.id}`);
+          }
+          if (rec.entityType === 'finding' && legacyFindingIds.has(rec.entityId)) {
+            requireSelected(rec.entityId, `reconciliation_record ${rec.id}`);
+          }
+          if (rec.entityType === 'requirement' && legacyReqRevIds.has(rec.requirementRevisionId)) {
+            requireSelected(rec.requirementRevisionId, `reconciliation_record ${rec.id}`);
+          }
+        } else if (
+          (rec.entityType === 'requirement' && selectedSet.has(rec.entityId)) ||
+          (rec.entityType === 'finding' && selectedSet.has(rec.entityId))
+        ) {
+          requireSelected(rec.id, `reconciliation history for ${rec.entityId}`);
+        }
+      }
+
+      for (const b of legacyBaselines) {
+        if (selectedSet.has(b.id)) {
+          for (const rrId of b.data.requirementRevisions ?? []) {
+            if (legacyReqRevIds.has(rrId)) requireSelected(rrId, `baseline ${b.id}`);
+          }
+          for (const polId of b.data.policyConstraintRevisions ?? []) {
+            if (legacyPolicyRevIds.has(polId)) requireSelected(polId, `baseline ${b.id}`);
+          }
+        }
+      }
+
+      for (const ed of legacyDecisions) {
+        if (selectedSet.has(ed.id)) {
+          if (legacyBaselineIds.has(ed.data.baselineId)) {
+            requireSelected(ed.data.baselineId, `engineering_decision ${ed.id}`);
+          }
+          for (const rrId of ed.data.requirementRevisionIds ?? []) {
+            if (legacyReqRevIds.has(rrId)) requireSelected(rrId, `engineering_decision ${ed.id}`);
+          }
+          for (const polId of ed.data.policyConstraintRevisionIds ?? []) {
+            if (legacyPolicyRevIds.has(polId))
+              requireSelected(polId, `engineering_decision ${ed.id}`);
+          }
+          if (ed.data.supersedes && legacyDecisionIds.has(ed.data.supersedes)) {
+            requireSelected(ed.data.supersedes, `engineering_decision ${ed.id} supersedes`);
+          }
+        }
+      }
+
+      for (const p of legacyProjections) {
+        if (selectedSet.has(p.id)) {
+          if (legacyBaselineIds.has(p.data.baselineId)) {
+            requireSelected(p.data.baselineId, `projection ${p.id}`);
+          }
+          for (const rrId of p.data.requirementRevisionIds ?? []) {
+            if (legacyReqRevIds.has(rrId)) requireSelected(rrId, `projection ${p.id}`);
+          }
+          for (const polId of p.data.policyConstraintRevisionIds ?? []) {
+            if (legacyPolicyRevIds.has(polId)) requireSelected(polId, `projection ${p.id}`);
+          }
+          for (const edId of p.data.engineeringDecisionIds ?? []) {
+            if (legacyDecisionIds.has(edId)) requireSelected(edId, `projection ${p.id}`);
+          }
+        }
+      }
+
+      for (const s of legacyStories) {
+        if (selectedSet.has(s.id)) {
+          if (legacyBaselineIds.has(s.data.baselineId))
+            requireSelected(s.data.baselineId, `story ${s.id}`);
+          if (legacyProjectionIds.has(s.data.projectionId))
+            requireSelected(s.data.projectionId, `story ${s.id}`);
+          for (const rrId of s.data.requirementRevisionIds ?? []) {
+            if (legacyReqRevIds.has(rrId)) requireSelected(rrId, `story ${s.id}`);
+          }
+          for (const polId of s.data.policyConstraintRevisionIds ?? []) {
+            if (legacyPolicyRevIds.has(polId)) requireSelected(polId, `story ${s.id}`);
+          }
+          for (const depId of s.data.dependencies ?? []) {
+            if (legacyStoryIds.has(depId)) requireSelected(depId, `story ${s.id} dependency`);
+          }
+        }
+      }
+
+      for (const m of legacyMappings) {
+        if (selectedSet.has(m.id)) {
+          if (legacyStoryIds.has(m.data.storyId))
+            requireSelected(m.data.storyId, `backlog_export_mapping ${m.id}`);
+          if (legacyBaselineIds.has(m.data.baselineId))
+            requireSelected(m.data.baselineId, `backlog_export_mapping ${m.id}`);
+          for (const rrId of m.data.requirementRevisionIds ?? []) {
+            if (legacyReqRevIds.has(rrId)) requireSelected(rrId, `backlog_export_mapping ${m.id}`);
+          }
+          for (const polId of m.data.policyConstraintRevisionIds ?? []) {
+            if (legacyPolicyRevIds.has(polId))
+              requireSelected(polId, `backlog_export_mapping ${m.id}`);
+          }
+        }
+      }
+    }
+
+    const targetProductScope = { kind: 'product' as const, productId: targetProduct.id };
+    const targetInitScope = validatedPlan.targetInitiative
+      ? {
+          kind: 'initiative' as const,
+          productId: targetProduct.id,
+          initiativeId: validatedPlan.targetInitiative.id
+        }
+      : undefined;
+
+    const backups: Array<{ filePath: string; original: unknown }> = [];
+    const blobRelocations: Array<{ oldKey: string; newKey: string }> = [];
+
+    try {
+      const updateGroup = async <T extends { scope?: PlanningScope }>(
+        items: Array<{ filePath: string; id: string; data: T }>,
+        newScope: PlanningScope
+      ): Promise<number> => {
+        let count = 0;
+        for (const item of items) {
+          if (!selectedSet.has(item.id)) continue;
+          backups.push({ filePath: item.filePath, original: item.data });
+          await writeJsonAtomic(item.filePath, { ...item.data, scope: newScope });
+          count++;
+        }
+        return count;
+      };
+
+      const sources = await updateGroup(legacySources, targetProductScope);
+      let sourceRevisions = 0;
+      for (const sr of legacySourceRevs) {
+        if (!selectedSet.has(sr.id)) continue;
+        backups.push({ filePath: sr.filePath, original: sr.data.rawRecord });
+        await writeJsonAtomic(sr.filePath, {
+          ...sr.data.rawRecord,
+          revision: {
+            ...sr.data.rawRecord.revision,
+            scope: targetProductScope
+          }
+        });
+        sourceRevisions++;
+      }
+      const policyConstraints = await updateGroup(legacyPolicies, targetProductScope);
+      const policyConstraintRevisions = await updateGroup(legacyPolicyRevs, targetProductScope);
+
+      let requirements = 0;
+      let requirementRevisions = 0;
+      let candidateFindings = 0;
+      let reconciliationRecords = 0;
+      let baselines = 0;
+      let engineeringDecisions = 0;
+      let projections = 0;
+      let stories = 0;
+      let backlogExportMappings = 0;
+
+      if (validatedPlan.sourceScope.kind === 'initiative' && targetInitScope) {
+        requirements = await updateGroup(legacyReqs, targetInitScope);
+        requirementRevisions = await updateGroup(legacyReqRevs, targetInitScope);
+        candidateFindings = await updateGroup(legacyFindings, targetInitScope);
+        baselines = await updateGroup(legacyBaselines, targetInitScope);
+        engineeringDecisions = await updateGroup(legacyDecisions, targetInitScope);
+        projections = await updateGroup(legacyProjections, targetInitScope);
+        stories = await updateGroup(legacyStories, targetInitScope);
+        backlogExportMappings = await updateGroup(legacyMappings, targetInitScope);
+
+        for (const rf of recFiles) {
+          let changed = false;
+          const updatedLines = rf.lines.map((r) => {
+            if (
+              selectedSet.has(r.id) &&
+              (r.scope ?? LEGACY_INITIATIVE_SCOPE).productId === LEGACY_PRODUCT_ID
+            ) {
+              reconciliationRecords++;
+              changed = true;
+              return { ...r, scope: targetInitScope };
+            }
+            return r;
+          });
+          if (changed) {
+            const jsonl = updatedLines.map((r) => JSON.stringify(r)).join('\n') + '\n';
+            await fs.writeFile(rf.filePath, jsonl, 'utf8');
+          }
+        }
+      }
+
+      let scopedBinaryObjects = 0;
+      for (const bo of legacyBinObjs) {
+        if (!selectedSet.has(bo.id)) continue;
+        if (validatedPlan.sourceScope.kind === 'product' && bo.scopeKind !== 'product') continue;
+        const newInitId =
+          bo.scopeKind === 'initiative' ? validatedPlan.targetInitiative?.id : undefined;
+        const newKey = buildRelocatedBinaryObjectKey(bo, targetProduct.id, newInitId);
+        const blob = await this.objectStore.getObject(bo.objectKey);
+        if (blob) {
+          await this.objectStore.putObject(newKey, blob, {
+            contentType: bo.mimeType,
+            contentHash: bo.contentHash
+          });
+          blobRelocations.push({ oldKey: bo.objectKey, newKey });
+        }
+        const boPath = resolveStorePath(this.baseDir, 'binary-objects', `${bo.id}.json`);
+        backups.push({ filePath: boPath, original: bo });
+        await writeJsonAtomic(boPath, {
+          ...bo,
+          productId: targetProduct.id,
+          ...(newInitId ? { initiativeId: newInitId } : {}),
+          objectKey: newKey
+        });
+        if (blob && newKey !== bo.objectKey) {
+          await this.objectStore.deleteObject(bo.objectKey);
+        }
+        scopedBinaryObjects++;
+      }
+
+      return Object.freeze({
+        sources,
+        sourceRevisions,
+        policyConstraints,
+        policyConstraintRevisions,
+        requirements,
+        requirementRevisions,
+        candidateFindings,
+        reconciliationRecords,
+        baselines,
+        engineeringDecisions,
+        projections,
+        stories,
+        backlogExportMappings,
+        backlogExportHistory: 0,
+        scopedBinaryObjects
+      });
+    } catch (err) {
+      for (const b of backups.reverse()) {
+        await writeJsonAtomic(b.filePath, b.original).catch(() => {});
+      }
+      for (const rel of blobRelocations) {
+        const blob = await this.objectStore.getObject(rel.newKey).catch(() => undefined);
+        if (blob) {
+          await this.objectStore.putObject(rel.oldKey, blob).catch(() => {});
+          await this.objectStore.deleteObject(rel.newKey).catch(() => {});
+        }
+      }
+      throw err;
+    }
+  }
+
   async captureSourceRevision(input: CaptureSourceRevisionInput): Promise<SourceRevisionRecord> {
     assertSafeIdentifier(input.sourceId, 'sourceId');
     const contentHash = computeContentHash(input.markdownText);
+    const effectiveScope = resolveEffectivePlanningScope(input.scope, 'product');
 
     const sourceIndexPath = resolveStorePath(
       this.baseDir,
       'source-index',
       `${input.sourceId}.json`
     );
-    const sourceIndex = (await readJson<SourceIndexData>(sourceIndexPath)) ?? {
+    const sourceIndex = (await readJson<SourceIndexData & { scope?: PlanningScope }>(
+      sourceIndexPath
+    )) ?? {
       revisionIds: []
     };
+
+    if (sourceIndex.revisionIds.length > 0) {
+      const existingScope = sourceIndex.scope ?? LEGACY_PRODUCT_SCOPE;
+      if (
+        existingScope.productId !== effectiveScope.productId ||
+        existingScope.kind !== effectiveScope.kind ||
+        (existingScope.kind === 'initiative' &&
+          effectiveScope.kind === 'initiative' &&
+          existingScope.initiativeId !== effectiveScope.initiativeId)
+      ) {
+        throw new CrossScopeOwnershipError(
+          `Source '${input.sourceId}' already belongs to a different scope ('${existingScope.productId}')`
+        );
+      }
+    }
 
     let nextRevisionNumber = 1;
     let supersedesRevisionId: SourceRevisionId | undefined = undefined;
 
     if (sourceIndex.latestRevisionId) {
       const latestRecord = await this.getSourceRevision(
-        createSourceRevisionId(sourceIndex.latestRevisionId)
+        createSourceRevisionId(sourceIndex.latestRevisionId),
+        effectiveScope
       );
       if (latestRecord) {
         if (latestRecord.revision.contentHash === contentHash) {
@@ -321,7 +1456,8 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       revision: nextRevisionNumber,
       contentHash,
       capturedAt: input.capturedAt ?? now(),
-      supersedes: supersedesRevisionId
+      supersedes: supersedesRevisionId,
+      scope: effectiveScope
     });
 
     const locatorIndex = deriveLocatorIndex(input.markdownText);
@@ -341,20 +1477,30 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     await writeJsonExclusive(revisionFilePath, record);
 
     // Update source index atomically
-    const updatedSourceIndex: SourceIndexData = {
+    const updatedSourceIndex: SourceIndexData & { scope: PlanningScope } = {
       latestRevisionId: newRevisionId,
-      revisionIds: [...sourceIndex.revisionIds, newRevisionId]
+      revisionIds: [...sourceIndex.revisionIds, newRevisionId],
+      scope: effectiveScope
     };
     await writeJsonAtomic(sourceIndexPath, updatedSourceIndex);
 
     return record;
   }
 
-  async getSourceRevision(id: SourceRevisionId): Promise<SourceRevisionRecord | undefined> {
+  async getSourceRevision(
+    id: SourceRevisionId,
+    scope?: PlanningScope
+  ): Promise<SourceRevisionRecord | undefined> {
     assertSafeIdentifier(id, 'sourceRevisionId');
+    const queryScope = resolveEffectivePlanningScope(scope, 'initiative');
     const filePath = resolveStorePath(this.baseDir, 'source-revisions', `${id}.json`);
     const raw = await readJson<SourceRevisionRecord>(filePath);
     if (!raw) {
+      return undefined;
+    }
+
+    const recordScope = raw.revision.scope ?? LEGACY_PRODUCT_SCOPE;
+    if (!isPlanningScopeVisible(recordScope, queryScope)) {
       return undefined;
     }
 
@@ -369,7 +1515,8 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         verifiedAt: raw.revision.verifiedAt,
         supersedes: raw.revision.supersedes
           ? createSourceRevisionId(raw.revision.supersedes)
-          : undefined
+          : undefined,
+        scope: recordScope
       }),
       rawText: raw.rawText,
       locatorIndex: Object.freeze(
@@ -388,7 +1535,10 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     });
   }
 
-  async listSourceRevisions(sourceId: SourceId): Promise<readonly SourceRevision[]> {
+  async listSourceRevisions(
+    sourceId: SourceId,
+    scope?: PlanningScope
+  ): Promise<readonly SourceRevision[]> {
     assertSafeIdentifier(sourceId, 'sourceId');
     const sourceIndexPath = resolveStorePath(this.baseDir, 'source-index', `${sourceId}.json`);
     const sourceIndex = await readJson<SourceIndexData>(sourceIndexPath);
@@ -398,7 +1548,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
     const result: SourceRevision[] = [];
     for (const revId of sourceIndex.revisionIds) {
-      const rec = await this.getSourceRevision(createSourceRevisionId(revId));
+      const rec = await this.getSourceRevision(createSourceRevisionId(revId), scope);
       if (rec) {
         result.push(rec.revision);
       }
@@ -406,22 +1556,26 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     return Object.freeze(result);
   }
 
-  async getLatestSourceRevision(sourceId: SourceId): Promise<SourceRevisionRecord | undefined> {
+  async getLatestSourceRevision(
+    sourceId: SourceId,
+    scope?: PlanningScope
+  ): Promise<SourceRevisionRecord | undefined> {
     assertSafeIdentifier(sourceId, 'sourceId');
     const sourceIndexPath = resolveStorePath(this.baseDir, 'source-index', `${sourceId}.json`);
     const sourceIndex = await readJson<SourceIndexData>(sourceIndexPath);
     if (!sourceIndex?.latestRevisionId) {
       return undefined;
     }
-    return this.getSourceRevision(createSourceRevisionId(sourceIndex.latestRevisionId));
+    return this.getSourceRevision(createSourceRevisionId(sourceIndex.latestRevisionId), scope);
   }
 
   async resolveLocator(
     sourceRevisionId: SourceRevisionId,
-    locator: EvidenceLocator | string
+    locator: EvidenceLocator | string,
+    scope?: PlanningScope
   ): Promise<LocatorIndexEntry | undefined> {
     assertSafeIdentifier(sourceRevisionId, 'sourceRevisionId');
-    const record = await this.getSourceRevision(sourceRevisionId);
+    const record = await this.getSourceRevision(sourceRevisionId, scope);
     if (!record) {
       return undefined;
     }
@@ -431,6 +1585,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
   async saveRequirementRevision(revision: RequirementRevision): Promise<void> {
     assertSafeIdentifier(revision.id, 'requirementRevisionId');
     assertSafeIdentifier(revision.requirementId, 'requirementId');
+    const effectiveScope = resolveEffectiveInitiativeScope(revision.scope);
 
     return this.acquireEntityLock(getRequirementLockKey(revision.requirementId), async () => {
       const filePath = resolveStorePath(
@@ -443,12 +1598,28 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         'requirement-index',
         `${revision.requirementId}.json`
       );
-      const previousIndexData = await readJson<RequirementIndexData>(indexPath);
+      const previousIndexData = await readJson<RequirementIndexData & { scope?: InitiativeScope }>(
+        indexPath
+      );
+
+      if (previousIndexData && previousIndexData.revisionIds.length > 0) {
+        const existingScope = previousIndexData.scope ?? LEGACY_INITIATIVE_SCOPE;
+        if (!isInitiativeScopeMatch(existingScope, effectiveScope)) {
+          throw new CrossScopeOwnershipError(
+            `Requirement '${revision.requirementId}' belongs to '${existingScope.productId}/${existingScope.initiativeId}', not '${effectiveScope.productId}/${effectiveScope.initiativeId}'`
+          );
+        }
+      }
+
+      const toPersist = {
+        ...revision,
+        scope: effectiveScope
+      };
 
       let revWritten = false;
       let indexWritten = false;
       try {
-        await writeJsonExclusive(filePath, revision);
+        await writeJsonExclusive(filePath, toPersist);
         revWritten = true;
 
         const existingRevisionIds = previousIndexData?.revisionIds ?? [];
@@ -458,7 +1629,8 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
         await writeJsonAtomic(indexPath, {
           latestRevisionId: revision.id,
-          revisionIds: newRevisionIds
+          revisionIds: newRevisionIds,
+          scope: effectiveScope
         });
         indexWritten = true;
       } catch (err) {
@@ -478,12 +1650,19 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
   }
 
   async getRequirementRevision(
-    id: RequirementRevisionId
+    id: RequirementRevisionId,
+    scope?: InitiativeScope
   ): Promise<RequirementRevision | undefined> {
     assertSafeIdentifier(id, 'requirementRevisionId');
+    const queryScope = resolveEffectiveInitiativeScope(scope);
     const filePath = resolveStorePath(this.baseDir, 'requirement-revisions', `${id}.json`);
     const raw = await readJson<RequirementRevision>(filePath);
     if (!raw) {
+      return undefined;
+    }
+
+    const recordScope = raw.scope ?? LEGACY_INITIATIVE_SCOPE;
+    if (!isInitiativeScopeMatch(recordScope, queryScope)) {
       return undefined;
     }
 
@@ -506,12 +1685,14 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       originatingProjectionId: raw.originatingProjectionId,
       affectedActors: raw.affectedActors?.map((a) => createActorId(a)),
       dependencies: raw.dependencies?.map((d) => createRequirementId(d)),
-      supersedes: raw.supersedes ? createRequirementRevisionId(raw.supersedes) : undefined
+      supersedes: raw.supersedes ? createRequirementRevisionId(raw.supersedes) : undefined,
+      scope: recordScope
     });
   }
 
   async listRequirementRevisions(
-    requirementId: RequirementId
+    requirementId: RequirementId,
+    scope?: InitiativeScope
   ): Promise<readonly RequirementRevision[]> {
     assertSafeIdentifier(requirementId, 'requirementId');
     const indexPath = resolveStorePath(this.baseDir, 'requirement-index', `${requirementId}.json`);
@@ -522,7 +1703,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
     const result: RequirementRevision[] = [];
     for (const id of indexData.revisionIds) {
-      const rev = await this.getRequirementRevision(createRequirementRevisionId(id));
+      const rev = await this.getRequirementRevision(createRequirementRevisionId(id), scope);
       if (rev) {
         result.push(rev);
       }
@@ -530,7 +1711,8 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     return Object.freeze(result);
   }
 
-  async listRequirementIds(): Promise<readonly RequirementId[]> {
+  async listRequirementIds(scope?: InitiativeScope): Promise<readonly RequirementId[]> {
+    const queryScope = resolveEffectiveInitiativeScope(scope);
     const dirPath = path.resolve(this.baseDir, 'requirement-index');
     try {
       const files = await fs.readdir(dirPath);
@@ -539,7 +1721,14 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       for (const file of jsonFiles) {
         const rawId = file.replace(/\.json$/, '');
         assertSafeIdentifier(rawId, 'requirementId');
-        result.push(createRequirementId(rawId));
+        const indexData = await readJson<RequirementIndexData & { scope?: InitiativeScope }>(
+          path.resolve(dirPath, file)
+        );
+        if (!indexData) continue;
+        const recScope = indexData.scope ?? LEGACY_INITIATIVE_SCOPE;
+        if (isInitiativeScopeMatch(recScope, queryScope)) {
+          result.push(createRequirementId(rawId));
+        }
       }
       return Object.freeze(result);
     } catch (err) {
@@ -557,15 +1746,25 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         `Cannot create candidate finding directly with non-OPEN disposition: '${finding.disposition}'. Initial findings must be created with disposition 'OPEN'.`
       );
     }
+    const effectiveScope = resolveEffectiveInitiativeScope(finding.scope);
     const filePath = resolveStorePath(this.baseDir, 'findings', `${finding.id}.json`);
-    await writeJsonExclusive(filePath, finding);
+    await writeJsonExclusive(filePath, { ...finding, scope: effectiveScope });
   }
 
-  async getCandidateFinding(id: FindingId): Promise<CandidateFinding | undefined> {
+  async getCandidateFinding(
+    id: FindingId,
+    scope?: InitiativeScope
+  ): Promise<CandidateFinding | undefined> {
     assertSafeIdentifier(id, 'findingId');
+    const queryScope = resolveEffectiveInitiativeScope(scope);
     const filePath = resolveStorePath(this.baseDir, 'findings', `${id}.json`);
     const raw = await readJson<CandidateFinding>(filePath);
     if (!raw) {
+      return undefined;
+    }
+
+    const recordScope = raw.scope ?? LEGACY_INITIATIVE_SCOPE;
+    if (!isInitiativeScopeMatch(recordScope, queryScope)) {
       return undefined;
     }
 
@@ -584,11 +1783,12 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       rationale: raw.rationale,
       actorId: raw.actorId ? createActorId(raw.actorId) : undefined,
       baselineId: raw.baselineId ? createRequirementsBaselineId(raw.baselineId) : undefined,
-      originatingProjectionId: raw.originatingProjectionId
+      originatingProjectionId: raw.originatingProjectionId,
+      scope: recordScope
     });
   }
 
-  async listCandidateFindings(): Promise<readonly CandidateFinding[]> {
+  async listCandidateFindings(scope?: InitiativeScope): Promise<readonly CandidateFinding[]> {
     const dirPath = path.resolve(this.baseDir, 'findings');
     try {
       const files = await fs.readdir(dirPath);
@@ -598,7 +1798,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         const rawId = file.replace(/\.json$/, '');
         assertSafeIdentifier(rawId, 'findingId');
         const findingId = createFindingId(rawId);
-        const finding = await this.getCandidateFinding(findingId);
+        const finding = await this.getCandidateFinding(findingId, scope);
         if (finding) {
           result.push(finding);
         }
@@ -628,7 +1828,12 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       );
     }
 
-    const history = await this.listReconciliationRecords('finding', record.entityId);
+    const effectiveScope = resolveEffectiveInitiativeScope(finding.scope ?? record.scope);
+    const history = await this.listReconciliationRecords(
+      'finding',
+      record.entityId,
+      effectiveScope
+    );
     if (history.length > 0) {
       const lastRecord = history[history.length - 1];
       if (record.previousDisposition !== lastRecord.newDisposition) {
@@ -721,7 +1926,12 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       );
     }
 
-    const history = await this.listReconciliationRecords('requirement', record.entityId);
+    const effectiveScope = resolveEffectiveInitiativeScope(rev.scope ?? record.scope);
+    const history = await this.listReconciliationRecords(
+      'requirement',
+      record.entityId,
+      effectiveScope
+    );
     if (history.length === 0) {
       if (record.previousReviewState !== undefined) {
         throw new Error(
@@ -755,7 +1965,9 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         }
       } else {
         // First resolution-bearing record for this requirement
-        const sourceRev = rev.supersedes ? await this.getRequirementRevision(rev.supersedes) : rev;
+        const sourceRev = rev.supersedes
+          ? await this.getRequirementRevision(rev.supersedes, effectiveScope)
+          : rev;
         if (sourceRev && record.previousResolutionState !== sourceRev.resolutionState) {
           throw new Error(
             `Resolution transition continuity broken for requirement '${record.entityId}': expected initial previousResolutionState '${sourceRev.resolutionState}', got '${record.previousResolutionState}'`
@@ -770,10 +1982,11 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       throw new Error('Reconciliation record rationale must be a non-empty string');
     }
     assertSafeIdentifier(record.id, 'reconciliationRecordId');
+    const effectiveScope = resolveEffectiveInitiativeScope(record.scope);
 
     if (record.entityType === 'finding') {
       assertSafeIdentifier(record.entityId, 'findingId');
-      const finding = await this.getCandidateFinding(record.entityId);
+      const finding = await this.getCandidateFinding(record.entityId, effectiveScope);
       if (!finding) {
         throw new Error(`Referenced finding '${record.entityId}' does not exist`);
       }
@@ -784,12 +1997,12 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         path.join('reconciliation', 'finding'),
         `${record.entityId}.jsonl`
       );
-      await appendJsonLine(filePath, record);
+      await appendJsonLine(filePath, { ...record, scope: effectiveScope });
     } else if (record.entityType === 'requirement') {
       assertSafeIdentifier(record.entityId, 'requirementId');
       assertSafeIdentifier(record.requirementRevisionId, 'requirementRevisionId');
 
-      const rev = await this.getRequirementRevision(record.requirementRevisionId);
+      const rev = await this.getRequirementRevision(record.requirementRevisionId, effectiveScope);
       if (!rev) {
         throw new Error(
           `Referenced requirement revision '${record.requirementRevisionId}' does not exist`
@@ -802,7 +2015,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         path.join('reconciliation', 'requirement'),
         `${record.entityId}.jsonl`
       );
-      await appendJsonLine(filePath, record);
+      await appendJsonLine(filePath, { ...record, scope: effectiveScope });
     } else {
       throw new Error(`Unsupported entityType: '${(record as { entityType: string }).entityType}'`);
     }
@@ -818,9 +2031,10 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     if (typeof record.rationale !== 'string' || record.rationale.trim().length === 0) {
       throw new Error('Reconciliation record rationale must be a non-empty string');
     }
+    const effectiveScope = resolveEffectiveInitiativeScope(finding.scope ?? record.scope);
 
     return this.acquireEntityLock(finding.id, async () => {
-      const current = await this.getCandidateFinding(finding.id);
+      const current = await this.getCandidateFinding(finding.id, effectiveScope);
       if (!current) {
         throw new Error(`Referenced finding '${finding.id}' does not exist`);
       }
@@ -917,10 +2131,10 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       let auditWritten = false;
 
       try {
-        await writeJsonAtomic(findingFilePath, finding);
+        await writeJsonAtomic(findingFilePath, { ...finding, scope: effectiveScope });
         findingWritten = true;
 
-        await appendJsonLine(auditFilePath, record);
+        await appendJsonLine(auditFilePath, { ...record, scope: effectiveScope });
         auditWritten = true;
       } catch (err) {
         if (findingWritten && previousFindingData) {
@@ -946,8 +2160,30 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       throw new Error('Reconciliation record rationale must be a non-empty string');
     }
 
+    const effectiveScope = resolveEffectiveInitiativeScope(successor.scope ?? record.scope);
+
     return this.acquireEntityLock(getRequirementLockKey(successor.requirementId), async () => {
-      const revisions = await this.listRequirementRevisions(successor.requirementId);
+      const indexPath = resolveStorePath(
+        this.baseDir,
+        'requirement-index',
+        `${successor.requirementId}.json`
+      );
+      const previousIndexData = await readJson<RequirementIndexData & { scope?: InitiativeScope }>(
+        indexPath
+      );
+      if (previousIndexData && previousIndexData.revisionIds.length > 0) {
+        const existingScope = previousIndexData.scope ?? LEGACY_INITIATIVE_SCOPE;
+        if (!isInitiativeScopeMatch(existingScope, effectiveScope)) {
+          throw new CrossScopeOwnershipError(
+            `Requirement '${successor.requirementId}' belongs to '${existingScope.productId}/${existingScope.initiativeId}', not '${effectiveScope.productId}/${effectiveScope.initiativeId}'`
+          );
+        }
+      }
+
+      const revisions = await this.listRequirementRevisions(
+        successor.requirementId,
+        effectiveScope
+      );
       const latest = revisions.length > 0 ? revisions[revisions.length - 1] : undefined;
       const expectedId = expectedCurrentRevisionId ?? successor.supersedes;
       if (expectedId !== undefined) {
@@ -968,18 +2204,12 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         'requirement-revisions',
         `${successor.id}.json`
       );
-      const indexPath = resolveStorePath(
-        this.baseDir,
-        'requirement-index',
-        `${successor.requirementId}.json`
-      );
       const auditFilePath = resolveStorePath(
         this.baseDir,
         path.join('reconciliation', 'requirement'),
         `${successor.requirementId}.jsonl`
       );
 
-      const previousIndexData = await readJson<RequirementIndexData>(indexPath);
       const previousAuditContent = await this.readRawFileIfExists(auditFilePath);
 
       let revWritten = false;
@@ -987,17 +2217,18 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       let auditWritten = false;
 
       try {
-        await writeJsonExclusive(revFilePath, successor);
+        await writeJsonExclusive(revFilePath, { ...successor, scope: effectiveScope });
         revWritten = true;
 
         const newRevisionIds = [...(previousIndexData?.revisionIds ?? []), successor.id];
         await writeJsonAtomic(indexPath, {
           latestRevisionId: successor.id,
-          revisionIds: newRevisionIds
+          revisionIds: newRevisionIds,
+          scope: effectiveScope
         });
         indexWritten = true;
 
-        await appendJsonLine(auditFilePath, record);
+        await appendJsonLine(auditFilePath, { ...record, scope: effectiveScope });
         auditWritten = true;
       } catch (err) {
         if (revWritten) {
@@ -1020,31 +2251,43 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
   async listReconciliationRecords(
     entityType: 'finding',
-    entityId: FindingId
+    entityId: FindingId,
+    scope?: InitiativeScope
   ): Promise<readonly FindingReconciliationRecord[]>;
   async listReconciliationRecords(
     entityType: 'requirement',
-    entityId: RequirementId
+    entityId: RequirementId,
+    scope?: InitiativeScope
   ): Promise<readonly RequirementReconciliationRecord[]>;
   async listReconciliationRecords(
     entityType: 'finding' | 'requirement',
-    entityId: FindingId | RequirementId
+    entityId: FindingId | RequirementId,
+    scope?: InitiativeScope
   ): Promise<readonly ReconciliationRecord[]>;
   async listReconciliationRecords(
     entityType: 'finding' | 'requirement',
-    entityId: FindingId | RequirementId
+    entityId: FindingId | RequirementId,
+    scope?: InitiativeScope
   ): Promise<readonly ReconciliationRecord[]> {
     assertSafeIdentifier(entityId, entityType === 'finding' ? 'findingId' : 'requirementId');
+    const queryScope = resolveEffectiveInitiativeScope(scope);
     const filePath = resolveStorePath(
       this.baseDir,
       path.join('reconciliation', entityType),
       `${entityId}.jsonl`
     );
     const lines = await readJsonLines<ReconciliationRecord>(filePath);
-    return lines;
+    return Object.freeze(
+      lines
+        .filter((l) => isInitiativeScopeMatch(l.scope ?? LEGACY_INITIATIVE_SCOPE, queryScope))
+        .map((l) => ({ ...l, scope: l.scope ?? LEGACY_INITIATIVE_SCOPE }))
+    );
   }
 
-  async listAllReconciliationRecords(): Promise<readonly ReconciliationRecord[]> {
+  async listAllReconciliationRecords(
+    scope?: InitiativeScope
+  ): Promise<readonly ReconciliationRecord[]> {
+    const queryScope = resolveEffectiveInitiativeScope(scope);
     const results: ReconciliationRecord[] = [];
     const baseReconciliationDir = path.resolve(this.baseDir, 'reconciliation');
 
@@ -1057,7 +2300,12 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
             const rawId = file.replace(/\.jsonl$/, '');
             assertSafeIdentifier(rawId, entityType === 'finding' ? 'findingId' : 'requirementId');
             const lines = await readJsonLines<ReconciliationRecord>(path.join(subDir, file));
-            results.push(...lines);
+            for (const l of lines) {
+              const recScope = l.scope ?? LEGACY_INITIATIVE_SCOPE;
+              if (isInitiativeScopeMatch(recScope, queryScope)) {
+                results.push({ ...l, scope: recScope });
+              }
+            }
           }
         }
       } catch (err) {
@@ -1142,12 +2390,24 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       throw new InvalidBaselineMembershipError(violations);
     }
 
+    const effectiveScope = resolveEffectiveInitiativeScope(baseline.scope);
     const reqMap = new Map<RequirementId, RequirementRevisionId>();
     for (const rawRevId of expectedLatestRevisionIds) {
       const expectedRevId = createRequirementRevisionId(rawRevId);
       assertSafeIdentifier(expectedRevId, 'requirementRevisionId');
-      const rev = await this.getRequirementRevision(expectedRevId);
+      const rev = await this.getRequirementRevision(expectedRevId, effectiveScope);
       if (!rev) {
+        const unscopedPath = resolveStorePath(
+          this.baseDir,
+          'requirement-revisions',
+          `${expectedRevId}.json`
+        );
+        const raw = await readJson<RequirementRevision>(unscopedPath);
+        if (raw) {
+          throw new CrossScopeOwnershipError(
+            `Requirement revision '${expectedRevId}' does not belong to scope '${effectiveScope.productId}/${effectiveScope.initiativeId}'`
+          );
+        }
         throw new UnknownRequirementRevisionError(expectedRevId);
       }
       const existing = reqMap.get(rev.requirementId);
@@ -1161,8 +2421,19 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     for (const rawPolId of expectedLatestPolicyConstraintRevisionIds ?? []) {
       const expectedPolRevId = createPolicyConstraintRevisionId(rawPolId);
       assertSafeIdentifier(expectedPolRevId, 'policyConstraintRevisionId');
-      const polRev = await this.getPolicyConstraintRevision(expectedPolRevId);
+      const polRev = await this.getPolicyConstraintRevision(expectedPolRevId, effectiveScope);
       if (!polRev) {
+        const unscopedPath = resolveStorePath(
+          this.baseDir,
+          'policy-constraint-revisions',
+          `${expectedPolRevId}.json`
+        );
+        const raw = await readJson<PolicyConstraintRevision>(unscopedPath);
+        if (raw) {
+          throw new CrossScopeOwnershipError(
+            `Policy constraint revision '${expectedPolRevId}' is not visible to scope '${effectiveScope.productId}/${effectiveScope.initiativeId}'`
+          );
+        }
         throw new UnknownPolicyConstraintRevisionError(expectedPolRevId);
       }
       const existing = polMap.get(polRev.policyConstraintId);
@@ -1183,7 +2454,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     return this.acquireLocks(lockKeys, async () => {
       for (const reqId of sortedRequirementIds) {
         const expectedRevId = reqMap.get(reqId)!;
-        const allRevisions = await this.listRequirementRevisions(reqId);
+        const allRevisions = await this.listRequirementRevisions(reqId, effectiveScope);
         const latest = allRevisions.length > 0 ? allRevisions[allRevisions.length - 1] : undefined;
         if (!latest || latest.id !== expectedRevId) {
           throw new StaleRevisionTargetError(expectedRevId, latest?.id ?? 'none');
@@ -1192,7 +2463,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
       for (const polId of sortedPolicyIds) {
         const expectedRevId = polMap.get(polId)!;
-        const allRevisions = await this.listPolicyConstraintRevisions(polId);
+        const allRevisions = await this.listPolicyConstraintRevisions(polId, effectiveScope);
         const latest = allRevisions.length > 0 ? allRevisions[allRevisions.length - 1] : undefined;
         if (!latest || latest.id !== expectedRevId) {
           throw new StaleRevisionTargetError(expectedRevId, latest?.id ?? 'none');
@@ -1200,7 +2471,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       }
 
       // Check open blocking findings against revision lineage closure
-      const allFindings = await this.listCandidateFindings();
+      const allFindings = await this.listCandidateFindings(effectiveScope);
       const openFindings = allFindings.filter((f) => f.disposition === 'OPEN');
       if (openFindings.length > 0) {
         const closure = new Set<string>();
@@ -1208,7 +2479,10 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
           closure.add(revId);
           let curr: string | undefined = revId;
           while (curr) {
-            const rev = await this.getRequirementRevision(createRequirementRevisionId(curr));
+            const rev = await this.getRequirementRevision(
+              createRequirementRevisionId(curr),
+              effectiveScope
+            );
             curr = rev?.supersedes;
             if (curr) {
               if (closure.has(curr)) break;
@@ -1239,7 +2513,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       }
 
       const filePath = resolveStorePath(this.baseDir, 'baselines', `${baseline.id}.json`);
-      await writeJsonExclusive(filePath, baseline);
+      await writeJsonExclusive(filePath, { ...baseline, scope: effectiveScope });
     });
   }
 
@@ -1259,14 +2533,17 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       );
     }
     assertSafeIdentifier(baseline.id, 'baselineId');
+    const effectiveScope = resolveEffectiveInitiativeScope(baseline.scope);
     const filePath = resolveStorePath(this.baseDir, 'baselines', `${baseline.id}.json`);
-    await writeJsonExclusive(filePath, baseline);
+    await writeJsonExclusive(filePath, { ...baseline, scope: effectiveScope });
   }
 
   async getRequirementsBaseline(
-    id: RequirementsBaselineId
+    id: RequirementsBaselineId,
+    scope?: InitiativeScope
   ): Promise<RequirementsBaseline | undefined> {
     assertSafeIdentifier(id, 'baselineId');
+    const queryScope = resolveEffectiveInitiativeScope(scope);
     const filePath = resolveStorePath(this.baseDir, 'baselines', `${id}.json`);
     interface RawBaseline {
       readonly id: string;
@@ -1274,9 +2551,14 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       readonly policyConstraintRevisions?: readonly string[];
       readonly createdAt: string;
       readonly createdBy: string;
+      readonly scope?: InitiativeScope;
     }
     const raw = await readJson<RawBaseline>(filePath);
     if (!raw) {
+      return undefined;
+    }
+    const recordScope = raw.scope ?? LEGACY_INITIATIVE_SCOPE;
+    if (!isInitiativeScopeMatch(recordScope, queryScope)) {
       return undefined;
     }
 
@@ -1291,13 +2573,15 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         )
       ),
       createdAt: createInstant(raw.createdAt),
-      createdBy: createReviewerId(raw.createdBy)
+      createdBy: createReviewerId(raw.createdBy),
+      scope: recordScope
     });
   }
 
   async savePolicyConstraintRevision(revision: PolicyConstraintRevision): Promise<void> {
     assertSafeIdentifier(revision.id, 'policyConstraintRevisionId');
     assertSafeIdentifier(revision.policyConstraintId, 'policyConstraintId');
+    const effectiveScope = resolveEffectivePlanningScope(revision.scope, 'product');
 
     return this.acquireEntityLock(
       getPolicyConstraintLockKey(revision.policyConstraintId),
@@ -1312,7 +2596,24 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
           'policy-constraint-index',
           `${revision.policyConstraintId}.json`
         );
-        const previousIndexData = await readJson<PolicyConstraintIndexData>(indexPath);
+        const previousIndexData = await readJson<
+          PolicyConstraintIndexData & { scope?: PlanningScope }
+        >(indexPath);
+
+        if (previousIndexData && previousIndexData.revisionIds.length > 0) {
+          const existingScope = previousIndexData.scope ?? LEGACY_PRODUCT_SCOPE;
+          if (
+            existingScope.productId !== effectiveScope.productId ||
+            existingScope.kind !== effectiveScope.kind ||
+            (existingScope.kind === 'initiative' &&
+              effectiveScope.kind === 'initiative' &&
+              existingScope.initiativeId !== effectiveScope.initiativeId)
+          ) {
+            throw new CrossScopeOwnershipError(
+              `Policy constraint '${revision.policyConstraintId}' already belongs to a different scope ('${existingScope.productId}')`
+            );
+          }
+        }
 
         if (revision.supersedes !== undefined) {
           if (!previousIndexData || previousIndexData.latestRevisionId !== revision.supersedes) {
@@ -1332,7 +2633,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         let revWritten = false;
         let indexWritten = false;
         try {
-          await writeJsonExclusive(filePath, revision);
+          await writeJsonExclusive(filePath, { ...revision, scope: effectiveScope });
           revWritten = true;
 
           const existingRevisionIds = previousIndexData?.revisionIds ?? [];
@@ -1342,7 +2643,8 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
           await writeJsonAtomic(indexPath, {
             latestRevisionId: revision.id,
-            revisionIds: newRevisionIds
+            revisionIds: newRevisionIds,
+            scope: effectiveScope
           });
           indexWritten = true;
         } catch (err) {
@@ -1363,12 +2665,19 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
   }
 
   async getPolicyConstraintRevision(
-    id: PolicyConstraintRevisionId
+    id: PolicyConstraintRevisionId,
+    scope?: PlanningScope
   ): Promise<PolicyConstraintRevision | undefined> {
     assertSafeIdentifier(id, 'policyConstraintRevisionId');
+    const queryScope = resolveEffectivePlanningScope(scope, 'initiative');
     const filePath = resolveStorePath(this.baseDir, 'policy-constraint-revisions', `${id}.json`);
     const raw = await readJson<PolicyConstraintRevision>(filePath);
     if (!raw) {
+      return undefined;
+    }
+
+    const recordScope = raw.scope ?? LEGACY_PRODUCT_SCOPE;
+    if (!isPlanningScopeVisible(recordScope, queryScope)) {
       return undefined;
     }
 
@@ -1381,12 +2690,14 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       state: raw.state,
       createdAt: createInstant(raw.createdAt),
       createdBy: raw.createdBy,
-      supersedes: raw.supersedes ? createPolicyConstraintRevisionId(raw.supersedes) : undefined
+      supersedes: raw.supersedes ? createPolicyConstraintRevisionId(raw.supersedes) : undefined,
+      scope: recordScope
     });
   }
 
   async listPolicyConstraintRevisions(
-    policyConstraintId: PolicyConstraintId
+    policyConstraintId: PolicyConstraintId,
+    scope?: PlanningScope
   ): Promise<readonly PolicyConstraintRevision[]> {
     assertSafeIdentifier(policyConstraintId, 'policyConstraintId');
     const indexPath = resolveStorePath(
@@ -1401,7 +2712,10 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
     const results: PolicyConstraintRevision[] = [];
     for (const revId of index.revisionIds) {
-      const rev = await this.getPolicyConstraintRevision(createPolicyConstraintRevisionId(revId));
+      const rev = await this.getPolicyConstraintRevision(
+        createPolicyConstraintRevisionId(revId),
+        scope
+      );
       if (rev) {
         results.push(rev);
       }
@@ -1409,14 +2723,24 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     return Object.freeze(results);
   }
 
-  async listPolicyConstraintIds(): Promise<readonly PolicyConstraintId[]> {
+  async listPolicyConstraintIds(scope?: PlanningScope): Promise<readonly PolicyConstraintId[]> {
+    const queryScope = resolveEffectivePlanningScope(scope, 'initiative');
     const dirPath = path.resolve(this.baseDir, 'policy-constraint-index');
     try {
       const files = await fs.readdir(dirPath);
-      const ids = files
-        .filter((f) => f.endsWith('.json'))
-        .map((f) => createPolicyConstraintId(f.replace(/\.json$/, '')))
-        .sort();
+      const ids: PolicyConstraintId[] = [];
+      for (const f of files) {
+        if (!f.endsWith('.json')) continue;
+        const indexData = await readJson<PolicyConstraintIndexData & { scope?: PlanningScope }>(
+          path.resolve(dirPath, f)
+        );
+        if (!indexData) continue;
+        const recScope = indexData.scope ?? LEGACY_PRODUCT_SCOPE;
+        if (isPlanningScopeVisible(recScope, queryScope)) {
+          ids.push(createPolicyConstraintId(f.replace(/\.json$/, '')));
+        }
+      }
+      ids.sort();
       return Object.freeze(ids);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -1429,8 +2753,9 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
   async saveEngineeringDecision(decision: EngineeringDecision): Promise<void> {
     assertSafeIdentifier(decision.id, 'engineeringDecisionId');
     assertSafeIdentifier(decision.baselineId, 'baselineId');
+    const effectiveScope = resolveEffectiveInitiativeScope(decision.scope);
     const filePath = resolveStorePath(this.baseDir, 'engineering-decisions', `${decision.id}.json`);
-    await writeJsonExclusive(filePath, decision);
+    await writeJsonExclusive(filePath, { ...decision, scope: effectiveScope });
   }
 
   async updateEngineeringDecision(
@@ -1438,6 +2763,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     expectedCurrentState?: EngineeringDecisionState
   ): Promise<void> {
     assertSafeIdentifier(decision.id, 'engineeringDecisionId');
+    const effectiveScope = resolveEffectiveInitiativeScope(decision.scope);
     return this.acquireEntityLock(getEngineeringDecisionLockKey(decision.id), async () => {
       const filePath = resolveStorePath(
         this.baseDir,
@@ -1445,7 +2771,10 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         `${decision.id}.json`
       );
       const existing = await readJson<EngineeringDecision>(filePath);
-      if (!existing) {
+      if (
+        !existing ||
+        !isInitiativeScopeMatch(existing.scope ?? LEGACY_INITIATIVE_SCOPE, effectiveScope)
+      ) {
         throw new UnknownEngineeringDecisionError(decision.id);
       }
       if (expectedCurrentState !== undefined && existing.state !== expectedCurrentState) {
@@ -1453,17 +2782,23 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
           `Conflict updating engineering decision '${decision.id}': expected state '${expectedCurrentState}', current state is '${existing.state}'`
         );
       }
-      await writeJsonAtomic(filePath, decision);
+      await writeJsonAtomic(filePath, { ...decision, scope: effectiveScope });
     });
   }
 
   async getEngineeringDecision(
-    id: EngineeringDecisionId
+    id: EngineeringDecisionId,
+    scope?: InitiativeScope
   ): Promise<EngineeringDecision | undefined> {
     assertSafeIdentifier(id, 'engineeringDecisionId');
+    const queryScope = resolveEffectiveInitiativeScope(scope);
     const filePath = resolveStorePath(this.baseDir, 'engineering-decisions', `${id}.json`);
     const raw = await readJson<EngineeringDecision>(filePath);
     if (!raw) {
+      return undefined;
+    }
+    const recordScope = raw.scope ?? LEGACY_INITIATIVE_SCOPE;
+    if (!isInitiativeScopeMatch(recordScope, queryScope)) {
       return undefined;
     }
 
@@ -1484,13 +2819,15 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       acceptedBy: raw.acceptedBy ? createReviewerId(raw.acceptedBy) : undefined,
       acceptedAt: raw.acceptedAt ? createInstant(raw.acceptedAt) : undefined,
       supersedes: raw.supersedes ? createEngineeringDecisionId(raw.supersedes) : undefined,
-      transitionRationale: raw.transitionRationale
+      transitionRationale: raw.transitionRationale,
+      scope: recordScope
     });
   }
 
   async listEngineeringDecisions(filter?: {
     baselineId?: RequirementsBaselineId;
     state?: EngineeringDecisionState;
+    scope?: InitiativeScope;
   }): Promise<readonly EngineeringDecision[]> {
     const dirPath = path.resolve(this.baseDir, 'engineering-decisions');
     try {
@@ -1501,7 +2838,10 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       for (const file of jsonFiles) {
         const rawId = file.replace(/\.json$/, '');
         assertSafeIdentifier(rawId, 'engineeringDecisionId');
-        const decision = await this.getEngineeringDecision(createEngineeringDecisionId(rawId));
+        const decision = await this.getEngineeringDecision(
+          createEngineeringDecisionId(rawId),
+          filter?.scope
+        );
         if (!decision) continue;
 
         if (filter?.baselineId && decision.baselineId !== filter.baselineId) {
@@ -1523,7 +2863,9 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     }
   }
 
-  async listRequirementsBaselines(): Promise<readonly RequirementsBaseline[]> {
+  async listRequirementsBaselines(
+    scope?: InitiativeScope
+  ): Promise<readonly RequirementsBaseline[]> {
     const dirPath = path.resolve(this.baseDir, 'baselines');
     try {
       const files = await fs.readdir(dirPath);
@@ -1532,7 +2874,10 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       for (const file of jsonFiles) {
         const rawId = file.replace(/\.json$/, '');
         assertSafeIdentifier(rawId, 'baselineId');
-        const baseline = await this.getRequirementsBaseline(createRequirementsBaselineId(rawId));
+        const baseline = await this.getRequirementsBaseline(
+          createRequirementsBaselineId(rawId),
+          scope
+        );
         if (baseline) {
           results.push(baseline);
         }
@@ -1599,10 +2944,12 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
   async saveProjectionRecord(projection: ProjectionRecord): Promise<void> {
     assertSafeIdentifier(projection.id, 'projectionId');
     assertSafeIdentifier(projection.baselineId, 'baselineId');
+    const effectiveScope = resolveEffectiveInitiativeScope(projection.scope);
     const filePath = resolveStorePath(this.baseDir, 'projections', `${projection.id}.json`);
     await writeJsonExclusive(filePath, {
       ...projection,
-      version: projection.version ?? 1
+      version: projection.version ?? 1,
+      scope: effectiveScope
     });
   }
 
@@ -1612,9 +2959,10 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
   ): Promise<void> {
     assertSafeIdentifier(projection.id, 'projectionId');
     assertSafeIdentifier(projection.baselineId, 'baselineId');
+    const effectiveScope = resolveEffectiveInitiativeScope(projection.scope);
     const filePath = resolveStorePath(this.baseDir, 'projections', `${projection.id}.json`);
 
-    const existing = await this.getProjectionRecord(projection.id);
+    const existing = await this.getProjectionRecord(projection.id, effectiveScope);
     if (!existing) {
       throw new Error(`Projection '${projection.id}' not found`);
     }
@@ -1629,25 +2977,36 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     const nextVersion = (existing.version ?? 1) + 1;
     await writeJsonAtomic(filePath, {
       ...projection,
-      version: nextVersion
+      version: nextVersion,
+      scope: effectiveScope
     });
   }
 
-  async getProjectionRecord(id: string): Promise<ProjectionRecord | undefined> {
+  async getProjectionRecord(
+    id: string,
+    scope?: InitiativeScope
+  ): Promise<ProjectionRecord | undefined> {
     assertSafeIdentifier(id, 'projectionId');
+    const queryScope = resolveEffectiveInitiativeScope(scope);
     const filePath = resolveStorePath(this.baseDir, 'projections', `${id}.json`);
     const record = await readJson<ProjectionRecord>(filePath);
     if (!record) {
       return undefined;
     }
+    const recordScope = record.scope ?? LEGACY_INITIATIVE_SCOPE;
+    if (!isInitiativeScopeMatch(recordScope, queryScope)) {
+      return undefined;
+    }
     return Object.freeze({
       ...record,
-      version: record.version ?? 1
+      version: record.version ?? 1,
+      scope: recordScope
     });
   }
 
   async listProjectionRecords(
-    baselineId?: RequirementsBaselineId
+    baselineId?: RequirementsBaselineId,
+    scope?: InitiativeScope
   ): Promise<readonly ProjectionRecord[]> {
     const dirPath = path.resolve(this.baseDir, 'projections');
     try {
@@ -1657,7 +3016,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       for (const file of jsonFiles) {
         const rawId = file.replace(/\.json$/, '');
         assertSafeIdentifier(rawId, 'projectionId');
-        const proj = await this.getProjectionRecord(rawId);
+        const proj = await this.getProjectionRecord(rawId, scope);
         if (proj) {
           if (!baselineId || proj.baselineId === baselineId) {
             result.push(proj);
@@ -1676,19 +3035,22 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
   async saveStory(story: StoryRecord): Promise<void> {
     assertSafeIdentifier(story.id, 'storyId');
     assertSafeIdentifier(story.baselineId, 'baselineId');
+    const effectiveScope = resolveEffectiveInitiativeScope(story.scope);
     const filePath = resolveStorePath(this.baseDir, 'stories', `${story.id}.json`);
     await writeJsonExclusive(filePath, {
       ...story,
-      version: story.version ?? 1
+      version: story.version ?? 1,
+      scope: effectiveScope
     });
   }
 
   async updateStory(story: StoryRecord, expectedVersion?: number): Promise<void> {
     assertSafeIdentifier(story.id, 'storyId');
     assertSafeIdentifier(story.baselineId, 'baselineId');
+    const effectiveScope = resolveEffectiveInitiativeScope(story.scope);
     const filePath = resolveStorePath(this.baseDir, 'stories', `${story.id}.json`);
 
-    const existing = await this.getStory(story.id);
+    const existing = await this.getStory(story.id, effectiveScope);
     if (!existing) {
       throw new Error(`Story '${story.id}' not found`);
     }
@@ -1703,7 +3065,8 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     const nextVersion = (existing.version ?? 1) + 1;
     await writeJsonAtomic(filePath, {
       ...story,
-      version: nextVersion
+      version: nextVersion,
+      scope: effectiveScope
     });
   }
 
@@ -1716,8 +3079,15 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     assertSafeIdentifier(story.baselineId, 'baselineId');
     assertSafeIdentifier(projection.id, 'projectionId');
     assertSafeIdentifier(projection.baselineId, 'baselineId');
+    const storyScope = resolveEffectiveInitiativeScope(story.scope);
+    const projScope = resolveEffectiveInitiativeScope(projection.scope);
+    if (!isInitiativeScopeMatch(storyScope, projScope)) {
+      throw new CrossScopeOwnershipError(
+        `Story '${story.id}' scope does not match projection '${projection.id}' scope`
+      );
+    }
 
-    const existingStory = await this.getStory(story.id);
+    const existingStory = await this.getStory(story.id, storyScope);
     if (!existingStory) {
       throw new Error(`Story '${story.id}' not found`);
     }
@@ -1732,7 +3102,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       );
     }
 
-    const existingProj = await this.getProjectionRecord(projection.id);
+    const existingProj = await this.getProjectionRecord(projection.id, projScope);
     if (!existingProj) {
       throw new Error(`Projection '${projection.id}' not found`);
     }
@@ -1761,12 +3131,14 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     try {
       await writeJsonAtomic(storyPath, {
         ...story,
-        version: nextStoryVersion
+        version: nextStoryVersion,
+        scope: storyScope
       });
       storyWritten = true;
       await writeJsonAtomic(projectionPath, {
         ...projection,
-        version: nextProjVersion
+        version: nextProjVersion,
+        scope: projScope
       });
     } catch (err) {
       if (storyWritten) {
@@ -1783,11 +3155,16 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     }
   }
 
-  async getStory(id: StoryId): Promise<StoryRecord | undefined> {
+  async getStory(id: StoryId, scope?: InitiativeScope): Promise<StoryRecord | undefined> {
     assertSafeIdentifier(id, 'storyId');
+    const queryScope = resolveEffectiveInitiativeScope(scope);
     const filePath = resolveStorePath(this.baseDir, 'stories', `${id}.json`);
     const record = await readJson<StoryRecord>(filePath);
     if (!record) {
+      return undefined;
+    }
+    const recordScope = record.scope ?? LEGACY_INITIATIVE_SCOPE;
+    if (!isInitiativeScopeMatch(recordScope, queryScope)) {
       return undefined;
     }
     return Object.freeze({
@@ -1810,11 +3187,15 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         )
       ),
       acceptanceCriteria: Object.freeze(record.acceptanceCriteria),
-      dependencies: record.dependencies ? Object.freeze(record.dependencies) : undefined
+      dependencies: record.dependencies ? Object.freeze(record.dependencies) : undefined,
+      scope: recordScope
     });
   }
 
-  async listStories(baselineId?: RequirementsBaselineId): Promise<readonly StoryRecord[]> {
+  async listStories(
+    baselineId?: RequirementsBaselineId,
+    scope?: InitiativeScope
+  ): Promise<readonly StoryRecord[]> {
     const dirPath = path.resolve(this.baseDir, 'stories');
     try {
       const files = await fs.readdir(dirPath);
@@ -1824,7 +3205,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         const rawId = file.replace(/\.json$/, '');
         assertSafeIdentifier(rawId, 'storyId');
         const storyId = createStoryId(rawId);
-        const story = await this.getStory(storyId);
+        const story = await this.getStory(storyId, scope);
         if (story) {
           if (!baselineId || story.baselineId === baselineId) {
             result.push(story);
@@ -1843,10 +3224,11 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
   async withBaselineLock<T>(
     baselineId: RequirementsBaselineId,
-    action: () => Promise<T>
+    action: () => Promise<T>,
+    scope?: InitiativeScope
   ): Promise<T> {
     assertSafeIdentifier(baselineId, 'baselineId');
-    return this.acquireFileLock(getBaselineLockKey(baselineId), action);
+    return this.acquireFileLock(getBaselineLockKey(baselineId, scope), action);
   }
 
   async saveValidationRun(run: ValidationRunRecord): Promise<void> {
@@ -2150,15 +3532,17 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     assertSafeIdentifier(mapping.id, 'mappingId');
     assertSafeIdentifier(mapping.storyId, 'storyId');
     assertSafeIdentifier(mapping.baselineId, 'baselineId');
+    const effectiveScope = resolveEffectiveInitiativeScope(mapping.scope);
 
     const lockKey = getBacklogMappingLockKey(
-      `${mapping.provider}:${mapping.externalContainer}:${mapping.storyId}`
+      `${effectiveScope.productId}:${effectiveScope.initiativeId}:${mapping.provider}:${mapping.externalContainer}:${mapping.storyId}`
     );
     return this.acquireFileLock(lockKey, async () => {
       const existing = await this.listBacklogExportMappings({
         provider: mapping.provider,
         externalContainer: mapping.externalContainer,
-        storyId: mapping.storyId
+        storyId: mapping.storyId,
+        scope: effectiveScope
       });
       if (existing.length > 0 && existing[0].id !== mapping.id) {
         throw new ImmutableRecordConflictError(
@@ -2168,7 +3552,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       }
 
       const filePath = resolveStorePath(this.baseDir, 'backlog-mappings', `${mapping.id}.json`);
-      const payload: BacklogExportMappingDto = {
+      const payload: BacklogExportMappingDto & { scope: InitiativeScope } = {
         id: mapping.id,
         storyId: mapping.storyId,
         storyVersion: mapping.storyVersion ?? 1,
@@ -2208,19 +3592,26 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
           externalWorkItemId: h.externalWorkItemId,
           externalUrl: h.externalUrl,
           updateRationale: h.updateRationale
-        }))
+        })),
+        scope: effectiveScope
       };
       await writeJsonExclusive(filePath, payload);
     });
   }
 
   async getBacklogExportMapping(
-    id: BacklogExportMappingId | string
+    id: BacklogExportMappingId | string,
+    scope?: InitiativeScope
   ): Promise<BacklogExportMapping | undefined> {
     assertSafeIdentifier(id, 'mappingId');
+    const queryScope = resolveEffectiveInitiativeScope(scope);
     const filePath = resolveStorePath(this.baseDir, 'backlog-mappings', `${id}.json`);
-    const record = await readJson<BacklogExportMappingDto>(filePath);
+    const record = await readJson<BacklogExportMappingDto & { scope?: InitiativeScope }>(filePath);
     if (!record) {
+      return undefined;
+    }
+    const recordScope = record.scope ?? LEGACY_INITIATIVE_SCOPE;
+    if (!isInitiativeScopeMatch(recordScope, queryScope)) {
       return undefined;
     }
     return createBacklogExportMapping({
@@ -2263,7 +3654,8 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
             externalUrl: h.externalUrl,
             updateRationale: h.updateRationale
           }))
-        : undefined
+        : undefined,
+      scope: recordScope
     });
   }
 
@@ -2271,11 +3663,13 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     provider: string;
     externalContainer: string;
     storyId: StoryId | string;
+    scope?: InitiativeScope;
   }): Promise<BacklogExportMapping | undefined> {
     const list = await this.listBacklogExportMappings({
       provider: filter.provider,
       externalContainer: filter.externalContainer,
-      storyId: filter.storyId
+      storyId: filter.storyId,
+      scope: filter.scope
     });
     return list.length > 0 ? list[0] : undefined;
   }
@@ -2285,6 +3679,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     storyId?: StoryId | string;
     provider?: string;
     externalContainer?: string;
+    scope?: InitiativeScope;
   }): Promise<readonly BacklogExportMapping[]> {
     const dirPath = path.resolve(this.baseDir, 'backlog-mappings');
     try {
@@ -2294,7 +3689,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       for (const file of jsonFiles) {
         const rawId = file.replace(/\.json$/, '');
         assertSafeIdentifier(rawId, 'mappingId');
-        const mapping = await this.getBacklogExportMapping(rawId);
+        const mapping = await this.getBacklogExportMapping(rawId, filter?.scope);
         if (mapping) {
           if (filter?.baselineId && mapping.baselineId !== filter.baselineId) {
             continue;
@@ -2323,12 +3718,13 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
   async updateBacklogExportMapping(mapping: BacklogExportMapping): Promise<void> {
     assertSafeIdentifier(mapping.id, 'mappingId');
-    const existing = await this.getBacklogExportMapping(mapping.id);
+    const effectiveScope = resolveEffectiveInitiativeScope(mapping.scope);
+    const existing = await this.getBacklogExportMapping(mapping.id, effectiveScope);
     if (!existing) {
       throw new Error(`Backlog export mapping '${mapping.id}' not found`);
     }
     const filePath = resolveStorePath(this.baseDir, 'backlog-mappings', `${mapping.id}.json`);
-    const payload: BacklogExportMappingDto = {
+    const payload: BacklogExportMappingDto & { scope: InitiativeScope } = {
       id: mapping.id,
       storyId: mapping.storyId,
       storyVersion: mapping.storyVersion ?? 1,
@@ -2368,7 +3764,8 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         externalWorkItemId: h.externalWorkItemId,
         externalUrl: h.externalUrl,
         updateRationale: h.updateRationale
-      }))
+      })),
+      scope: effectiveScope
     };
     await writeJsonAtomic(filePath, payload);
 
@@ -2392,11 +3789,15 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
   }
 
   async listBacklogExportHistory(
-    mappingId: BacklogExportMappingId | string
+    mappingId: BacklogExportMappingId | string,
+    scope?: InitiativeScope
   ): Promise<readonly BacklogExportHistoryEntry[]> {
     assertSafeIdentifier(mappingId, 'mappingId');
-    const mapping = await this.getBacklogExportMapping(mappingId);
-    if (mapping?.history && mapping.history.length > 0) {
+    const mapping = await this.getBacklogExportMapping(mappingId, scope);
+    if (!mapping) {
+      return Object.freeze([]);
+    }
+    if (mapping.history && mapping.history.length > 0) {
       return mapping.history;
     }
 
@@ -2428,11 +3829,17 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
   }
 
   async withBacklogExportLock<T>(
-    key: { provider: string; externalContainer: string; storyId: StoryId | string },
+    key: {
+      provider: string;
+      externalContainer: string;
+      storyId: StoryId | string;
+      scope?: InitiativeScope;
+    },
     action: () => Promise<T>
   ): Promise<T> {
+    const effectiveScope = resolveEffectiveInitiativeScope(key.scope);
     const lockKey = getBacklogMappingLockKey(
-      `${key.provider}:${key.externalContainer}:${key.storyId}`
+      `${effectiveScope.productId}:${effectiveScope.initiativeId}:${key.provider}:${key.externalContainer}:${key.storyId}`
     );
     return this.acquireFileLock(lockKey, action);
   }

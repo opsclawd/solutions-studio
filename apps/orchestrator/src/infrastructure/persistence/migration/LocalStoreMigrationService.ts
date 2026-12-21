@@ -7,19 +7,28 @@ import type {
   ReconciliationRecord,
   ProjectionRecord,
   StoryRecord,
-  EvaluationRunRecord
+  EvaluationRunRecord,
+  ScopedBinaryObjectRecord
 } from '../../../application/ports/persistence/IRequirementsRepository.js';
 import type { IObjectStore } from '../../../application/ports/persistence/IObjectStore.js';
 import type { ISqlDatabaseClient } from '../../../application/ports/persistence/ISqlDatabaseClient.js';
 import {
   createRequirementRevisionId,
+  createRequirementsBaselineId,
   type RequirementRevision,
   type CandidateFinding,
   type RequirementsBaseline,
   type PolicyConstraintRevision,
-  type EngineeringDecision
+  type EngineeringDecision,
+  type Product,
+  type Initiative
 } from '@solutions-studio/domain';
 import { computeContentHash } from '../markdown/deriveLocatorIndex.js';
+import {
+  columnsToInitiativeScope,
+  planningScopeToColumns,
+  resolveEffectiveInitiativeScope
+} from '../scopePersistenceHelpers.js';
 
 export interface LocalStoreMigrationOptions {
   readonly sourceDir: string;
@@ -34,6 +43,9 @@ export interface MigrationAttestationReport {
   readonly sourceDir: string;
   readonly dryRun: boolean;
   readonly recordCounts: {
+    products?: number;
+    initiatives?: number;
+    scopedBinaryObjects?: number;
     sources: number;
     sourceRevisions: number;
     requirements: number;
@@ -118,6 +130,9 @@ export class LocalStoreMigrationService {
 
   async migrate(): Promise<MigrationAttestationReport> {
     const counts = {
+      products: 0,
+      initiatives: 0,
+      scopedBinaryObjects: 0,
       sources: 0,
       sourceRevisions: 0,
       requirements: 0,
@@ -133,6 +148,71 @@ export class LocalStoreMigrationService {
       evaluationRuns: 0
     };
 
+    // 0. Products & Initiatives
+    const productFiles = await this.listJsonFiles('products');
+    for (const file of productFiles) {
+      const prod = await this.readJsonFile<Product>(file);
+      if (prod?.id) {
+        counts.products++;
+        if (!this.dryRun) {
+          await this.targetDb.query(
+            `INSERT INTO products (
+               id, name, slug, description, lifecycle_state, is_legacy,
+               created_at, created_by, updated_at, archived_at, archived_by, archive_rationale
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             ON CONFLICT (id) DO NOTHING;`,
+            [
+              prod.id,
+              prod.name,
+              prod.slug,
+              prod.description ?? null,
+              prod.lifecycleState,
+              prod.isLegacy === true,
+              prod.createdAt,
+              prod.createdBy,
+              prod.updatedAt,
+              prod.archivedAt ?? null,
+              prod.archivedBy ?? null,
+              prod.archiveRationale ?? null
+            ]
+          );
+        }
+      }
+    }
+
+    const initiativeFiles = await this.listJsonFiles('initiatives');
+    for (const file of initiativeFiles) {
+      const init = await this.readJsonFile<Initiative>(file);
+      if (init?.id) {
+        counts.initiatives++;
+        if (!this.dryRun) {
+          await this.targetDb.query(
+            `INSERT INTO initiatives (
+               id, product_id, name, slug, description, lifecycle_state, selected_repository_id,
+               is_legacy, created_at, created_by, updated_at, archived_at, archived_by, archive_rationale
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+             ON CONFLICT (id) DO NOTHING;`,
+            [
+              init.id,
+              init.productId,
+              init.name,
+              init.slug,
+              init.description ?? null,
+              init.lifecycleState,
+              init.selectedRepositoryId ?? null,
+              init.isLegacy === true,
+              init.createdAt,
+              init.createdBy,
+              init.updatedAt,
+              init.archivedAt ?? null,
+              init.archivedBy ?? null,
+              init.archiveRationale ?? null
+            ]
+          );
+        }
+      }
+    }
+
     // 1. Sources & Source Revisions
     const sourceRevFiles = await this.listJsonFiles('source-revisions');
     for (const file of sourceRevFiles) {
@@ -145,6 +225,7 @@ export class LocalStoreMigrationService {
             `Source revision '${rec.revision.id}' content hash mismatch during migration: recorded '${rec.revision.contentHash}', calculated '${contentHash}'`
           );
         }
+        const scopeCols = planningScopeToColumns(rec.revision.scope, 'product');
         if (!this.dryRun) {
           const blobKey = `sources/${rec.revision.sourceId}/${rec.revision.id}.md`;
           await this.targetObjectStore.putObject(blobKey, rec.rawText ?? '', {
@@ -152,14 +233,22 @@ export class LocalStoreMigrationService {
             contentHash
           });
           await this.targetDb.query(
-            `INSERT INTO sources (id, source_type) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING;`,
-            [rec.revision.sourceId, rec.sourceType ?? 'sop']
+            `INSERT INTO sources (id, source_type, product_id, initiative_id, scope_kind)
+             VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING;`,
+            [
+              rec.revision.sourceId,
+              rec.sourceType ?? 'sop',
+              scopeCols.productId,
+              scopeCols.initiativeId,
+              scopeCols.scopeKind
+            ]
           );
           await this.targetDb.query(
             `INSERT INTO source_revisions (
                id, source_id, revision, content_hash, captured_at, verified_at,
-               supersedes, source_type, raw_text, payload_ref, locator_index
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+               supersedes, source_type, raw_text, payload_ref, locator_index,
+               product_id, initiative_id, scope_kind
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
              ON CONFLICT (id) DO NOTHING;`,
             [
               rec.revision.id,
@@ -172,7 +261,10 @@ export class LocalStoreMigrationService {
               rec.sourceType ?? null,
               rec.rawText,
               blobKey,
-              JSON.stringify(rec.locatorIndex ?? [])
+              JSON.stringify(rec.locatorIndex ?? []),
+              scopeCols.productId,
+              scopeCols.initiativeId,
+              scopeCols.scopeKind
             ]
           );
         }
@@ -181,24 +273,68 @@ export class LocalStoreMigrationService {
     const sourceIndexFiles = await this.listJsonFiles('source-index');
     counts.sources = sourceIndexFiles.length;
 
+    // 1b. Scoped Binary Objects
+    const binaryObjFiles = await this.listJsonFiles('binary-objects');
+    for (const file of binaryObjFiles) {
+      const bo = await this.readJsonFile<ScopedBinaryObjectRecord>(file);
+      if (bo?.id) {
+        counts.scopedBinaryObjects++;
+        if (!this.dryRun) {
+          const blobPath = path.join(this.sourceDir, 'blobs', bo.objectKey);
+          const blobBuf = await fs.readFile(blobPath).catch(() => undefined);
+          if (blobBuf) {
+            await this.targetObjectStore.putObject(bo.objectKey, blobBuf, {
+              contentType: bo.mimeType,
+              contentHash: bo.contentHash
+            });
+          }
+          await this.targetDb.query(
+            `INSERT INTO scoped_binary_objects (
+               id, product_id, initiative_id, scope_kind, object_key, original_path,
+               mime_type, byte_count, content_hash, artifact_kind, source_revision_id,
+               metadata, created_at, created_by
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+             ON CONFLICT (id) DO NOTHING;`,
+            [
+              bo.id,
+              bo.productId,
+              bo.initiativeId ?? null,
+              bo.scopeKind,
+              bo.objectKey,
+              bo.originalPath,
+              bo.mimeType,
+              bo.byteCount,
+              bo.contentHash,
+              bo.artifactKind ?? null,
+              bo.sourceRevisionId ?? null,
+              JSON.stringify(bo.metadata ?? {}),
+              bo.createdAt,
+              bo.createdBy
+            ]
+          );
+        }
+      }
+    }
+
     // 2. Requirements & Requirement Revisions
     const reqRevFiles = await this.listJsonFiles('requirement-revisions');
     for (const file of reqRevFiles) {
       const rev = await this.readJsonFile<RequirementRevision>(file);
       if (rev?.id) {
         counts.requirementRevisions++;
+        const revScope = resolveEffectiveInitiativeScope(rev.scope);
         if (!this.dryRun) {
           await this.targetDb.query(
-            `INSERT INTO requirements (id) VALUES ($1) ON CONFLICT (id) DO NOTHING;`,
-            [rev.requirementId]
+            `INSERT INTO requirements (id, product_id, initiative_id) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING;`,
+            [rev.requirementId, revScope.productId, revScope.initiativeId]
           );
           await this.targetDb.query(
             `INSERT INTO requirement_revisions (
                id, requirement_id, revision, statement, category, origin,
                review_state, resolution_state, evidence, rationale, actor_id,
                baseline_id, originating_projection_id, affected_actors,
-               dependencies, supersedes
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+               dependencies, supersedes, product_id, initiative_id
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
              ON CONFLICT (id) DO NOTHING;`,
             [
               rev.id,
@@ -216,7 +352,9 @@ export class LocalStoreMigrationService {
               rev.originatingProjectionId ?? null,
               rev.affectedActors ? JSON.stringify(rev.affectedActors) : null,
               rev.dependencies ? JSON.stringify(rev.dependencies) : null,
-              rev.supersedes ?? null
+              rev.supersedes ?? null,
+              revScope.productId,
+              revScope.initiativeId
             ]
           );
         }
@@ -231,12 +369,14 @@ export class LocalStoreMigrationService {
       const finding = await this.readJsonFile<CandidateFinding>(file);
       if (finding?.id) {
         counts.findings++;
+        const fScope = resolveEffectiveInitiativeScope(finding.scope);
         if (!this.dryRun) {
           await this.targetDb.query(
             `INSERT INTO candidate_findings (
                id, type, affected_requirement_revisions, evidence, discovered_by,
-               disposition, rationale, actor_id, baseline_id, originating_projection_id, version
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1)
+               disposition, rationale, actor_id, baseline_id, originating_projection_id,
+               version, product_id, initiative_id
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11, $12)
              ON CONFLICT (id) DO NOTHING;`,
             [
               finding.id,
@@ -248,7 +388,9 @@ export class LocalStoreMigrationService {
               finding.rationale,
               finding.actorId ?? null,
               finding.baselineId ?? null,
-              finding.originatingProjectionId ?? null
+              finding.originatingProjectionId ?? null,
+              fScope.productId,
+              fScope.initiativeId
             ]
           );
         }
@@ -256,7 +398,11 @@ export class LocalStoreMigrationService {
     }
 
     // 4. Reconciliation Records
-    const reconFiles = await this.listJsonlFiles('reconciliation');
+    const reconFiles = [
+      ...(await this.listJsonlFiles('reconciliation')),
+      ...(await this.listJsonlFiles(path.join('reconciliation', 'finding'))),
+      ...(await this.listJsonlFiles(path.join('reconciliation', 'requirement')))
+    ];
     for (const file of reconFiles) {
       if (file.endsWith('.jsonl')) {
         const text = await fs.readFile(file, 'utf8');
@@ -264,6 +410,7 @@ export class LocalStoreMigrationService {
         for (const line of lines) {
           const rec = JSON.parse(line) as ReconciliationRecord;
           counts.reconciliationRecords++;
+          const recScope = resolveEffectiveInitiativeScope(rec.scope);
           if (!this.dryRun) {
             if (rec.entityType === 'finding') {
               await this.targetDb.query(
@@ -271,8 +418,8 @@ export class LocalStoreMigrationService {
                    id, entity_type, entity_id, requirement_revision_id, action,
                    previous_review_state, new_review_state, previous_resolution_state,
                    new_resolution_state, previous_disposition, new_disposition,
-                   rationale, actor_id, recorded_at
-                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                   rationale, actor_id, recorded_at, product_id, initiative_id
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
                  ON CONFLICT (id) DO NOTHING;`,
                 [
                   rec.id,
@@ -288,7 +435,9 @@ export class LocalStoreMigrationService {
                   rec.newDisposition,
                   rec.rationale,
                   rec.actorId ?? null,
-                  rec.recordedAt
+                  rec.recordedAt,
+                  recScope.productId,
+                  recScope.initiativeId
                 ]
               );
             } else {
@@ -297,8 +446,8 @@ export class LocalStoreMigrationService {
                    id, entity_type, entity_id, requirement_revision_id, action,
                    previous_review_state, new_review_state, previous_resolution_state,
                    new_resolution_state, previous_disposition, new_disposition,
-                   rationale, actor_id, recorded_at
-                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                   rationale, actor_id, recorded_at, product_id, initiative_id
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
                  ON CONFLICT (id) DO NOTHING;`,
                 [
                   rec.id,
@@ -314,7 +463,9 @@ export class LocalStoreMigrationService {
                   null,
                   rec.rationale,
                   rec.actorId ?? null,
-                  rec.recordedAt
+                  rec.recordedAt,
+                  recScope.productId,
+                  recScope.initiativeId
                 ]
               );
             }
@@ -329,18 +480,22 @@ export class LocalStoreMigrationService {
       const b = await this.readJsonFile<RequirementsBaseline>(file);
       if (b?.id) {
         counts.baselines++;
+        const bScope = resolveEffectiveInitiativeScope(b.scope);
         if (!this.dryRun) {
           await this.targetDb.query(
             `INSERT INTO baselines (
-               id, requirement_revisions, policy_constraint_revisions, created_at, created_by
-             ) VALUES ($1, $2, $3, $4, $5)
+               id, requirement_revisions, policy_constraint_revisions, created_at, created_by,
+               product_id, initiative_id
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (id) DO NOTHING;`,
             [
               b.id,
               JSON.stringify(b.requirementRevisions ?? []),
               JSON.stringify(b.policyConstraintRevisions ?? []),
               b.createdAt,
-              b.createdBy
+              b.createdBy,
+              bScope.productId,
+              bScope.initiativeId
             ]
           );
         }
@@ -353,16 +508,23 @@ export class LocalStoreMigrationService {
       const p = await this.readJsonFile<PolicyConstraintRevision>(file);
       if (p?.id) {
         counts.policyConstraintRevisions++;
+        const polScopeCols = planningScopeToColumns(p.scope, 'product');
         if (!this.dryRun) {
           await this.targetDb.query(
-            `INSERT INTO policy_constraints (id) VALUES ($1) ON CONFLICT (id) DO NOTHING;`,
-            [p.policyConstraintId]
+            `INSERT INTO policy_constraints (id, product_id, initiative_id, scope_kind)
+             VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING;`,
+            [
+              p.policyConstraintId,
+              polScopeCols.productId,
+              polScopeCols.initiativeId,
+              polScopeCols.scopeKind
+            ]
           );
           await this.targetDb.query(
             `INSERT INTO policy_constraint_revisions (
                id, policy_constraint_id, revision, statement, authority_reference,
-               state, created_at, created_by, supersedes
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+               state, created_at, created_by, supersedes, product_id, initiative_id, scope_kind
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
              ON CONFLICT (id) DO NOTHING;`,
             [
               p.id,
@@ -373,7 +535,10 @@ export class LocalStoreMigrationService {
               p.state,
               p.createdAt,
               p.createdBy,
-              p.supersedes ?? null
+              p.supersedes ?? null,
+              polScopeCols.productId,
+              polScopeCols.initiativeId,
+              polScopeCols.scopeKind
             ]
           );
         }
@@ -388,13 +553,15 @@ export class LocalStoreMigrationService {
       const d = await this.readJsonFile<EngineeringDecision>(file);
       if (d?.id) {
         counts.engineeringDecisions++;
+        const dScope = resolveEffectiveInitiativeScope(d.scope);
         if (!this.dryRun) {
           await this.targetDb.query(
             `INSERT INTO engineering_decisions (
                id, baseline_id, statement, rationale, requirement_revision_ids,
                policy_constraint_revision_ids, state, created_at, created_by,
-               accepted_by, accepted_at, supersedes, transition_rationale, version
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1)
+               accepted_by, accepted_at, supersedes, transition_rationale, version,
+               product_id, initiative_id
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $15)
              ON CONFLICT (id) DO NOTHING;`,
             [
               d.id,
@@ -409,7 +576,9 @@ export class LocalStoreMigrationService {
               d.acceptedBy ?? null,
               d.acceptedAt ?? null,
               d.supersedes ?? null,
-              d.transitionRationale ?? null
+              d.transitionRationale ?? null,
+              dScope.productId,
+              dScope.initiativeId
             ]
           );
         }
@@ -422,6 +591,7 @@ export class LocalStoreMigrationService {
       const proj = await this.readJsonFile<ProjectionRecord>(file);
       if (proj?.id) {
         counts.projections++;
+        const projScope = resolveEffectiveInitiativeScope(proj.scope);
         if (!this.dryRun) {
           const blobKey = `projections/${proj.id}.artifact`;
           await this.targetObjectStore.putObject(blobKey, proj.content ?? '', {
@@ -431,8 +601,8 @@ export class LocalStoreMigrationService {
             `INSERT INTO projections (
                id, baseline_id, requirement_revision_ids, policy_constraint_revision_ids,
                engineering_decision_ids, artifact_type, content, payload_ref, metadata,
-               created_at, version
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1)
+               created_at, version, product_id, initiative_id
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11, $12)
              ON CONFLICT (id) DO NOTHING;`,
             [
               proj.id,
@@ -446,7 +616,9 @@ export class LocalStoreMigrationService {
               proj.content,
               blobKey,
               JSON.stringify(proj.metadata ?? {}),
-              proj.createdAt
+              proj.createdAt,
+              projScope.productId,
+              projScope.initiativeId
             ]
           );
         }
@@ -459,13 +631,14 @@ export class LocalStoreMigrationService {
       const s = await this.readJsonFile<StoryRecord>(file);
       if (s?.id) {
         counts.stories++;
+        const sScope = resolveEffectiveInitiativeScope(s.scope);
         if (!this.dryRun) {
           await this.targetDb.query(
             `INSERT INTO stories (
                id, baseline_id, projection_id, title, narrative, requirement_revision_ids,
                policy_constraint_revision_ids, scenarios, acceptance_criteria, gherkin_text,
-               metadata, created_at, dependencies, version
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1)
+               metadata, created_at, dependencies, version, product_id, initiative_id
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $15)
              ON CONFLICT (id) DO NOTHING;`,
             [
               s.id,
@@ -480,7 +653,9 @@ export class LocalStoreMigrationService {
               s.gherkinText ?? '',
               JSON.stringify(s.metadata ?? {}),
               s.createdAt,
-              s.dependencies ? JSON.stringify(s.dependencies) : null
+              s.dependencies ? JSON.stringify(s.dependencies) : null,
+              sScope.productId,
+              sScope.initiativeId
             ]
           );
         }
@@ -524,12 +699,31 @@ export class LocalStoreMigrationService {
     }[] = [];
 
     if (!this.dryRun) {
-      const baselines = await this.targetRepo.listRequirementsBaselines();
-      for (const b of baselines) {
+      const baselineRows = await this.targetDb.query<{
+        id: string;
+        product_id: string;
+        initiative_id: string;
+      }>(`SELECT id, product_id, initiative_id FROM baselines ORDER BY created_at ASC, id ASC;`);
+
+      for (const row of baselineRows.rows) {
+        const bScope = columnsToInitiativeScope(row.product_id, row.initiative_id);
+        const b = await this.targetRepo.getRequirementsBaseline(
+          createRequirementsBaselineId(row.id),
+          bScope
+        );
+        if (!b) {
+          baselineVerification.push({
+            baselineId: row.id,
+            requirementRevisionCount: 0,
+            verified: false
+          });
+          continue;
+        }
         let verified = true;
         for (const revId of b.requirementRevisions) {
           const rev = await this.targetRepo.getRequirementRevision(
-            createRequirementRevisionId(revId)
+            createRequirementRevisionId(revId),
+            bScope
           );
           if (!rev) {
             verified = false;

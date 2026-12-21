@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
+import { createProduct, createInitiative } from '@solutions-studio/domain';
 import { PolicyConstraintRevisionDtoSchema } from '@solutions-studio/contracts';
 import { FilesystemRequirementsRepository } from '../../../src/infrastructure/persistence/filesystem/FilesystemRequirementsRepository.js';
 import { FakeGenerationGateway } from '../../fakes/FakeGenerationGateway.js';
@@ -17,6 +18,22 @@ describe('HTTP Boundary: Policy Constraints API', () => {
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'http-policy-test-'));
     repo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const product = createProduct({
+      id: 'PROD-POL-TEST',
+      name: 'Policy Test Product',
+      slug: 'policy-test-product',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveProduct(product);
+    const initiative = createInitiative({
+      id: 'INIT-POL-TEST',
+      productId: product.id,
+      name: 'Policy Test Initiative',
+      slug: 'policy-test-initiative',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveInitiative(initiative);
+
     const composed = composeOrchestratorHttpServer({
       repository: repo,
       generationGateway: new FakeGenerationGateway(),
@@ -24,6 +41,23 @@ describe('HTTP Boundary: Policy Constraints API', () => {
     });
     app = composed.app;
     await app.ready();
+    const origInject = app.inject.bind(app);
+    app.inject = ((opts: Record<string, unknown> | string) => {
+      if (typeof opts === 'string') {
+        return origInject({
+          url: opts,
+          headers: { 'x-product-id': product.id, 'x-initiative-id': initiative.id }
+        });
+      }
+      return origInject({
+        ...opts,
+        headers: {
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id,
+          ...(opts.headers as Record<string, unknown> | undefined)
+        }
+      });
+    }) as typeof app.inject;
   });
 
   afterEach(async () => {

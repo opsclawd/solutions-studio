@@ -12,6 +12,10 @@ import {
   createBacklogExportMapping,
   createBacklogExportMappingId,
   createActorId,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
+  type InitiativeScope,
   now
 } from '@solutions-studio/domain';
 import {
@@ -33,10 +37,28 @@ describe('HTTP Boundary: Backlog Export API', () => {
   let repo: FilesystemRequirementsRepository;
   let fakeGateway: FakeBacklogExportGateway;
   let app: FastifyInstance;
+  let scope: InitiativeScope;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'http-backlog-test-'));
     repo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const product = createProduct({
+      id: 'PROD-BACKLOG-TEST',
+      name: 'Backlog Test Product',
+      slug: 'backlog-test-product',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveProduct(product);
+    const initiative = createInitiative({
+      id: 'INIT-BACKLOG-TEST',
+      productId: product.id,
+      name: 'Backlog Test Initiative',
+      slug: 'backlog-test-initiative',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveInitiative(initiative);
+    scope = createInitiativeScope(product.id, initiative.id);
+
     fakeGateway = new FakeBacklogExportGateway();
 
     const composed = composeOrchestratorHttpServer({
@@ -53,6 +75,23 @@ describe('HTTP Boundary: Backlog Export API', () => {
     });
     app = composed.app;
     await app.ready();
+    const origInject = app.inject.bind(app);
+    app.inject = ((opts: Record<string, unknown> | string) => {
+      if (typeof opts === 'string') {
+        return origInject({
+          url: opts,
+          headers: { 'x-product-id': product.id, 'x-initiative-id': initiative.id }
+        });
+      }
+      return origInject({
+        ...opts,
+        headers: {
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id,
+          ...(opts.headers as Record<string, unknown> | undefined)
+        }
+      });
+    }) as typeof app.inject;
   });
 
   afterEach(async () => {
@@ -76,7 +115,8 @@ describe('HTTP Boundary: Backlog Export API', () => {
       reviewState: 'ACCEPTED',
       resolutionState: 'CLEAR',
       evidence: [],
-      rationale: 'Security requirement'
+      rationale: 'Security requirement',
+      scope
     });
 
     await repo.saveRequirementsBaseline({
@@ -84,7 +124,8 @@ describe('HTTP Boundary: Backlog Export API', () => {
       requirementRevisions: [reqRevId],
       policyConstraintRevisions: [],
       createdAt: now(),
-      createdBy: createReviewerId('REVIEWER-1')
+      createdBy: createReviewerId('REVIEWER-1'),
+      scope
     });
 
     const storyId = createStoryId('STORY-LOGIN-1');
@@ -124,7 +165,8 @@ describe('HTTP Boundary: Backlog Export API', () => {
           verifiedAt: now()
         }
       },
-      createdAt: now()
+      createdAt: now(),
+      scope
     });
 
     return { baselineId, storyId };
@@ -237,7 +279,8 @@ describe('HTTP Boundary: Backlog Export API', () => {
             verifiedAt: now()
           }
         },
-        createdAt: now()
+        createdAt: now(),
+        scope
       });
 
       const res = await app.inject({
@@ -300,7 +343,8 @@ describe('HTTP Boundary: Backlog Export API', () => {
         externalUrl: 'https://fake.test/acme/repo/999',
         exportContentHash: 'a'.repeat(64),
         exportedAt: now(),
-        exportedBy: createActorId('exporter-1')
+        exportedBy: createActorId('exporter-1'),
+        scope
       });
       await repo.saveBacklogExportMapping(mapping);
 

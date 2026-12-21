@@ -12,6 +12,10 @@ import {
   createPolicyConstraintId,
   createPolicyConstraintRevisionId,
   createPolicyConstraintRevision,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
+  type InitiativeScope,
   now
 } from '@solutions-studio/domain';
 import {
@@ -28,10 +32,28 @@ describe('HTTP Boundary: Baselines API', () => {
   let tempDir: string;
   let repo: FilesystemRequirementsRepository;
   let app: FastifyInstance;
+  let scope: InitiativeScope;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'http-baseline-test-'));
     repo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const product = createProduct({
+      id: 'PROD-BASE-TEST',
+      name: 'Baseline Test Product',
+      slug: 'baseline-test-product',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveProduct(product);
+    const initiative = createInitiative({
+      id: 'INIT-BASE-TEST',
+      productId: product.id,
+      name: 'Baseline Test Initiative',
+      slug: 'baseline-test-initiative',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveInitiative(initiative);
+    scope = createInitiativeScope(product.id, initiative.id);
+
     const composed = composeOrchestratorHttpServer({
       repository: repo,
       generationGateway: new FakeGenerationGateway(),
@@ -39,6 +61,23 @@ describe('HTTP Boundary: Baselines API', () => {
     });
     app = composed.app;
     await app.ready();
+    const origInject = app.inject.bind(app);
+    app.inject = ((opts: Record<string, unknown> | string) => {
+      if (typeof opts === 'string') {
+        return origInject({
+          url: opts,
+          headers: { 'x-product-id': product.id, 'x-initiative-id': initiative.id }
+        });
+      }
+      return origInject({
+        ...opts,
+        headers: {
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id,
+          ...(opts.headers as Record<string, unknown> | undefined)
+        }
+      });
+    }) as typeof app.inject;
   });
 
   afterEach(async () => {
@@ -56,7 +95,8 @@ describe('HTTP Boundary: Baselines API', () => {
       origin: 'ASSUMED',
       reviewState: 'ACCEPTED',
       resolutionState: 'CLEAR',
-      evidence: []
+      evidence: [],
+      scope
     });
     await repo.saveRequirementRevision(rev);
 
@@ -69,7 +109,8 @@ describe('HTTP Boundary: Baselines API', () => {
       previousReviewState: undefined,
       newReviewState: 'ACCEPTED',
       rationale: 'Human audit completed',
-      recordedAt: now()
+      recordedAt: now(),
+      scope
     });
 
     return rev;
@@ -83,7 +124,8 @@ describe('HTTP Boundary: Baselines API', () => {
       statement: 'Security constraint',
       authorityReference: 'NIST',
       state: 'ACCEPTED',
-      createdBy: 'sec-lead'
+      createdBy: 'sec-lead',
+      scope
     });
     await repo.savePolicyConstraintRevision(rev);
     return rev;
@@ -146,7 +188,8 @@ describe('HTTP Boundary: Baselines API', () => {
         origin: 'ASSUMED',
         reviewState: 'ACCEPTED',
         resolutionState: 'CLEAR',
-        evidence: []
+        evidence: [],
+        scope
       });
       await repo.saveRequirementRevision(rev);
 
@@ -172,7 +215,8 @@ describe('HTTP Boundary: Baselines API', () => {
         affectedRequirementRevisions: [rev.id],
         evidence: [],
         discoveredBy: 'model',
-        disposition: 'OPEN'
+        disposition: 'OPEN',
+        scope
       });
       await repo.saveCandidateFinding(finding);
 
@@ -214,7 +258,8 @@ describe('HTTP Boundary: Baselines API', () => {
         statement: 'Pending security policy',
         authorityReference: 'NIST',
         state: 'PENDING',
-        createdBy: 'sec-lead'
+        createdBy: 'sec-lead',
+        scope
       });
       await repo.savePolicyConstraintRevision(pendingPolicy);
 
@@ -247,7 +292,8 @@ describe('HTTP Boundary: Baselines API', () => {
         statement: 'Rejected security policy',
         authorityReference: 'NIST',
         state: 'REJECTED',
-        createdBy: 'sec-lead'
+        createdBy: 'sec-lead',
+        scope
       });
       await repo.savePolicyConstraintRevision(rejectedPolicy);
 
@@ -282,7 +328,8 @@ describe('HTTP Boundary: Baselines API', () => {
         authorityReference: 'NIST',
         state: 'ACCEPTED',
         createdBy: 'sec-lead',
-        supersedes: polRev1.id
+        supersedes: polRev1.id,
+        scope
       });
       await repo.savePolicyConstraintRevision(polRev2);
 
@@ -313,7 +360,8 @@ describe('HTTP Boundary: Baselines API', () => {
         origin: 'ASSUMED',
         reviewState: 'PENDING',
         resolutionState: 'CLEAR',
-        evidence: []
+        evidence: [],
+        scope
       });
       await repo.saveRequirementRevision(pendingReq);
 

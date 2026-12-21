@@ -8,6 +8,7 @@ import {
   BaselineRequirementCoverageDtoSchema
 } from '@solutions-studio/contracts';
 import { DomainError } from '@solutions-studio/domain';
+import type { IRequirementsRepository } from '../../application/ports/persistence/IRequirementsRepository.js';
 import type { CreateRequirementsBaselineUseCase } from '../../application/use-cases/CreateRequirementsBaselineUseCase.js';
 import type { ProjectBaselineUseCase } from '../../application/use-cases/ProjectBaselineUseCase.js';
 import type { GetRequirementsReviewStateUseCase } from '../../application/use-cases/GetRequirementsReviewStateUseCase.js';
@@ -25,6 +26,7 @@ import {
   mapEngineeringDecisionToDto,
   mapBaselineRequirementCoverageToDto
 } from '../dto-mappers.js';
+import { resolveInitiativeRequestScope } from '../scopeResolver.js';
 
 export interface BaselinesRoutesOptions {
   readonly baselineUseCase: CreateRequirementsBaselineUseCase;
@@ -35,6 +37,7 @@ export interface BaselinesRoutesOptions {
   readonly getEngineeringDecisionsUseCase?: GetEngineeringDecisionsUseCase;
   readonly computeRequirementCoverageUseCase?: ComputeRequirementCoverageUseCase;
   readonly authorizer?: IAuthorizationPolicy;
+  readonly repository?: IRequirementsRepository;
 }
 
 const baselineParamsSchema = z.object({
@@ -79,13 +82,15 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
         options.authorizer.authorize(request.actor, 'baseline:create');
       }
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
       const createdBy = request.actor?.id ?? request.body.createdBy ?? 'lead-reviewer';
       const result = await options.baselineUseCase.create({
         id: request.body.id,
         requirementRevisionIds: request.body.requirementRevisions,
         policyConstraintRevisionIds: request.body.policyConstraintRevisions,
         createdBy,
-        createdAt: request.body.createdAt
+        createdAt: request.body.createdAt,
+        scope
       });
       return reply.status(200).send(mapRequirementsBaselineToDto(result));
     }
@@ -100,8 +105,9 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
         }
       }
     },
-    async (_request, reply) => {
-      const baselines = await options.reviewStateUseCase.listBaselines();
+    async (request, reply) => {
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
+      const baselines = await options.reviewStateUseCase.listBaselines(scope);
       return reply.status(200).send(baselines.map(mapRequirementsBaselineToDto));
     }
   );
@@ -116,8 +122,10 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
       }
     },
     async (request, reply) => {
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
       const reviewState = await options.reviewStateUseCase.get({
-        baselineId: request.params.baselineId
+        baselineId: request.params.baselineId,
+        scope
       });
       return reply.status(200).send(mapRequirementsBaselineToDto(reviewState.baseline!));
     }
@@ -142,10 +150,12 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
         options.authorizer.authorize(request.actor, 'projection:generate');
       }
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
       const result = await options.projectBaselineUseCase.project({
         baselineId: request.params.baselineId,
         artifactType: request.body.artifactType,
-        prompt: request.body.prompt
+        prompt: request.body.prompt,
+        scope
       });
 
       return reply.status(200).send({
@@ -172,8 +182,10 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
       }
     },
     async (request, reply) => {
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
       const reviewState = await options.reviewStateUseCase.get({
-        baselineId: request.params.baselineId
+        baselineId: request.params.baselineId,
+        scope
       });
       const baselineScoped = reviewState.projections.filter(
         (p) => p.baselineId === request.params.baselineId
@@ -192,8 +204,10 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
       }
     },
     async (request, reply) => {
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
       const projection = await options.projectBaselineUseCase.getProjection(
-        request.params.projectionId
+        request.params.projectionId,
+        scope
       );
       if (!projection || projection.baselineId !== request.params.baselineId) {
         throw new UnknownProjectionError(request.params.projectionId);
@@ -214,8 +228,10 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
         }
       },
       async (request, reply) => {
+        const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
         const result = await getAuthorityBundleUseCase.execute({
-          baselineId: request.params.baselineId
+          baselineId: request.params.baselineId,
+          scope
         });
         return reply.status(200).send(mapAuthorityBundleToDto(result));
       }
@@ -243,6 +259,7 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
           options.authorizer.authorize(request.actor, 'engineering-decision:author');
         }
 
+        const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
         const baselineId = request.params.baselineId;
         if (request.body.baselineId && request.body.baselineId !== baselineId) {
           throw new DomainError('Baseline ID in request body does not match route parameter');
@@ -251,7 +268,8 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
         const result = await recordEngineeringDecisionUseCase.execute({
           ...request.body,
           baselineId,
-          createdBy
+          createdBy,
+          scope
         });
         return reply.status(201).send(mapEngineeringDecisionToDto(result));
       }
@@ -272,9 +290,11 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
         }
       },
       async (request, reply) => {
+        const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
         const result = await getEngineeringDecisionsUseCase.list({
           baselineId: request.params.baselineId,
-          state: request.query.state
+          state: request.query.state,
+          scope
         });
         return reply.status(200).send(result.map(mapEngineeringDecisionToDto));
       }
@@ -296,8 +316,10 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
         }
       },
       async (request, reply) => {
+        const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
         const result = await computeRequirementCoverageUseCase.execute({
-          baselineId: request.params.baselineId
+          baselineId: request.params.baselineId,
+          scope
         });
         return reply.status(200).send(mapBaselineRequirementCoverageToDto(result));
       }

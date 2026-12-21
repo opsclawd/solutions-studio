@@ -14,6 +14,7 @@ import {
   type PolicyConstraintRevisionId,
   type ReviewerId,
   type Instant,
+  type InitiativeScope,
   type RequirementRevision,
   type PolicyConstraintRevision
 } from '@solutions-studio/domain';
@@ -35,6 +36,7 @@ export interface CreateRequirementsBaselineInput {
   readonly policyConstraintRevisionIds?: readonly (PolicyConstraintRevisionId | string)[];
   readonly createdBy: ReviewerId | string;
   readonly createdAt?: Instant | string;
+  readonly scope?: InitiativeScope;
 }
 
 export class CreateRequirementsBaselineUseCase {
@@ -48,7 +50,7 @@ export class CreateRequirementsBaselineUseCase {
     const revisions: RequirementRevision[] = [];
     for (const rawId of input.requirementRevisionIds) {
       const revId = createRequirementRevisionId(rawId);
-      const rev = await this.repository.getRequirementRevision(revId);
+      const rev = await this.repository.getRequirementRevision(revId, input.scope);
       if (!rev) {
         throw new UnknownRequirementRevisionError(revId);
       }
@@ -59,7 +61,7 @@ export class CreateRequirementsBaselineUseCase {
     if (input.policyConstraintRevisionIds) {
       for (const rawId of input.policyConstraintRevisionIds) {
         const polRevId = createPolicyConstraintRevisionId(rawId);
-        const polRev = await this.repository.getPolicyConstraintRevision(polRevId);
+        const polRev = await this.repository.getPolicyConstraintRevision(polRevId, input.scope);
         if (!polRev) {
           throw new UnknownPolicyConstraintRevisionError(polRevId);
         }
@@ -78,12 +80,16 @@ export class CreateRequirementsBaselineUseCase {
       requirements: revisions,
       policyConstraints: policyRevisions,
       createdBy,
-      createdAt
+      createdAt,
+      scope: input.scope
     });
 
     // Authority gate: verify that each proposed revision is the requirement's current latest revision
     for (const rev of revisions) {
-      const allRevisions = await this.repository.listRequirementRevisions(rev.requirementId);
+      const allRevisions = await this.repository.listRequirementRevisions(
+        rev.requirementId,
+        input.scope
+      );
       if (allRevisions.length > 0) {
         const latest = allRevisions[allRevisions.length - 1];
         if (latest.id !== rev.id) {
@@ -95,7 +101,8 @@ export class CreateRequirementsBaselineUseCase {
     // Authority gate: verify that each proposed policy constraint revision is the current latest revision
     for (const polRev of policyRevisions) {
       const allRevisions = await this.repository.listPolicyConstraintRevisions(
-        polRev.policyConstraintId
+        polRev.policyConstraintId,
+        input.scope
       );
       if (allRevisions.length > 0) {
         const latest = allRevisions[allRevisions.length - 1];
@@ -107,14 +114,15 @@ export class CreateRequirementsBaselineUseCase {
 
     const proposedIds = revisions.map((r) => r.id);
     const lineage = await resolveRevisionLineage(proposedIds, (id) =>
-      this.repository.getRequirementRevision(id)
+      this.repository.getRequirementRevision(id, input.scope)
     );
 
     // Authority gate: verify that every proposed revision has human acceptance audit history
     for (const rev of revisions) {
       const history = await this.repository.listReconciliationRecords(
         'requirement',
-        rev.requirementId
+        rev.requirementId,
+        input.scope
       );
       const isAcceptedInHistory = history.some(
         (rec) =>
@@ -127,7 +135,7 @@ export class CreateRequirementsBaselineUseCase {
       }
     }
 
-    const allFindings = await this.repository.listCandidateFindings();
+    const allFindings = await this.repository.listCandidateFindings(input.scope);
 
     // Authority gate: verify non-OPEN findings affecting proposed lineage have valid audit history
     for (const finding of allFindings) {
@@ -139,7 +147,11 @@ export class CreateRequirementsBaselineUseCase {
       }
 
       if (finding.disposition !== 'OPEN') {
-        const history = await this.repository.listReconciliationRecords('finding', finding.id);
+        const history = await this.repository.listReconciliationRecords(
+          'finding',
+          finding.id,
+          input.scope
+        );
         const latest = history.length > 0 ? history[history.length - 1] : undefined;
         if (
           !latest ||

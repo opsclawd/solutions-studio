@@ -12,7 +12,11 @@ import {
   createRequirementRevision,
   createRequirementsBaseline,
   createCandidateFinding,
-  createFindingId
+  createFindingId,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
+  type InitiativeScope
 } from '@solutions-studio/domain';
 import {
   RequirementRevisionDtoSchema,
@@ -29,10 +33,28 @@ describe('HTTP Boundary: Discoveries API', () => {
   let tempDir: string;
   let repo: FilesystemRequirementsRepository;
   let app: FastifyInstance;
+  let scope: InitiativeScope;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'http-discoveries-test-'));
     repo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const product = createProduct({
+      id: 'PROD-DISC-TEST',
+      name: 'Discoveries Test Product',
+      slug: 'discoveries-test-product',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveProduct(product);
+    const initiative = createInitiative({
+      id: 'INIT-DISC-TEST',
+      productId: product.id,
+      name: 'Discoveries Test Initiative',
+      slug: 'discoveries-test-initiative',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveInitiative(initiative);
+    scope = createInitiativeScope(product.id, initiative.id);
+
     const composed = composeOrchestratorHttpServer({
       repository: repo,
       generationGateway: new FakeGenerationGateway(),
@@ -40,6 +62,23 @@ describe('HTTP Boundary: Discoveries API', () => {
     });
     app = composed.app;
     await app.ready();
+    const origInject = app.inject.bind(app);
+    app.inject = ((opts: Record<string, unknown> | string) => {
+      if (typeof opts === 'string') {
+        return origInject({
+          url: opts,
+          headers: { 'x-product-id': product.id, 'x-initiative-id': initiative.id }
+        });
+      }
+      return origInject({
+        ...opts,
+        headers: {
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id,
+          ...(opts.headers as Record<string, unknown> | undefined)
+        }
+      });
+    }) as typeof app.inject;
   });
 
   afterEach(async () => {
@@ -57,7 +96,8 @@ describe('HTTP Boundary: Discoveries API', () => {
       origin: 'ASSUMED',
       reviewState: 'ACCEPTED',
       resolutionState: 'CLEAR',
-      evidence: []
+      evidence: [],
+      scope
     });
     await repo.saveRequirementRevision(rev);
     await repo.appendReconciliationRecord({
@@ -69,14 +109,16 @@ describe('HTTP Boundary: Discoveries API', () => {
       previousReviewState: undefined,
       newReviewState: 'ACCEPTED',
       rationale: 'Initial acceptance',
-      recordedAt: '2026-01-01T00:00:00.000Z' as any
+      recordedAt: '2026-01-01T00:00:00.000Z' as any,
+      scope
     });
 
     const baselineId = createRequirementsBaselineId(baselineIdStr);
     const baseline = createRequirementsBaseline({
       id: baselineId,
       requirements: [rev],
-      createdBy: createReviewerId('reviewer-1')
+      createdBy: createReviewerId('reviewer-1'),
+      scope
     });
     await repo.saveRequirementsBaseline(baseline);
 
@@ -105,7 +147,8 @@ describe('HTTP Boundary: Discoveries API', () => {
           verifiedAt: '2026-01-01T00:00:00.000Z' as any
         }
       },
-      createdAt: '2026-01-01T00:00:00.000Z' as any
+      createdAt: '2026-01-01T00:00:00.000Z' as any,
+      scope
     };
     await repo.saveProjectionRecord(projection);
 
@@ -208,7 +251,8 @@ describe('HTTP Boundary: Discoveries API', () => {
         origin: 'ASSUMED',
         reviewState: 'PENDING',
         resolutionState: 'UNRESOLVED',
-        evidence: []
+        evidence: [],
+        scope
       });
       await repo.saveRequirementRevision(rev);
 
@@ -381,7 +425,8 @@ describe('HTTP Boundary: Discoveries API', () => {
         id: createFindingId('FINDING-COLLIDE-1'),
         type: 'contradiction',
         discoveredBy: 'human',
-        rationale: 'Existing finding'
+        rationale: 'Existing finding',
+        scope
       });
       await repo.saveCandidateFinding(finding);
 

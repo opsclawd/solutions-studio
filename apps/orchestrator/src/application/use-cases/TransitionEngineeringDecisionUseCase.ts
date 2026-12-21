@@ -2,7 +2,8 @@ import {
   createEngineeringDecisionId,
   transitionEngineeringDecision,
   type EngineeringDecision,
-  type EngineeringDecisionState
+  type EngineeringDecisionState,
+  type InitiativeScope
 } from '@solutions-studio/domain';
 import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
 import {
@@ -15,6 +16,7 @@ export interface TransitionEngineeringDecisionInput {
   readonly newState: EngineeringDecisionState;
   readonly rationale: string;
   readonly actorId: string;
+  readonly scope?: InitiativeScope;
 }
 
 export class TransitionEngineeringDecisionUseCase {
@@ -22,7 +24,7 @@ export class TransitionEngineeringDecisionUseCase {
 
   async execute(input: TransitionEngineeringDecisionInput): Promise<EngineeringDecision> {
     const decisionId = createEngineeringDecisionId(input.decisionId);
-    const existing = await this.repository.getEngineeringDecision(decisionId);
+    const existing = await this.repository.getEngineeringDecision(decisionId, input.scope);
     if (!existing) {
       throw new UnknownEngineeringDecisionError(decisionId);
     }

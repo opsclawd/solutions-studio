@@ -14,7 +14,8 @@ import {
   createEvidenceLocator,
   createRequirementRevision,
   createCandidateFinding,
-  createRequirementsBaseline
+  createRequirementsBaseline,
+  LEGACY_INITIATIVE_SCOPE
 } from '@solutions-studio/domain';
 import { FilesystemRequirementsRepository } from '../../src/infrastructure/persistence/filesystem/FilesystemRequirementsRepository.js';
 import type { EvaluationRunRecord } from '../../src/application/ports/persistence/IRequirementsRepository.js';
@@ -249,28 +250,31 @@ describe('FilesystemRequirementsRepository — Process Restart & Reload Durabili
 
     // Step 6: Verify RequirementRevision reloaded unchanged
     const loadedReqRev = await repoB.getRequirementRevision(reqRevId);
-    expect(loadedReqRev).toEqual(reqRev);
+    expect(loadedReqRev).toEqual({ ...reqRev, scope: LEGACY_INITIATIVE_SCOPE });
     expect(loadedReqRev?.evidence[0].sourceRevisionId).toBe(srcRec1.revision.id);
     expect(loadedReqRev?.evidence[0].locator).toBe('permanent-purge#2.1');
 
     // Step 7: Verify CandidateFinding reloaded unchanged
     const loadedFinding = await repoB.getCandidateFinding(findingId);
-    expect(loadedFinding).toEqual(findingResolved);
+    expect(loadedFinding).toEqual({ ...findingResolved, scope: LEGACY_INITIATIVE_SCOPE });
     expect(loadedFinding?.affectedRequirementRevisions).toEqual([reqRevId]);
 
     // Step 8: Verify Reconciliation records reloaded in order
     const findingRecs = await repoB.listReconciliationRecords('finding', findingId);
-    expect(findingRecs).toEqual([findingReconciliation]);
+    expect(findingRecs).toEqual([{ ...findingReconciliation, scope: LEGACY_INITIATIVE_SCOPE }]);
 
     const reqRecs = await repoB.listReconciliationRecords('requirement', reqId);
-    expect(reqRecs).toEqual([reqReconciliation]);
+    expect(reqRecs).toEqual([{ ...reqReconciliation, scope: LEGACY_INITIATIVE_SCOPE }]);
 
     const allRecs = await repoB.listAllReconciliationRecords();
-    expect(allRecs).toEqual([findingReconciliation, reqReconciliation]);
+    expect(allRecs).toEqual([
+      { ...findingReconciliation, scope: LEGACY_INITIATIVE_SCOPE },
+      { ...reqReconciliation, scope: LEGACY_INITIATIVE_SCOPE }
+    ]);
 
     // Step 9: Verify RequirementsBaseline reloaded unchanged
     const loadedBaseline = await repoB.getRequirementsBaseline(baselineId);
-    expect(loadedBaseline).toEqual(baseline);
+    expect(loadedBaseline).toEqual({ ...baseline, scope: LEGACY_INITIATIVE_SCOPE });
     expect(loadedBaseline?.requirementRevisions).toEqual([reqRevId]);
 
     // Step 10: Verify EvaluationRunRecord reloaded unchanged

@@ -22,7 +22,8 @@ import {
   type RequirementRevisionId,
   type FindingId,
   type EvidenceReference,
-  type EvidenceLocator
+  type EvidenceLocator,
+  type InitiativeScope
 } from '@solutions-studio/domain';
 import type {
   IGenerationGateway,
@@ -95,6 +96,7 @@ function isIdentifierSafetyError(err: unknown): boolean {
 
 export interface CompileRequirementsInput {
   readonly sourceRevisionIds: readonly SourceRevisionId[];
+  readonly scope?: InitiativeScope;
 }
 
 export interface RejectedRequirement {
@@ -146,7 +148,7 @@ export class CompileRequirementsUseCase {
       let record: SourceRevisionRecord | undefined;
       try {
         const sourceRevId = createSourceRevisionId(id);
-        record = await this.repository.getSourceRevision(sourceRevId);
+        record = await this.repository.getSourceRevision(sourceRevId, input.scope);
       } catch (err) {
         if (isIdentifierSafetyError(err)) {
           throw new UnknownSourceRevisionError(
@@ -197,7 +199,8 @@ export class CompileRequirementsUseCase {
 
       const evidenceValidation = await this.validateEvidence(
         reqDto.evidence,
-        allowedSourceRevisionIds
+        allowedSourceRevisionIds,
+        input.scope
       );
       if (!evidenceValidation.ok) {
         rejectedRequirements.push({
@@ -234,7 +237,8 @@ export class CompileRequirementsUseCase {
         reviewState: 'PENDING',
         resolutionState: 'UNRESOLVED',
         evidence: evidenceValidation.refs,
-        rationale: reqDto.rationale
+        rationale: reqDto.rationale,
+        scope: input.scope
       });
 
       await this.repository.saveRequirementRevision(revision);
@@ -250,7 +254,8 @@ export class CompileRequirementsUseCase {
 
       const evidenceValidation = await this.validateEvidence(
         findingDto.evidence,
-        allowedSourceRevisionIds
+        allowedSourceRevisionIds,
+        input.scope
       );
       if (!evidenceValidation.ok) {
         rejectedFindings.push({
@@ -294,7 +299,8 @@ export class CompileRequirementsUseCase {
         evidence: evidenceValidation.refs,
         discoveredBy: 'model',
         disposition: 'OPEN',
-        rationale: findingDto.rationale
+        rationale: findingDto.rationale,
+        scope: input.scope
       });
 
       await this.repository.saveCandidateFinding(finding);
@@ -534,7 +540,8 @@ You must respond with ONLY a JSON object conforming to the following structure:
 
   private async validateEvidence(
     evidence: readonly CandidateEvidenceRefDto[],
-    allowedSourceRevisionIds: ReadonlySet<string>
+    allowedSourceRevisionIds: ReadonlySet<string>,
+    scope?: InitiativeScope
   ): Promise<{ ok: true; refs: EvidenceReference[] } | { ok: false; error: CompilationError }> {
     const validRefs: EvidenceReference[] = [];
 
@@ -585,7 +592,7 @@ You must respond with ONLY a JSON object conforming to the following structure:
 
       let record: SourceRevisionRecord | undefined;
       try {
-        record = await this.repository.getSourceRevision(sourceRevId);
+        record = await this.repository.getSourceRevision(sourceRevId, scope);
       } catch (err) {
         if (isIdentifierSafetyError(err)) {
           return {
@@ -640,7 +647,7 @@ You must respond with ONLY a JSON object conforming to the following structure:
 
       let locatorEntry: LocatorIndexEntry | undefined;
       try {
-        locatorEntry = await this.repository.resolveLocator(sourceRevId, evidenceLocator);
+        locatorEntry = await this.repository.resolveLocator(sourceRevId, evidenceLocator, scope);
       } catch (err) {
         if (isIdentifierSafetyError(err)) {
           return {

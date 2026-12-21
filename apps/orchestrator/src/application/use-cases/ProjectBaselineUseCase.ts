@@ -3,6 +3,7 @@ import {
   now,
   EmptyBaselineError,
   createRequirementsBaselineId,
+  type InitiativeScope,
   type RequirementsBaselineId,
   type RequirementRevision
 } from '@solutions-studio/domain';
@@ -36,6 +37,7 @@ export interface ProjectBaselineInput {
   readonly options?: GenerateArtifactOptions;
   readonly id?: string;
   readonly sqlSchemaProjectionId?: string;
+  readonly scope?: InitiativeScope;
 }
 
 export type { BaselineProjectionResult };
@@ -63,7 +65,8 @@ export class ProjectBaselineUseCase {
         baselineId: input.baselineId,
         prompt: input.prompt,
         options: input.options,
-        id: input.id
+        id: input.id,
+        scope: input.scope
       });
     }
 
@@ -77,7 +80,8 @@ export class ProjectBaselineUseCase {
         baselineId: input.baselineId,
         prompt: input.prompt,
         options: input.options,
-        id: input.id
+        id: input.id,
+        scope: input.scope
       });
     }
 
@@ -92,7 +96,8 @@ export class ProjectBaselineUseCase {
         prompt: input.prompt,
         options: input.options,
         id: input.id,
-        sqlSchemaProjectionId: input.sqlSchemaProjectionId
+        sqlSchemaProjectionId: input.sqlSchemaProjectionId,
+        scope: input.scope
       });
     }
 
@@ -106,12 +111,13 @@ export class ProjectBaselineUseCase {
         baselineId: input.baselineId,
         prompt: input.prompt,
         options: input.options,
-        id: input.id
+        id: input.id,
+        scope: input.scope
       });
     }
 
     const baselineId = createRequirementsBaselineId(input.baselineId);
-    const baseline = await this.repository.getRequirementsBaseline(baselineId);
+    const baseline = await this.repository.getRequirementsBaseline(baselineId, input.scope);
     if (!baseline) {
       throw new UnknownRequirementsBaselineError(input.baselineId);
     }
@@ -122,7 +128,7 @@ export class ProjectBaselineUseCase {
 
     const revisions: RequirementRevision[] = [];
     for (const revId of baseline.requirementRevisions) {
-      const rev = await this.repository.getRequirementRevision(revId);
+      const rev = await this.repository.getRequirementRevision(revId, input.scope);
       if (!rev) {
         throw new UnknownRequirementRevisionError(revId);
       }
@@ -174,7 +180,8 @@ export class ProjectBaselineUseCase {
       artifactType: input.artifactType,
       content: generationResult.content,
       metadata,
-      createdAt: now()
+      createdAt: now(),
+      scope: input.scope ?? baseline.scope
     };
 
     await this.repository.saveProjectionRecord(record);
@@ -194,7 +201,10 @@ export class ProjectBaselineUseCase {
     };
   }
 
-  async getProjection(projectionId: string): Promise<ProjectionRecord | undefined> {
-    return this.repository.getProjectionRecord(projectionId);
+  async getProjection(
+    projectionId: string,
+    scope?: InitiativeScope
+  ): Promise<ProjectionRecord | undefined> {
+    return this.repository.getProjectionRecord(projectionId, scope);
   }
 }

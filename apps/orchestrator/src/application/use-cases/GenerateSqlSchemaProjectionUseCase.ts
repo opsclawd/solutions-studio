@@ -15,7 +15,8 @@ import {
   type PolicyConstraintRevision,
   type EngineeringDecision,
   type CandidateFinding,
-  type FindingType
+  type FindingType,
+  type InitiativeScope
 } from '@solutions-studio/domain';
 import type { ProjectionMetadataDto } from '@solutions-studio/contracts';
 import type { IGenerationGateway } from '../ports/generation/IGenerationGateway.js';
@@ -53,6 +54,7 @@ export interface GenerateSqlSchemaProjectionInput {
   readonly id?: string;
   readonly engineeringDecisionIds?: readonly string[];
   readonly autoRecordDiscoveries?: boolean;
+  readonly scope?: InitiativeScope;
 }
 
 export interface DeclaredSqlProvenance {
@@ -81,7 +83,7 @@ export class GenerateSqlSchemaProjectionUseCase {
 
   async execute(input: GenerateSqlSchemaProjectionInput): Promise<SqlSchemaProjectionResult> {
     const baselineId = createRequirementsBaselineId(input.baselineId);
-    const baseline = await this.repository.getRequirementsBaseline(baselineId);
+    const baseline = await this.repository.getRequirementsBaseline(baselineId, input.scope);
     if (!baseline) {
       throw new UnknownRequirementsBaselineError(input.baselineId);
     }
@@ -93,7 +95,7 @@ export class GenerateSqlSchemaProjectionUseCase {
     // 1. Load exact RequirementRevision records
     const revisions: RequirementRevision[] = [];
     for (const revId of baseline.requirementRevisions) {
-      const rev = await this.repository.getRequirementRevision(revId);
+      const rev = await this.repository.getRequirementRevision(revId, input.scope);
       if (!rev) {
         throw new UnknownRequirementRevisionError(revId);
       }
@@ -103,7 +105,7 @@ export class GenerateSqlSchemaProjectionUseCase {
     // 2. Load exact PolicyConstraintRevision records
     const policyConstraints: PolicyConstraintRevision[] = [];
     for (const polRevId of baseline.policyConstraintRevisions ?? []) {
-      const pol = await this.repository.getPolicyConstraintRevision(polRevId);
+      const pol = await this.repository.getPolicyConstraintRevision(polRevId, input.scope);
       if (!pol) {
         throw new UnknownPolicyConstraintRevisionError(polRevId);
       }
@@ -116,7 +118,7 @@ export class GenerateSqlSchemaProjectionUseCase {
       // Explicit engineering decisions specified by caller: all must exist, belong to baseline, and be ACCEPTED
       for (const edIdStr of input.engineeringDecisionIds) {
         const edId = createEngineeringDecisionId(edIdStr);
-        const decision = await this.repository.getEngineeringDecision(edId);
+        const decision = await this.repository.getEngineeringDecision(edId, input.scope);
         if (!decision) {
           throw new UnknownEngineeringDecisionError(edIdStr);
         }
@@ -135,7 +137,8 @@ export class GenerateSqlSchemaProjectionUseCase {
       // Omitted: automatically lookup all accepted decisions for the baseline
       const decisions = await this.repository.listEngineeringDecisions({
         baselineId: baseline.id,
-        state: 'ACCEPTED'
+        state: 'ACCEPTED',
+        scope: input.scope
       });
       acceptedDecisions.push(...decisions);
     }
@@ -215,7 +218,8 @@ export class GenerateSqlSchemaProjectionUseCase {
       artifactType: 'sql-schema',
       content: repairResult.content,
       metadata,
-      createdAt: now()
+      createdAt: now(),
+      scope: input.scope ?? baseline.scope
     };
 
     await this.repository.saveProjectionRecord(record);
@@ -588,7 +592,8 @@ export class GenerateSqlSchemaProjectionUseCase {
           ? [...baseline.policyConstraintRevisions]
           : [],
         state: 'PROPOSED',
-        createdBy: 'sql-schema-generator'
+        createdBy: 'sql-schema-generator',
+        scope: baseline.scope
       });
 
       if (autoRecord) {
@@ -638,7 +643,8 @@ export class GenerateSqlSchemaProjectionUseCase {
         disposition: 'OPEN',
         rationale,
         baselineId: baseline.id,
-        originatingProjectionId: projectionId
+        originatingProjectionId: projectionId,
+        scope: baseline.scope
       });
 
       if (autoRecord) {

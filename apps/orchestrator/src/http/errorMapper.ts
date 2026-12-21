@@ -13,8 +13,23 @@ import {
   InvalidGovernanceApprovalStateError,
   StaleGovernanceApprovalError,
   InvalidCandidateShaError,
-  StoryNotReadyForExportError
+  StoryNotReadyForExportError,
+  CrossScopeOwnershipError,
+  RepositoryProductMismatchError,
+  ArchivedScopeMutationError,
+  InvalidProductLifecycleTransitionError,
+  InvalidInitiativeLifecycleTransitionError,
+  ImplementationRepositoryRequiredError,
+  LegacyScopeAssignmentError,
+  InvalidScopeError
 } from '@solutions-studio/domain';
+import {
+  UnknownProductError,
+  UnknownInitiativeError,
+  DuplicateProductSlugError,
+  DuplicateInitiativeSlugError,
+  UnknownScopedBinaryObjectError
+} from '../application/use-cases/product/ProductErrors.js';
 import type { ApiErrorDto } from '@solutions-studio/contracts';
 import {
   AlreadyClearError,
@@ -846,6 +861,128 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
       body: {
         code: 'GENERATION_PROVIDER_ERROR',
         message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof UnknownProductError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'PRODUCT_NOT_FOUND',
+        message: error.message,
+        details: { productId: error.productId }
+      }
+    };
+  }
+
+  if (error instanceof UnknownInitiativeError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'INITIATIVE_NOT_FOUND',
+        message: error.message,
+        details: { initiativeId: error.initiativeId, productId: error.productId }
+      }
+    };
+  }
+
+  if (error instanceof UnknownScopedBinaryObjectError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'VALIDATION_ERROR',
+        message: error.message,
+        details: { objectId: error.objectId }
+      }
+    };
+  }
+
+  if (error instanceof DuplicateProductSlugError || error instanceof DuplicateInitiativeSlugError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'CONCURRENCY_CONFLICT',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof RepositoryProductMismatchError) {
+    return {
+      statusCode: 403,
+      body: {
+        code: 'REPOSITORY_PRODUCT_MISMATCH',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof CrossScopeOwnershipError) {
+    return {
+      statusCode: 403,
+      body: {
+        code: 'CROSS_SCOPE_OWNERSHIP_VIOLATION',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof ArchivedScopeMutationError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ARCHIVED_SCOPE_MUTATION',
+        message: error.message,
+        details: {
+          scopeKind: error.scopeKind,
+          entityId: error.entityId,
+          operation: error.operation
+        }
+      }
+    };
+  }
+
+  if (
+    error instanceof InvalidProductLifecycleTransitionError ||
+    error instanceof InvalidInitiativeLifecycleTransitionError
+  ) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'INVALID_LIFECYCLE_TRANSITION',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof ImplementationRepositoryRequiredError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'IMPLEMENTATION_REPOSITORY_REQUIRED',
+        message: error.message,
+        details: { initiativeId: error.initiativeId }
+      }
+    };
+  }
+
+  if (error instanceof LegacyScopeAssignmentError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'LEGACY_SCOPE_ASSIGNMENT_FORBIDDEN',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof InvalidScopeError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'VALIDATION_ERROR',
+        message: error.message
       }
     };
   }

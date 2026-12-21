@@ -42,6 +42,20 @@ import { storiesRoutes } from './routes/stories.js';
 import { dependencyGraphRoutes } from './routes/dependency-graph.js';
 import { handoffRoutes } from './routes/handoff.js';
 import { governanceRoutes } from './routes/governance.js';
+import { productsRoutes } from './routes/products.js';
+import type {
+  CreateProductUseCase,
+  ListProductsUseCase,
+  GetProductUseCase,
+  RenameProductUseCase,
+  ArchiveProductUseCase,
+  CreateInitiativeUseCase,
+  ListInitiativesUseCase,
+  GetInitiativeUseCase,
+  UpdateInitiativeUseCase,
+  ArchiveInitiativeUseCase,
+  MigrateLegacyScopeUseCase
+} from '../application/use-cases/product/index.js';
 import type { ExportBacklogUseCase } from '../application/use-cases/ExportBacklogUseCase.js';
 import type { EvaluateExportStalenessUseCase } from '../application/use-cases/EvaluateExportStalenessUseCase.js';
 import type { GetBacklogExportMappingsUseCase } from '../application/use-cases/GetBacklogExportMappingsUseCase.js';
@@ -100,6 +114,17 @@ export interface OrchestratorServerDependencies {
   readonly exportBacklogUseCase?: ExportBacklogUseCase;
   readonly evaluateExportStalenessUseCase?: EvaluateExportStalenessUseCase;
   readonly getBacklogExportMappingsUseCase?: GetBacklogExportMappingsUseCase;
+  readonly createProductUseCase?: CreateProductUseCase;
+  readonly listProductsUseCase?: ListProductsUseCase;
+  readonly getProductUseCase?: GetProductUseCase;
+  readonly renameProductUseCase?: RenameProductUseCase;
+  readonly archiveProductUseCase?: ArchiveProductUseCase;
+  readonly createInitiativeUseCase?: CreateInitiativeUseCase;
+  readonly listInitiativesUseCase?: ListInitiativesUseCase;
+  readonly getInitiativeUseCase?: GetInitiativeUseCase;
+  readonly updateInitiativeUseCase?: UpdateInitiativeUseCase;
+  readonly archiveInitiativeUseCase?: ArchiveInitiativeUseCase;
+  readonly migrateLegacyScopeUseCase?: MigrateLegacyScopeUseCase;
 }
 
 export function buildServer(
@@ -501,17 +526,20 @@ export function buildServer(
   });
 
   app.register(reviewRoutes, {
-    reviewStateUseCase: deps.reviewStateUseCase
+    reviewStateUseCase: deps.reviewStateUseCase,
+    repository: deps.repository
   });
 
   app.register(requirementsRoutes, {
     reconcileUseCase: deps.reconcileUseCase,
-    authorizer: deps.authorizer
+    authorizer: deps.authorizer,
+    repository: deps.repository
   });
 
   app.register(findingsRoutes, {
     reconcileUseCase: deps.reconcileUseCase,
-    authorizer: deps.authorizer
+    authorizer: deps.authorizer,
+    repository: deps.repository
   });
 
   app.register(baselinesRoutes, {
@@ -522,13 +550,15 @@ export function buildServer(
     recordEngineeringDecisionUseCase: deps.recordEngineeringDecisionUseCase,
     getEngineeringDecisionsUseCase: deps.getEngineeringDecisionsUseCase,
     computeRequirementCoverageUseCase: deps.computeRequirementCoverageUseCase,
-    authorizer: deps.authorizer
+    authorizer: deps.authorizer,
+    repository: deps.repository
   });
 
   if (deps.recordDiscoveryUseCase) {
     app.register(discoveriesRoutes, {
       recordDiscoveryUseCase: deps.recordDiscoveryUseCase,
-      authorizer: deps.authorizer
+      authorizer: deps.authorizer,
+      repository: deps.repository
     });
   }
 
@@ -536,7 +566,8 @@ export function buildServer(
     app.register(policyConstraintsRoutes, {
       recordPolicyConstraintRevisionUseCase: deps.recordPolicyConstraintRevisionUseCase,
       getPolicyConstraintRevisionUseCase: deps.getPolicyConstraintRevisionUseCase,
-      authorizer: deps.authorizer
+      authorizer: deps.authorizer,
+      repository: deps.repository
     });
   }
 
@@ -544,7 +575,8 @@ export function buildServer(
     app.register(decisionsRoutes, {
       transitionEngineeringDecisionUseCase: deps.transitionEngineeringDecisionUseCase,
       getEngineeringDecisionsUseCase: deps.getEngineeringDecisionsUseCase,
-      authorizer: deps.authorizer
+      authorizer: deps.authorizer,
+      repository: deps.repository
     });
   }
 
@@ -554,19 +586,51 @@ export function buildServer(
       getStoriesUseCase: deps.getStoriesUseCase,
       evaluateStoryReadinessUseCase: deps.evaluateStoryReadinessUseCase,
       updateStoryDependenciesUseCase: deps.updateStoryDependenciesUseCase,
-      authorizer: deps.authorizer
+      authorizer: deps.authorizer,
+      repository: deps.repository
     });
   }
 
   if (deps.buildStoryDependencyGraphUseCase) {
     app.register(dependencyGraphRoutes, {
-      buildStoryDependencyGraphUseCase: deps.buildStoryDependencyGraphUseCase
+      buildStoryDependencyGraphUseCase: deps.buildStoryDependencyGraphUseCase,
+      repository: deps.repository
     });
   }
 
   if (deps.getEngineeringHandoffBundleUseCase) {
     app.register(handoffRoutes, {
       getEngineeringHandoffBundleUseCase: deps.getEngineeringHandoffBundleUseCase,
+      authorizer: deps.authorizer,
+      repository: deps.repository
+    });
+  }
+
+  if (
+    deps.createProductUseCase &&
+    deps.listProductsUseCase &&
+    deps.getProductUseCase &&
+    deps.renameProductUseCase &&
+    deps.archiveProductUseCase &&
+    deps.createInitiativeUseCase &&
+    deps.listInitiativesUseCase &&
+    deps.getInitiativeUseCase &&
+    deps.updateInitiativeUseCase &&
+    deps.archiveInitiativeUseCase &&
+    deps.migrateLegacyScopeUseCase
+  ) {
+    app.register(productsRoutes, {
+      createProductUseCase: deps.createProductUseCase,
+      listProductsUseCase: deps.listProductsUseCase,
+      getProductUseCase: deps.getProductUseCase,
+      renameProductUseCase: deps.renameProductUseCase,
+      archiveProductUseCase: deps.archiveProductUseCase,
+      createInitiativeUseCase: deps.createInitiativeUseCase,
+      listInitiativesUseCase: deps.listInitiativesUseCase,
+      getInitiativeUseCase: deps.getInitiativeUseCase,
+      updateInitiativeUseCase: deps.updateInitiativeUseCase,
+      archiveInitiativeUseCase: deps.archiveInitiativeUseCase,
+      migrateLegacyScopeUseCase: deps.migrateLegacyScopeUseCase,
       authorizer: deps.authorizer
     });
   }
@@ -598,7 +662,8 @@ export function buildServer(
       exportBacklogUseCase: deps.exportBacklogUseCase,
       evaluateExportStalenessUseCase: deps.evaluateExportStalenessUseCase,
       getBacklogExportMappingsUseCase: deps.getBacklogExportMappingsUseCase,
-      authorizer: deps.authorizer
+      authorizer: deps.authorizer,
+      repository: deps.repository
     });
   }
 

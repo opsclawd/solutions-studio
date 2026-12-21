@@ -76,6 +76,19 @@ import {
 import { PruneRetentionUseCase } from '../application/use-cases/PruneRetentionUseCase.js';
 import { RetentionLifecyclePrunerAdapter } from '../infrastructure/persistence/lifecycle/RetentionLifecyclePrunerAdapter.js';
 import { assertLiveDeploymentCredentials } from '../infrastructure/config/deploymentMode.js';
+import {
+  CreateProductUseCase,
+  ListProductsUseCase,
+  GetProductUseCase,
+  RenameProductUseCase,
+  ArchiveProductUseCase,
+  CreateInitiativeUseCase,
+  ListInitiativesUseCase,
+  GetInitiativeUseCase,
+  UpdateInitiativeUseCase,
+  ArchiveInitiativeUseCase,
+  MigrateLegacyScopeUseCase
+} from '../application/use-cases/product/index.js';
 import { buildServer } from './server.js';
 
 export interface ComposeHttpServerOptions {
@@ -505,6 +518,18 @@ export function composeOrchestratorHttpServer(
   const getBacklogExportMappingsUseCase =
     options.getBacklogExportMappingsUseCase ?? new GetBacklogExportMappingsUseCase(repository);
 
+  const createProductUseCase = new CreateProductUseCase(repository);
+  const listProductsUseCase = new ListProductsUseCase(repository);
+  const getProductUseCase = new GetProductUseCase(repository);
+  const renameProductUseCase = new RenameProductUseCase(repository);
+  const archiveProductUseCase = new ArchiveProductUseCase(repository);
+  const createInitiativeUseCase = new CreateInitiativeUseCase(repository);
+  const listInitiativesUseCase = new ListInitiativesUseCase(repository);
+  const getInitiativeUseCase = new GetInitiativeUseCase(repository);
+  const updateInitiativeUseCase = new UpdateInitiativeUseCase(repository);
+  const archiveInitiativeUseCase = new ArchiveInitiativeUseCase(repository);
+  const migrateLegacyScopeUseCase = new MigrateLegacyScopeUseCase(repository);
+
   const dbClient: ISqlDatabaseClient | undefined =
     options.dbClient ??
     ('db' in repository && repository.db ? (repository.db as ISqlDatabaseClient) : undefined);
@@ -561,7 +586,18 @@ export function composeOrchestratorHttpServer(
       exportGovernanceAuditUseCase,
       exportBacklogUseCase,
       evaluateExportStalenessUseCase,
-      getBacklogExportMappingsUseCase
+      getBacklogExportMappingsUseCase,
+      createProductUseCase,
+      listProductsUseCase,
+      getProductUseCase,
+      renameProductUseCase,
+      archiveProductUseCase,
+      createInitiativeUseCase,
+      listInitiativesUseCase,
+      getInitiativeUseCase,
+      updateInitiativeUseCase,
+      archiveInitiativeUseCase,
+      migrateLegacyScopeUseCase
     },
     options.fastifyOptions
   );
