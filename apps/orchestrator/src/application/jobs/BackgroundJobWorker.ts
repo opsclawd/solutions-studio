@@ -115,7 +115,11 @@ export class BackgroundJobWorker {
     this.started = true;
     this.stopping = false;
 
-    await this.recoverInterruptedJobs();
+    try {
+      await this.recoverInterruptedJobs();
+    } catch (err: unknown) {
+      this.logBackgroundError('background_job.startup_recovery_failed', err);
+    }
 
     this.pollTimer = setInterval(() => {
       void this.runOnce().catch((err: unknown) => {
