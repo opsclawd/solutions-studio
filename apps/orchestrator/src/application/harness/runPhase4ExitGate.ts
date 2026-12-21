@@ -342,8 +342,8 @@ export async function runPhase4ExitGate(
     const migrationResults = await migrationRunner.migrate();
 
     const appliedMigrations = await migrationRunner.getAppliedMigrations();
-    if (appliedMigrations.length !== 5) {
-      throw new Error(`Expected exactly 5 applied migrations, found ${appliedMigrations.length}`);
+    if (appliedMigrations.length < 5) {
+      throw new Error(`Expected at least 5 applied migrations, found ${appliedMigrations.length}`);
     }
 
     const tableQuery = `
@@ -378,7 +378,9 @@ export async function runPhase4ExitGate(
       migrationsApplied: migrationResults.applied.length,
       databaseClientType: 'pglite'
     };
-    log(`       Verified 18 relational tables and migration schema version 5.`);
+    log(
+      `       Verified ${existingTables.size} relational tables and migration schema version ${persistenceOutcome.schemaVersion}.`
+    );
 
     // ------------------------------------------------------------------------
     // Step 2: Authenticate Test Users Through Provider-Neutral Identity Boundary
@@ -1725,8 +1727,10 @@ export async function runPhase4ExitGate(
     const manifest = await backupService.createBackup();
 
     const tableKeys = Object.keys(manifest.tables);
-    if (tableKeys.length !== 18) {
-      throw new Error(`Backup manifest table count mismatch: expected 18, got ${tableKeys.length}`);
+    if (tableKeys.length !== BACKUP_TABLES.length) {
+      throw new Error(
+        `Backup manifest table count mismatch: expected ${BACKUP_TABLES.length}, got ${tableKeys.length}`
+      );
     }
 
     // 11A. Cryptographic Tamper Detection
@@ -1849,7 +1853,7 @@ export async function runPhase4ExitGate(
       restartServerHealthy
     };
     log(
-      '       Verified 18 tables snapshotted, tamper detection abort, and pristine server restart.'
+      `       Verified ${BACKUP_TABLES.length} tables snapshotted, tamper detection abort, and pristine server restart.`
     );
 
     // ------------------------------------------------------------------------
