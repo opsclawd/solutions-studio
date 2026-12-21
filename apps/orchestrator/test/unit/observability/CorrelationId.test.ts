@@ -76,8 +76,14 @@ describe('Correlation ID Tracking & Propagation', () => {
       await import('../../../src/infrastructure/observability/StructuredOperationalLogger.js');
     const { TestAuthenticator } =
       await import('../../../src/infrastructure/identity/TestAuthenticator.js');
-    const { createRequirementRevision, createRequirementId, createRequirementRevisionId } =
-      await import('@solutions-studio/domain');
+    const {
+      createRequirementRevision,
+      createRequirementId,
+      createRequirementRevisionId,
+      createProduct,
+      createInitiative,
+      createInitiativeScope
+    } = await import('@solutions-studio/domain');
 
     const capturedEvents: any[] = [];
     StructuredOperationalLogger.setSink((record) => {
@@ -98,6 +104,23 @@ describe('Correlation ID Tracking & Propagation', () => {
       });
       await server.app.ready();
 
+      const product = createProduct({
+        id: 'PROD-CORR',
+        name: 'Correlation Product',
+        slug: 'correlation-product',
+        createdBy: 'lead-reviewer'
+      });
+      await server.repository.saveProduct(product);
+      const initiative = createInitiative({
+        id: 'INIT-CORR',
+        productId: product.id,
+        name: 'Correlation Initiative',
+        slug: 'correlation-initiative',
+        createdBy: 'lead-reviewer'
+      });
+      await server.repository.saveInitiative(initiative);
+      const scope = createInitiativeScope(product.id, initiative.id);
+
       // Seed a requirement revision
       const rev = createRequirementRevision({
         id: createRequirementRevisionId('REQ-CORR-R1'),
@@ -107,7 +130,8 @@ describe('Correlation ID Tracking & Propagation', () => {
         category: 'business-rule',
         origin: 'ASSUMED',
         reviewState: 'PENDING',
-        resolutionState: 'UNRESOLVED'
+        resolutionState: 'UNRESOLVED',
+        scope
       });
       await server.repository.saveRequirementRevision(rev);
 
@@ -120,6 +144,8 @@ describe('Correlation ID Tracking & Propagation', () => {
         headers: {
           authorization: 'Bearer test:reviewer',
           'x-correlation-id': targetCorrelationId,
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id,
           'content-type': 'application/json'
         },
         payload: {

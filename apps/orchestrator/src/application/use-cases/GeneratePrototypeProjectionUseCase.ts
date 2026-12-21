@@ -3,6 +3,7 @@ import {
   now,
   EmptyBaselineError,
   createRequirementsBaselineId,
+  type InitiativeScope,
   type RequirementsBaseline,
   type RequirementsBaselineId,
   type RequirementRevision
@@ -36,6 +37,7 @@ export interface GeneratePrototypeProjectionInput {
   readonly prompt?: string;
   readonly options?: GenerateArtifactOptions;
   readonly id?: string;
+  readonly scope?: InitiativeScope;
 }
 
 export interface DeclaredPrototypeProvenance {
@@ -63,7 +65,7 @@ export class GeneratePrototypeProjectionUseCase {
 
   async execute(input: GeneratePrototypeProjectionInput): Promise<BaselineProjectionResult> {
     const baselineId = createRequirementsBaselineId(input.baselineId);
-    const baseline = await this.repository.getRequirementsBaseline(baselineId);
+    const baseline = await this.repository.getRequirementsBaseline(baselineId, input.scope);
     if (!baseline) {
       throw new UnknownRequirementsBaselineError(input.baselineId);
     }
@@ -74,7 +76,7 @@ export class GeneratePrototypeProjectionUseCase {
 
     const revisions: RequirementRevision[] = [];
     for (const revId of baseline.requirementRevisions) {
-      const rev = await this.repository.getRequirementRevision(revId);
+      const rev = await this.repository.getRequirementRevision(revId, input.scope);
       if (!rev) {
         throw new UnknownRequirementRevisionError(revId);
       }
@@ -118,7 +120,8 @@ export class GeneratePrototypeProjectionUseCase {
       artifactType: 'prototype',
       content: repairResult.content,
       metadata,
-      createdAt: now()
+      createdAt: now(),
+      scope: input.scope ?? baseline.scope
     };
 
     await this.repository.saveProjectionRecord(record);

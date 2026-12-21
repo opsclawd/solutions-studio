@@ -3,6 +3,7 @@ import {
   createPolicyConstraintRevisionId,
   createPolicyConstraintRevision,
   DomainError,
+  type PlanningScope,
   type PolicyConstraintRevision,
   type PolicyConstraintState
 } from '@solutions-studio/domain';
@@ -19,6 +20,7 @@ export interface RecordPolicyConstraintRevisionInput {
   readonly state?: PolicyConstraintState;
   readonly createdBy: string;
   readonly supersedes?: string;
+  readonly scope?: PlanningScope;
 }
 
 export class RecordPolicyConstraintRevisionUseCase {
@@ -45,8 +47,10 @@ export class RecordPolicyConstraintRevisionUseCase {
     }
 
     const policyConstraintId = createPolicyConstraintId(input.policyConstraintId.trim());
-    const existingRevisions =
-      await this.repository.listPolicyConstraintRevisions(policyConstraintId);
+    const existingRevisions = await this.repository.listPolicyConstraintRevisions(
+      policyConstraintId,
+      input.scope
+    );
     const latestRevision =
       existingRevisions.length > 0 ? existingRevisions[existingRevisions.length - 1] : undefined;
 
@@ -55,7 +59,10 @@ export class RecordPolicyConstraintRevisionUseCase {
 
     if (input.supersedes) {
       const supersedesTargetId = createPolicyConstraintRevisionId(input.supersedes.trim());
-      const superseded = await this.repository.getPolicyConstraintRevision(supersedesTargetId);
+      const superseded = await this.repository.getPolicyConstraintRevision(
+        supersedesTargetId,
+        input.scope
+      );
       if (!superseded) {
         throw new UnknownPolicyConstraintRevisionError(supersedesTargetId);
       }
@@ -86,7 +93,8 @@ export class RecordPolicyConstraintRevisionUseCase {
       authorityReference: input.authorityReference.trim(),
       state: input.state,
       createdBy: input.createdBy.trim(),
-      supersedes: supersedesRevId
+      supersedes: supersedesRevId,
+      scope: input.scope
     });
 
     await this.repository.savePolicyConstraintRevision(revision);

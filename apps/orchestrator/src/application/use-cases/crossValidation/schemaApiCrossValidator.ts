@@ -1508,7 +1508,8 @@ export class SchemaApiCrossValidator {
           disposition: 'OPEN',
           rationale,
           baselineId: input.baseline.id,
-          originatingProjectionId: input.openApiProjectionId
+          originatingProjectionId: input.openApiProjectionId,
+          scope: input.baseline.scope
         })
       );
     };

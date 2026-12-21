@@ -15,7 +15,8 @@ import {
   type PolicyConstraintRevision,
   type EngineeringDecision,
   type CandidateFinding,
-  type FindingType
+  type FindingType,
+  type InitiativeScope
 } from '@solutions-studio/domain';
 import type { ProjectionMetadataDto } from '@solutions-studio/contracts';
 import type { IGenerationGateway } from '../ports/generation/IGenerationGateway.js';
@@ -74,6 +75,7 @@ export interface GenerateOpenApiProjectionInput {
   readonly engineeringDecisionIds?: readonly string[];
   readonly sqlSchemaProjectionId?: string;
   readonly autoRecordDiscoveries?: boolean;
+  readonly scope?: InitiativeScope;
 }
 
 export interface DeclaredOpenApiProvenance {
@@ -201,7 +203,7 @@ export class GenerateOpenApiProjectionUseCase {
 
   async execute(input: GenerateOpenApiProjectionInput): Promise<OpenApiProjectionResult> {
     const baselineId = createRequirementsBaselineId(input.baselineId);
-    const baseline = await this.repository.getRequirementsBaseline(baselineId);
+    const baseline = await this.repository.getRequirementsBaseline(baselineId, input.scope);
     if (!baseline) {
       throw new UnknownRequirementsBaselineError(input.baselineId);
     }
@@ -213,7 +215,7 @@ export class GenerateOpenApiProjectionUseCase {
     // 1. Load exact RequirementRevision records
     const revisions: RequirementRevision[] = [];
     for (const revId of baseline.requirementRevisions) {
-      const rev = await this.repository.getRequirementRevision(revId);
+      const rev = await this.repository.getRequirementRevision(revId, input.scope);
       if (!rev) {
         throw new UnknownRequirementRevisionError(revId);
       }
@@ -223,7 +225,7 @@ export class GenerateOpenApiProjectionUseCase {
     // 2. Load exact PolicyConstraintRevision records
     const policyConstraints: PolicyConstraintRevision[] = [];
     for (const polRevId of baseline.policyConstraintRevisions ?? []) {
-      const pol = await this.repository.getPolicyConstraintRevision(polRevId);
+      const pol = await this.repository.getPolicyConstraintRevision(polRevId, input.scope);
       if (!pol) {
         throw new UnknownPolicyConstraintRevisionError(polRevId);
       }
@@ -236,7 +238,7 @@ export class GenerateOpenApiProjectionUseCase {
       // Explicit engineering decisions specified by caller: all must exist, belong to baseline, and be ACCEPTED
       for (const edIdStr of input.engineeringDecisionIds) {
         const edId = createEngineeringDecisionId(edIdStr);
-        const decision = await this.repository.getEngineeringDecision(edId);
+        const decision = await this.repository.getEngineeringDecision(edId, input.scope);
         if (!decision) {
           throw new UnknownEngineeringDecisionError(edIdStr);
         }
@@ -255,7 +257,8 @@ export class GenerateOpenApiProjectionUseCase {
       // Omitted: automatically lookup all accepted decisions for the baseline
       const decisions = await this.repository.listEngineeringDecisions({
         baselineId: baseline.id,
-        state: 'ACCEPTED'
+        state: 'ACCEPTED',
+        scope: input.scope
       });
       acceptedDecisions.push(...decisions);
     }
@@ -263,7 +266,10 @@ export class GenerateOpenApiProjectionUseCase {
     // 4. Resolve SQL schema projection context (if available) to ensure cross-projection consistency
     let sqlRecord: ProjectionRecord | undefined;
     if (input.sqlSchemaProjectionId) {
-      sqlRecord = await this.repository.getProjectionRecord(input.sqlSchemaProjectionId);
+      sqlRecord = await this.repository.getProjectionRecord(
+        input.sqlSchemaProjectionId,
+        input.scope
+      );
       if (!sqlRecord) {
         throw new UnknownProjectionError(input.sqlSchemaProjectionId);
       }
@@ -282,7 +288,7 @@ export class GenerateOpenApiProjectionUseCase {
         );
       }
     } else {
-      const projections = await this.repository.listProjectionRecords(baseline.id);
+      const projections = await this.repository.listProjectionRecords(baseline.id, input.scope);
       const sqlProjections = projections
         .filter((p) => p.artifactType === 'sql-schema')
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
@@ -444,7 +450,8 @@ export class GenerateOpenApiProjectionUseCase {
       artifactType: 'openapi',
       content: repairResult.content,
       metadata,
-      createdAt: now()
+      createdAt: now(),
+      scope: input.scope ?? baseline.scope
     };
 
     await this.repository.saveProjectionRecord(record);
@@ -823,7 +830,8 @@ export class GenerateOpenApiProjectionUseCase {
           ? [...baseline.policyConstraintRevisions]
           : [],
         state: 'PROPOSED',
-        createdBy: 'openapi-generator'
+        createdBy: 'openapi-generator',
+        scope: baseline.scope
       });
 
       if (autoRecord) {
@@ -857,7 +865,8 @@ export class GenerateOpenApiProjectionUseCase {
               ? [...baseline.policyConstraintRevisions]
               : [],
             state: 'PROPOSED',
-            createdBy: 'openapi-generator'
+            createdBy: 'openapi-generator',
+            scope: baseline.scope
           });
 
           if (autoRecord) {
@@ -907,7 +916,8 @@ export class GenerateOpenApiProjectionUseCase {
         disposition: 'OPEN',
         rationale,
         baselineId: baseline.id,
-        originatingProjectionId: projectionId
+        originatingProjectionId: projectionId,
+        scope: baseline.scope
       });
 
       if (autoRecord) {
@@ -942,7 +952,8 @@ export class GenerateOpenApiProjectionUseCase {
             disposition: 'OPEN',
             rationale,
             baselineId: baseline.id,
-            originatingProjectionId: projectionId
+            originatingProjectionId: projectionId,
+            scope: baseline.scope
           });
 
           if (autoRecord) {
@@ -971,9 +982,15 @@ export class GenerateOpenApiProjectionUseCase {
 
     if (!sqlRecord) {
       if (explicitSqlProjectionId) {
-        sqlRecord = await this.repository.getProjectionRecord(explicitSqlProjectionId);
+        sqlRecord = await this.repository.getProjectionRecord(
+          explicitSqlProjectionId,
+          baseline.scope
+        );
       } else {
-        const projections = await this.repository.listProjectionRecords(baseline.id);
+        const projections = await this.repository.listProjectionRecords(
+          baseline.id,
+          baseline.scope
+        );
         const sqlProjections = projections.filter((p) => p.artifactType === 'sql-schema');
         if (sqlProjections.length > 0) {
           sqlRecord = sqlProjections[sqlProjections.length - 1];

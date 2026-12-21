@@ -13,6 +13,10 @@ import {
   createPolicyConstraintRevision,
   createPolicyConstraintId,
   createPolicyConstraintRevisionId,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
+  type InitiativeScope,
   now
 } from '@solutions-studio/domain';
 import {
@@ -38,10 +42,28 @@ describe('HTTP Boundary: Stories API', () => {
   let fakeSqlValidator: FakeSqlValidatorGateway;
   let fakeGherkinValidator: FakeGherkinValidatorGateway;
   let app: FastifyInstance;
+  let scope: InitiativeScope;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'http-stories-test-'));
     repo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const product = createProduct({
+      id: 'PROD-STORY-TEST',
+      name: 'Stories Test Product',
+      slug: 'stories-test-product',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveProduct(product);
+    const initiative = createInitiative({
+      id: 'INIT-STORY-TEST',
+      productId: product.id,
+      name: 'Stories Test Initiative',
+      slug: 'stories-test-initiative',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveInitiative(initiative);
+    scope = createInitiativeScope(product.id, initiative.id);
+
     fakeGen = new FakeGenerationGateway();
     fakeLinter = new FakeMermaidLinterGateway();
     fakeValidator = new FakePrototypeValidatorGateway();
@@ -58,6 +80,23 @@ describe('HTTP Boundary: Stories API', () => {
     });
     app = composed.app;
     await app.ready();
+    const origInject = app.inject.bind(app);
+    app.inject = ((opts: Record<string, unknown> | string) => {
+      if (typeof opts === 'string') {
+        return origInject({
+          url: opts,
+          headers: { 'x-product-id': product.id, 'x-initiative-id': initiative.id }
+        });
+      }
+      return origInject({
+        ...opts,
+        headers: {
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id,
+          ...(opts.headers as Record<string, unknown> | undefined)
+        }
+      });
+    }) as typeof app.inject;
   });
 
   afterEach(async () => {
@@ -119,7 +158,8 @@ describe('HTTP Boundary: Stories API', () => {
       origin: 'ASSUMED',
       reviewState: 'ACCEPTED',
       resolutionState: 'CLEAR',
-      evidence: []
+      evidence: [],
+      scope
     });
     await repo.saveRequirementRevision(rev);
 
@@ -132,7 +172,8 @@ describe('HTTP Boundary: Stories API', () => {
         statement: 'Records must be preserved for audit',
         authorityReference: 'REF-1',
         state: 'ACCEPTED',
-        createdBy: 'sec-lead'
+        createdBy: 'sec-lead',
+        scope
       });
       await repo.savePolicyConstraintRevision(polRev);
       policyConstraints = [polRev];
@@ -143,7 +184,8 @@ describe('HTTP Boundary: Stories API', () => {
       requirements: [rev],
       policyConstraints,
       createdBy: createReviewerId('reviewer-1'),
-      createdAt: now()
+      createdAt: now(),
+      scope
     });
     await repo.saveRequirementsBaseline(baseline);
     return baseline;
@@ -173,7 +215,7 @@ describe('HTTP Boundary: Stories API', () => {
       expect(validated.scenarios[0].requirementRevisionIds).toContain('REQ-001-R1');
 
       // Verify persistence in repo
-      const stored = await repo.getStory(validated.id as any);
+      const stored = await repo.getStory(validated.id as any, scope);
       expect(stored).not.toBeNull();
       expect(stored?.title).toBe('User Account Provisioning');
     });
@@ -198,13 +240,13 @@ describe('HTTP Boundary: Stories API', () => {
       expect(res.statusCode).toBe(201);
 
       // Verify findings were recorded
-      const findings = await repo.listCandidateFindings();
+      const findings = await repo.listCandidateFindings(scope);
       expect(
         findings.some((f) => f.rationale?.includes('MFA rate limiting is not specified'))
       ).toBe(true);
 
       // Verify decisions were recorded
-      const decisions = await repo.listEngineeringDecisions();
+      const decisions = await repo.listEngineeringDecisions({ scope });
       expect(decisions.some((d) => d.statement.includes('Use Redis for rate limiting'))).toBe(true);
     });
 
@@ -357,7 +399,7 @@ Feature: Ungrounded Feature
       expect(validated.content).toContain('Feature: User Account Provisioning');
 
       // Verify stories were also persisted
-      const stories = await repo.listStories('BASE-001' as any);
+      const stories = await repo.listStories('BASE-001' as any, scope);
       expect(stories).toHaveLength(1);
     });
   });

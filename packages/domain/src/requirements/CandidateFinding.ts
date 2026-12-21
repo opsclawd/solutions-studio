@@ -1,6 +1,8 @@
 import type { FindingId, RequirementRevisionId, ActorId, RequirementsBaselineId } from './ids.js';
 import type { EvidenceReference } from './EvidenceReference.js';
 import { DomainError, FindingRationaleRequiredError } from './errors.js';
+import type { InitiativeScope } from '../product/Scope.js';
+import { resolveInitiativeScope } from '../product/Scope.js';
 
 export const FINDING_TYPES = [
   'contradiction',
@@ -40,6 +42,7 @@ export interface CandidateFinding {
   readonly actorId?: ActorId;
   readonly baselineId?: RequirementsBaselineId;
   readonly originatingProjectionId?: string;
+  readonly scope?: InitiativeScope;
 }
 
 export function createCandidateFinding(params: {
@@ -53,6 +56,7 @@ export function createCandidateFinding(params: {
   actorId?: ActorId;
   baselineId?: RequirementsBaselineId;
   originatingProjectionId?: string;
+  scope?: InitiativeScope;
 }): CandidateFinding {
   if (!FINDING_TYPES.includes(params.type)) {
     throw new DomainError(`Invalid FindingType: '${String(params.type)}'`);
@@ -95,6 +99,8 @@ export function createCandidateFinding(params: {
         ? params.rationale.trim()
         : undefined;
 
+  const scope = params.scope !== undefined ? resolveInitiativeScope(params.scope) : undefined;
+
   return Object.freeze({
     id: params.id,
     type: params.type,
@@ -107,7 +113,8 @@ export function createCandidateFinding(params: {
     ...(params.baselineId !== undefined ? { baselineId: params.baselineId } : {}),
     ...(params.originatingProjectionId !== undefined
       ? { originatingProjectionId: params.originatingProjectionId }
-      : {})
+      : {}),
+    ...(scope !== undefined ? { scope } : {})
   });
 }
 
@@ -132,7 +139,8 @@ function transitionDisposition(
     ...(finding.baselineId !== undefined ? { baselineId: finding.baselineId } : {}),
     ...(finding.originatingProjectionId !== undefined
       ? { originatingProjectionId: finding.originatingProjectionId }
-      : {})
+      : {}),
+    ...(finding.scope !== undefined ? { scope: finding.scope } : {})
   });
 }
 
@@ -166,6 +174,7 @@ export function reopenFinding(finding: CandidateFinding, rationale?: string): Ca
     ...(finding.baselineId !== undefined ? { baselineId: finding.baselineId } : {}),
     ...(finding.originatingProjectionId !== undefined
       ? { originatingProjectionId: finding.originatingProjectionId }
-      : {})
+      : {}),
+    ...(finding.scope !== undefined ? { scope: finding.scope } : {})
   });
 }

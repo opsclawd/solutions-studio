@@ -13,6 +13,7 @@ export interface ClaimMapperOptions {
 }
 
 const HUMAN_APPROVAL_CAPABILITIES: ReadonlySet<ApplicationCapability> = new Set([
+  'product:manage',
   'requirements:reconcile',
   'candidate:approve',
   'engineering-decision:approve',
@@ -21,9 +22,10 @@ const HUMAN_APPROVAL_CAPABILITIES: ReadonlySet<ApplicationCapability> = new Set(
 
 export const DEFAULT_ROLE_CAPABILITY_MAP: Record<string, readonly ApplicationCapability[]> = {
   // Keycloak realm / client roles
-  'requirements-reviewer': ['requirements:reconcile', 'candidate:approve'],
+  'requirements-reviewer': ['product:manage', 'requirements:reconcile', 'candidate:approve'],
   'requirements-author': ['requirements:reconcile'],
   'lead-architect': [
+    'product:manage',
     'engineering-decision:approve',
     'engineering-decision:author',
     'baseline:create',
@@ -35,8 +37,9 @@ export const DEFAULT_ROLE_CAPABILITY_MAP: Record<string, readonly ApplicationCap
   'solutions-studio-viewer': [],
 
   // Microsoft Entra ID App Roles
-  'SolutionsStudio.Reviewer': ['requirements:reconcile', 'candidate:approve'],
+  'SolutionsStudio.Reviewer': ['product:manage', 'requirements:reconcile', 'candidate:approve'],
   'SolutionsStudio.Architect': [
+    'product:manage',
     'engineering-decision:approve',
     'engineering-decision:author',
     'baseline:create',

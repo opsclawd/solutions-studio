@@ -10,8 +10,12 @@ import {
   createRequirementRevisionId,
   createSourceRevisionId,
   createStoryId,
-  createRequirementsBaselineId
+  createRequirementsBaselineId,
+  createProductScope,
+  LEGACY_PRODUCT_ID,
+  LEGACY_INITIATIVE_ID
 } from '@solutions-studio/domain';
+import { columnsToInitiativeScope, columnsToPlanningScope } from '../scopePersistenceHelpers.js';
 
 export interface RestoreOptions {
   readonly db: ISqlDatabaseClient;
@@ -24,6 +28,9 @@ export interface RestoreVerificationResult {
   readonly verified: boolean;
   readonly checksumsVerified: boolean;
   readonly baselineCount: number;
+  readonly verifiedProducts?: readonly string[];
+  readonly verifiedInitiatives?: readonly string[];
+  readonly verifiedScopedBinaryObjects?: readonly string[];
   readonly verifiedBaselines: readonly string[];
   readonly verifiedSourceRevisions: readonly string[];
   readonly verifiedProjections: readonly string[];
@@ -163,8 +170,17 @@ export class RestoreService {
         DELETE FROM candidate_findings;
         DELETE FROM requirement_revisions;
         DELETE FROM requirements;
+        DELETE FROM context_manifests;
+        DELETE FROM design_artifact_revisions;
+        DELETE FROM design_artifacts;
+        DELETE FROM scoped_binary_objects;
+        UPDATE sources SET active_revision_id = NULL;
         DELETE FROM source_revisions;
         DELETE FROM sources;
+        DELETE FROM initiatives;
+        DELETE FROM repository_context_snapshots;
+        DELETE FROM registered_repositories;
+        DELETE FROM products;
         DELETE FROM schema_migrations;
       `);
 
@@ -198,12 +214,191 @@ export class RestoreService {
         );
       }
 
-      // 2. sources
-      for (const row of await loadRows('sources')) {
-        await tx.query(`INSERT INTO sources (id, source_type) VALUES ($1, $2);`, [
-          row.id,
-          row.source_type
-        ]);
+      // 1b. products
+      const productRows = await loadRows('products');
+      for (const row of productRows) {
+        await tx.query(
+          `INSERT INTO products (
+             id, name, slug, description, lifecycle_state, is_legacy,
+             created_at, created_by, updated_at, archived_at, archived_by, archive_rationale
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);`,
+          [
+            row.id,
+            row.name,
+            row.slug,
+            row.description ?? null,
+            row.lifecycle_state,
+            Boolean(row.is_legacy),
+            row.created_at,
+            row.created_by,
+            row.updated_at,
+            row.archived_at ?? null,
+            row.archived_by ?? null,
+            row.archive_rationale ?? null
+          ]
+        );
+      }
+      if (productRows.length === 0) {
+        await tx.query(
+          `INSERT INTO products (
+             id, name, slug, description, lifecycle_state, is_legacy,
+             created_at, created_by, updated_at, archived_at, archived_by, archive_rationale
+           ) VALUES (
+             'LEGACY-UNSCOPED-PRODUCT', 'Legacy Unscoped Product', 'legacy-unscoped-product',
+             'Explicit read-only container for legacy unscoped planning records created prior to Product scoping.',
+             'ARCHIVED', TRUE, '2025-01-01T00:00:00.000Z', 'system:legacy-migration',
+             '2025-01-01T00:00:00.000Z', '2025-01-01T00:00:00.000Z', 'system:legacy-migration',
+             'Legacy unscoped records are read-only until explicitly migrated.'
+           ) ON CONFLICT (id) DO NOTHING;`
+        );
+      }
+
+      // 1c. registered_repositories
+      const registeredRepoRows = await loadRows('registered_repositories');
+      for (const row of registeredRepoRows) {
+        await tx.query(
+          `INSERT INTO registered_repositories (
+             id, product_id, provider, repository_slug, external_repository_id,
+             default_branch, visibility, access_mode, status, refresh_status,
+             last_verified_at, last_refreshed_at, last_verified_commit_sha,
+             last_observed_commit_sha, last_observed_issues_snapshot_hash,
+             last_observed_pull_requests_snapshot_hash, last_staleness_checked_at,
+             last_refresh_error_code, last_refresh_error_message,
+             registered_at, registered_by, archived_at, archived_by, archive_rationale
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24);`,
+          [
+            row.id,
+            row.product_id,
+            row.provider,
+            row.repository_slug,
+            row.external_repository_id ?? null,
+            row.default_branch ?? null,
+            row.visibility ?? null,
+            row.access_mode ?? 'read-only',
+            row.status,
+            row.refresh_status ?? 'PENDING',
+            row.last_verified_at ?? null,
+            row.last_refreshed_at ?? null,
+            row.last_verified_commit_sha ?? null,
+            row.last_observed_commit_sha ?? null,
+            row.last_observed_issues_snapshot_hash ?? null,
+            row.last_observed_pull_requests_snapshot_hash ?? null,
+            row.last_staleness_checked_at ?? null,
+            row.last_refresh_error_code ?? null,
+            row.last_refresh_error_message ?? null,
+            row.registered_at,
+            row.registered_by,
+            row.archived_at ?? null,
+            row.archived_by ?? null,
+            row.archive_rationale ?? null
+          ]
+        );
+      }
+
+      // 1c-2. repository_context_snapshots (insert ancestors before children)
+      const repoSnapshotRows = [...(await loadRows('repository_context_snapshots'))].sort(
+        (a, b) => Number(a.sequence_number) - Number(b.sequence_number)
+      );
+      for (const row of repoSnapshotRows) {
+        await tx.query(
+          `INSERT INTO repository_context_snapshots (
+             id, product_id, repository_id, provider, repository_slug, branch,
+             commit_sha, sequence_number, previous_snapshot_id, captured_at, captured_by,
+             manifest_digest, completeness, design_evidence_status, analysis_mode, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.repository_id,
+            row.provider,
+            row.repository_slug,
+            row.branch,
+            row.commit_sha,
+            row.sequence_number,
+            row.previous_snapshot_id ?? null,
+            row.captured_at,
+            row.captured_by,
+            row.manifest_digest,
+            row.completeness,
+            row.design_evidence_status,
+            row.analysis_mode,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 1d. initiatives
+      const initiativeRows = await loadRows('initiatives');
+      for (const row of initiativeRows) {
+        await tx.query(
+          `INSERT INTO initiatives (
+             id, product_id, name, slug, description, lifecycle_state, selected_repository_id,
+             is_legacy, created_at, created_by, updated_at, archived_at, archived_by, archive_rationale
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);`,
+          [
+            row.id,
+            row.product_id,
+            row.name,
+            row.slug,
+            row.description ?? null,
+            row.lifecycle_state,
+            row.selected_repository_id ?? null,
+            Boolean(row.is_legacy),
+            row.created_at,
+            row.created_by,
+            row.updated_at,
+            row.archived_at ?? null,
+            row.archived_by ?? null,
+            row.archive_rationale ?? null
+          ]
+        );
+      }
+      if (initiativeRows.length === 0) {
+        await tx.query(
+          `INSERT INTO initiatives (
+             id, product_id, name, slug, description, lifecycle_state, is_legacy,
+             created_at, created_by, updated_at, archived_at, archived_by, archive_rationale
+           ) VALUES (
+             'LEGACY-UNSCOPED-INITIATIVE', 'LEGACY-UNSCOPED-PRODUCT', 'Legacy Unscoped Initiative',
+             'legacy-unscoped-initiative',
+             'Explicit read-only container for legacy unscoped initiative records created prior to Initiative scoping.',
+             'ARCHIVED', TRUE, '2025-01-01T00:00:00.000Z', 'system:legacy-migration',
+             '2025-01-01T00:00:00.000Z', '2025-01-01T00:00:00.000Z', 'system:legacy-migration',
+             'Legacy unscoped records are read-only until explicitly migrated.'
+           ) ON CONFLICT (id) DO NOTHING;`
+        );
+      }
+
+      // 2. sources (two-phase active_revision_id to satisfy circular FK with source_revisions)
+      const sourceRows = await loadRows('sources');
+      for (const row of sourceRows) {
+        await tx.query(
+          `INSERT INTO sources (
+             id, source_type, product_id, initiative_id, scope_kind,
+             title, category, description, lifecycle_state, active_revision_id,
+             archived_at, archived_by, archive_rationale,
+             created_at, created_by, updated_at, updated_by
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, $10, $11, $12, COALESCE($13, NOW()), $14, $15, $16);`,
+          [
+            row.id,
+            row.source_type,
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? null,
+            row.scope_kind ?? 'product',
+            row.title ?? null,
+            row.category ?? null,
+            row.description ?? null,
+            row.lifecycle_state ?? 'ACTIVE',
+            row.archived_at ?? null,
+            row.archived_by ?? null,
+            row.archive_rationale ?? null,
+            row.created_at ?? null,
+            row.created_by ?? null,
+            row.updated_at ?? null,
+            row.updated_by ?? null
+          ]
+        );
       }
 
       // 3. source_revisions
@@ -211,8 +406,10 @@ export class RestoreService {
         await tx.query(
           `INSERT INTO source_revisions (
              id, source_id, revision, content_hash, captured_at, verified_at,
-             supersedes, source_type, raw_text, payload_ref, locator_index
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
+             supersedes, source_type, raw_text, payload_ref, locator_index,
+             product_id, initiative_id, scope_kind,
+             original_filename, mime_type, byte_count, intake_method, captured_by
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19);`,
           [
             row.id,
             row.source_id,
@@ -224,14 +421,153 @@ export class RestoreService {
             row.source_type ?? null,
             row.raw_text,
             row.payload_ref ?? null,
-            jsonCol(row.locator_index)
+            jsonCol(row.locator_index),
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? null,
+            row.scope_kind ?? 'product',
+            row.original_filename ?? null,
+            row.mime_type ?? null,
+            row.byte_count ?? null,
+            row.intake_method ?? null,
+            row.captured_by ?? null
+          ]
+        );
+      }
+
+      for (const row of sourceRows) {
+        if (row.active_revision_id) {
+          await tx.query(`UPDATE sources SET active_revision_id = $2 WHERE id = $1;`, [
+            row.id,
+            row.active_revision_id
+          ]);
+        }
+      }
+
+      // 3b. scoped_binary_objects
+      for (const row of await loadRows('scoped_binary_objects')) {
+        await tx.query(
+          `INSERT INTO scoped_binary_objects (
+             id, product_id, initiative_id, scope_kind, object_key, original_path,
+             mime_type, byte_count, content_hash, artifact_kind, source_revision_id,
+             metadata, created_at, created_by
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id ?? null,
+            row.scope_kind,
+            row.object_key,
+            row.original_path,
+            row.mime_type,
+            row.byte_count,
+            row.content_hash,
+            row.artifact_kind ?? null,
+            row.source_revision_id ?? null,
+            jsonCol(row.metadata ?? {}),
+            row.created_at,
+            row.created_by
+          ]
+        );
+      }
+
+      // 3c. design_artifacts
+      for (const row of await loadRows('design_artifacts')) {
+        await tx.query(
+          `INSERT INTO design_artifacts (
+             id, product_id, initiative_id, scope_kind, artifact_kind, applicability,
+             title, description, companion_source_id, lifecycle_state,
+             active_revision_id, approved_revision_id, latest_revision_number,
+             archived_at, archived_by, archive_rationale,
+             created_at, created_by, updated_at, updated_by
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id ?? null,
+            row.scope_kind,
+            row.artifact_kind,
+            row.applicability,
+            row.title,
+            row.description ?? null,
+            row.companion_source_id,
+            row.lifecycle_state,
+            row.active_revision_id ?? null,
+            row.approved_revision_id ?? null,
+            row.latest_revision_number,
+            row.archived_at ?? null,
+            row.archived_by ?? null,
+            row.archive_rationale ?? null,
+            row.created_at,
+            row.created_by,
+            row.updated_at,
+            row.updated_by
+          ]
+        );
+      }
+
+      // 3d. design_artifact_revisions (insert ancestors before children)
+      const designRevRows = [...(await loadRows('design_artifact_revisions'))].sort(
+        (a, b) => Number(a.revision) - Number(b.revision)
+      );
+      for (const row of designRevRows) {
+        await tx.query(
+          `INSERT INTO design_artifact_revisions (
+             id, design_artifact_id, product_id, initiative_id, scope_kind, artifact_kind,
+             revision, supersedes, companion_source_revision_id, manifest_digest,
+             source_tool, visual_intent_status, authority_classification,
+             total_byte_count, payload_json, created_at, created_by
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17);`,
+          [
+            row.id,
+            row.design_artifact_id,
+            row.product_id,
+            row.initiative_id ?? null,
+            row.scope_kind,
+            row.artifact_kind,
+            row.revision,
+            row.supersedes ?? null,
+            row.companion_source_revision_id,
+            row.manifest_digest,
+            row.source_tool,
+            row.visual_intent_status,
+            row.authority_classification,
+            row.total_byte_count,
+            jsonCol(row.payload_json),
+            row.created_at,
+            row.created_by
+          ]
+        );
+      }
+
+      // 3e. context_manifests
+      for (const row of await loadRows('context_manifests')) {
+        await tx.query(
+          `INSERT INTO context_manifests (
+             id, product_id, initiative_id, scope_kind, operation_type, context_hash,
+             completeness, total_included_bytes, created_at, created_by, payload_json
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id ?? null,
+            row.scope_kind,
+            row.operation_type,
+            row.context_hash,
+            row.completeness,
+            row.total_included_bytes,
+            row.created_at,
+            row.created_by,
+            jsonCol(row.payload_json)
           ]
         );
       }
 
       // 4. requirements
       for (const row of await loadRows('requirements')) {
-        await tx.query(`INSERT INTO requirements (id) VALUES ($1);`, [row.id]);
+        await tx.query(
+          `INSERT INTO requirements (id, product_id, initiative_id) VALUES ($1, $2, $3);`,
+          [row.id, row.product_id ?? LEGACY_PRODUCT_ID, row.initiative_id ?? LEGACY_INITIATIVE_ID]
+        );
       }
 
       // 5. requirement_revisions
@@ -240,8 +576,9 @@ export class RestoreService {
           `INSERT INTO requirement_revisions (
              id, requirement_id, revision, statement, category, origin,
              review_state, resolution_state, evidence, rationale, actor_id,
-             baseline_id, originating_projection_id, affected_actors, dependencies, supersedes
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
+             baseline_id, originating_projection_id, affected_actors, dependencies, supersedes,
+             product_id, initiative_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);`,
           [
             row.id,
             row.requirement_id,
@@ -258,7 +595,9 @@ export class RestoreService {
             row.originating_projection_id ?? null,
             jsonCol(row.affected_actors),
             jsonCol(row.dependencies),
-            row.supersedes ?? null
+            row.supersedes ?? null,
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? LEGACY_INITIATIVE_ID
           ]
         );
       }
@@ -268,8 +607,9 @@ export class RestoreService {
         await tx.query(
           `INSERT INTO candidate_findings (
              id, type, affected_requirement_revisions, evidence, discovered_by,
-             disposition, rationale, actor_id, baseline_id, originating_projection_id, version
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
+             disposition, rationale, actor_id, baseline_id, originating_projection_id,
+             version, product_id, initiative_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);`,
           [
             row.id,
             row.type,
@@ -281,7 +621,9 @@ export class RestoreService {
             row.actor_id ?? null,
             row.baseline_id ?? null,
             row.originating_projection_id ?? null,
-            row.version ?? 1
+            row.version ?? 1,
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? LEGACY_INITIATIVE_ID
           ]
         );
       }
@@ -293,8 +635,8 @@ export class RestoreService {
              id, entity_type, entity_id, requirement_revision_id, action,
              previous_review_state, new_review_state, previous_resolution_state,
              new_resolution_state, previous_disposition, new_disposition,
-             rationale, actor_id, recorded_at
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);`,
+             rationale, actor_id, recorded_at, product_id, initiative_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
           [
             row.id,
             row.entity_type,
@@ -309,7 +651,9 @@ export class RestoreService {
             row.new_disposition ?? null,
             row.rationale,
             row.actor_id ?? null,
-            row.recorded_at
+            row.recorded_at,
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? LEGACY_INITIATIVE_ID
           ]
         );
       }
@@ -318,21 +662,33 @@ export class RestoreService {
       for (const row of await loadRows('baselines')) {
         await tx.query(
           `INSERT INTO baselines (
-             id, requirement_revisions, policy_constraint_revisions, created_at, created_by
-           ) VALUES ($1, $2, $3, $4, $5);`,
+             id, requirement_revisions, policy_constraint_revisions, created_at, created_by,
+             product_id, initiative_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7);`,
           [
             row.id,
             jsonCol(row.requirement_revisions),
             jsonCol(row.policy_constraint_revisions),
             row.created_at,
-            row.created_by
+            row.created_by,
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? LEGACY_INITIATIVE_ID
           ]
         );
       }
 
       // 9. policy_constraints
       for (const row of await loadRows('policy_constraints')) {
-        await tx.query(`INSERT INTO policy_constraints (id) VALUES ($1);`, [row.id]);
+        await tx.query(
+          `INSERT INTO policy_constraints (id, product_id, initiative_id, scope_kind)
+           VALUES ($1, $2, $3, $4);`,
+          [
+            row.id,
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? null,
+            row.scope_kind ?? 'product'
+          ]
+        );
       }
 
       // 10. policy_constraint_revisions
@@ -340,8 +696,8 @@ export class RestoreService {
         await tx.query(
           `INSERT INTO policy_constraint_revisions (
              id, policy_constraint_id, revision, statement, authority_reference,
-             state, created_at, created_by, supersedes
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
+             state, created_at, created_by, supersedes, product_id, initiative_id, scope_kind
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);`,
           [
             row.id,
             row.policy_constraint_id,
@@ -351,7 +707,10 @@ export class RestoreService {
             row.state,
             row.created_at,
             row.created_by,
-            row.supersedes ?? null
+            row.supersedes ?? null,
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? null,
+            row.scope_kind ?? 'product'
           ]
         );
       }
@@ -362,8 +721,9 @@ export class RestoreService {
           `INSERT INTO engineering_decisions (
              id, baseline_id, statement, rationale, requirement_revision_ids,
              policy_constraint_revision_ids, state, created_at, created_by,
-             accepted_by, accepted_at, supersedes, transition_rationale, version
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);`,
+             accepted_by, accepted_at, supersedes, transition_rationale, version,
+             product_id, initiative_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
           [
             row.id,
             row.baseline_id,
@@ -378,7 +738,9 @@ export class RestoreService {
             row.accepted_at ?? null,
             row.supersedes ?? null,
             row.transition_rationale ?? null,
-            row.version ?? 1
+            row.version ?? 1,
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? LEGACY_INITIATIVE_ID
           ]
         );
       }
@@ -389,8 +751,8 @@ export class RestoreService {
           `INSERT INTO projections (
              id, baseline_id, requirement_revision_ids, policy_constraint_revision_ids,
              engineering_decision_ids, artifact_type, content, payload_ref, metadata,
-             created_at, version
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
+             created_at, version, product_id, initiative_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);`,
           [
             row.id,
             row.baseline_id,
@@ -402,7 +764,9 @@ export class RestoreService {
             row.payload_ref ?? null,
             jsonCol(row.metadata),
             row.created_at,
-            row.version ?? 1
+            row.version ?? 1,
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? LEGACY_INITIATIVE_ID
           ]
         );
       }
@@ -413,8 +777,8 @@ export class RestoreService {
           `INSERT INTO stories (
              id, baseline_id, projection_id, title, narrative, requirement_revision_ids,
              policy_constraint_revision_ids, scenarios, acceptance_criteria, gherkin_text,
-             metadata, created_at, dependencies, version
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);`,
+             metadata, created_at, dependencies, version, product_id, initiative_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
           [
             row.id,
             row.baseline_id,
@@ -429,7 +793,9 @@ export class RestoreService {
             jsonCol(row.metadata),
             row.created_at,
             jsonCol(row.dependencies),
-            row.version ?? 1
+            row.version ?? 1,
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? LEGACY_INITIATIVE_ID
           ]
         );
       }
@@ -443,8 +809,8 @@ export class RestoreService {
              exported_at, exported_by, metadata, export_version, story_version,
              requirement_revision_ids, policy_constraint_revision_ids, history,
              export_content_hash_version, prerequisite_export_versions,
-             created_at, updated_at
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20);`,
+             product_id, initiative_id, created_at, updated_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22);`,
           [
             row.id,
             row.story_id,
@@ -464,6 +830,8 @@ export class RestoreService {
             jsonCol(row.history ?? []),
             row.export_content_hash_version ?? 1,
             jsonCol(row.prerequisite_export_versions ?? {}),
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? LEGACY_INITIATIVE_ID,
             row.created_at ?? new Date().toISOString(),
             row.updated_at ?? new Date().toISOString()
           ]
@@ -478,8 +846,8 @@ export class RestoreService {
              story_version, requirement_revision_ids, policy_constraint_revision_ids,
              export_content_hash, exported_at, exported_by, external_work_item_id,
              external_url, update_rationale, export_content_hash_version,
-             prerequisite_export_versions, created_at
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);`,
+             prerequisite_export_versions, product_id, initiative_id, created_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19);`,
           [
             row.id,
             row.mapping_id,
@@ -497,6 +865,8 @@ export class RestoreService {
             row.update_rationale ?? null,
             row.export_content_hash_version ?? 1,
             jsonCol(row.prerequisite_export_versions ?? {}),
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? LEGACY_INITIATIVE_ID,
             row.created_at ?? new Date().toISOString()
           ]
         );
@@ -586,6 +956,9 @@ export class RestoreService {
 
     // Step 4: Post-Restore Verification
     const errors: string[] = [];
+    const verifiedProducts: string[] = [];
+    const verifiedInitiatives: string[] = [];
+    const verifiedScopedBinaryObjects: string[] = [];
     const verifiedBaselines: string[] = [];
     const verifiedSourceRevisions: string[] = [];
     const verifiedProjections: string[] = [];
@@ -608,18 +981,108 @@ export class RestoreService {
         }
       }
 
-      // Verify baselines and exact manifest lineage
+      // Verify products & initiatives
+      const prodRes = await this.db.query<{ id: string; lifecycle_state: string }>(
+        `SELECT id, lifecycle_state FROM products ORDER BY id ASC;`
+      );
+      for (const pr of prodRes.rows) {
+        const product = await this.repo.getProduct(pr.id);
+        if (!product) {
+          errors.push(`Product '${pr.id}' not found after restore`);
+        } else if (product.lifecycleState !== pr.lifecycle_state) {
+          errors.push(
+            `Product '${pr.id}' lifecycleState mismatch: expected '${pr.lifecycle_state}', got '${product.lifecycleState}'`
+          );
+        } else {
+          verifiedProducts.push(pr.id);
+        }
+      }
+
+      const initRes = await this.db.query<{
+        id: string;
+        product_id: string;
+        lifecycle_state: string;
+      }>(`SELECT id, product_id, lifecycle_state FROM initiatives ORDER BY id ASC;`);
+      for (const ir of initRes.rows) {
+        const initiative = await this.repo.getInitiative(ir.id, ir.product_id);
+        if (!initiative) {
+          errors.push(
+            `Initiative '${ir.id}' not found under product '${ir.product_id}' after restore`
+          );
+        } else if (initiative.lifecycleState !== ir.lifecycle_state) {
+          errors.push(
+            `Initiative '${ir.id}' lifecycleState mismatch: expected '${ir.lifecycle_state}', got '${initiative.lifecycleState}'`
+          );
+        } else {
+          verifiedInitiatives.push(ir.id);
+        }
+      }
+
+      // Verify scoped_binary_objects, blobs, and cross-product non-exposure
+      const binRes = await this.db.query<{
+        id: string;
+        product_id: string;
+        initiative_id: string | null;
+        scope_kind: string;
+        object_key: string;
+        byte_count: number | string;
+        content_hash: string;
+        artifact_kind: string | null;
+      }>(
+        `SELECT id, product_id, initiative_id, scope_kind, object_key, byte_count, content_hash, artifact_kind FROM scoped_binary_objects ORDER BY id ASC;`
+      );
+
+      const distinctProductIds = Array.from(new Set(binRes.rows.map((r) => r.product_id)));
+      for (const br of binRes.rows) {
+        const objScope = columnsToPlanningScope(br.product_id, br.initiative_id, br.scope_kind);
+        try {
+          const loaded = await this.repo.getScopedBinaryObjectContent(br.id, objScope);
+          if (!loaded) {
+            errors.push(`Scoped binary object '${br.id}' not found after restore`);
+            continue;
+          }
+          if (
+            loaded.record.byteCount !== Number(br.byte_count) ||
+            loaded.record.contentHash !== br.content_hash
+          ) {
+            errors.push(`Scoped binary object '${br.id}' metadata mismatch after restore`);
+            continue;
+          }
+          for (const otherPid of distinctProductIds) {
+            if (otherPid === br.product_id) continue;
+            const otherScope = createProductScope(otherPid);
+            const crossObj = await this.repo.getScopedBinaryObject(br.id, otherScope);
+            const crossContent = await this.repo.getScopedBinaryObjectContent(br.id, otherScope);
+            if (crossObj || crossContent) {
+              errors.push(
+                `Cross-product exposure detected: binary object '${br.id}' owned by '${br.product_id}' was readable from '${otherPid}'`
+              );
+            }
+          }
+          verifiedScopedBinaryObjects.push(br.id);
+        } catch (err) {
+          errors.push(
+            `Scoped binary object '${br.id}' verification failed: ${(err as Error).message}`
+          );
+        }
+      }
+
+      // Verify baselines and exact manifest lineage under explicit scope
       const baselinesTableFile = path.join(this.backupDir, 'tables', 'baselines.json');
       const manifestBaselines: {
         id: string;
         requirement_revisions: string | string[];
         policy_constraint_revisions?: string | string[];
+        product_id?: string;
+        initiative_id?: string;
       }[] = JSON.parse(await fs.readFile(baselinesTableFile, 'utf8'));
 
       for (const mb of manifestBaselines) {
         verifiedBaselines.push(mb.id);
+        const baselineScope = columnsToInitiativeScope(mb.product_id, mb.initiative_id);
         const baseline = await this.repo.getRequirementsBaseline(
-          createRequirementsBaselineId(mb.id)
+          createRequirementsBaselineId(mb.id),
+          baselineScope
         );
         if (!baseline) {
           errors.push(`Baseline '${mb.id}' from manifest not found after restore`);
@@ -633,7 +1096,10 @@ export class RestoreService {
           errors.push(`Baseline '${mb.id}' requirementRevisions mismatch from backup manifest`);
         }
         for (const reqRevId of baseline.requirementRevisions) {
-          const rev = await this.repo.getRequirementRevision(createRequirementRevisionId(reqRevId));
+          const rev = await this.repo.getRequirementRevision(
+            createRequirementRevisionId(reqRevId),
+            baselineScope
+          );
           if (!rev) {
             errors.push(
               `Baseline '${baseline.id}' requirement revision '${reqRevId}' not found after restore`
@@ -642,7 +1108,7 @@ export class RestoreService {
         }
       }
 
-      // Verify sources, content hashes, and locator indexes
+      // Verify sources, content hashes, and locator indexes under explicit scope
       const sourceRevisionsTableFile = path.join(this.backupDir, 'tables', 'source_revisions.json');
       let manifestSourceRevisions: { id: string; locator_index?: unknown }[] = [];
       try {
@@ -657,11 +1123,18 @@ export class RestoreService {
         backupLocatorMap.set(msr.id, loc ?? []);
       }
 
-      const sourcesRes = await this.db.query<{ id: string; content_hash: string }>(
-        `SELECT id, content_hash FROM source_revisions ORDER BY id ASC;`
+      const sourcesRes = await this.db.query<{
+        id: string;
+        content_hash: string;
+        product_id: string;
+        initiative_id: string | null;
+        scope_kind: string;
+      }>(
+        `SELECT id, content_hash, product_id, initiative_id, scope_kind FROM source_revisions ORDER BY id ASC;`
       );
       for (const s of sourcesRes.rows) {
-        const sr = await this.repo.getSourceRevision(createSourceRevisionId(s.id));
+        const srcScope = columnsToPlanningScope(s.product_id, s.initiative_id, s.scope_kind);
+        const sr = await this.repo.getSourceRevision(createSourceRevisionId(s.id), srcScope);
         if (!sr) {
           errors.push(`Source revision '${s.id}' not found after restore`);
         } else {
@@ -684,7 +1157,7 @@ export class RestoreService {
         }
       }
 
-      // Verify projections and content integrity
+      // Verify projections and content integrity under explicit scope
       const blobManifestMap = new Map<string, { sha256: string; size: number }>();
       for (const b of manifest.blobs) {
         blobManifestMap.set(b.key, b);
@@ -694,9 +1167,14 @@ export class RestoreService {
         id: string;
         content: string;
         payload_ref?: string | null;
-      }>(`SELECT id, content, payload_ref FROM projections ORDER BY id ASC;`);
+        product_id: string;
+        initiative_id: string;
+      }>(
+        `SELECT id, content, payload_ref, product_id, initiative_id FROM projections ORDER BY id ASC;`
+      );
       for (const p of projRes.rows) {
-        const pr = await this.repo.getProjectionRecord(p.id);
+        const projScope = columnsToInitiativeScope(p.product_id, p.initiative_id);
+        const pr = await this.repo.getProjectionRecord(p.id, projScope);
         if (!pr) {
           errors.push(`Projection '${p.id}' not found after restore`);
         } else {
@@ -720,12 +1198,15 @@ export class RestoreService {
         }
       }
 
-      // Verify stories
-      const storyRes = await this.db.query<{ id: string }>(
-        `SELECT id FROM stories ORDER BY id ASC;`
-      );
+      // Verify stories under explicit scope
+      const storyRes = await this.db.query<{
+        id: string;
+        product_id: string;
+        initiative_id: string;
+      }>(`SELECT id, product_id, initiative_id FROM stories ORDER BY id ASC;`);
       for (const st of storyRes.rows) {
-        const story = await this.repo.getStory(createStoryId(st.id));
+        const storyScope = columnsToInitiativeScope(st.product_id, st.initiative_id);
+        const story = await this.repo.getStory(createStoryId(st.id), storyScope);
         if (!story) {
           errors.push(`Story '${st.id}' not found after restore`);
         } else {
@@ -733,12 +1214,15 @@ export class RestoreService {
         }
       }
 
-      // Verify backlog export mappings
-      const bmapRes = await this.db.query<{ id: string }>(
-        `SELECT id FROM backlog_export_mappings ORDER BY id ASC;`
-      );
+      // Verify backlog export mappings under explicit scope
+      const bmapRes = await this.db.query<{
+        id: string;
+        product_id: string;
+        initiative_id: string;
+      }>(`SELECT id, product_id, initiative_id FROM backlog_export_mappings ORDER BY id ASC;`);
       for (const bm of bmapRes.rows) {
-        const mapping = await this.repo.getBacklogExportMapping(bm.id);
+        const bmScope = columnsToInitiativeScope(bm.product_id, bm.initiative_id);
+        const mapping = await this.repo.getBacklogExportMapping(bm.id, bmScope);
         if (!mapping) {
           errors.push(`Backlog export mapping '${bm.id}' not found after restore`);
         } else {
@@ -799,6 +1283,9 @@ export class RestoreService {
       verified,
       checksumsVerified: integrityVerified && errors.length === 0,
       baselineCount: verifiedBaselines.length,
+      verifiedProducts,
+      verifiedInitiatives,
+      verifiedScopedBinaryObjects,
       verifiedBaselines,
       verifiedSourceRevisions,
       verifiedProjections,

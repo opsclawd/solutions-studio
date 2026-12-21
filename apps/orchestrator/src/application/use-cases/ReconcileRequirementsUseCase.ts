@@ -22,7 +22,8 @@ import {
   type RequirementReviewState,
   type RequirementResolutionState,
   type FindingDisposition,
-  type EvidenceReference
+  type EvidenceReference,
+  type InitiativeScope
 } from '@solutions-studio/domain';
 import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
 import {
@@ -40,6 +41,7 @@ export interface AcceptRequirementInput {
   readonly rationale: string;
   readonly actorId?: ActorId | string;
   readonly newRevisionId?: RequirementRevisionId | string;
+  readonly scope?: InitiativeScope;
 }
 
 export interface RejectRequirementInput {
@@ -47,6 +49,7 @@ export interface RejectRequirementInput {
   readonly rationale: string;
   readonly actorId?: ActorId | string;
   readonly newRevisionId?: RequirementRevisionId | string;
+  readonly scope?: InitiativeScope;
 }
 
 export interface ReviseRequirementInput {
@@ -60,6 +63,7 @@ export interface ReviseRequirementInput {
   readonly rationale: string;
   readonly actorId?: ActorId | string;
   readonly newRevisionId?: RequirementRevisionId | string;
+  readonly scope?: InitiativeScope;
 }
 
 export interface ResolveRequirementInput {
@@ -67,6 +71,7 @@ export interface ResolveRequirementInput {
   readonly rationale: string;
   readonly actorId?: ActorId | string;
   readonly newRevisionId?: RequirementRevisionId | string;
+  readonly scope?: InitiativeScope;
 }
 
 export interface DispositionFindingInput {
@@ -74,12 +79,14 @@ export interface DispositionFindingInput {
   readonly disposition: FindingDisposition;
   readonly rationale: string;
   readonly actorId?: ActorId | string;
+  readonly scope?: InitiativeScope;
 }
 
 export interface ReopenFindingInput {
   readonly findingId: FindingId | string;
   readonly rationale?: string;
   readonly actorId?: ActorId | string;
+  readonly scope?: InitiativeScope;
 }
 
 function stringArraysEqual(a?: readonly string[], b?: readonly string[]): boolean {
@@ -118,8 +125,11 @@ export class ReconcileRequirementsUseCase {
     return rationale.trim();
   }
 
-  private async assertLatestRevision(target: RequirementRevision): Promise<void> {
-    const revisions = await this.repository.listRequirementRevisions(target.requirementId);
+  private async assertLatestRevision(
+    target: RequirementRevision,
+    scope?: InitiativeScope
+  ): Promise<void> {
+    const revisions = await this.repository.listRequirementRevisions(target.requirementId, scope);
     if (revisions.length > 0) {
       const latest = revisions[revisions.length - 1];
       if (latest.id !== target.id) {
@@ -131,12 +141,13 @@ export class ReconcileRequirementsUseCase {
   async acceptRequirement(input: AcceptRequirementInput): Promise<RequirementRevision> {
     const trimmedRationale = this.assertNonEmptyRationale(input.rationale, 'accept a requirement');
     const revId = createRequirementRevisionId(input.revisionId);
-    const target = await this.repository.getRequirementRevision(revId);
+    const target = await this.repository.getRequirementRevision(revId, input.scope);
     if (!target) {
       throw new UnknownRequirementRevisionError(revId);
     }
 
-    await this.assertLatestRevision(target);
+    const effectiveScope = input.scope ?? target.scope;
+    await this.assertLatestRevision(target, effectiveScope);
 
     if (target.reviewState !== 'PENDING') {
       throw new InvalidTransitionError(
@@ -156,7 +167,8 @@ export class ReconcileRequirementsUseCase {
 
     const history = await this.repository.listReconciliationRecords(
       'requirement',
-      target.requirementId
+      target.requirementId,
+      effectiveScope
     );
     const prevReview =
       history.length === 0 ? undefined : history[history.length - 1].newReviewState;
@@ -173,7 +185,8 @@ export class ReconcileRequirementsUseCase {
         newReviewState: 'ACCEPTED',
         rationale: trimmedRationale,
         actorId: input.actorId ? createActorId(input.actorId) : undefined,
-        recordedAt: now()
+        recordedAt: now(),
+        scope: effectiveScope
       },
       target.id
     );
@@ -189,12 +202,13 @@ export class ReconcileRequirementsUseCase {
   async rejectRequirement(input: RejectRequirementInput): Promise<RequirementRevision> {
     const trimmedRationale = this.assertNonEmptyRationale(input.rationale, 'reject a requirement');
     const revId = createRequirementRevisionId(input.revisionId);
-    const target = await this.repository.getRequirementRevision(revId);
+    const target = await this.repository.getRequirementRevision(revId, input.scope);
     if (!target) {
       throw new UnknownRequirementRevisionError(revId);
     }
 
-    await this.assertLatestRevision(target);
+    const effectiveScope = input.scope ?? target.scope;
+    await this.assertLatestRevision(target, effectiveScope);
 
     if (target.reviewState !== 'PENDING') {
       throw new InvalidTransitionError(
@@ -214,7 +228,8 @@ export class ReconcileRequirementsUseCase {
 
     const history = await this.repository.listReconciliationRecords(
       'requirement',
-      target.requirementId
+      target.requirementId,
+      effectiveScope
     );
     const prevReview =
       history.length === 0 ? undefined : history[history.length - 1].newReviewState;
@@ -231,7 +246,8 @@ export class ReconcileRequirementsUseCase {
         newReviewState: 'REJECTED',
         rationale: trimmedRationale,
         actorId: input.actorId ? createActorId(input.actorId) : undefined,
-        recordedAt: now()
+        recordedAt: now(),
+        scope: effectiveScope
       },
       target.id
     );
@@ -247,12 +263,13 @@ export class ReconcileRequirementsUseCase {
   async reviseRequirement(input: ReviseRequirementInput): Promise<RequirementRevision> {
     const trimmedRationale = this.assertNonEmptyRationale(input.rationale, 'revise a requirement');
     const revId = createRequirementRevisionId(input.revisionId);
-    const target = await this.repository.getRequirementRevision(revId);
+    const target = await this.repository.getRequirementRevision(revId, input.scope);
     if (!target) {
       throw new UnknownRequirementRevisionError(revId);
     }
 
-    await this.assertLatestRevision(target);
+    const effectiveScope = input.scope ?? target.scope;
+    await this.assertLatestRevision(target, effectiveScope);
 
     const statementChanged =
       input.statement !== undefined && input.statement.trim() !== target.statement;
@@ -311,7 +328,8 @@ export class ReconcileRequirementsUseCase {
 
     const history = await this.repository.listReconciliationRecords(
       'requirement',
-      target.requirementId
+      target.requirementId,
+      effectiveScope
     );
     const prevReview =
       history.length === 0 ? undefined : history[history.length - 1].newReviewState;
@@ -332,7 +350,8 @@ export class ReconcileRequirementsUseCase {
         newResolutionState: resolutionChanged ? successor.resolutionState : undefined,
         rationale: trimmedRationale,
         actorId: input.actorId ? createActorId(input.actorId) : undefined,
-        recordedAt: now()
+        recordedAt: now(),
+        scope: effectiveScope
       },
       target.id
     );
@@ -348,12 +367,13 @@ export class ReconcileRequirementsUseCase {
   async resolveRequirement(input: ResolveRequirementInput): Promise<RequirementRevision> {
     const trimmedRationale = this.assertNonEmptyRationale(input.rationale, 'resolve a requirement');
     const revId = createRequirementRevisionId(input.revisionId);
-    const target = await this.repository.getRequirementRevision(revId);
+    const target = await this.repository.getRequirementRevision(revId, input.scope);
     if (!target) {
       throw new UnknownRequirementRevisionError(revId);
     }
 
-    await this.assertLatestRevision(target);
+    const effectiveScope = input.scope ?? target.scope;
+    await this.assertLatestRevision(target, effectiveScope);
 
     if (target.resolutionState === 'CLEAR') {
       throw new AlreadyClearError(target.id);
@@ -372,7 +392,8 @@ export class ReconcileRequirementsUseCase {
 
     const history = await this.repository.listReconciliationRecords(
       'requirement',
-      target.requirementId
+      target.requirementId,
+      effectiveScope
     );
     const prevReview =
       history.length === 0 ? undefined : history[history.length - 1].newReviewState;
@@ -391,7 +412,8 @@ export class ReconcileRequirementsUseCase {
         newResolutionState: 'CLEAR',
         rationale: trimmedRationale,
         actorId: input.actorId ? createActorId(input.actorId) : undefined,
-        recordedAt: now()
+        recordedAt: now(),
+        scope: effectiveScope
       },
       target.id
     );
@@ -411,10 +433,11 @@ export class ReconcileRequirementsUseCase {
     }
 
     const findingId = createFindingId(input.findingId);
-    const target = await this.repository.getCandidateFinding(findingId);
+    const target = await this.repository.getCandidateFinding(findingId, input.scope);
     if (!target) {
       throw new UnknownCandidateFindingError(findingId);
     }
+    const effectiveScope = input.scope ?? target.scope;
 
     if (target.disposition === input.disposition) {
       throw new InvalidTransitionError(
@@ -450,7 +473,8 @@ export class ReconcileRequirementsUseCase {
         newDisposition: input.disposition,
         rationale: trimmedRationale,
         actorId: input.actorId ? createActorId(input.actorId) : undefined,
-        recordedAt: now()
+        recordedAt: now(),
+        scope: effectiveScope
       },
       target.disposition
     );
@@ -468,10 +492,11 @@ export class ReconcileRequirementsUseCase {
     const normalizedRationale = input.rationale?.trim() || 'Reopened candidate finding';
 
     const findingId = createFindingId(input.findingId);
-    const target = await this.repository.getCandidateFinding(findingId);
+    const target = await this.repository.getCandidateFinding(findingId, input.scope);
     if (!target) {
       throw new UnknownCandidateFindingError(findingId);
     }
+    const effectiveScope = input.scope ?? target.scope;
 
     if (target.disposition === 'OPEN') {
       throw new InvalidTransitionError(`Finding '${target.id}' is already OPEN`);
@@ -489,7 +514,8 @@ export class ReconcileRequirementsUseCase {
         newDisposition: 'OPEN',
         rationale: normalizedRationale,
         actorId: input.actorId ? createActorId(input.actorId) : undefined,
-        recordedAt: now()
+        recordedAt: now(),
+        scope: effectiveScope
       },
       target.disposition
     );

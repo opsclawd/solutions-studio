@@ -42,6 +42,63 @@ import { storiesRoutes } from './routes/stories.js';
 import { dependencyGraphRoutes } from './routes/dependency-graph.js';
 import { handoffRoutes } from './routes/handoff.js';
 import { governanceRoutes } from './routes/governance.js';
+import { productsRoutes } from './routes/products.js';
+import { repositoriesRoutes } from './routes/repositories.js';
+import { repositorySnapshotsRoutes } from './routes/repositorySnapshots.js';
+import { sourcesRoutes } from './routes/sources.js';
+import { designArtifactsRoutes } from './routes/designArtifacts.js';
+import { contextManifestsRoutes } from './routes/contextManifests.js';
+import type {
+  CreateProductUseCase,
+  ListProductsUseCase,
+  GetProductUseCase,
+  RenameProductUseCase,
+  ArchiveProductUseCase,
+  CreateInitiativeUseCase,
+  ListInitiativesUseCase,
+  GetInitiativeUseCase,
+  UpdateInitiativeUseCase,
+  ArchiveInitiativeUseCase,
+  SelectInitiativeRepositoryUseCase,
+  RegisterRepositoryUseCase,
+  ListRepositoriesUseCase,
+  GetRepositoryUseCase,
+  VerifyRepositoryUseCase,
+  RemoveRepositoryUseCase,
+  RefreshRepositorySnapshotUseCase,
+  ListRepositorySnapshotsUseCase,
+  GetRepositorySnapshotUseCase,
+  CheckRepositorySnapshotStalenessUseCase,
+  MigrateLegacyScopeUseCase,
+  CreateSourceUseCase,
+  ListSourcesUseCase,
+  GetSourceUseCase,
+  GetSourceRevisionUseCase,
+  AppendSourceRevisionUseCase,
+  UpdateSourceMetadataUseCase,
+  SetActiveSourceRevisionUseCase,
+  ArchiveSourceUseCase,
+  DiffSourceRevisionsUseCase,
+  ListSourceLocatorsUseCase,
+  ResolveSourceLocatorUseCase,
+  GetSourceImpactUseCase,
+  ResolvePlanningSourceSelectionUseCase,
+  EvaluateBaselineSourceStalenessUseCase,
+  ImportDesignArtifactUseCase,
+  AppendDesignArtifactRevisionUseCase,
+  ListDesignArtifactsUseCase,
+  GetDesignArtifactUseCase,
+  GetDesignArtifactRevisionUseCase,
+  GetDesignAssetContentUseCase,
+  SelectActiveDesignRevisionUseCase,
+  ApproveDesignVisualIntentUseCase,
+  ArchiveDesignArtifactUseCase,
+  GetDesignContextUseCase,
+  DesignIntakeLimits,
+  AssembleProductContextUseCase,
+  ListContextManifestsUseCase,
+  GetContextManifestUseCase
+} from '../application/use-cases/product/index.js';
 import type { ExportBacklogUseCase } from '../application/use-cases/ExportBacklogUseCase.js';
 import type { EvaluateExportStalenessUseCase } from '../application/use-cases/EvaluateExportStalenessUseCase.js';
 import type { GetBacklogExportMappingsUseCase } from '../application/use-cases/GetBacklogExportMappingsUseCase.js';
@@ -100,6 +157,55 @@ export interface OrchestratorServerDependencies {
   readonly exportBacklogUseCase?: ExportBacklogUseCase;
   readonly evaluateExportStalenessUseCase?: EvaluateExportStalenessUseCase;
   readonly getBacklogExportMappingsUseCase?: GetBacklogExportMappingsUseCase;
+  readonly createProductUseCase?: CreateProductUseCase;
+  readonly listProductsUseCase?: ListProductsUseCase;
+  readonly getProductUseCase?: GetProductUseCase;
+  readonly renameProductUseCase?: RenameProductUseCase;
+  readonly archiveProductUseCase?: ArchiveProductUseCase;
+  readonly createInitiativeUseCase?: CreateInitiativeUseCase;
+  readonly listInitiativesUseCase?: ListInitiativesUseCase;
+  readonly getInitiativeUseCase?: GetInitiativeUseCase;
+  readonly updateInitiativeUseCase?: UpdateInitiativeUseCase;
+  readonly archiveInitiativeUseCase?: ArchiveInitiativeUseCase;
+  readonly selectInitiativeRepositoryUseCase?: SelectInitiativeRepositoryUseCase;
+  readonly registerRepositoryUseCase?: RegisterRepositoryUseCase;
+  readonly listRepositoriesUseCase?: ListRepositoriesUseCase;
+  readonly getRepositoryUseCase?: GetRepositoryUseCase;
+  readonly verifyRepositoryUseCase?: VerifyRepositoryUseCase;
+  readonly removeRepositoryUseCase?: RemoveRepositoryUseCase;
+  readonly refreshRepositorySnapshotUseCase?: RefreshRepositorySnapshotUseCase;
+  readonly listRepositorySnapshotsUseCase?: ListRepositorySnapshotsUseCase;
+  readonly getRepositorySnapshotUseCase?: GetRepositorySnapshotUseCase;
+  readonly checkRepositorySnapshotStalenessUseCase?: CheckRepositorySnapshotStalenessUseCase;
+  readonly migrateLegacyScopeUseCase?: MigrateLegacyScopeUseCase;
+  readonly createSourceUseCase?: CreateSourceUseCase;
+  readonly listSourcesUseCase?: ListSourcesUseCase;
+  readonly getSourceUseCase?: GetSourceUseCase;
+  readonly getSourceRevisionUseCase?: GetSourceRevisionUseCase;
+  readonly appendSourceRevisionUseCase?: AppendSourceRevisionUseCase;
+  readonly updateSourceMetadataUseCase?: UpdateSourceMetadataUseCase;
+  readonly setActiveSourceRevisionUseCase?: SetActiveSourceRevisionUseCase;
+  readonly archiveSourceUseCase?: ArchiveSourceUseCase;
+  readonly diffSourceRevisionsUseCase?: DiffSourceRevisionsUseCase;
+  readonly listSourceLocatorsUseCase?: ListSourceLocatorsUseCase;
+  readonly resolveSourceLocatorUseCase?: ResolveSourceLocatorUseCase;
+  readonly getSourceImpactUseCase?: GetSourceImpactUseCase;
+  readonly resolvePlanningSourceSelectionUseCase?: ResolvePlanningSourceSelectionUseCase;
+  readonly evaluateBaselineSourceStalenessUseCase?: EvaluateBaselineSourceStalenessUseCase;
+  readonly importDesignArtifactUseCase?: ImportDesignArtifactUseCase;
+  readonly appendDesignArtifactRevisionUseCase?: AppendDesignArtifactRevisionUseCase;
+  readonly listDesignArtifactsUseCase?: ListDesignArtifactsUseCase;
+  readonly getDesignArtifactUseCase?: GetDesignArtifactUseCase;
+  readonly getDesignArtifactRevisionUseCase?: GetDesignArtifactRevisionUseCase;
+  readonly getDesignAssetContentUseCase?: GetDesignAssetContentUseCase;
+  readonly selectActiveDesignRevisionUseCase?: SelectActiveDesignRevisionUseCase;
+  readonly approveDesignVisualIntentUseCase?: ApproveDesignVisualIntentUseCase;
+  readonly archiveDesignArtifactUseCase?: ArchiveDesignArtifactUseCase;
+  readonly getDesignContextUseCase?: GetDesignContextUseCase;
+  readonly designIntakeLimits?: DesignIntakeLimits;
+  readonly assembleProductContextUseCase?: AssembleProductContextUseCase;
+  readonly listContextManifestsUseCase?: ListContextManifestsUseCase;
+  readonly getContextManifestUseCase?: GetContextManifestUseCase;
 }
 
 export function buildServer(
@@ -501,17 +607,20 @@ export function buildServer(
   });
 
   app.register(reviewRoutes, {
-    reviewStateUseCase: deps.reviewStateUseCase
+    reviewStateUseCase: deps.reviewStateUseCase,
+    repository: deps.repository
   });
 
   app.register(requirementsRoutes, {
     reconcileUseCase: deps.reconcileUseCase,
-    authorizer: deps.authorizer
+    authorizer: deps.authorizer,
+    repository: deps.repository
   });
 
   app.register(findingsRoutes, {
     reconcileUseCase: deps.reconcileUseCase,
-    authorizer: deps.authorizer
+    authorizer: deps.authorizer,
+    repository: deps.repository
   });
 
   app.register(baselinesRoutes, {
@@ -522,13 +631,16 @@ export function buildServer(
     recordEngineeringDecisionUseCase: deps.recordEngineeringDecisionUseCase,
     getEngineeringDecisionsUseCase: deps.getEngineeringDecisionsUseCase,
     computeRequirementCoverageUseCase: deps.computeRequirementCoverageUseCase,
-    authorizer: deps.authorizer
+    evaluateBaselineSourceStalenessUseCase: deps.evaluateBaselineSourceStalenessUseCase,
+    authorizer: deps.authorizer,
+    repository: deps.repository
   });
 
   if (deps.recordDiscoveryUseCase) {
     app.register(discoveriesRoutes, {
       recordDiscoveryUseCase: deps.recordDiscoveryUseCase,
-      authorizer: deps.authorizer
+      authorizer: deps.authorizer,
+      repository: deps.repository
     });
   }
 
@@ -536,7 +648,8 @@ export function buildServer(
     app.register(policyConstraintsRoutes, {
       recordPolicyConstraintRevisionUseCase: deps.recordPolicyConstraintRevisionUseCase,
       getPolicyConstraintRevisionUseCase: deps.getPolicyConstraintRevisionUseCase,
-      authorizer: deps.authorizer
+      authorizer: deps.authorizer,
+      repository: deps.repository
     });
   }
 
@@ -544,7 +657,8 @@ export function buildServer(
     app.register(decisionsRoutes, {
       transitionEngineeringDecisionUseCase: deps.transitionEngineeringDecisionUseCase,
       getEngineeringDecisionsUseCase: deps.getEngineeringDecisionsUseCase,
-      authorizer: deps.authorizer
+      authorizer: deps.authorizer,
+      repository: deps.repository
     });
   }
 
@@ -554,19 +668,152 @@ export function buildServer(
       getStoriesUseCase: deps.getStoriesUseCase,
       evaluateStoryReadinessUseCase: deps.evaluateStoryReadinessUseCase,
       updateStoryDependenciesUseCase: deps.updateStoryDependenciesUseCase,
-      authorizer: deps.authorizer
+      authorizer: deps.authorizer,
+      repository: deps.repository
     });
   }
 
   if (deps.buildStoryDependencyGraphUseCase) {
     app.register(dependencyGraphRoutes, {
-      buildStoryDependencyGraphUseCase: deps.buildStoryDependencyGraphUseCase
+      buildStoryDependencyGraphUseCase: deps.buildStoryDependencyGraphUseCase,
+      repository: deps.repository
     });
   }
 
   if (deps.getEngineeringHandoffBundleUseCase) {
     app.register(handoffRoutes, {
       getEngineeringHandoffBundleUseCase: deps.getEngineeringHandoffBundleUseCase,
+      authorizer: deps.authorizer,
+      repository: deps.repository
+    });
+  }
+
+  if (
+    deps.createProductUseCase &&
+    deps.listProductsUseCase &&
+    deps.getProductUseCase &&
+    deps.renameProductUseCase &&
+    deps.archiveProductUseCase &&
+    deps.createInitiativeUseCase &&
+    deps.listInitiativesUseCase &&
+    deps.getInitiativeUseCase &&
+    deps.updateInitiativeUseCase &&
+    deps.archiveInitiativeUseCase &&
+    deps.migrateLegacyScopeUseCase
+  ) {
+    app.register(productsRoutes, {
+      createProductUseCase: deps.createProductUseCase,
+      listProductsUseCase: deps.listProductsUseCase,
+      getProductUseCase: deps.getProductUseCase,
+      renameProductUseCase: deps.renameProductUseCase,
+      archiveProductUseCase: deps.archiveProductUseCase,
+      createInitiativeUseCase: deps.createInitiativeUseCase,
+      listInitiativesUseCase: deps.listInitiativesUseCase,
+      getInitiativeUseCase: deps.getInitiativeUseCase,
+      updateInitiativeUseCase: deps.updateInitiativeUseCase,
+      archiveInitiativeUseCase: deps.archiveInitiativeUseCase,
+      migrateLegacyScopeUseCase: deps.migrateLegacyScopeUseCase,
+      authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.registerRepositoryUseCase &&
+    deps.listRepositoriesUseCase &&
+    deps.getRepositoryUseCase &&
+    deps.verifyRepositoryUseCase &&
+    deps.removeRepositoryUseCase &&
+    deps.selectInitiativeRepositoryUseCase
+  ) {
+    app.register(repositoriesRoutes, {
+      registerRepositoryUseCase: deps.registerRepositoryUseCase,
+      listRepositoriesUseCase: deps.listRepositoriesUseCase,
+      getRepositoryUseCase: deps.getRepositoryUseCase,
+      verifyRepositoryUseCase: deps.verifyRepositoryUseCase,
+      removeRepositoryUseCase: deps.removeRepositoryUseCase,
+      selectInitiativeRepositoryUseCase: deps.selectInitiativeRepositoryUseCase,
+      authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.refreshRepositorySnapshotUseCase &&
+    deps.listRepositorySnapshotsUseCase &&
+    deps.getRepositorySnapshotUseCase &&
+    deps.checkRepositorySnapshotStalenessUseCase
+  ) {
+    app.register(repositorySnapshotsRoutes, {
+      refreshRepositorySnapshotUseCase: deps.refreshRepositorySnapshotUseCase,
+      listRepositorySnapshotsUseCase: deps.listRepositorySnapshotsUseCase,
+      getRepositorySnapshotUseCase: deps.getRepositorySnapshotUseCase,
+      checkRepositorySnapshotStalenessUseCase: deps.checkRepositorySnapshotStalenessUseCase,
+      authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.createSourceUseCase &&
+    deps.listSourcesUseCase &&
+    deps.getSourceUseCase &&
+    deps.getSourceRevisionUseCase &&
+    deps.appendSourceRevisionUseCase &&
+    deps.updateSourceMetadataUseCase
+  ) {
+    app.register(sourcesRoutes, {
+      createSourceUseCase: deps.createSourceUseCase,
+      listSourcesUseCase: deps.listSourcesUseCase,
+      getSourceUseCase: deps.getSourceUseCase,
+      getSourceRevisionUseCase: deps.getSourceRevisionUseCase,
+      appendSourceRevisionUseCase: deps.appendSourceRevisionUseCase,
+      updateSourceMetadataUseCase: deps.updateSourceMetadataUseCase,
+      setActiveSourceRevisionUseCase: deps.setActiveSourceRevisionUseCase,
+      archiveSourceUseCase: deps.archiveSourceUseCase,
+      diffSourceRevisionsUseCase: deps.diffSourceRevisionsUseCase,
+      listSourceLocatorsUseCase: deps.listSourceLocatorsUseCase,
+      resolveSourceLocatorUseCase: deps.resolveSourceLocatorUseCase,
+      getSourceImpactUseCase: deps.getSourceImpactUseCase,
+      resolvePlanningSourceSelectionUseCase: deps.resolvePlanningSourceSelectionUseCase,
+      authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.importDesignArtifactUseCase &&
+    deps.appendDesignArtifactRevisionUseCase &&
+    deps.listDesignArtifactsUseCase &&
+    deps.getDesignArtifactUseCase &&
+    deps.getDesignArtifactRevisionUseCase &&
+    deps.getDesignAssetContentUseCase &&
+    deps.selectActiveDesignRevisionUseCase &&
+    deps.approveDesignVisualIntentUseCase &&
+    deps.archiveDesignArtifactUseCase &&
+    deps.getDesignContextUseCase
+  ) {
+    app.register(designArtifactsRoutes, {
+      importDesignArtifactUseCase: deps.importDesignArtifactUseCase,
+      appendDesignArtifactRevisionUseCase: deps.appendDesignArtifactRevisionUseCase,
+      listDesignArtifactsUseCase: deps.listDesignArtifactsUseCase,
+      getDesignArtifactUseCase: deps.getDesignArtifactUseCase,
+      getDesignArtifactRevisionUseCase: deps.getDesignArtifactRevisionUseCase,
+      getDesignAssetContentUseCase: deps.getDesignAssetContentUseCase,
+      selectActiveDesignRevisionUseCase: deps.selectActiveDesignRevisionUseCase,
+      approveDesignVisualIntentUseCase: deps.approveDesignVisualIntentUseCase,
+      archiveDesignArtifactUseCase: deps.archiveDesignArtifactUseCase,
+      getDesignContextUseCase: deps.getDesignContextUseCase,
+      authorizer: deps.authorizer,
+      limits: deps.designIntakeLimits
+    });
+  }
+
+  if (
+    deps.assembleProductContextUseCase &&
+    deps.listContextManifestsUseCase &&
+    deps.getContextManifestUseCase
+  ) {
+    app.register(contextManifestsRoutes, {
+      assembleProductContextUseCase: deps.assembleProductContextUseCase,
+      listContextManifestsUseCase: deps.listContextManifestsUseCase,
+      getContextManifestUseCase: deps.getContextManifestUseCase,
       authorizer: deps.authorizer
     });
   }
@@ -598,7 +845,8 @@ export function buildServer(
       exportBacklogUseCase: deps.exportBacklogUseCase,
       evaluateExportStalenessUseCase: deps.evaluateExportStalenessUseCase,
       getBacklogExportMappingsUseCase: deps.getBacklogExportMappingsUseCase,
-      authorizer: deps.authorizer
+      authorizer: deps.authorizer,
+      repository: deps.repository
     });
   }
 

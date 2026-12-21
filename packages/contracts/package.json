@@ -35,6 +35,11 @@
       "types": "./src/backlog/index.ts",
       "import": "./dist/src/backlog/index.js",
       "default": "./dist/src/backlog/index.js"
+    },
+    "./product": {
+      "types": "./src/product/index.ts",
+      "import": "./dist/src/product/index.js",
+      "default": "./dist/src/product/index.js"
     }
   },
   "scripts": {

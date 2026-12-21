@@ -75,7 +75,7 @@ test.describe('Phase 2.5 — Baseline Interactive Prototype Projection & Review'
       }
     });
 
-    await page.goto('/review?baselineId=BASE-001');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE&baselineId=BASE-001');
 
     // Switch to Projections view
     const projBtn = page.getByTestId('view-projections-btn');
@@ -145,7 +145,7 @@ test.describe('Phase 2.5 — Baseline Interactive Prototype Projection & Review'
   test('2. Records requirement discovery from prototype review and hydrates workspace', async ({
     page
   }) => {
-    await page.goto('/review?baselineId=BASE-001');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE&baselineId=BASE-001');
     await page.getByTestId('view-projections-btn').click();
 
     // Select pre-seeded prototype projection PROJ-002
@@ -180,7 +180,7 @@ test.describe('Phase 2.5 — Baseline Interactive Prototype Projection & Review'
   test('3. Records candidate finding from prototype review and verifies open disposition', async ({
     page
   }) => {
-    await page.goto('/review?baselineId=BASE-001');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE&baselineId=BASE-001');
     await page.getByTestId('view-projections-btn').click();
 
     // Select pre-seeded prototype projection PROJ-002

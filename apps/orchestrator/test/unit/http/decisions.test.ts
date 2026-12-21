@@ -12,7 +12,11 @@ import {
   createReviewerId,
   createRequirementRevision,
   createPolicyConstraintRevision,
-  createRequirementsBaseline
+  createRequirementsBaseline,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
+  type InitiativeScope
 } from '@solutions-studio/domain';
 import { EngineeringDecisionDtoSchema } from '@solutions-studio/contracts';
 import { FilesystemRequirementsRepository } from '../../../src/infrastructure/persistence/filesystem/FilesystemRequirementsRepository.js';
@@ -24,10 +28,28 @@ describe('HTTP Boundary: Decisions API', () => {
   let tempDir: string;
   let repo: FilesystemRequirementsRepository;
   let app: FastifyInstance;
+  let scope: InitiativeScope;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'http-decision-test-'));
     repo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const product = createProduct({
+      id: 'PROD-DEC-TEST',
+      name: 'Decision Test Product',
+      slug: 'decision-test-product',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveProduct(product);
+    const initiative = createInitiative({
+      id: 'INIT-DEC-TEST',
+      productId: product.id,
+      name: 'Decision Test Initiative',
+      slug: 'decision-test-initiative',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveInitiative(initiative);
+    scope = createInitiativeScope(product.id, initiative.id);
+
     const composed = composeOrchestratorHttpServer({
       repository: repo,
       generationGateway: new FakeGenerationGateway(),
@@ -35,6 +57,23 @@ describe('HTTP Boundary: Decisions API', () => {
     });
     app = composed.app;
     await app.ready();
+    const origInject = app.inject.bind(app);
+    app.inject = ((opts: Record<string, unknown> | string) => {
+      if (typeof opts === 'string') {
+        return origInject({
+          url: opts,
+          headers: { 'x-product-id': product.id, 'x-initiative-id': initiative.id }
+        });
+      }
+      return origInject({
+        ...opts,
+        headers: {
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id,
+          ...(opts.headers as Record<string, unknown> | undefined)
+        }
+      });
+    }) as typeof app.inject;
   });
 
   afterEach(async () => {
@@ -51,7 +90,8 @@ describe('HTTP Boundary: Decisions API', () => {
       category: 'business-rule',
       origin: 'ASSUMED',
       reviewState: 'ACCEPTED',
-      resolutionState: 'CLEAR'
+      resolutionState: 'CLEAR',
+      scope
     });
     await repo.saveRequirementRevision(reqRev);
 
@@ -62,7 +102,8 @@ describe('HTTP Boundary: Decisions API', () => {
       statement: 'Policy constraint',
       authorityReference: 'REF-1',
       state: 'ACCEPTED',
-      createdBy: 'sec-lead'
+      createdBy: 'sec-lead',
+      scope
     });
     await repo.savePolicyConstraintRevision(polRev);
 
@@ -70,7 +111,8 @@ describe('HTTP Boundary: Decisions API', () => {
       id: createRequirementsBaselineId(baseId),
       requirements: [reqRev],
       policyConstraints: [polRev],
-      createdBy: createReviewerId('lead-reviewer')
+      createdBy: createReviewerId('lead-reviewer'),
+      scope
     });
     await repo.saveRequirementsBaseline(baseline);
 

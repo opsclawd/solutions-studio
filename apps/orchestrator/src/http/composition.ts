@@ -43,6 +43,10 @@ import { EvaluateExportStalenessUseCase } from '../application/use-cases/Evaluat
 import { GetBacklogExportMappingsUseCase } from '../application/use-cases/GetBacklogExportMappingsUseCase.js';
 import { BacklogExportGatewayFactory } from '../infrastructure/backlog/BacklogExportGatewayFactory.js';
 import {
+  RepositoryReaderFactory,
+  type RepositoryReaderFactoryOptions
+} from '../infrastructure/repository/RepositoryReaderFactory.js';
+import {
   RepositoryFactory,
   createRequirementsRepository
 } from '../infrastructure/persistence/RepositoryFactory.js';
@@ -76,6 +80,62 @@ import {
 import { PruneRetentionUseCase } from '../application/use-cases/PruneRetentionUseCase.js';
 import { RetentionLifecyclePrunerAdapter } from '../infrastructure/persistence/lifecycle/RetentionLifecyclePrunerAdapter.js';
 import { assertLiveDeploymentCredentials } from '../infrastructure/config/deploymentMode.js';
+import {
+  CreateProductUseCase,
+  ListProductsUseCase,
+  GetProductUseCase,
+  RenameProductUseCase,
+  ArchiveProductUseCase,
+  CreateInitiativeUseCase,
+  ListInitiativesUseCase,
+  GetInitiativeUseCase,
+  UpdateInitiativeUseCase,
+  ArchiveInitiativeUseCase,
+  SelectInitiativeRepositoryUseCase,
+  RegisterRepositoryUseCase,
+  ListRepositoriesUseCase,
+  GetRepositoryUseCase,
+  VerifyRepositoryUseCase,
+  RemoveRepositoryUseCase,
+  RepositoryCapabilityAnalyzer,
+  RefreshRepositorySnapshotUseCase,
+  ListRepositorySnapshotsUseCase,
+  GetRepositorySnapshotUseCase,
+  CheckRepositorySnapshotStalenessUseCase,
+  MigrateLegacyScopeUseCase,
+  CreateSourceUseCase,
+  ListSourcesUseCase,
+  GetSourceUseCase,
+  GetSourceRevisionUseCase,
+  AppendSourceRevisionUseCase,
+  UpdateSourceMetadataUseCase,
+  SetActiveSourceRevisionUseCase,
+  ArchiveSourceUseCase,
+  DiffSourceRevisionsUseCase,
+  ListSourceLocatorsUseCase,
+  ResolveSourceLocatorUseCase,
+  GetSourceImpactUseCase,
+  ResolvePlanningSourceSelectionUseCase,
+  EvaluateBaselineSourceStalenessUseCase,
+  resolveSourceIntakeLimits,
+  type SourceIntakeLimits,
+  ImportDesignArtifactUseCase,
+  AppendDesignArtifactRevisionUseCase,
+  ListDesignArtifactsUseCase,
+  GetDesignArtifactUseCase,
+  GetDesignArtifactRevisionUseCase,
+  GetDesignAssetContentUseCase,
+  SelectActiveDesignRevisionUseCase,
+  ApproveDesignVisualIntentUseCase,
+  ArchiveDesignArtifactUseCase,
+  GetDesignContextUseCase,
+  resolveDesignIntakeLimits,
+  type DesignIntakeLimits,
+  AssembleProductContextUseCase,
+  ListContextManifestsUseCase,
+  GetContextManifestUseCase
+} from '../application/use-cases/product/index.js';
+import { GenerationContextRelevanceAdvisor } from '../infrastructure/context/GenerationContextRelevanceAdvisor.js';
 import { buildServer } from './server.js';
 
 export interface ComposeHttpServerOptions {
@@ -107,6 +167,10 @@ export interface ComposeHttpServerOptions {
   readonly openApiValidatorGateway?: IOpenApiValidatorGateway;
   readonly gherkinValidatorGateway?: IGherkinValidatorGateway;
   readonly fastifyOptions?: FastifyServerOptions;
+  readonly sourceIntakeLimits?: Partial<SourceIntakeLimits>;
+  readonly designIntakeLimits?: Partial<DesignIntakeLimits>;
+  readonly repositoryReaderFactory?: RepositoryReaderFactory;
+  readonly repositoryReaderOptions?: RepositoryReaderFactoryOptions;
   // Use cases overrides (e.g. for testing)
   readonly compileUseCase?: CompileRequirementsUseCase;
   readonly reconcileUseCase?: ReconcileRequirementsUseCase;
@@ -505,6 +569,90 @@ export function composeOrchestratorHttpServer(
   const getBacklogExportMappingsUseCase =
     options.getBacklogExportMappingsUseCase ?? new GetBacklogExportMappingsUseCase(repository);
 
+  const createProductUseCase = new CreateProductUseCase(repository);
+  const listProductsUseCase = new ListProductsUseCase(repository);
+  const getProductUseCase = new GetProductUseCase(repository);
+  const renameProductUseCase = new RenameProductUseCase(repository);
+  const archiveProductUseCase = new ArchiveProductUseCase(repository);
+  const createInitiativeUseCase = new CreateInitiativeUseCase(repository);
+  const listInitiativesUseCase = new ListInitiativesUseCase(repository);
+  const getInitiativeUseCase = new GetInitiativeUseCase(repository);
+  const updateInitiativeUseCase = new UpdateInitiativeUseCase(repository);
+  const archiveInitiativeUseCase = new ArchiveInitiativeUseCase(repository);
+  const selectInitiativeRepositoryUseCase = new SelectInitiativeRepositoryUseCase(repository);
+  const repositoryReaderFactory =
+    options.repositoryReaderFactory ?? new RepositoryReaderFactory(options.repositoryReaderOptions);
+  const registerRepositoryUseCase = new RegisterRepositoryUseCase(
+    repository,
+    repositoryReaderFactory
+  );
+  const listRepositoriesUseCase = new ListRepositoriesUseCase(repository);
+  const getRepositoryUseCase = new GetRepositoryUseCase(repository);
+  const verifyRepositoryUseCase = new VerifyRepositoryUseCase(repository, repositoryReaderFactory);
+  const removeRepositoryUseCase = new RemoveRepositoryUseCase(repository);
+  const repositoryCapabilityAnalyzer = new RepositoryCapabilityAnalyzer(generationGateway);
+  const refreshRepositorySnapshotUseCase = new RefreshRepositorySnapshotUseCase(
+    repository,
+    repositoryReaderFactory,
+    repositoryCapabilityAnalyzer
+  );
+  const listRepositorySnapshotsUseCase = new ListRepositorySnapshotsUseCase(repository);
+  const getRepositorySnapshotUseCase = new GetRepositorySnapshotUseCase(repository);
+  const checkRepositorySnapshotStalenessUseCase = new CheckRepositorySnapshotStalenessUseCase(
+    repository,
+    repositoryReaderFactory
+  );
+  const migrateLegacyScopeUseCase = new MigrateLegacyScopeUseCase(repository);
+  const sourceIntakeLimits = resolveSourceIntakeLimits(options.sourceIntakeLimits);
+  const createSourceUseCase = new CreateSourceUseCase(repository, sourceIntakeLimits);
+  const listSourcesUseCase = new ListSourcesUseCase(repository, sourceIntakeLimits);
+  const getSourceUseCase = new GetSourceUseCase(repository);
+  const getSourceRevisionUseCase = new GetSourceRevisionUseCase(repository);
+  const appendSourceRevisionUseCase = new AppendSourceRevisionUseCase(
+    repository,
+    sourceIntakeLimits
+  );
+  const updateSourceMetadataUseCase = new UpdateSourceMetadataUseCase(repository);
+  const setActiveSourceRevisionUseCase = new SetActiveSourceRevisionUseCase(repository);
+  const archiveSourceUseCase = new ArchiveSourceUseCase(repository);
+  const diffSourceRevisionsUseCase = new DiffSourceRevisionsUseCase(repository);
+  const listSourceLocatorsUseCase = new ListSourceLocatorsUseCase(repository);
+  const resolveSourceLocatorUseCase = new ResolveSourceLocatorUseCase(repository);
+  const getSourceImpactUseCase = new GetSourceImpactUseCase(repository);
+  const resolvePlanningSourceSelectionUseCase = new ResolvePlanningSourceSelectionUseCase(
+    repository
+  );
+  const evaluateBaselineSourceStalenessUseCase = new EvaluateBaselineSourceStalenessUseCase(
+    repository
+  );
+  const designIntakeLimits = resolveDesignIntakeLimits(options.designIntakeLimits);
+  const importDesignArtifactUseCase = new ImportDesignArtifactUseCase(
+    repository,
+    designIntakeLimits
+  );
+  const appendDesignArtifactRevisionUseCase = new AppendDesignArtifactRevisionUseCase(
+    repository,
+    designIntakeLimits
+  );
+  const listDesignArtifactsUseCase = new ListDesignArtifactsUseCase(repository, designIntakeLimits);
+  const getDesignArtifactUseCase = new GetDesignArtifactUseCase(repository);
+  const getDesignArtifactRevisionUseCase = new GetDesignArtifactRevisionUseCase(repository);
+  const getDesignAssetContentUseCase = new GetDesignAssetContentUseCase(repository);
+  const selectActiveDesignRevisionUseCase = new SelectActiveDesignRevisionUseCase(repository);
+  const approveDesignVisualIntentUseCase = new ApproveDesignVisualIntentUseCase(repository);
+  const archiveDesignArtifactUseCase = new ArchiveDesignArtifactUseCase(repository);
+  const getDesignContextUseCase = new GetDesignContextUseCase(repository);
+
+  const contextRelevanceAdvisor = generationGateway
+    ? new GenerationContextRelevanceAdvisor(generationGateway)
+    : undefined;
+  const assembleProductContextUseCase = new AssembleProductContextUseCase(
+    repository,
+    contextRelevanceAdvisor
+  );
+  const listContextManifestsUseCase = new ListContextManifestsUseCase(repository);
+  const getContextManifestUseCase = new GetContextManifestUseCase(repository);
+
   const dbClient: ISqlDatabaseClient | undefined =
     options.dbClient ??
     ('db' in repository && repository.db ? (repository.db as ISqlDatabaseClient) : undefined);
@@ -561,7 +709,56 @@ export function composeOrchestratorHttpServer(
       exportGovernanceAuditUseCase,
       exportBacklogUseCase,
       evaluateExportStalenessUseCase,
-      getBacklogExportMappingsUseCase
+      getBacklogExportMappingsUseCase,
+      createProductUseCase,
+      listProductsUseCase,
+      getProductUseCase,
+      renameProductUseCase,
+      archiveProductUseCase,
+      createInitiativeUseCase,
+      listInitiativesUseCase,
+      getInitiativeUseCase,
+      updateInitiativeUseCase,
+      archiveInitiativeUseCase,
+      selectInitiativeRepositoryUseCase,
+      registerRepositoryUseCase,
+      listRepositoriesUseCase,
+      getRepositoryUseCase,
+      verifyRepositoryUseCase,
+      removeRepositoryUseCase,
+      refreshRepositorySnapshotUseCase,
+      listRepositorySnapshotsUseCase,
+      getRepositorySnapshotUseCase,
+      checkRepositorySnapshotStalenessUseCase,
+      migrateLegacyScopeUseCase,
+      createSourceUseCase,
+      listSourcesUseCase,
+      getSourceUseCase,
+      getSourceRevisionUseCase,
+      appendSourceRevisionUseCase,
+      updateSourceMetadataUseCase,
+      setActiveSourceRevisionUseCase,
+      archiveSourceUseCase,
+      diffSourceRevisionsUseCase,
+      listSourceLocatorsUseCase,
+      resolveSourceLocatorUseCase,
+      getSourceImpactUseCase,
+      resolvePlanningSourceSelectionUseCase,
+      evaluateBaselineSourceStalenessUseCase,
+      importDesignArtifactUseCase,
+      appendDesignArtifactRevisionUseCase,
+      listDesignArtifactsUseCase,
+      getDesignArtifactUseCase,
+      getDesignArtifactRevisionUseCase,
+      getDesignAssetContentUseCase,
+      selectActiveDesignRevisionUseCase,
+      approveDesignVisualIntentUseCase,
+      archiveDesignArtifactUseCase,
+      getDesignContextUseCase,
+      designIntakeLimits,
+      assembleProductContextUseCase,
+      listContextManifestsUseCase,
+      getContextManifestUseCase
     },
     options.fastifyOptions
   );

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isValidInstant } from '@solutions-studio/domain';
+import { InitiativeScopeDtoSchema } from '../product/schemas.js';
 
 const InstantDtoSchema = z.string().refine(isValidInstant, {
   message: 'Invalid RFC 3339/ISO-8601 instant string with timezone and calendar validity'
@@ -39,7 +40,9 @@ export const BacklogExportMappingDtoSchema = z.object({
   exportedAt: InstantDtoSchema,
   exportedBy: z.string().min(1),
   metadata: z.record(z.unknown()).optional(),
-  history: z.array(BacklogExportHistoryEntryDtoSchema).optional().default([])
+  history: z.array(BacklogExportHistoryEntryDtoSchema).optional().default([]),
+  scope: InitiativeScopeDtoSchema.optional(),
+  targetRepositoryId: z.string().min(1).optional()
 });
 
 export const ExportStalenessClassificationDtoSchema = z.enum([

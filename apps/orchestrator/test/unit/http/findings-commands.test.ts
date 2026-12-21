@@ -3,7 +3,14 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { createFindingId, createCandidateFinding } from '@solutions-studio/domain';
+import {
+  createFindingId,
+  createCandidateFinding,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
+  type InitiativeScope
+} from '@solutions-studio/domain';
 import { CandidateFindingDtoSchema } from '@solutions-studio/contracts';
 import { FilesystemRequirementsRepository } from '../../../src/infrastructure/persistence/filesystem/FilesystemRequirementsRepository.js';
 import { FakeGenerationGateway } from '../../fakes/FakeGenerationGateway.js';
@@ -14,10 +21,28 @@ describe('HTTP Boundary: Findings Commands API', () => {
   let tempDir: string;
   let repo: FilesystemRequirementsRepository;
   let app: FastifyInstance;
+  let scope: InitiativeScope;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'http-findings-test-'));
     repo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const product = createProduct({
+      id: 'PROD-FIND-TEST',
+      name: 'Findings Test Product',
+      slug: 'findings-test-product',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveProduct(product);
+    const initiative = createInitiative({
+      id: 'INIT-FIND-TEST',
+      productId: product.id,
+      name: 'Findings Test Initiative',
+      slug: 'findings-test-initiative',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveInitiative(initiative);
+    scope = createInitiativeScope(product.id, initiative.id);
+
     const composed = composeOrchestratorHttpServer({
       repository: repo,
       generationGateway: new FakeGenerationGateway(),
@@ -25,6 +50,23 @@ describe('HTTP Boundary: Findings Commands API', () => {
     });
     app = composed.app;
     await app.ready();
+    const origInject = app.inject.bind(app);
+    app.inject = ((opts: Record<string, unknown> | string) => {
+      if (typeof opts === 'string') {
+        return origInject({
+          url: opts,
+          headers: { 'x-product-id': product.id, 'x-initiative-id': initiative.id }
+        });
+      }
+      return origInject({
+        ...opts,
+        headers: {
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id,
+          ...(opts.headers as Record<string, unknown> | undefined)
+        }
+      });
+    }) as typeof app.inject;
   });
 
   afterEach(async () => {
@@ -39,7 +81,8 @@ describe('HTTP Boundary: Findings Commands API', () => {
       affectedRequirementRevisions: [],
       evidence: [],
       discoveredBy: 'model',
-      disposition: 'OPEN'
+      disposition: 'OPEN',
+      scope
     });
     await repo.saveCandidateFinding(finding);
     return finding;

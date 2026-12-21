@@ -7,22 +7,34 @@ import {
   type CandidateFindingResponseDto
 } from '@solutions-studio/contracts';
 import {
+  ArchivedSourceAuthorityError,
+  LEGACY_PRODUCT_SCOPE,
+  SupersededSourceRevisionError,
+  classifySourceRevisionStatus,
   createRequirementId,
   createRequirementRevisionId,
   createFindingId,
+  createSourceId,
   createSourceRevisionId,
   createEvidenceLocator,
   createEvidenceReference,
   createRequirementRevision,
   createCandidateFinding,
+  evaluateContextSnapshotStaleness,
   REQUIREMENT_CATEGORIES,
   CANDIDATE_REQUIREMENT_ORIGINS,
   FINDING_TYPES,
+  type SourceId,
   type SourceRevisionId,
   type RequirementRevisionId,
   type FindingId,
   type EvidenceReference,
-  type EvidenceLocator
+  type EvidenceLocator,
+  type InitiativeScope,
+  type ResolvedSourceSelection,
+  type SourceEvidenceStalenessReport,
+  type SourceSelectionMode,
+  type SourceStalenessLookupEntry
 } from '@solutions-studio/domain';
 import type {
   IGenerationGateway,
@@ -94,7 +106,10 @@ function isIdentifierSafetyError(err: unknown): boolean {
 }
 
 export interface CompileRequirementsInput {
-  readonly sourceRevisionIds: readonly SourceRevisionId[];
+  readonly sourceRevisionIds?: readonly SourceRevisionId[];
+  readonly sourceIds?: readonly SourceId[];
+  readonly selectionMode?: SourceSelectionMode;
+  readonly scope?: InitiativeScope;
 }
 
 export interface RejectedRequirement {
@@ -116,6 +131,8 @@ export interface CompileRequirementsResult {
   readonly rejectedFindings: readonly RejectedFinding[];
   readonly rawResponse: CompiledRequirementsResponseDto;
   readonly generationMetadata?: GenerationMetadata;
+  readonly sourceStaleness?: SourceEvidenceStalenessReport;
+  readonly resolvedSelections?: readonly ResolvedSourceSelection[];
 }
 
 export class CompileRequirementsUseCase {
@@ -125,12 +142,81 @@ export class CompileRequirementsUseCase {
   ) {}
 
   async compile(input: CompileRequirementsInput): Promise<CompileRequirementsResult> {
-    if (!input.sourceRevisionIds || input.sourceRevisionIds.length === 0) {
+    const hasRevisionIds = Boolean(input.sourceRevisionIds && input.sourceRevisionIds.length > 0);
+    const hasSourceIds = Boolean(input.sourceIds && input.sourceIds.length > 0);
+    if (!hasRevisionIds && !hasSourceIds) {
       throw new EmptySourceRevisionIdsError();
     }
 
+    const selectionMode: SourceSelectionMode = input.selectionMode ?? 'current';
     const records: SourceRevisionRecord[] = [];
-    for (const id of input.sourceRevisionIds) {
+    const seenRevisionIds = new Set<string>();
+    const resolvedSelections: ResolvedSourceSelection[] = [];
+    const lookupEntries = new Map<SourceRevisionId, SourceStalenessLookupEntry>();
+
+    const validateAndRecordAuthority = async (record: SourceRevisionRecord) => {
+      const effectiveScope = input.scope ?? record.revision.scope ?? LEGACY_PRODUCT_SCOPE;
+      const source = await this.repository.getSourceForScope(
+        record.revision.sourceId,
+        effectiveScope
+      );
+      if (source) {
+        const revisionStatus = classifySourceRevisionStatus(
+          source,
+          record.revision.id,
+          source.latestRevision?.id
+        );
+        if (selectionMode === 'current') {
+          if (revisionStatus === 'ARCHIVED') {
+            throw new ArchivedSourceAuthorityError(source.id, record.revision.id);
+          }
+          if (revisionStatus === 'SUPERSEDED') {
+            throw new SupersededSourceRevisionError(
+              source.id,
+              record.revision.id,
+              source.activeRevisionId ?? source.latestRevision?.id
+            );
+          }
+        }
+        resolvedSelections.push({
+          sourceId: source.id,
+          sourceTitle: source.title,
+          sourceType: source.sourceType,
+          sourceCategory: source.category,
+          sourceLifecycleState: source.lifecycleState,
+          revisionId: record.revision.id,
+          revisionNumber: record.revision.revision,
+          contentHash: record.revision.contentHash,
+          revisionStatus,
+          isCurrentAuthority: revisionStatus === 'ACTIVE',
+          ...(source.activeRevisionId !== undefined
+            ? { activeRevisionId: source.activeRevisionId }
+            : {}),
+          ...(record.revision.supersedes !== undefined
+            ? { supersedes: record.revision.supersedes }
+            : {})
+        });
+        const activeRev = source.activeRevision ?? source.latestRevision;
+        lookupEntries.set(record.revision.id, {
+          source: {
+            id: source.id,
+            title: source.title,
+            sourceType: source.sourceType,
+            category: source.category,
+            lifecycleState: source.lifecycleState,
+            activeRevisionId: source.activeRevisionId
+          },
+          referencedRevision: record.revision,
+          ...(activeRev !== undefined ? { activeRevision: activeRev } : {})
+        });
+      }
+      if (!seenRevisionIds.has(record.revision.id)) {
+        seenRevisionIds.add(record.revision.id);
+        records.push(record);
+      }
+    };
+
+    for (const id of input.sourceRevisionIds ?? []) {
       if (
         typeof id !== 'string' ||
         id.length === 0 ||
@@ -146,7 +232,7 @@ export class CompileRequirementsUseCase {
       let record: SourceRevisionRecord | undefined;
       try {
         const sourceRevId = createSourceRevisionId(id);
-        record = await this.repository.getSourceRevision(sourceRevId);
+        record = await this.repository.getSourceRevision(sourceRevId, input.scope);
       } catch (err) {
         if (isIdentifierSafetyError(err)) {
           throw new UnknownSourceRevisionError(
@@ -162,8 +248,40 @@ export class CompileRequirementsUseCase {
           `Caller-specified source revision '${id}' does not exist`
         );
       }
-      records.push(record);
+      await validateAndRecordAuthority(record);
     }
+
+    for (const rawSourceId of input.sourceIds ?? []) {
+      const effectiveScope = input.scope ?? LEGACY_PRODUCT_SCOPE;
+      const sourceId = createSourceId(rawSourceId);
+      const source = await this.repository.getSourceForScope(sourceId, effectiveScope);
+      if (!source) {
+        throw new UnknownSourceRevisionError(
+          rawSourceId,
+          `Caller-specified source '${rawSourceId}' does not exist in scope`
+        );
+      }
+      const targetRevId = source.activeRevisionId ?? source.latestRevision?.id;
+      if (!targetRevId) {
+        throw new UnknownSourceRevisionError(
+          rawSourceId,
+          `Caller-specified source '${rawSourceId}' has no revisions`
+        );
+      }
+      const record = await this.repository.getSourceRevision(targetRevId, input.scope);
+      if (!record) {
+        throw new UnknownSourceRevisionError(
+          targetRevId,
+          `Active source revision '${targetRevId}' does not exist`
+        );
+      }
+      await validateAndRecordAuthority(record);
+    }
+
+    const sourceStaleness = evaluateContextSnapshotStaleness(
+      records.map((r) => r.revision.id),
+      (revId) => lookupEntries.get(revId)
+    );
 
     const prompt = this.buildPrompt(records);
     const generationResult = await this.generationGateway.generate({ prompt });
@@ -197,7 +315,8 @@ export class CompileRequirementsUseCase {
 
       const evidenceValidation = await this.validateEvidence(
         reqDto.evidence,
-        allowedSourceRevisionIds
+        allowedSourceRevisionIds,
+        input.scope
       );
       if (!evidenceValidation.ok) {
         rejectedRequirements.push({
@@ -234,7 +353,8 @@ export class CompileRequirementsUseCase {
         reviewState: 'PENDING',
         resolutionState: 'UNRESOLVED',
         evidence: evidenceValidation.refs,
-        rationale: reqDto.rationale
+        rationale: reqDto.rationale,
+        scope: input.scope
       });
 
       await this.repository.saveRequirementRevision(revision);
@@ -250,7 +370,8 @@ export class CompileRequirementsUseCase {
 
       const evidenceValidation = await this.validateEvidence(
         findingDto.evidence,
-        allowedSourceRevisionIds
+        allowedSourceRevisionIds,
+        input.scope
       );
       if (!evidenceValidation.ok) {
         rejectedFindings.push({
@@ -294,7 +415,8 @@ export class CompileRequirementsUseCase {
         evidence: evidenceValidation.refs,
         discoveredBy: 'model',
         disposition: 'OPEN',
-        rationale: findingDto.rationale
+        rationale: findingDto.rationale,
+        scope: input.scope
       });
 
       await this.repository.saveCandidateFinding(finding);
@@ -307,7 +429,9 @@ export class CompileRequirementsUseCase {
       rejectedRequirements,
       rejectedFindings,
       rawResponse,
-      generationMetadata: generationResult.metadata
+      generationMetadata: generationResult.metadata,
+      sourceStaleness,
+      resolvedSelections
     };
   }
 
@@ -534,7 +658,8 @@ You must respond with ONLY a JSON object conforming to the following structure:
 
   private async validateEvidence(
     evidence: readonly CandidateEvidenceRefDto[],
-    allowedSourceRevisionIds: ReadonlySet<string>
+    allowedSourceRevisionIds: ReadonlySet<string>,
+    scope?: InitiativeScope
   ): Promise<{ ok: true; refs: EvidenceReference[] } | { ok: false; error: CompilationError }> {
     const validRefs: EvidenceReference[] = [];
 
@@ -585,7 +710,7 @@ You must respond with ONLY a JSON object conforming to the following structure:
 
       let record: SourceRevisionRecord | undefined;
       try {
-        record = await this.repository.getSourceRevision(sourceRevId);
+        record = await this.repository.getSourceRevision(sourceRevId, scope);
       } catch (err) {
         if (isIdentifierSafetyError(err)) {
           return {
@@ -640,7 +765,7 @@ You must respond with ONLY a JSON object conforming to the following structure:
 
       let locatorEntry: LocatorIndexEntry | undefined;
       try {
-        locatorEntry = await this.repository.resolveLocator(sourceRevId, evidenceLocator);
+        locatorEntry = await this.repository.resolveLocator(sourceRevId, evidenceLocator, scope);
       } catch (err) {
         if (isIdentifierSafetyError(err)) {
           return {

@@ -1,6 +1,8 @@
 import type { PolicyConstraintId, PolicyConstraintRevisionId, Instant } from './ids.js';
 import { createPolicyConstraintRevisionId, now } from './ids.js';
 import { DomainError, InvalidRevisionNumberError } from './errors.js';
+import type { PlanningScope } from '../product/Scope.js';
+import { validatePlanningScope } from '../product/Scope.js';
 
 export const POLICY_CONSTRAINT_STATES = ['PENDING', 'ACCEPTED', 'REJECTED'] as const;
 export type PolicyConstraintState = (typeof POLICY_CONSTRAINT_STATES)[number];
@@ -15,6 +17,7 @@ export interface PolicyConstraintRevision {
   readonly createdAt: Instant;
   readonly createdBy: string;
   readonly supersedes?: PolicyConstraintRevisionId;
+  readonly scope?: PlanningScope;
 }
 
 export interface CreatePolicyConstraintRevisionParams {
@@ -27,6 +30,7 @@ export interface CreatePolicyConstraintRevisionParams {
   readonly createdAt?: Instant;
   readonly createdBy: string;
   readonly supersedes?: PolicyConstraintRevisionId;
+  readonly scope?: PlanningScope;
 }
 
 export function createPolicyConstraintRevision(
@@ -58,6 +62,7 @@ export function createPolicyConstraintRevision(
   const id =
     params.id ??
     createPolicyConstraintRevisionId(`${params.policyConstraintId}@r${params.revision}`);
+  const scope = params.scope !== undefined ? validatePlanningScope(params.scope) : undefined;
 
   return Object.freeze({
     id,
@@ -68,7 +73,8 @@ export function createPolicyConstraintRevision(
     state,
     createdAt: params.createdAt ?? now(),
     createdBy: params.createdBy.trim(),
-    supersedes: params.supersedes
+    supersedes: params.supersedes,
+    ...(scope !== undefined ? { scope } : {})
   });
 }
 
@@ -91,6 +97,7 @@ export function revisePolicyConstraint(
     state: changes.state ?? previous.state,
     createdBy: changes.createdBy,
     createdAt: changes.createdAt,
-    supersedes: previous.id
+    supersedes: previous.id,
+    ...(previous.scope !== undefined ? { scope: previous.scope } : {})
   });
 }

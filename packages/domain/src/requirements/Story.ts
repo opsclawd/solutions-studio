@@ -12,6 +12,8 @@ import {
   createRequirementRevisionId
 } from './ids.js';
 import { DomainError } from './errors.js';
+import type { InitiativeScope } from '../product/Scope.js';
+import { resolveInitiativeScope } from '../product/Scope.js';
 
 export class StoryInvariantViolationError extends DomainError {
   constructor(message: string) {
@@ -56,6 +58,7 @@ export interface Story {
   readonly createdAt: Instant;
   readonly dependencies?: readonly StoryId[];
   readonly version?: number;
+  readonly scope?: InitiativeScope;
 }
 
 export interface CreateStoryParams {
@@ -86,6 +89,7 @@ export interface CreateStoryParams {
   readonly dependencies?: readonly (StoryId | string)[];
   readonly createdAt?: Instant;
   readonly version?: number;
+  readonly scope?: InitiativeScope;
 }
 
 export function createStory(params: CreateStoryParams): Story {
@@ -290,6 +294,8 @@ export function createStory(params: CreateStoryParams): Story {
     version = params.version;
   }
 
+  const scope = params.scope !== undefined ? resolveInitiativeScope(params.scope) : undefined;
+
   return Object.freeze({
     id: storyId,
     baselineId,
@@ -302,6 +308,7 @@ export function createStory(params: CreateStoryParams): Story {
     gherkinText: params.gherkinText.trim(),
     createdAt,
     dependencies,
-    version
+    version,
+    ...(scope !== undefined ? { scope } : {})
   });
 }

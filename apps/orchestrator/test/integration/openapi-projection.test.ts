@@ -12,6 +12,10 @@ import {
   createReviewerId,
   createRequirementRevision,
   createPolicyConstraintRevision,
+  createProduct,
+  createInitiative,
+  createInitiativeScope,
+  type InitiativeScope,
   now
 } from '@solutions-studio/domain';
 import {
@@ -35,10 +39,28 @@ describe('Integration: OpenAPI Projection & Structural Validation (Phase 3.3)', 
   let realSqlValidator: PGliteSqlValidatorAdapter;
   let realOpenApiValidator: OpenApiStructuralValidatorAdapter;
   let app: FastifyInstance;
+  let scope: InitiativeScope;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openapi-integration-test-'));
     repo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const product = createProduct({
+      id: 'PROD-OPENAPI-INT-TEST',
+      name: 'OpenAPI Integration Test Product',
+      slug: 'openapi-integration-test-product',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveProduct(product);
+    const initiative = createInitiative({
+      id: 'INIT-OPENAPI-INT-TEST',
+      productId: product.id,
+      name: 'OpenAPI Integration Test Initiative',
+      slug: 'openapi-integration-test-initiative',
+      createdBy: 'lead-reviewer'
+    });
+    await repo.saveInitiative(initiative);
+    scope = createInitiativeScope(product.id, initiative.id);
+
     fakeGen = new FakeGenerationGateway();
     fakeLinter = new FakeMermaidLinterGateway();
     fakeProtoValidator = new FakePrototypeValidatorGateway();
@@ -55,6 +77,23 @@ describe('Integration: OpenAPI Projection & Structural Validation (Phase 3.3)', 
     });
     app = composed.app;
     await app.ready();
+    const origInject = app.inject.bind(app);
+    app.inject = ((opts: Record<string, unknown> | string) => {
+      if (typeof opts === 'string') {
+        return origInject({
+          url: opts,
+          headers: { 'x-product-id': product.id, 'x-initiative-id': initiative.id }
+        });
+      }
+      return origInject({
+        ...opts,
+        headers: {
+          'x-product-id': product.id,
+          'x-initiative-id': initiative.id,
+          ...(opts.headers as Record<string, unknown> | undefined)
+        }
+      });
+    }) as typeof app.inject;
   });
 
   afterEach(async () => {
@@ -72,7 +111,8 @@ describe('Integration: OpenAPI Projection & Structural Validation (Phase 3.3)', 
       origin: 'ASSUMED',
       reviewState: 'ACCEPTED',
       resolutionState: 'CLEAR',
-      evidence: []
+      evidence: [],
+      scope
     });
     await repo.saveRequirementRevision(rev);
 
@@ -85,7 +125,8 @@ describe('Integration: OpenAPI Projection & Structural Validation (Phase 3.3)', 
       previousReviewState: undefined,
       newReviewState: 'ACCEPTED',
       rationale: 'Initial requirement audit accepted',
-      recordedAt: now()
+      recordedAt: now(),
+      scope
     });
 
     return rev;
@@ -106,7 +147,8 @@ describe('Integration: OpenAPI Projection & Structural Validation (Phase 3.3)', 
       statement: 'Sensitive customer data must be encrypted at rest and in transit',
       authorityReference: 'NIST-800-53',
       createdAt: now(),
-      createdBy: createReviewerId('REV-SEC')
+      createdBy: createReviewerId('REV-SEC'),
+      scope
     });
     await repo.savePolicyConstraintRevision(pol1);
 
@@ -203,14 +245,15 @@ describe('Integration: OpenAPI Projection & Structural Validation (Phase 3.3)', 
 
     // 6. Verify proposed engineering decision was saved
     const decisions = await repo.listEngineeringDecisions({
-      baselineId: createRequirementsBaselineId(baselineDto.id)
+      baselineId: createRequirementsBaselineId(baselineDto.id),
+      scope
     });
     expect(decisions).toHaveLength(1);
     expect(decisions[0].statement).toBe('Use opaque cursor pagination');
     expect(decisions[0].state).toBe('PROPOSED');
 
     // 7. Verify candidate finding was saved
-    const findings = await repo.listCandidateFindings();
+    const findings = await repo.listCandidateFindings(scope);
     const missingAuthFinding = findings.find((f) => f.type === 'missing-authorization');
     expect(missingAuthFinding).toBeDefined();
     expect(missingAuthFinding?.disposition).toBe('OPEN');
@@ -295,7 +338,7 @@ describe('Integration: OpenAPI Projection & Structural Validation (Phase 3.3)', 
     expect(openApiProjRes.statusCode).toBe(200);
 
     // 5. Verify cross-validation contradiction finding was created and saved
-    const findings = await repo.listCandidateFindings();
+    const findings = await repo.listCandidateFindings(scope);
     const contradictionFinding = findings.find(
       (f) => f.type === 'contradiction' && f.rationale?.includes("defines 'id' as type 'integer'")
     );

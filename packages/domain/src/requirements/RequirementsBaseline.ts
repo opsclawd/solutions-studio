@@ -15,6 +15,12 @@ import {
   EmptyBaselineError,
   type BaselineMembershipViolation as GenericBaselineMembershipViolation
 } from './errors.js';
+import type { InitiativeScope } from '../product/Scope.js';
+import { resolveInitiativeScope } from '../product/Scope.js';
+import {
+  assertPolicyConstraintVisibleToInitiative,
+  assertSameInitiativeScope
+} from '../product/ScopeInvariants.js';
 
 export interface RequirementsBaseline {
   readonly id: RequirementsBaselineId;
@@ -22,6 +28,7 @@ export interface RequirementsBaseline {
   readonly policyConstraintRevisions: readonly PolicyConstraintRevisionId[];
   readonly createdAt: Instant;
   readonly createdBy: ReviewerId;
+  readonly scope?: InitiativeScope;
 }
 
 export type RequirementBaselineMembershipViolation = GenericBaselineMembershipViolation<
@@ -137,11 +144,36 @@ export function createRequirementsBaseline(params: {
   policyConstraints?: readonly PolicyConstraintRevision[];
   createdAt?: Instant;
   createdBy: ReviewerId;
+  scope?: InitiativeScope;
 }): RequirementsBaseline {
   if (!params.requirements || params.requirements.length === 0) {
     throw new EmptyBaselineError(
       'Cannot create requirements baseline: requirements list must not be empty'
     );
+  }
+
+  const explicitScope =
+    params.scope !== undefined ? resolveInitiativeScope(params.scope) : undefined;
+  const effectiveScope = resolveInitiativeScope(explicitScope ?? params.requirements[0].scope);
+  const persistedScope =
+    explicitScope ?? (params.requirements[0].scope !== undefined ? effectiveScope : undefined);
+
+  for (const req of params.requirements) {
+    assertSameInitiativeScope(
+      effectiveScope,
+      req.scope,
+      `Baseline requirement revision '${req.id}'`
+    );
+  }
+
+  if (params.policyConstraints) {
+    for (const pol of params.policyConstraints) {
+      assertPolicyConstraintVisibleToInitiative(
+        pol.scope,
+        effectiveScope,
+        `Baseline policy constraint revision '${pol.id}'`
+      );
+    }
   }
 
   const reqViolations = validateBaselineMembership(params.requirements);
@@ -169,6 +201,7 @@ export function createRequirementsBaseline(params: {
     requirementRevisions,
     policyConstraintRevisions,
     createdAt,
-    createdBy: params.createdBy
+    createdBy: params.createdBy,
+    ...(persistedScope !== undefined ? { scope: persistedScope } : {})
   });
 }

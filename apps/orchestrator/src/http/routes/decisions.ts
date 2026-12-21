@@ -1,16 +1,19 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { TransitionEngineeringDecisionRequestDtoSchema } from '@solutions-studio/contracts';
+import type { IRequirementsRepository } from '../../application/ports/persistence/IRequirementsRepository.js';
 import type { TransitionEngineeringDecisionUseCase } from '../../application/use-cases/TransitionEngineeringDecisionUseCase.js';
 import type { GetEngineeringDecisionsUseCase } from '../../application/use-cases/GetEngineeringDecisionsUseCase.js';
 import type { IAuthorizationPolicy } from '../../application/ports/identity/IAuthorizationPolicy.js';
 import { AuthenticationError } from '../../application/ports/identity/IdentityErrors.js';
 import { mapEngineeringDecisionToDto } from '../dto-mappers.js';
+import { resolveInitiativeRequestScope } from '../scopeResolver.js';
 
 export interface DecisionsRoutesOptions {
   readonly transitionEngineeringDecisionUseCase: TransitionEngineeringDecisionUseCase;
   readonly getEngineeringDecisionsUseCase: GetEngineeringDecisionsUseCase;
   readonly authorizer?: IAuthorizationPolicy;
+  readonly repository?: IRequirementsRepository;
 }
 
 const decisionParamsSchema = z.object({
@@ -28,8 +31,10 @@ export const decisionsRoutes: FastifyPluginAsync<DecisionsRoutesOptions> = async
       }
     },
     async (request, reply) => {
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
       const result = await options.getEngineeringDecisionsUseCase.getById(
-        request.params.decisionId
+        request.params.decisionId,
+        scope
       );
       return reply.status(200).send(mapEngineeringDecisionToDto(result));
     }
@@ -54,12 +59,14 @@ export const decisionsRoutes: FastifyPluginAsync<DecisionsRoutesOptions> = async
         options.authorizer.authorize(request.actor, 'engineering-decision:approve');
       }
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
       const actorId = request.actor?.id ?? request.body.actorId ?? 'lead-architect';
       const result = await options.transitionEngineeringDecisionUseCase.execute({
         decisionId: request.params.decisionId,
         newState: request.body.newState,
         rationale: request.body.rationale,
-        actorId
+        actorId,
+        scope
       });
       return reply.status(200).send(mapEngineeringDecisionToDto(result));
     }

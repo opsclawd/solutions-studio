@@ -7,7 +7,7 @@ test.describe('Phase 2.6 — Closed Requirements Discovery Loop', () => {
     // ------------------------------------------------------------------------
     // Step 1: Navigate to review workspace anchored to BASE-001
     // ------------------------------------------------------------------------
-    await page.goto('/review?baselineId=BASE-001');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE&baselineId=BASE-001');
 
     // Verify header baseline selector is visible and selects BASE-001
     const baselineSelector = page.getByTestId('baseline-selector');

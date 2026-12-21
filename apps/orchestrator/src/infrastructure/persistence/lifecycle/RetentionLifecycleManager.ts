@@ -13,6 +13,9 @@ export interface ClassACounts {
   readonly sourceRevisions: number;
   readonly requirementRevisions: number;
   readonly reconciliationRecords: number;
+  readonly products?: number;
+  readonly initiatives?: number;
+  readonly scopedBinaryObjects?: number;
 }
 
 export interface RetentionPolicyOptions {
@@ -87,12 +90,24 @@ export class RetentionLifecycleManager {
     const recRes = await this.db.query<{ count: string }>(
       `SELECT COUNT(*) as count FROM reconciliation_records;`
     );
+    const prodRes = await this.db.query<{ count: string }>(
+      `SELECT COUNT(*) as count FROM products;`
+    );
+    const initRes = await this.db.query<{ count: string }>(
+      `SELECT COUNT(*) as count FROM initiatives;`
+    );
+    const binRes = await this.db.query<{ count: string }>(
+      `SELECT COUNT(*) as count FROM scoped_binary_objects;`
+    );
 
     const currentCounts: ClassACounts = {
       baselines: parseInt(baselinesRes.rows[0]?.count ?? '0', 10),
       sourceRevisions: parseInt(sourcesRes.rows[0]?.count ?? '0', 10),
       requirementRevisions: parseInt(reqsRes.rows[0]?.count ?? '0', 10),
-      reconciliationRecords: parseInt(recRes.rows[0]?.count ?? '0', 10)
+      reconciliationRecords: parseInt(recRes.rows[0]?.count ?? '0', 10),
+      products: parseInt(prodRes.rows[0]?.count ?? '0', 10),
+      initiatives: parseInt(initRes.rows[0]?.count ?? '0', 10),
+      scopedBinaryObjects: parseInt(binRes.rows[0]?.count ?? '0', 10)
     };
 
     if (expectedCounts) {
@@ -100,7 +115,13 @@ export class RetentionLifecycleManager {
         currentCounts.baselines < expectedCounts.baselines ||
         currentCounts.sourceRevisions < expectedCounts.sourceRevisions ||
         currentCounts.requirementRevisions < expectedCounts.requirementRevisions ||
-        currentCounts.reconciliationRecords < expectedCounts.reconciliationRecords
+        currentCounts.reconciliationRecords < expectedCounts.reconciliationRecords ||
+        (expectedCounts.products !== undefined &&
+          (currentCounts.products ?? 0) < expectedCounts.products) ||
+        (expectedCounts.initiatives !== undefined &&
+          (currentCounts.initiatives ?? 0) < expectedCounts.initiatives) ||
+        (expectedCounts.scopedBinaryObjects !== undefined &&
+          (currentCounts.scopedBinaryObjects ?? 0) < expectedCounts.scopedBinaryObjects)
       ) {
         throw new RetentionSafetyViolationError(
           `Retention safety violation: Class A records were modified or pruned! ` +
@@ -199,9 +220,15 @@ export class RetentionLifecycleManager {
         id: string;
         payload_ref: string | null;
       }>(`
-        SELECT id, payload_ref FROM projections
-        WHERE baseline_id NOT IN (SELECT id FROM baselines)
-          AND id NOT IN (SELECT projection_id FROM stories WHERE projection_id IS NOT NULL);
+        SELECT p.id, p.payload_ref FROM projections p
+        WHERE NOT EXISTS (
+          SELECT 1 FROM baselines b
+          WHERE b.id = p.baseline_id AND b.product_id = p.product_id AND b.initiative_id = p.initiative_id
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM stories s
+          WHERE s.projection_id = p.id AND s.product_id = p.product_id AND s.initiative_id = p.initiative_id
+        );
       `);
 
       for (const p of unreferencedProj.rows) {

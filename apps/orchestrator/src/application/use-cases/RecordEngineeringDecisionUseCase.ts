@@ -6,7 +6,8 @@ import {
   createEngineeringDecisionId,
   createEngineeringDecision,
   DomainError,
-  type EngineeringDecision
+  type EngineeringDecision,
+  type InitiativeScope
 } from '@solutions-studio/domain';
 import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
 import {
@@ -23,6 +24,7 @@ export interface RecordEngineeringDecisionInput {
   readonly policyConstraintRevisionIds?: readonly string[];
   readonly createdBy: string;
   readonly supersedes?: string;
+  readonly scope?: InitiativeScope;
 }
 
 export class RecordEngineeringDecisionUseCase {
@@ -30,7 +32,7 @@ export class RecordEngineeringDecisionUseCase {
 
   async execute(input: RecordEngineeringDecisionInput): Promise<EngineeringDecision> {
     const baselineId = createRequirementsBaselineId(input.baselineId);
-    const baseline = await this.repository.getRequirementsBaseline(baselineId);
+    const baseline = await this.repository.getRequirementsBaseline(baselineId, input.scope);
     if (!baseline) {
       throw new UnknownRequirementsBaselineError(baselineId);
     }
@@ -62,7 +64,7 @@ export class RecordEngineeringDecisionUseCase {
     let supersedesId: ReturnType<typeof createEngineeringDecisionId> | undefined;
     if (input.supersedes) {
       supersedesId = createEngineeringDecisionId(input.supersedes);
-      const superseded = await this.repository.getEngineeringDecision(supersedesId);
+      const superseded = await this.repository.getEngineeringDecision(supersedesId, input.scope);
       if (!superseded) {
         throw new UnknownEngineeringDecisionError(supersedesId);
       }
@@ -82,7 +84,8 @@ export class RecordEngineeringDecisionUseCase {
       policyConstraintRevisionIds: polRevisionIds,
       state: 'PROPOSED',
       createdBy: input.createdBy,
-      supersedes: supersedesId
+      supersedes: supersedesId,
+      scope: input.scope ?? baseline.scope
     });
 
     await this.repository.saveEngineeringDecision(decision);

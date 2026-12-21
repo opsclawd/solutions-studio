@@ -13,8 +13,65 @@ import {
   InvalidGovernanceApprovalStateError,
   StaleGovernanceApprovalError,
   InvalidCandidateShaError,
-  StoryNotReadyForExportError
+  StoryNotReadyForExportError,
+  CrossScopeOwnershipError,
+  RepositoryProductMismatchError,
+  ArchivedScopeMutationError,
+  ArchivedSourceAuthorityError,
+  ArchivedSourceMutationError,
+  InvalidSourceLocatorError,
+  InvalidSourceSupersessionError,
+  SupersededSourceRevisionError,
+  InvalidProductLifecycleTransitionError,
+  InvalidInitiativeLifecycleTransitionError,
+  ImplementationRepositoryRequiredError,
+  LegacyScopeAssignmentError,
+  InvalidScopeError,
+  InvalidSnapshotCitationError,
+  UngroundedCapabilityClaimError,
+  RequiredContextUnavailableError,
+  RequiredContextBudgetExceededError,
+  InvalidContextBudgetError
 } from '@solutions-studio/domain';
+import {
+  UnknownContextManifestError,
+  ContextEvidenceIntegrityError
+} from '../application/use-cases/product/ContextAssemblyErrors.js';
+import {
+  UnknownProductError,
+  UnknownInitiativeError,
+  DuplicateProductSlugError,
+  DuplicateInitiativeSlugError,
+  UnknownScopedBinaryObjectError
+} from '../application/use-cases/product/ProductErrors.js';
+import {
+  DuplicateRegisteredRepositoryError,
+  RepositoryIdentityMismatchError,
+  UnknownRepositoryError,
+  UnknownRepositorySnapshotError,
+  UnsupportedRepositoryProviderError
+} from '../application/use-cases/product/RepositoryErrors.js';
+import {
+  EmptySourceContentError,
+  SourceContentTooLargeError,
+  SourceLimitExceededError,
+  UnknownSourceError,
+  UnsafeSourceFilenameError,
+  UnsupportedSourceFormatError
+} from '../application/use-cases/product/SourceErrors.js';
+import {
+  ArchivedDesignArtifactMutationError,
+  CompanionDesignSourceMutationError,
+  DesignMimeMismatchError,
+  DesignPackageLimitExceededError,
+  DesignPackageValidationError,
+  UnknownDesignArtifactError,
+  UnknownDesignArtifactRevisionError,
+  UnknownDesignAssetError,
+  UnsafeDesignContentError,
+  UnsafeDesignPathError,
+  UnsupportedDesignAssetFormatError
+} from '../application/use-cases/product/DesignArtifactErrors.js';
 import type { ApiErrorDto } from '@solutions-studio/contracts';
 import {
   AlreadyClearError,
@@ -81,6 +138,19 @@ import {
   NonZeroExitError,
   GenerationGatewayError
 } from '../application/ports/generation/GenerationErrors.js';
+import {
+  RepositoryAccessDeniedError,
+  RepositoryInvalidIdentifierError,
+  RepositoryMutationForbiddenError,
+  RepositoryNotAllowlistedError,
+  RepositoryNotFoundError,
+  RepositoryRateLimitError,
+  RepositoryReaderError,
+  RepositoryTimeoutError,
+  RepositoryUnavailableError,
+  RepositoryUnsafeEndpointError,
+  RepositoryUnsafePathError
+} from '../application/ports/repository/RepositoryReaderErrors.js';
 import { redactSensitiveText } from '../application/ports/observability/RedactionUtils.js';
 
 export interface MappedErrorResponse {
@@ -846,6 +916,566 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
       body: {
         code: 'GENERATION_PROVIDER_ERROR',
         message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof UnknownProductError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'PRODUCT_NOT_FOUND',
+        message: error.message,
+        details: { productId: error.productId }
+      }
+    };
+  }
+
+  if (error instanceof UnknownInitiativeError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'INITIATIVE_NOT_FOUND',
+        message: error.message,
+        details: { initiativeId: error.initiativeId, productId: error.productId }
+      }
+    };
+  }
+
+  if (error instanceof UnknownScopedBinaryObjectError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'VALIDATION_ERROR',
+        message: error.message,
+        details: { objectId: error.objectId }
+      }
+    };
+  }
+
+  if (error instanceof DuplicateProductSlugError || error instanceof DuplicateInitiativeSlugError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'CONCURRENCY_CONFLICT',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof UnknownRepositoryError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'REPOSITORY_NOT_FOUND',
+        message: redactSensitiveText(error.message),
+        details: { repositoryId: error.repositoryId, productId: error.productId }
+      }
+    };
+  }
+
+  if (error instanceof UnknownRepositorySnapshotError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'REPOSITORY_SNAPSHOT_NOT_FOUND',
+        message: redactSensitiveText(error.message),
+        details: { snapshotId: error.snapshotId, repositoryId: error.repositoryId }
+      }
+    };
+  }
+
+  if (error instanceof InvalidSnapshotCitationError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'INVALID_SNAPSHOT_CITATION',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof UngroundedCapabilityClaimError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'UNGROUNDED_CAPABILITY_CLAIM',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof DuplicateRegisteredRepositoryError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'DUPLICATE_REGISTERED_REPOSITORY',
+        message: redactSensitiveText(error.message),
+        details: {
+          productId: error.productId,
+          provider: error.provider,
+          repositorySlug: error.repositorySlug
+        }
+      }
+    };
+  }
+
+  if (error instanceof UnsupportedRepositoryProviderError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'UNSUPPORTED_REPOSITORY_PROVIDER',
+        message: redactSensitiveText(error.message),
+        details: { provider: error.provider }
+      }
+    };
+  }
+
+  if (error instanceof RepositoryIdentityMismatchError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'REPOSITORY_IDENTITY_MISMATCH',
+        message: redactSensitiveText(error.message),
+        details: {
+          repositoryId: error.repositoryId,
+          expectedExternalId: error.expectedExternalId,
+          observedExternalId: error.observedExternalId
+        }
+      }
+    };
+  }
+
+  if (error instanceof RepositoryNotAllowlistedError) {
+    return {
+      statusCode: 403,
+      body: {
+        code: 'REPOSITORY_NOT_ALLOWLISTED',
+        message: redactSensitiveText(error.message),
+        details: { repositorySlug: error.repositorySlug }
+      }
+    };
+  }
+
+  if (error instanceof RepositoryAccessDeniedError) {
+    return {
+      statusCode: 403,
+      body: {
+        code: 'REPOSITORY_ACCESS_DENIED',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof RepositoryNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'REPOSITORY_NOT_FOUND',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof RepositoryRateLimitError) {
+    return {
+      statusCode: 429,
+      body: {
+        code: 'REPOSITORY_RATE_LIMITED',
+        message: redactSensitiveText(error.message),
+        ...(error.retryAfterSeconds !== undefined
+          ? { details: { retryAfterSeconds: error.retryAfterSeconds } }
+          : {})
+      }
+    };
+  }
+
+  if (error instanceof RepositoryUnsafeEndpointError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'REPOSITORY_UNSAFE_ENDPOINT',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof RepositoryUnsafePathError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'REPOSITORY_UNSAFE_PATH',
+        message: redactSensitiveText(error.message),
+        details: { unsafePath: error.unsafePath }
+      }
+    };
+  }
+
+  if (error instanceof RepositoryInvalidIdentifierError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'REPOSITORY_INVALID_IDENTIFIER',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof RepositoryTimeoutError) {
+    return {
+      statusCode: 504,
+      body: {
+        code: 'REPOSITORY_TIMEOUT',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof RepositoryMutationForbiddenError) {
+    return {
+      statusCode: 403,
+      body: {
+        code: 'REPOSITORY_MUTATION_FORBIDDEN',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof RepositoryUnavailableError || error instanceof RepositoryReaderError) {
+    return {
+      statusCode: 502,
+      body: {
+        code: 'REPOSITORY_UNAVAILABLE',
+        message: redactSensitiveText(error.message)
+      }
+    };
+  }
+
+  if (error instanceof RepositoryProductMismatchError) {
+    return {
+      statusCode: 403,
+      body: {
+        code: 'REPOSITORY_PRODUCT_MISMATCH',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof UnknownSourceError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'SOURCE_NOT_FOUND',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof EmptySourceContentError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'EMPTY_SOURCE_CONTENT',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof UnsafeSourceFilenameError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'UNSAFE_SOURCE_FILENAME',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof UnsupportedSourceFormatError) {
+    return {
+      statusCode: 415,
+      body: {
+        code: 'UNSUPPORTED_SOURCE_FORMAT',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof SourceContentTooLargeError) {
+    return {
+      statusCode: 413,
+      body: {
+        code: 'SOURCE_CONTENT_TOO_LARGE',
+        message: error.message,
+        details: {
+          actualBytes: error.actualBytes,
+          maxBytes: error.maxBytes
+        }
+      }
+    };
+  }
+
+  if (error instanceof SourceLimitExceededError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'SOURCE_LIMIT_EXCEEDED',
+        message: error.message,
+        details: {
+          limitKind: error.limitKind,
+          currentCount: error.currentCount,
+          maxCount: error.maxCount
+        }
+      }
+    };
+  }
+
+  if (error instanceof UnknownDesignArtifactError) {
+    return {
+      statusCode: 404,
+      body: { code: 'DESIGN_ARTIFACT_NOT_FOUND', message: error.message }
+    };
+  }
+
+  if (error instanceof UnknownContextManifestError) {
+    return {
+      statusCode: 404,
+      body: { code: 'UNKNOWN_CONTEXT_MANIFEST', message: error.message }
+    };
+  }
+
+  if (error instanceof RequiredContextUnavailableError) {
+    return {
+      statusCode: 422,
+      body: { code: 'REQUIRED_CONTEXT_UNAVAILABLE', message: error.message }
+    };
+  }
+
+  if (error instanceof RequiredContextBudgetExceededError) {
+    return {
+      statusCode: 422,
+      body: { code: 'REQUIRED_CONTEXT_BUDGET_EXCEEDED', message: error.message }
+    };
+  }
+
+  if (error instanceof InvalidContextBudgetError) {
+    return {
+      statusCode: 400,
+      body: { code: 'INVALID_CONTEXT_BUDGET', message: error.message }
+    };
+  }
+
+  if (error instanceof ContextEvidenceIntegrityError) {
+    return {
+      statusCode: 409,
+      body: { code: 'CONTEXT_EVIDENCE_INTEGRITY_ERROR', message: error.message }
+    };
+  }
+
+  if (error instanceof UnknownDesignArtifactRevisionError) {
+    return {
+      statusCode: 404,
+      body: { code: 'DESIGN_REVISION_NOT_FOUND', message: error.message }
+    };
+  }
+
+  if (error instanceof UnknownDesignAssetError) {
+    return {
+      statusCode: 404,
+      body: { code: 'DESIGN_ASSET_NOT_FOUND', message: error.message }
+    };
+  }
+
+  if (error instanceof DesignPackageValidationError) {
+    return {
+      statusCode: 400,
+      body: { code: 'DESIGN_PACKAGE_VALIDATION_ERROR', message: error.message }
+    };
+  }
+
+  if (error instanceof UnsupportedDesignAssetFormatError) {
+    return {
+      statusCode: 415,
+      body: { code: 'UNSUPPORTED_DESIGN_FORMAT', message: error.message }
+    };
+  }
+
+  if (error instanceof DesignMimeMismatchError) {
+    return {
+      statusCode: 422,
+      body: { code: 'DESIGN_MIME_MISMATCH', message: error.message }
+    };
+  }
+
+  if (error instanceof UnsafeDesignPathError) {
+    return {
+      statusCode: 400,
+      body: { code: 'UNSAFE_DESIGN_PATH', message: error.message }
+    };
+  }
+
+  if (error instanceof UnsafeDesignContentError) {
+    return {
+      statusCode: 422,
+      body: { code: 'UNSAFE_DESIGN_CONTENT', message: error.message }
+    };
+  }
+
+  if (error instanceof DesignPackageLimitExceededError) {
+    return {
+      statusCode: 413,
+      body: { code: 'DESIGN_PACKAGE_LIMIT_EXCEEDED', message: error.message }
+    };
+  }
+
+  if (error instanceof ArchivedDesignArtifactMutationError) {
+    return {
+      statusCode: 409,
+      body: { code: 'ARCHIVED_DESIGN_ARTIFACT_MUTATION', message: error.message }
+    };
+  }
+
+  if (error instanceof CompanionDesignSourceMutationError) {
+    return {
+      statusCode: 409,
+      body: { code: 'COMPANION_DESIGN_SOURCE_MUTATION_FORBIDDEN', message: error.message }
+    };
+  }
+
+  if (error instanceof CrossScopeOwnershipError) {
+    return {
+      statusCode: 403,
+      body: {
+        code: 'CROSS_SCOPE_OWNERSHIP_VIOLATION',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof ArchivedScopeMutationError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ARCHIVED_SCOPE_MUTATION',
+        message: error.message,
+        details: {
+          scopeKind: error.scopeKind,
+          entityId: error.entityId,
+          operation: error.operation
+        }
+      }
+    };
+  }
+
+  if (error instanceof ArchivedSourceMutationError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ARCHIVED_SOURCE_MUTATION',
+        message: error.message,
+        details: {
+          sourceId: error.sourceId,
+          operation: error.operation
+        }
+      }
+    };
+  }
+
+  if (error instanceof ArchivedSourceAuthorityError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ARCHIVED_SOURCE_AUTHORITY',
+        message: error.message,
+        details: {
+          sourceId: error.sourceId,
+          ...(error.revisionId !== undefined ? { revisionId: error.revisionId } : {})
+        }
+      }
+    };
+  }
+
+  if (error instanceof SupersededSourceRevisionError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'SUPERSEDED_SOURCE_REVISION',
+        message: error.message,
+        details: {
+          sourceId: error.sourceId,
+          revisionId: error.revisionId,
+          ...(error.activeRevisionId !== undefined
+            ? { activeRevisionId: error.activeRevisionId }
+            : {})
+        }
+      }
+    };
+  }
+
+  if (error instanceof InvalidSourceSupersessionError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'INVALID_SOURCE_SUPERSESSION',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof InvalidSourceLocatorError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'UNRESOLVED_LOCATOR',
+        message: error.message,
+        details: {
+          locator: error.locator,
+          ...(error.revisionId !== undefined ? { revisionId: error.revisionId } : {})
+        }
+      }
+    };
+  }
+
+  if (
+    error instanceof InvalidProductLifecycleTransitionError ||
+    error instanceof InvalidInitiativeLifecycleTransitionError
+  ) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'INVALID_LIFECYCLE_TRANSITION',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof ImplementationRepositoryRequiredError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'IMPLEMENTATION_REPOSITORY_REQUIRED',
+        message: error.message,
+        details: { initiativeId: error.initiativeId }
+      }
+    };
+  }
+
+  if (error instanceof LegacyScopeAssignmentError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'LEGACY_SCOPE_ASSIGNMENT_FORBIDDEN',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof InvalidScopeError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'VALIDATION_ERROR',
+        message: error.message
       }
     };
   }

@@ -4,14 +4,17 @@ import {
   DispositionFindingRequestDtoSchema,
   ReopenFindingRequestDtoSchema
 } from '@solutions-studio/contracts';
+import type { IRequirementsRepository } from '../../application/ports/persistence/IRequirementsRepository.js';
 import type { ReconcileRequirementsUseCase } from '../../application/use-cases/ReconcileRequirementsUseCase.js';
 import type { IAuthorizationPolicy } from '../../application/ports/identity/IAuthorizationPolicy.js';
 import { AuthenticationError } from '../../application/ports/identity/IdentityErrors.js';
 import { mapCandidateFindingToDto } from '../dto-mappers.js';
+import { resolveInitiativeRequestScope } from '../scopeResolver.js';
 
 export interface FindingsRoutesOptions {
   readonly reconcileUseCase: ReconcileRequirementsUseCase;
   readonly authorizer?: IAuthorizationPolicy;
+  readonly repository?: IRequirementsRepository;
 }
 
 const findingParamsSchema = z.object({
@@ -38,11 +41,13 @@ export const findingsRoutes: FastifyPluginAsync<FindingsRoutesOptions> = async (
         options.authorizer.authorize(request.actor, 'candidate:approve');
       }
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
       const actorId = request.actor?.id ?? request.body.actorId;
       const result = await options.reconcileUseCase.dispositionFinding({
         findingId: request.params.findingId,
         ...request.body,
-        actorId
+        actorId,
+        scope
       });
       return reply.status(200).send(mapCandidateFindingToDto(result));
     }
@@ -67,11 +72,13 @@ export const findingsRoutes: FastifyPluginAsync<FindingsRoutesOptions> = async (
         options.authorizer.authorize(request.actor, 'requirements:reconcile');
       }
 
+      const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
       const actorId = request.actor?.id ?? request.body.actorId;
       const result = await options.reconcileUseCase.reopenFinding({
         findingId: request.params.findingId,
         ...request.body,
-        actorId
+        actorId,
+        scope
       });
       return reply.status(200).send(mapCandidateFindingToDto(result));
     }

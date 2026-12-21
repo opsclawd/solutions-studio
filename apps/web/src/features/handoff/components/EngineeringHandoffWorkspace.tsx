@@ -1,6 +1,9 @@
 'use client';
 
+import { useEffect } from 'react';
 import { useHandoffState } from '../state/useHandoffState';
+import { setActiveRequestScope } from '@/features/review/api/client';
+import { ScopeHeaderBar } from '@/features/products/components/ScopeHeaderBar';
 import { HandoffHeader } from './HandoffHeader';
 import { UnresolvedFindingsAlert } from './UnresolvedFindingsAlert';
 import { AuthorityContractsSection } from './AuthorityContractsSection';
@@ -12,12 +15,21 @@ import { GovernanceAuditSection } from './GovernanceAuditSection';
 export interface EngineeringHandoffWorkspaceProps {
   readonly baselineId?: string;
   readonly candidateSha?: string;
+  readonly productId?: string;
+  readonly initiativeId?: string;
 }
 
 export function EngineeringHandoffWorkspace({
   baselineId,
-  candidateSha: initialCandidateSha
+  candidateSha: initialCandidateSha,
+  productId,
+  initiativeId
 }: EngineeringHandoffWorkspaceProps) {
+  setActiveRequestScope(productId ? { productId, initiativeId } : undefined);
+  useEffect(() => {
+    setActiveRequestScope(productId ? { productId, initiativeId } : undefined);
+  }, [productId, initiativeId]);
+
   const {
     status,
     error,
@@ -95,6 +107,12 @@ export function EngineeringHandoffWorkspace({
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col text-gray-900">
+      <ScopeHeaderBar
+        productId={productId}
+        initiativeId={initiativeId}
+        baselineId={activeBaselineId ?? undefined}
+        currentView="handoff"
+      />
       {/* Top Header */}
       <HandoffHeader
         bundle={bundle}

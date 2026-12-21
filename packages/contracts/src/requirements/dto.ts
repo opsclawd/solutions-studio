@@ -33,6 +33,9 @@ import type {
   ReopenFindingRequestDtoSchema,
   GenerateProjectionRequestDtoSchema,
   EvidenceExcerptDtoSchema,
+  SourceStalenessCauseSchema,
+  StaleSourceInputDtoSchema,
+  SourceEvidenceStalenessReportDtoSchema,
   RequirementsReviewStateDtoSchema,
   RevisionLineageEntryDtoSchema,
   DiscoveryDiscoveredBySchema,
@@ -126,6 +129,11 @@ export type DispositionFindingRequestDto = z.infer<typeof DispositionFindingRequ
 export type ReopenFindingRequestDto = z.infer<typeof ReopenFindingRequestDtoSchema>;
 export type GenerateProjectionRequestDto = z.infer<typeof GenerateProjectionRequestDtoSchema>;
 export type EvidenceExcerptDto = z.infer<typeof EvidenceExcerptDtoSchema>;
+export type SourceStalenessCauseDto = z.infer<typeof SourceStalenessCauseSchema>;
+export type StaleSourceInputDto = z.infer<typeof StaleSourceInputDtoSchema>;
+export type SourceEvidenceStalenessReportDto = z.infer<
+  typeof SourceEvidenceStalenessReportDtoSchema
+>;
 export type RevisionLineageEntryDto = z.infer<typeof RevisionLineageEntryDtoSchema>;
 export type RequirementsReviewStateDto = z.infer<typeof RequirementsReviewStateDtoSchema>;
 
