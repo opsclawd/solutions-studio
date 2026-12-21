@@ -7,7 +7,7 @@ test.describe('Phase 2.7 — End-to-End Phase 2 Exit Gate Reviewer Journey', () 
     // ------------------------------------------------------------------------
     // Step 1: Load Requirements Review State for starting baseline BASE-001
     // ------------------------------------------------------------------------
-    await page.goto('/review?baselineId=BASE-001');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE&baselineId=BASE-001');
 
     const baselineSelector = page.getByTestId('baseline-selector');
     await expect(baselineSelector).toBeVisible();

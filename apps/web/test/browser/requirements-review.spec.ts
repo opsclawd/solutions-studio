@@ -4,9 +4,12 @@ test.describe('Interactive Requirements Review & Reconciliation Workspace', () =
   test('1. Loads persisted review state through HTTP and renders requirements, evidence, and authority badges', async ({
     page
   }) => {
-    // Navigating to root / should redirect to /review
+    // Navigating to root / opens the Products Workspace; opening the seeded initiative routes to /review under explicit scope
     await page.goto('/');
-    await expect(page).toHaveURL(/\/review/);
+    const openReviewLink = page.getByRole('link', { name: 'Open Review' }).first();
+    await expect(openReviewLink).toBeVisible();
+    await openReviewLink.click();
+    await expect(page).toHaveURL(/\/review\?.*productId=PROD-FIXTURE.*initiativeId=INIT-FIXTURE/);
 
     await expect(page.getByTestId('workspace-title')).toBeVisible();
 
@@ -37,7 +40,7 @@ test.describe('Interactive Requirements Review & Reconciliation Workspace', () =
   test('2. Accepts a pending requirement with rationale and updates to successor revision', async ({
     page
   }) => {
-    await page.goto('/review');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE');
 
     // Select REQ-001 (PENDING)
     await page.locator('[data-testid="requirement-row"][data-requirement-id="REQ-001"]').click();
@@ -78,7 +81,7 @@ test.describe('Interactive Requirements Review & Reconciliation Workspace', () =
   test('3. Revises requirement, resetting reviewState to PENDING, and preserves attached findings from prior revisions', async ({
     page
   }) => {
-    await page.goto('/review');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE');
 
     // Select REQ-003 (which has finding FIND-001 attached to its initial revision REQ-003-R1)
     await page.locator('[data-testid="requirement-row"][data-requirement-id="REQ-003"]').click();
@@ -129,7 +132,7 @@ test.describe('Interactive Requirements Review & Reconciliation Workspace', () =
   });
 
   test('4. Resolves conflicted requirement through application layer', async ({ page }) => {
-    await page.goto('/review');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE');
 
     // Select REQ-003
     await page.locator('[data-testid="requirement-row"][data-requirement-id="REQ-003"]').click();
@@ -148,7 +151,7 @@ test.describe('Interactive Requirements Review & Reconciliation Workspace', () =
   test('5. Dispositions and reopens a candidate finding through the application layer', async ({
     page
   }) => {
-    await page.goto('/review');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE');
 
     // Select REQ-003
     await page.locator('[data-testid="requirement-row"][data-requirement-id="REQ-003"]').click();
@@ -188,7 +191,7 @@ test.describe('Interactive Requirements Review & Reconciliation Workspace', () =
   });
 
   test('6. Rejects a pending requirement through application layer', async ({ page }) => {
-    await page.goto('/review');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE');
 
     // REQ-003 is currently PENDING (after revise in earlier test, or select REQ-001/REQ-003)
     await page.locator('[data-testid="requirement-row"][data-requirement-id="REQ-003"]').click();
@@ -206,7 +209,7 @@ test.describe('Interactive Requirements Review & Reconciliation Workspace', () =
     page,
     request
   }) => {
-    await page.goto('/review');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE');
 
     // Select REQ-002 (currently at REQ-002-R1)
     await page.locator('[data-testid="requirement-row"][data-requirement-id="REQ-002"]').click();
@@ -216,6 +219,10 @@ test.describe('Interactive Requirements Review & Reconciliation Workspace', () =
     const reviseRes = await request.post(
       'http://localhost:4000/api/requirements/REQ-002-R1/revise',
       {
+        headers: {
+          'x-product-id': 'PROD-FIXTURE',
+          'x-initiative-id': 'INIT-FIXTURE'
+        },
         data: {
           statement: 'Mutated statement from concurrent reviewer',
           rationale: 'Concurrent edit from automated background agent'
@@ -248,7 +255,7 @@ test.describe('Interactive Requirements Review & Reconciliation Workspace', () =
   test('8. Displays unattached repository-wide findings in AllFindingsPanel (Architecture Review Finding 2)', async ({
     page
   }) => {
-    await page.goto('/review');
+    await page.goto('/review?productId=PROD-FIXTURE&initiativeId=INIT-FIXTURE');
 
     // Switch view to "All Findings"
     await page.getByTestId('view-all-findings-btn').click();
