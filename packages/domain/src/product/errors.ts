@@ -70,3 +70,15 @@ export class LegacyScopeAssignmentError extends DomainError {
     super(message);
   }
 }
+
+export class InvalidSnapshotCitationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class UngroundedCapabilityClaimError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}

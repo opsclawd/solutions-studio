@@ -175,6 +175,7 @@ export class RestoreService {
         DELETE FROM source_revisions;
         DELETE FROM sources;
         DELETE FROM initiatives;
+        DELETE FROM repository_context_snapshots;
         DELETE FROM registered_repositories;
         DELETE FROM products;
         DELETE FROM schema_migrations;
@@ -257,9 +258,11 @@ export class RestoreService {
              id, product_id, provider, repository_slug, external_repository_id,
              default_branch, visibility, access_mode, status, refresh_status,
              last_verified_at, last_refreshed_at, last_verified_commit_sha,
+             last_observed_commit_sha, last_observed_issues_snapshot_hash,
+             last_observed_pull_requests_snapshot_hash, last_staleness_checked_at,
              last_refresh_error_code, last_refresh_error_message,
              registered_at, registered_by, archived_at, archived_by, archive_rationale
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20);`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24);`,
           [
             row.id,
             row.product_id,
@@ -274,6 +277,10 @@ export class RestoreService {
             row.last_verified_at ?? null,
             row.last_refreshed_at ?? null,
             row.last_verified_commit_sha ?? null,
+            row.last_observed_commit_sha ?? null,
+            row.last_observed_issues_snapshot_hash ?? null,
+            row.last_observed_pull_requests_snapshot_hash ?? null,
+            row.last_staleness_checked_at ?? null,
             row.last_refresh_error_code ?? null,
             row.last_refresh_error_message ?? null,
             row.registered_at,
@@ -281,6 +288,38 @@ export class RestoreService {
             row.archived_at ?? null,
             row.archived_by ?? null,
             row.archive_rationale ?? null
+          ]
+        );
+      }
+
+      // 1c-2. repository_context_snapshots (insert ancestors before children)
+      const repoSnapshotRows = [...(await loadRows('repository_context_snapshots'))].sort(
+        (a, b) => Number(a.sequence_number) - Number(b.sequence_number)
+      );
+      for (const row of repoSnapshotRows) {
+        await tx.query(
+          `INSERT INTO repository_context_snapshots (
+             id, product_id, repository_id, provider, repository_slug, branch,
+             commit_sha, sequence_number, previous_snapshot_id, captured_at, captured_by,
+             manifest_digest, completeness, design_evidence_status, analysis_mode, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.repository_id,
+            row.provider,
+            row.repository_slug,
+            row.branch,
+            row.commit_sha,
+            row.sequence_number,
+            row.previous_snapshot_id ?? null,
+            row.captured_at,
+            row.captured_by,
+            row.manifest_digest,
+            row.completeness,
+            row.design_evidence_status,
+            row.analysis_mode,
+            jsonCol(row.payload_json)
           ]
         );
       }

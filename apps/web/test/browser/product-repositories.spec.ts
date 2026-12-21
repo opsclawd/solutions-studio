@@ -68,7 +68,16 @@ test.describe('Product Read-Only Repository Registration', () => {
       const prodId = decodeURIComponent(parts[3] ?? '');
       const list = reposByProduct.get(prodId) ?? [];
 
-      if (route.request().method() === 'GET') {
+      if (route.request().method() === 'GET' && url.pathname.endsWith('/snapshots')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ snapshots: [] })
+        });
+        return;
+      }
+
+      if (route.request().method() === 'GET' && url.pathname.endsWith('/repositories')) {
         const includeArchived = url.searchParams.get('includeArchived') === 'true';
         const filtered = includeArchived ? list : list.filter((r) => r.status === 'ACTIVE');
         await route.fulfill({

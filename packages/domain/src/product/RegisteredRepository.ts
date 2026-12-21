@@ -26,6 +26,7 @@ export type RepositoryVisibility = (typeof REPOSITORY_VISIBILITIES)[number];
 
 const REPOSITORY_SLUG_REGEX = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const COMMIT_SHA_REGEX = /^[a-f0-9]{40}$/;
+const SHA256_LOWERCASE_REGEX = /^[a-f0-9]{64}$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
 const WHITESPACE_REGEX = /\s/;
@@ -83,6 +84,16 @@ export function validateCommitSha(sha: string): string {
   return trimmed;
 }
 
+function validateOptionalSha256(hash: string | undefined, fieldName: string): string | undefined {
+  if (hash === undefined) {
+    return undefined;
+  }
+  if (typeof hash !== 'string' || !SHA256_LOWERCASE_REGEX.test(hash.trim())) {
+    throw new DomainError(`${fieldName} must be a 64-character lowercase SHA-256 hex string`);
+  }
+  return hash.trim();
+}
+
 export interface RegisteredRepository {
   readonly id: RegisteredRepositoryId;
   readonly productId: ProductId;
@@ -97,6 +108,10 @@ export interface RegisteredRepository {
   readonly lastVerifiedAt?: Instant;
   readonly lastRefreshedAt?: Instant;
   readonly lastVerifiedCommitSha?: string;
+  readonly lastObservedCommitSha?: string;
+  readonly lastObservedIssuesSnapshotHash?: string;
+  readonly lastObservedPullRequestsSnapshotHash?: string;
+  readonly lastStalenessCheckedAt?: Instant;
   readonly lastRefreshErrorCode?: string;
   readonly lastRefreshErrorMessage?: string;
   readonly registeredAt: Instant;
@@ -120,6 +135,10 @@ export interface CreateRegisteredRepositoryParams {
   readonly lastVerifiedAt?: Instant;
   readonly lastRefreshedAt?: Instant;
   readonly lastVerifiedCommitSha?: string;
+  readonly lastObservedCommitSha?: string;
+  readonly lastObservedIssuesSnapshotHash?: string;
+  readonly lastObservedPullRequestsSnapshotHash?: string;
+  readonly lastStalenessCheckedAt?: Instant;
   readonly lastRefreshErrorCode?: string;
   readonly lastRefreshErrorMessage?: string;
   readonly registeredAt?: Instant;
@@ -193,6 +212,21 @@ export function createRegisteredRepository(
       ? validateCommitSha(params.lastVerifiedCommitSha)
       : undefined;
 
+  const lastObservedCommitSha =
+    params.lastObservedCommitSha !== undefined
+      ? validateCommitSha(params.lastObservedCommitSha)
+      : undefined;
+
+  const lastObservedIssuesSnapshotHash = validateOptionalSha256(
+    params.lastObservedIssuesSnapshotHash,
+    'lastObservedIssuesSnapshotHash'
+  );
+
+  const lastObservedPullRequestsSnapshotHash = validateOptionalSha256(
+    params.lastObservedPullRequestsSnapshotHash,
+    'lastObservedPullRequestsSnapshotHash'
+  );
+
   const lastRefreshErrorCode =
     params.lastRefreshErrorCode !== undefined && params.lastRefreshErrorCode.trim().length > 0
       ? params.lastRefreshErrorCode.trim()
@@ -241,6 +275,14 @@ export function createRegisteredRepository(
     ...(params.lastVerifiedAt !== undefined ? { lastVerifiedAt: params.lastVerifiedAt } : {}),
     ...(params.lastRefreshedAt !== undefined ? { lastRefreshedAt: params.lastRefreshedAt } : {}),
     ...(lastVerifiedCommitSha !== undefined ? { lastVerifiedCommitSha } : {}),
+    ...(lastObservedCommitSha !== undefined ? { lastObservedCommitSha } : {}),
+    ...(lastObservedIssuesSnapshotHash !== undefined ? { lastObservedIssuesSnapshotHash } : {}),
+    ...(lastObservedPullRequestsSnapshotHash !== undefined
+      ? { lastObservedPullRequestsSnapshotHash }
+      : {}),
+    ...(params.lastStalenessCheckedAt !== undefined
+      ? { lastStalenessCheckedAt: params.lastStalenessCheckedAt }
+      : {}),
     ...(lastRefreshErrorCode !== undefined ? { lastRefreshErrorCode } : {}),
     ...(lastRefreshErrorMessage !== undefined ? { lastRefreshErrorMessage } : {}),
     registeredAt,
@@ -286,6 +328,10 @@ export function recordRepositoryVerificationSuccess(
     lastVerifiedAt: verifiedAt,
     lastRefreshedAt: verifiedAt,
     lastVerifiedCommitSha,
+    lastObservedCommitSha: undefined,
+    lastObservedIssuesSnapshotHash: undefined,
+    lastObservedPullRequestsSnapshotHash: undefined,
+    lastStalenessCheckedAt: undefined,
     lastRefreshErrorCode: undefined,
     lastRefreshErrorMessage: undefined
   });
@@ -327,15 +373,45 @@ export function recordRepositoryVerificationFailure(
 
 export function markRepositoryRefreshStale(
   repository: RegisteredRepository,
-  options?: { readonly markedAt?: Instant }
+  options?: {
+    readonly markedAt?: Instant;
+    readonly observedCommitSha?: string;
+    readonly observedIssuesSnapshotHash?: string;
+    readonly observedPullRequestsSnapshotHash?: string;
+  }
 ): RegisteredRepository {
   if (repository.status === 'ARCHIVED') {
     throw new ArchivedScopeMutationError('repository', repository.id, 'mark stale');
   }
+  const checkedAt = options?.markedAt ?? now();
+  const observedCommitSha =
+    options?.observedCommitSha !== undefined
+      ? validateCommitSha(options.observedCommitSha)
+      : repository.lastObservedCommitSha;
+  const observedIssuesSnapshotHash =
+    options?.observedIssuesSnapshotHash !== undefined
+      ? validateOptionalSha256(options.observedIssuesSnapshotHash, 'observedIssuesSnapshotHash')
+      : repository.lastObservedIssuesSnapshotHash;
+  const observedPullRequestsSnapshotHash =
+    options?.observedPullRequestsSnapshotHash !== undefined
+      ? validateOptionalSha256(
+          options.observedPullRequestsSnapshotHash,
+          'observedPullRequestsSnapshotHash'
+        )
+      : repository.lastObservedPullRequestsSnapshotHash;
+
   return Object.freeze({
     ...repository,
     refreshStatus: 'STALE',
-    lastRefreshedAt: options?.markedAt ?? repository.lastRefreshedAt ?? now()
+    lastRefreshedAt: options?.markedAt ?? repository.lastRefreshedAt ?? checkedAt,
+    lastStalenessCheckedAt: checkedAt,
+    ...(observedCommitSha !== undefined ? { lastObservedCommitSha: observedCommitSha } : {}),
+    ...(observedIssuesSnapshotHash !== undefined
+      ? { lastObservedIssuesSnapshotHash: observedIssuesSnapshotHash }
+      : {}),
+    ...(observedPullRequestsSnapshotHash !== undefined
+      ? { lastObservedPullRequestsSnapshotHash: observedPullRequestsSnapshotHash }
+      : {})
   });
 }
 

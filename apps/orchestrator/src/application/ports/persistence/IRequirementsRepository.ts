@@ -44,7 +44,9 @@ import type {
   InitiativeId,
   RegisteredRepository,
   RegisteredRepositoryId,
+  RepositoryContextSnapshot,
   RepositoryProvider,
+  RepositorySnapshotId,
   PlanningScope,
   InitiativeScope,
   DesignArtifactKind,
@@ -306,6 +308,20 @@ export interface IRequirementsRepository {
     options?: { readonly includeArchived?: boolean }
   ): Promise<readonly RegisteredRepository[]>;
   updateRegisteredRepository(repository: RegisteredRepository): Promise<void>;
+
+  saveRepositoryContextSnapshot(snapshot: RepositoryContextSnapshot): Promise<void>;
+  getRepositoryContextSnapshot(
+    id: RepositorySnapshotId | string,
+    productId?: ProductId | string
+  ): Promise<RepositoryContextSnapshot | undefined>;
+  listRepositoryContextSnapshots(
+    productId: ProductId | string,
+    repositoryId: RegisteredRepositoryId | string
+  ): Promise<readonly RepositoryContextSnapshot[]>;
+  getLatestRepositoryContextSnapshot(
+    productId: ProductId | string,
+    repositoryId: RegisteredRepositoryId | string
+  ): Promise<RepositoryContextSnapshot | undefined>;
 
   saveScopedBinaryObject(input: SaveScopedBinaryObjectInput): Promise<ScopedBinaryObjectRecord>;
   getScopedBinaryObject(

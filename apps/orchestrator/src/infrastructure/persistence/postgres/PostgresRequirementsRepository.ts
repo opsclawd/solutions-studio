@@ -73,6 +73,13 @@ import {
   type GovernanceApprovalStatus,
   type BacklogExportMapping,
   type BacklogExportMappingId,
+  createRepositoryContextSnapshot,
+  createRepositorySnapshotId,
+  type RepositoryContextSnapshot,
+  type RepositorySnapshotId,
+  type RepositorySnapshotManifest,
+  type RepositoryCapabilityMap,
+  type RepositoryDesignEvidence,
   type BacklogExportHistoryEntry,
   createBacklogExportMapping,
   createProduct,
@@ -608,6 +615,10 @@ export class PostgresRequirementsRepository
     last_verified_at: string | Date | null;
     last_refreshed_at: string | Date | null;
     last_verified_commit_sha: string | null;
+    last_observed_commit_sha: string | null;
+    last_observed_issues_snapshot_hash: string | null;
+    last_observed_pull_requests_snapshot_hash: string | null;
+    last_staleness_checked_at: string | Date | null;
     last_refresh_error_code: string | null;
     last_refresh_error_message: string | null;
     registered_at: string | Date;
@@ -633,6 +644,13 @@ export class PostgresRequirementsRepository
         ? createInstant(toIso(row.last_refreshed_at))
         : undefined,
       lastVerifiedCommitSha: row.last_verified_commit_sha ?? undefined,
+      lastObservedCommitSha: row.last_observed_commit_sha ?? undefined,
+      lastObservedIssuesSnapshotHash: row.last_observed_issues_snapshot_hash ?? undefined,
+      lastObservedPullRequestsSnapshotHash:
+        row.last_observed_pull_requests_snapshot_hash ?? undefined,
+      lastStalenessCheckedAt: row.last_staleness_checked_at
+        ? createInstant(toIso(row.last_staleness_checked_at))
+        : undefined,
       lastRefreshErrorCode: row.last_refresh_error_code ?? undefined,
       lastRefreshErrorMessage: row.last_refresh_error_message ?? undefined,
       registeredAt: createInstant(toIso(row.registered_at)),
@@ -650,9 +668,11 @@ export class PostgresRequirementsRepository
           id, product_id, provider, repository_slug, external_repository_id,
           default_branch, visibility, access_mode, status, refresh_status,
           last_verified_at, last_refreshed_at, last_verified_commit_sha,
+          last_observed_commit_sha, last_observed_issues_snapshot_hash,
+          last_observed_pull_requests_snapshot_hash, last_staleness_checked_at,
           last_refresh_error_code, last_refresh_error_message,
           registered_at, registered_by, archived_at, archived_by, archive_rationale
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20);`,
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24);`,
         [
           repository.id,
           repository.productId,
@@ -667,6 +687,10 @@ export class PostgresRequirementsRepository
           repository.lastVerifiedAt ?? null,
           repository.lastRefreshedAt ?? null,
           repository.lastVerifiedCommitSha ?? null,
+          repository.lastObservedCommitSha ?? null,
+          repository.lastObservedIssuesSnapshotHash ?? null,
+          repository.lastObservedPullRequestsSnapshotHash ?? null,
+          repository.lastStalenessCheckedAt ?? null,
           repository.lastRefreshErrorCode ?? null,
           repository.lastRefreshErrorMessage ?? null,
           repository.registeredAt,
@@ -713,6 +737,10 @@ export class PostgresRequirementsRepository
       last_verified_at: string | Date | null;
       last_refreshed_at: string | Date | null;
       last_verified_commit_sha: string | null;
+      last_observed_commit_sha: string | null;
+      last_observed_issues_snapshot_hash: string | null;
+      last_observed_pull_requests_snapshot_hash: string | null;
+      last_staleness_checked_at: string | Date | null;
       last_refresh_error_code: string | null;
       last_refresh_error_message: string | null;
       registered_at: string | Date;
@@ -745,6 +773,10 @@ export class PostgresRequirementsRepository
       last_verified_at: string | Date | null;
       last_refreshed_at: string | Date | null;
       last_verified_commit_sha: string | null;
+      last_observed_commit_sha: string | null;
+      last_observed_issues_snapshot_hash: string | null;
+      last_observed_pull_requests_snapshot_hash: string | null;
+      last_staleness_checked_at: string | Date | null;
       last_refresh_error_code: string | null;
       last_refresh_error_message: string | null;
       registered_at: string | Date;
@@ -784,6 +816,10 @@ export class PostgresRequirementsRepository
       last_verified_at: string | Date | null;
       last_refreshed_at: string | Date | null;
       last_verified_commit_sha: string | null;
+      last_observed_commit_sha: string | null;
+      last_observed_issues_snapshot_hash: string | null;
+      last_observed_pull_requests_snapshot_hash: string | null;
+      last_staleness_checked_at: string | Date | null;
       last_refresh_error_code: string | null;
       last_refresh_error_message: string | null;
       registered_at: string | Date;
@@ -806,11 +842,15 @@ export class PostgresRequirementsRepository
            last_verified_at = $8,
            last_refreshed_at = $9,
            last_verified_commit_sha = $10,
-           last_refresh_error_code = $11,
-           last_refresh_error_message = $12,
-           archived_at = $13,
-           archived_by = $14,
-           archive_rationale = $15
+           last_observed_commit_sha = $11,
+           last_observed_issues_snapshot_hash = $12,
+           last_observed_pull_requests_snapshot_hash = $13,
+           last_staleness_checked_at = $14,
+           last_refresh_error_code = $15,
+           last_refresh_error_message = $16,
+           archived_at = $17,
+           archived_by = $18,
+           archive_rationale = $19
        WHERE id = $1 AND product_id = $2;`,
       [
         repository.id,
@@ -823,6 +863,10 @@ export class PostgresRequirementsRepository
         repository.lastVerifiedAt ?? null,
         repository.lastRefreshedAt ?? null,
         repository.lastVerifiedCommitSha ?? null,
+        repository.lastObservedCommitSha ?? null,
+        repository.lastObservedIssuesSnapshotHash ?? null,
+        repository.lastObservedPullRequestsSnapshotHash ?? null,
+        repository.lastStalenessCheckedAt ?? null,
         repository.lastRefreshErrorCode ?? null,
         repository.lastRefreshErrorMessage ?? null,
         repository.archivedAt ?? null,
@@ -830,6 +874,210 @@ export class PostgresRequirementsRepository
         repository.archiveRationale ?? null
       ]
     );
+  }
+
+  // --- REPOSITORY CONTEXT SNAPSHOTS (WRITE-ONCE IMMUTABLE) ---
+
+  private mapRepositoryContextSnapshotRow(row: {
+    id: string;
+    product_id: string;
+    repository_id: string;
+    provider: string;
+    repository_slug: string;
+    branch: string;
+    commit_sha: string;
+    sequence_number: number;
+    previous_snapshot_id: string | null;
+    captured_at: string | Date;
+    captured_by: string;
+    manifest_digest: string;
+    payload_json:
+      | string
+      | {
+          manifest: RepositorySnapshotManifest;
+          capabilityMap: RepositoryCapabilityMap;
+          designEvidence: RepositoryDesignEvidence;
+        };
+  }): RepositoryContextSnapshot {
+    const toIso = (val: string | Date): string => (val instanceof Date ? val.toISOString() : val);
+    const payload =
+      typeof row.payload_json === 'string'
+        ? (JSON.parse(row.payload_json) as {
+            manifest: RepositorySnapshotManifest;
+            capabilityMap: RepositoryCapabilityMap;
+            designEvidence: RepositoryDesignEvidence;
+          })
+        : row.payload_json;
+    return createRepositoryContextSnapshot({
+      id: createRepositorySnapshotId(row.id),
+      productId: createProductId(row.product_id),
+      repositoryId: createRegisteredRepositoryId(row.repository_id),
+      provider: row.provider as RepositoryProvider,
+      repositorySlug: row.repository_slug,
+      branch: row.branch,
+      commitSha: row.commit_sha,
+      sequenceNumber: Number(row.sequence_number),
+      ...(row.previous_snapshot_id !== null
+        ? { previousSnapshotId: createRepositorySnapshotId(row.previous_snapshot_id) }
+        : {}),
+      capturedAt: createInstant(toIso(row.captured_at)),
+      capturedBy: createActorId(row.captured_by),
+      manifestDigest: row.manifest_digest,
+      manifest: payload.manifest,
+      capabilityMap: payload.capabilityMap,
+      designEvidence: payload.designEvidence
+    });
+  }
+
+  async saveRepositoryContextSnapshot(snapshot: RepositoryContextSnapshot): Promise<void> {
+    try {
+      await this.activeDb.query(
+        `INSERT INTO repository_context_snapshots (
+          id, product_id, repository_id, provider, repository_slug, branch,
+          commit_sha, sequence_number, previous_snapshot_id, captured_at, captured_by,
+          manifest_digest, completeness, design_evidence_status, analysis_mode, payload_json
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb);`,
+        [
+          snapshot.id,
+          snapshot.productId,
+          snapshot.repositoryId,
+          snapshot.provider,
+          snapshot.repositorySlug,
+          snapshot.branch,
+          snapshot.commitSha,
+          snapshot.sequenceNumber,
+          snapshot.previousSnapshotId ?? null,
+          snapshot.capturedAt,
+          snapshot.capturedBy,
+          snapshot.manifestDigest,
+          snapshot.manifest.completeness,
+          snapshot.designEvidence.status,
+          snapshot.manifest.modelMetadata.analysisMode,
+          JSON.stringify({
+            manifest: snapshot.manifest,
+            capabilityMap: snapshot.capabilityMap,
+            designEvidence: snapshot.designEvidence
+          })
+        ]
+      );
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        throw new ImmutableRecordConflictError(
+          `repository_context_snapshots/${snapshot.id}`,
+          `Repository context snapshot '${snapshot.id}' or sequence ${snapshot.sequenceNumber} already exists`
+        );
+      }
+      throw err;
+    }
+  }
+
+  async getRepositoryContextSnapshot(
+    id: RepositorySnapshotId | string,
+    productId?: ProductId | string
+  ): Promise<RepositoryContextSnapshot | undefined> {
+    assertSafeIdentifier(id, 'snapshotId');
+    const params: unknown[] = [id.trim()];
+    let sql = `SELECT * FROM repository_context_snapshots WHERE id = $1`;
+    if (productId !== undefined) {
+      assertSafeIdentifier(productId, 'productId');
+      sql += ` AND product_id = $2`;
+      params.push(productId.trim());
+    }
+    const result = await this.activeDb.query<{
+      id: string;
+      product_id: string;
+      repository_id: string;
+      provider: string;
+      repository_slug: string;
+      branch: string;
+      commit_sha: string;
+      sequence_number: number;
+      previous_snapshot_id: string | null;
+      captured_at: string | Date;
+      captured_by: string;
+      manifest_digest: string;
+      payload_json:
+        | string
+        | {
+            manifest: RepositorySnapshotManifest;
+            capabilityMap: RepositoryCapabilityMap;
+            designEvidence: RepositoryDesignEvidence;
+          };
+    }>(`${sql};`, params);
+    if (result.rows.length === 0) return undefined;
+    return this.mapRepositoryContextSnapshotRow(result.rows[0]);
+  }
+
+  async listRepositoryContextSnapshots(
+    productId: ProductId | string,
+    repositoryId: RegisteredRepositoryId | string
+  ): Promise<readonly RepositoryContextSnapshot[]> {
+    assertSafeIdentifier(productId, 'productId');
+    assertSafeIdentifier(repositoryId, 'repositoryId');
+    const result = await this.activeDb.query<{
+      id: string;
+      product_id: string;
+      repository_id: string;
+      provider: string;
+      repository_slug: string;
+      branch: string;
+      commit_sha: string;
+      sequence_number: number;
+      previous_snapshot_id: string | null;
+      captured_at: string | Date;
+      captured_by: string;
+      manifest_digest: string;
+      payload_json:
+        | string
+        | {
+            manifest: RepositorySnapshotManifest;
+            capabilityMap: RepositoryCapabilityMap;
+            designEvidence: RepositoryDesignEvidence;
+          };
+    }>(
+      `SELECT * FROM repository_context_snapshots
+       WHERE product_id = $1 AND repository_id = $2
+       ORDER BY sequence_number DESC;`,
+      [productId.trim(), repositoryId.trim()]
+    );
+    return Object.freeze(result.rows.map((r) => this.mapRepositoryContextSnapshotRow(r)));
+  }
+
+  async getLatestRepositoryContextSnapshot(
+    productId: ProductId | string,
+    repositoryId: RegisteredRepositoryId | string
+  ): Promise<RepositoryContextSnapshot | undefined> {
+    assertSafeIdentifier(productId, 'productId');
+    assertSafeIdentifier(repositoryId, 'repositoryId');
+    const result = await this.activeDb.query<{
+      id: string;
+      product_id: string;
+      repository_id: string;
+      provider: string;
+      repository_slug: string;
+      branch: string;
+      commit_sha: string;
+      sequence_number: number;
+      previous_snapshot_id: string | null;
+      captured_at: string | Date;
+      captured_by: string;
+      manifest_digest: string;
+      payload_json:
+        | string
+        | {
+            manifest: RepositorySnapshotManifest;
+            capabilityMap: RepositoryCapabilityMap;
+            designEvidence: RepositoryDesignEvidence;
+          };
+    }>(
+      `SELECT * FROM repository_context_snapshots
+       WHERE product_id = $1 AND repository_id = $2
+       ORDER BY sequence_number DESC
+       LIMIT 1;`,
+      [productId.trim(), repositoryId.trim()]
+    );
+    if (result.rows.length === 0) return undefined;
+    return this.mapRepositoryContextSnapshotRow(result.rows[0]);
   }
 
   // --- SCOPED BINARY OBJECTS ---
