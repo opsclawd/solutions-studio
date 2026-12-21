@@ -30,7 +30,9 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
       timeout: 120000,
       env: {
-        AUTH_PROVIDER: 'test'
+        AUTH_PROVIDER: 'test',
+        GENERATION_PROVIDER: 'fake',
+        ALLOW_FIXTURE_GENERATION_PROVIDER: 'true'
       }
     },
     {
