@@ -16,6 +16,7 @@ import type {
   GetContextManifestUseCase
 } from '../use-cases/product/ContextAssemblyUseCases.js';
 import type { CompileRequirementsUseCase } from '../use-cases/CompileRequirementsUseCase.js';
+import type { AnalyzeDiscoveryGapsUseCase } from '../use-cases/AnalyzeDiscoveryGapsUseCase.js';
 import { IncompleteCompilationContextError } from '../use-cases/CompileRequirementsErrors.js';
 import type {
   IJobStagePipeline,
@@ -74,9 +75,14 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
       stageOrder: 1
     },
     {
+      stageKey: 'analyze-gaps-and-contradictions',
+      stageLabel: 'Analyze cross-source gaps & contradictions',
+      stageOrder: 2
+    },
+    {
       stageKey: 'finalize-session-snapshot',
       stageLabel: 'Finalize discovery session snapshot',
-      stageOrder: 2
+      stageOrder: 3
     }
   ]);
 
@@ -84,7 +90,8 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
     private readonly requirementsRepo: IRequirementsRepository,
     private readonly assembleContextUseCase: AssembleProductContextUseCase,
     private readonly getContextManifestUseCase: GetContextManifestUseCase,
-    private readonly compileRequirementsUseCase: CompileRequirementsUseCase
+    private readonly compileRequirementsUseCase: CompileRequirementsUseCase,
+    private readonly analyzeDiscoveryGapsUseCase?: AnalyzeDiscoveryGapsUseCase
   ) {}
 
   async executeStage(
@@ -359,6 +366,67 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
         }),
         resultRefs,
         summary: `Compiled ${compileResult.acceptedRequirementRevisions.length} requirements (${stagedCount} staged, ${unchangedCount} unchanged) and ${compileResult.acceptedFindingIds.length} findings`
+      };
+    }
+
+    if (stage.stageKey === 'analyze-gaps-and-contradictions') {
+      if (job.scope.kind === 'product' || !this.analyzeDiscoveryGapsUseCase) {
+        return {
+          kind: 'completed',
+          outputDigest: sha256Json({
+            stage: stage.stageKey,
+            skipped: true,
+            scopeKind: job.scope.kind
+          }),
+          resultRefs: [],
+          summary: 'Cross-source gap analysis skipped for product-scoped discovery'
+        };
+      }
+
+      await context.reportProgress(
+        'Running cross-source gap, contradiction, and design-conflict analysis'
+      );
+
+      const manifestRef =
+        job.checkpoints.flatMap((c) => c.resultRefs).find((r) => r.kind === 'context-manifest') ??
+        (job.inputManifest.contextManifestId
+          ? { kind: 'context-manifest' as const, id: job.inputManifest.contextManifestId }
+          : undefined);
+
+      const loaded = manifestRef
+        ? await this.getContextManifestUseCase.execute({
+            productId: job.scope.productId,
+            manifestId: createContextManifestId(manifestRef.id)
+          })
+        : undefined;
+
+      const cfg = job.inputManifest.compilationConfig;
+      const analysis = await this.analyzeDiscoveryGapsUseCase.execute({
+        scope: job.scope,
+        ...(loaded
+          ? { contextManifest: loaded.manifest, resolvedContextEvidence: loaded.evidence }
+          : {}),
+        ...(cfg?.confirmedDesignObservations
+          ? { confirmedDesignObservations: cfg.confirmedDesignObservations }
+          : {}),
+        actorId: job.createdBy
+      });
+
+      const resultRefs: JobResultReference[] = analysis.findings.map((f) => ({
+        kind: 'candidate-finding' as const,
+        id: f.id,
+        label: `Candidate finding (${f.severity ?? 'blocker'})`
+      }));
+
+      return {
+        kind: 'completed',
+        outputDigest: sha256Json({
+          stage: stage.stageKey,
+          inputDigest: analysis.inputDigest,
+          findingIds: analysis.findings.map((f) => f.id)
+        }),
+        resultRefs,
+        summary: `Analyzed cross-source gaps: ${analysis.blockerCount} blocker(s), ${analysis.advisoryCount} advisory (${analysis.createdCount} created, ${analysis.supersededCount} superseded)`
       };
     }
 

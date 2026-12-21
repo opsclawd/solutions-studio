@@ -44,6 +44,11 @@ import {
   type SourceSelectionMode,
   type SourceStalenessLookupEntry
 } from '@solutions-studio/domain';
+import {
+  computeAnalysisInputDigest,
+  computeCanonicalFindingStableKey,
+  loadActivePolicyConstraintRevisions
+} from './findingIdentity.js';
 import type { ResolvedContextEvidence } from './product/ContextAssemblyUseCases.js';
 import type {
   IGenerationGateway,
@@ -583,6 +588,27 @@ export class CompileRequirementsUseCase {
     const reusedFindingIds: FindingId[] = [];
     const findingsToPersist: CandidateFinding[] = [];
 
+    const revIdToReqId = new Map<RequirementRevisionId, RequirementId>();
+    for (const rev of existingList) {
+      revIdToReqId.set(rev.id, rev.requirementId);
+    }
+    for (const rev of revisionsToPersist) {
+      revIdToReqId.set(rev.id, rev.requirementId);
+    }
+
+    const activePolicyRevisions = await loadActivePolicyConstraintRevisions(
+      this.repository,
+      input.scope
+    );
+    const stage1InputDigest = computeAnalysisInputDigest({
+      contextManifestHash: input.contextManifest?.contextHash,
+      sourceRevisionIds: input.sourceRevisionIds,
+      requirementRevisionIds: acceptedRequirementRevisions,
+      policyConstraintRevisionIds: activePolicyRevisions.map((p) => p.id),
+      repositorySnapshotId: input.contextManifest?.repositorySnapshot?.snapshotId,
+      confirmedDesignObservations: input.confirmedDesignObservations
+    });
+
     for (const item of validatedFindings) {
       const fp = this.findingFingerprint(
         item.dto.type,
@@ -600,12 +626,30 @@ export class CompileRequirementsUseCase {
       const findingUuid = randomUUID();
       const findingId = createFindingId(`FINDING-${findingUuid}`);
 
+      const affectedRequirementIds = item.affectedRequirementRevisions
+        .map((revId) => revIdToReqId.get(revId))
+        .filter((id): id is RequirementId => id !== undefined);
+      const stableKey = computeCanonicalFindingStableKey({
+        type: item.dto.type,
+        affectedRequirementIds,
+        evidence: item.refs,
+        ...(item.dto.subjectKey !== undefined ? { subjectKey: item.dto.subjectKey } : {})
+      });
+
       const finding = createCandidateFinding({
         id: findingId,
         type: item.dto.type,
         affectedRequirementRevisions: item.affectedRequirementRevisions,
         evidence: item.refs,
         discoveredBy: 'model',
+        analysisSource: 'compilation-model',
+        severity: item.dto.severity ?? 'blocker',
+        ...(item.dto.impact !== undefined ? { impact: item.dto.impact } : {}),
+        ...(item.dto.missingEvidence !== undefined
+          ? { missingEvidence: item.dto.missingEvidence }
+          : {}),
+        stableKey,
+        inputDigest: stage1InputDigest,
         disposition: 'OPEN',
         rationale: item.dto.rationale,
         scope: input.scope

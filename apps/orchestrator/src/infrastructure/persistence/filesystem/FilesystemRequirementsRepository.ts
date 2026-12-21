@@ -185,7 +185,11 @@ import {
   CandidateApprovalRecordDtoSchema,
   type BacklogExportMappingDto
 } from '@solutions-studio/contracts';
-import type { FindingDisposition } from '@solutions-studio/domain';
+import {
+  isBlockingCandidateFinding,
+  isLegacyScope,
+  type FindingDisposition
+} from '@solutions-studio/domain';
 import { computeContentHash, deriveLocatorIndex } from '../markdown/deriveLocatorIndex.js';
 import {
   writeJsonExclusive,
@@ -2552,6 +2556,19 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       actorId: raw.actorId ? createActorId(raw.actorId) : undefined,
       baselineId: raw.baselineId ? createRequirementsBaselineId(raw.baselineId) : undefined,
       originatingProjectionId: raw.originatingProjectionId,
+      severity: raw.severity,
+      impact: raw.impact,
+      missingEvidence: raw.missingEvidence,
+      stableKey: raw.stableKey,
+      inputDigest: raw.inputDigest,
+      priorityRank: raw.priorityRank,
+      analysisSource: raw.analysisSource,
+      supersedesFindingId: raw.supersedesFindingId
+        ? createFindingId(raw.supersedesFindingId)
+        : undefined,
+      supersededByFindingId: raw.supersededByFindingId
+        ? createFindingId(raw.supersededByFindingId)
+        : undefined,
       scope: recordScope
     });
   }
@@ -2855,6 +2872,31 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         })
       ) {
         throw new Error(`Cannot mutate immutable finding evidence during transition`);
+      }
+
+      if (current.severity !== finding.severity) {
+        throw new Error(`Cannot mutate immutable finding severity during transition`);
+      }
+      if (current.stableKey !== finding.stableKey) {
+        throw new Error(`Cannot mutate immutable finding stableKey during transition`);
+      }
+      if (current.inputDigest !== finding.inputDigest) {
+        throw new Error(`Cannot mutate immutable finding inputDigest during transition`);
+      }
+      if (current.analysisSource !== finding.analysisSource) {
+        throw new Error(`Cannot mutate immutable finding analysisSource during transition`);
+      }
+      if (current.impact !== finding.impact) {
+        throw new Error(`Cannot mutate immutable finding impact during transition`);
+      }
+      if (
+        (current.missingEvidence?.length ?? 0) !== (finding.missingEvidence?.length ?? 0) ||
+        !(current.missingEvidence ?? []).every((val, idx) => val === finding.missingEvidence?.[idx])
+      ) {
+        throw new Error(`Cannot mutate immutable finding missingEvidence during transition`);
+      }
+      if (current.supersedesFindingId !== finding.supersedesFindingId) {
+        throw new Error(`Cannot mutate immutable finding supersedesFindingId during transition`);
       }
 
       if (record.entityType !== 'finding') {
@@ -3240,7 +3282,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
       // Check open blocking findings against revision lineage closure
       const allFindings = await this.listCandidateFindings(effectiveScope);
-      const openFindings = allFindings.filter((f) => f.disposition === 'OPEN');
+      const openFindings = allFindings.filter((f) => isBlockingCandidateFinding(f));
       if (openFindings.length > 0) {
         const closure = new Set<string>();
         for (const revId of expectedLatestRevisionIds) {
@@ -3259,8 +3301,16 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
           }
         }
 
+        const includeScopeWideBlockers = !isLegacyScope(effectiveScope);
         const blockingMatches: BlockingFindingMatch[] = [];
         for (const f of openFindings) {
+          if (includeScopeWideBlockers && f.affectedRequirementRevisions.length === 0) {
+            blockingMatches.push({
+              ...f,
+              finding: f
+            });
+            continue;
+          }
           for (const aff of f.affectedRequirementRevisions) {
             if (closure.has(aff)) {
               blockingMatches.push({

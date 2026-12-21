@@ -1,5 +1,7 @@
 import type { z } from 'zod';
 import type {
+  AnalyzeDiscoverySessionRequestDtoSchema,
+  AnalyzeDiscoverySessionResponseDtoSchema,
   CompileDiscoverySessionRequestDtoSchema,
   CompileDiscoverySessionResponseDtoSchema,
   ConfirmedDesignObservationInputDtoSchema,
@@ -33,4 +35,10 @@ export type ListDiscoverySessionsResponseDto = z.infer<
 >;
 export type DiscoverySessionDetailResponseDto = z.infer<
   typeof DiscoverySessionDetailResponseDtoSchema
+>;
+export type AnalyzeDiscoverySessionRequestDto = z.infer<
+  typeof AnalyzeDiscoverySessionRequestDtoSchema
+>;
+export type AnalyzeDiscoverySessionResponseDto = z.infer<
+  typeof AnalyzeDiscoverySessionResponseDtoSchema
 >;

@@ -1,0 +1,40 @@
+{
+  "fixtureId": "false-positive-design-compliant-destructive-control",
+  "version": "1.0.0",
+  "title": "False-Positive Trap: Compliant Destructive Control",
+  "description": "Verifies that a destructive design control with explicit confirmation dialog, role check, and error handling does not trigger a false-positive ambiguity finding.",
+  "categories": ["false-positive-near-conflict"],
+  "canonicalMessyPackage": false,
+  "sources": [
+    {
+      "sourceRevisionId": "SPEC-DESIGN-OK-R1",
+      "sourceId": "SPEC-DESIGN-OK",
+      "sourceType": "knowledge-document",
+      "revision": 1,
+      "path": "source.md"
+    }
+  ],
+  "designObservations": [
+    {
+      "observationId": "OBS-COMP-1",
+      "sourceRevisionId": "SPEC-DESIGN-OK-R1",
+      "observedElement": "Archive Project Button",
+      "behavioralNote": "Opens confirmation dialog requiring admin role and displays error toast on failure"
+    }
+  ],
+  "expectedRequirements": [],
+  "expectedFindings": [],
+  "expectedNonFindings": [
+    {
+      "description": "Compliant destructive control with confirmation, role check, and error state",
+      "category": "false-positive-near-conflict",
+      "wouldBeType": "design-interaction-ambiguity",
+      "evidence": [
+        {
+          "sourceRevisionId": "SPEC-DESIGN-OK-R1",
+          "locator": "purpose#1.1"
+        }
+      ]
+    }
+  ]
+}

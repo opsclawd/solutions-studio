@@ -1,0 +1,55 @@
+{
+  "fixtureId": "design-policy-override-conflict",
+  "version": "1.0.0",
+  "title": "Design Observation Conflicting with Canonical Policy",
+  "description": "Tests that visual intent in a confirmed design observation cannot silently override canonical policy.",
+  "categories": ["design-policy-conflict"],
+  "canonicalMessyPackage": false,
+  "sources": [
+    {
+      "sourceRevisionId": "SPEC-DESIGN-POL-R1",
+      "sourceId": "SPEC-DESIGN-POL",
+      "sourceType": "knowledge-document",
+      "revision": 1,
+      "path": "source.md"
+    }
+  ],
+  "policyConstraints": [
+    {
+      "policyConstraintRevisionId": "POL-DEL-R1",
+      "policyConstraintId": "POL-DEL",
+      "revision": 1,
+      "statement": "All account deletion requests require dual admin approval and confirmation.",
+      "authorityReference": "SEC-POLICY-2026"
+    }
+  ],
+  "designObservations": [
+    {
+      "observationId": "OBS-BYPASS-1",
+      "sourceRevisionId": "SPEC-DESIGN-POL-R1",
+      "observedElement": "Single-click Delete Account link",
+      "behavioralNote": "Deletes account immediately on single-click without confirmation or approval"
+    }
+  ],
+  "expectedRequirements": [],
+  "expectedFindings": [
+    {
+      "findingKey": "FINDING-DESIGN-POL-01",
+      "category": "design-policy-conflict",
+      "type": "design-conflict",
+      "evidence": [
+        {
+          "sourceRevisionId": "POL-DEL-R1",
+          "locator": "policy:POL-DEL@r1"
+        },
+        {
+          "sourceRevisionId": "SPEC-DESIGN-POL-R1",
+          "locator": "design:DESIGN-FIXTURE@r1:screen:main#observation:OBS-BYPASS-1"
+        }
+      ],
+      "relatedRequirementKeys": [],
+      "rationale": "Visual intent cannot silently override canonical account deletion policy."
+    }
+  ],
+  "expectedNonFindings": []
+}

@@ -9,6 +9,10 @@ import type {
   RequirementsBaselineDtoSchema,
   ListRequirementsBaselinesResponseDtoSchema,
   CandidateFindingDtoSchema,
+  FindingSeveritySchema,
+  FindingAnalysisSourceSchema,
+  CrossSourceAnalysisFindingDtoSchema,
+  CrossSourceAnalysisResponseDtoSchema,
   InstantDtoSchema,
   SourceTypeSchema,
   RequirementCategorySchema,
@@ -105,7 +109,11 @@ export type RequirementsBaselineDto = z.infer<typeof RequirementsBaselineDtoSche
 export type ListRequirementsBaselinesResponseDto = z.infer<
   typeof ListRequirementsBaselinesResponseDtoSchema
 >;
+export type FindingSeverityDto = z.infer<typeof FindingSeveritySchema>;
+export type FindingAnalysisSourceDto = z.infer<typeof FindingAnalysisSourceSchema>;
 export type CandidateFindingDto = z.infer<typeof CandidateFindingDtoSchema>;
+export type CrossSourceAnalysisFindingDto = z.infer<typeof CrossSourceAnalysisFindingDtoSchema>;
+export type CrossSourceAnalysisResponseDto = z.infer<typeof CrossSourceAnalysisResponseDtoSchema>;
 export type CandidateRequirementDto = z.infer<typeof CandidateRequirementDtoSchema>;
 export type CandidateFindingResponseDto = z.infer<typeof CandidateFindingResponseDtoSchema>;
 export type CompiledRequirementsResponseDto = z.infer<typeof CompiledRequirementsResponseDtoSchema>;

@@ -106,7 +106,7 @@ describe('HTTP API: Discovery Sessions & Background Jobs', () => {
     expect(conflictRes.statusCode).toBe(409);
     expect(conflictRes.json().code).toBe('IDEMPOTENCY_CONFLICT');
 
-    // Run worker once -> completes all 3 baseline discovery stages
+    // Run worker once -> completes all 4 baseline discovery stages
     await composed.backgroundJobWorker.runOnce();
 
     const detailRes = await server.inject({
@@ -117,7 +117,7 @@ describe('HTTP API: Discovery Sessions & Background Jobs', () => {
     expect(detailRes.statusCode).toBe(200);
     expect(detailRes.json().session.status).toBe('completed');
     expect(detailRes.json().latestJob.status).toBe('succeeded');
-    expect(detailRes.json().latestJob.checkpoints).toHaveLength(3);
+    expect(detailRes.json().latestJob.checkpoints).toHaveLength(4);
     expect(detailRes.json().attempts).toHaveLength(1);
 
     // Simulate process restart against same storeDir

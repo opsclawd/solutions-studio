@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
+  AnalyzeDiscoverySessionRequestDtoSchema,
   CompileDiscoverySessionRequestDtoSchema,
   DiscoverySessionStatusSchema,
   StartDiscoverySessionRequestDtoSchema
@@ -8,17 +9,20 @@ import {
 import { InvalidScopeError } from '@solutions-studio/domain';
 import type { IAuthorizationPolicy } from '../../application/ports/identity/IAuthorizationPolicy.js';
 import type {
+  AnalyzeDiscoverySessionUseCase,
   CompileDiscoverySessionUseCase,
   GetDiscoverySessionUseCase,
   ListDiscoverySessionsUseCase,
   StartDiscoverySessionUseCase
 } from '../../application/use-cases/discovery/DiscoverySessionUseCases.js';
+import { mapCandidateFindingToDto } from '../dto-mappers.js';
 
 export interface DiscoverySessionsRoutesOptions {
   readonly startDiscoverySessionUseCase: StartDiscoverySessionUseCase;
   readonly compileDiscoverySessionUseCase: CompileDiscoverySessionUseCase;
   readonly listDiscoverySessionsUseCase: ListDiscoverySessionsUseCase;
   readonly getDiscoverySessionUseCase: GetDiscoverySessionUseCase;
+  readonly analyzeDiscoverySessionUseCase?: AnalyzeDiscoverySessionUseCase;
   readonly authorizer?: IAuthorizationPolicy;
 }
 
@@ -194,6 +198,50 @@ export async function discoverySessionsRoutes(
       productId: params.productId,
       sessionId: params.sessionId
     });
-    return reply.status(200).send(detail);
+    return reply.status(200).send({
+      ...detail,
+      ...(detail.compiledFindings !== undefined
+        ? { compiledFindings: detail.compiledFindings.map(mapCandidateFindingToDto) }
+        : {}),
+      ...(detail.supersededFindings !== undefined
+        ? { supersededFindings: detail.supersededFindings.map(mapCandidateFindingToDto) }
+        : {})
+    });
   });
+
+  if (options.analyzeDiscoverySessionUseCase) {
+    const analyzeUseCase = options.analyzeDiscoverySessionUseCase;
+    app.post(
+      '/api/products/:productId/discovery-sessions/:sessionId/analyze',
+      async (request, reply) => {
+        if (options.authorizer) {
+          options.authorizer.authorize(request.actor!, 'product:manage');
+        }
+        const params = SessionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const body = AnalyzeDiscoverySessionRequestDtoSchema.parse(request.body ?? {});
+        const result = await analyzeUseCase.execute({
+          productId: params.productId,
+          sessionId: params.sessionId,
+          ...(body.runIndependentPass !== undefined
+            ? { runIndependentPass: body.runIndependentPass }
+            : {}),
+          actor: request.actor!
+        });
+        return reply.status(200).send({
+          sessionId: result.sessionId,
+          scope: result.scope,
+          inputDigest: result.inputDigest,
+          findings: result.findings.map(mapCandidateFindingToDto),
+          supersededFindings: result.supersededFindings.map(mapCandidateFindingToDto),
+          createdCount: result.createdCount,
+          reusedCount: result.reusedCount,
+          supersededCount: result.supersededCount,
+          respectedResolvedCount: result.respectedResolvedCount,
+          blockerCount: result.blockerCount,
+          advisoryCount: result.advisoryCount
+        });
+      }
+    );
+  }
 }

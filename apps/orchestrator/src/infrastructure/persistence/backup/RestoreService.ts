@@ -702,8 +702,10 @@ export class RestoreService {
           `INSERT INTO candidate_findings (
              id, type, affected_requirement_revisions, evidence, discovered_by,
              disposition, rationale, actor_id, baseline_id, originating_projection_id,
+             severity, impact, missing_evidence, stable_key, input_digest,
+             priority_rank, analysis_source, supersedes_finding_id, superseded_by_finding_id,
              version, product_id, initiative_id
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22);`,
           [
             row.id,
             row.type,
@@ -715,6 +717,17 @@ export class RestoreService {
             row.actor_id ?? null,
             row.baseline_id ?? null,
             row.originating_projection_id ?? null,
+            row.severity ?? null,
+            row.impact ?? null,
+            row.missing_evidence !== null && row.missing_evidence !== undefined
+              ? jsonCol(row.missing_evidence)
+              : null,
+            row.stable_key ?? null,
+            row.input_digest ?? null,
+            row.priority_rank ?? null,
+            row.analysis_source ?? null,
+            row.supersedes_finding_id ?? null,
+            row.superseded_by_finding_id ?? null,
             row.version ?? 1,
             row.product_id ?? LEGACY_PRODUCT_ID,
             row.initiative_id ?? LEGACY_INITIATIVE_ID

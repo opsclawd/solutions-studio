@@ -152,5 +152,24 @@ export const DiscoverySessionDetailResponseDtoSchema = z.object({
   latestJob: BackgroundJobDtoSchema.optional(),
   attempts: z.array(BackgroundJobAttemptDtoSchema),
   compiledRequirements: z.array(RequirementRevisionDtoSchema).optional(),
-  compiledFindings: z.array(CandidateFindingDtoSchema).optional()
+  compiledFindings: z.array(CandidateFindingDtoSchema).optional(),
+  supersededFindings: z.array(CandidateFindingDtoSchema).optional()
+});
+
+export const AnalyzeDiscoverySessionRequestDtoSchema = z.object({
+  runIndependentPass: z.boolean().optional()
+});
+
+export const AnalyzeDiscoverySessionResponseDtoSchema = z.object({
+  sessionId: NonEmptyIdSchema,
+  scope: PlanningScopeDtoSchema,
+  inputDigest: Sha256DtoSchema,
+  findings: z.array(CandidateFindingDtoSchema),
+  supersededFindings: z.array(CandidateFindingDtoSchema),
+  createdCount: z.number().int().nonnegative(),
+  reusedCount: z.number().int().nonnegative(),
+  supersededCount: z.number().int().nonnegative(),
+  respectedResolvedCount: z.number().int().nonnegative(),
+  blockerCount: z.number().int().nonnegative(),
+  advisoryCount: z.number().int().nonnegative()
 });

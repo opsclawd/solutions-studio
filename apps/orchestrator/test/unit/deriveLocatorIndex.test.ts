@@ -280,10 +280,15 @@ Additional content block.`;
           }
         }
 
-        // Check findings
+        // Check findings (skip non-markdown synthetic locators such as design:/policy:/repo:)
         for (const f of expectedJson.expectedFindings ?? []) {
           for (const ev of f.evidence ?? []) {
-            if (ev.sourceRevisionId === src.sourceRevisionId) {
+            if (
+              ev.sourceRevisionId === src.sourceRevisionId &&
+              !ev.locator.startsWith('design:') &&
+              !ev.locator.startsWith('policy:') &&
+              !ev.locator.startsWith('repo:')
+            ) {
               testedLocatorsCount++;
               expect(
                 derivedLocatorSet.has(ev.locator),

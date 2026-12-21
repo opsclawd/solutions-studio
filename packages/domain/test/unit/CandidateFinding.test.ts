@@ -79,7 +79,9 @@ describe('CandidateFinding', () => {
         type: 'missing-authorization',
         discoveredBy: 'heuristic',
         disposition,
-        rationale: disposition !== 'OPEN' ? 'Auditable rationale' : undefined
+        rationale: disposition !== 'OPEN' ? 'Auditable rationale' : undefined,
+        supersededByFindingId:
+          disposition === 'SUPERSEDED' ? createFindingId('FINDING-SUCCESSOR') : undefined
       });
       expect(finding.disposition).toBe(disposition);
     }

@@ -630,8 +630,10 @@ export class LocalStoreMigrationService {
             `INSERT INTO candidate_findings (
                id, type, affected_requirement_revisions, evidence, discovered_by,
                disposition, rationale, actor_id, baseline_id, originating_projection_id,
+               severity, impact, missing_evidence, stable_key, input_digest,
+               priority_rank, analysis_source, supersedes_finding_id, superseded_by_finding_id,
                version, product_id, initiative_id
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11, $12)
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 1, $20, $21)
              ON CONFLICT (id) DO NOTHING;`,
             [
               finding.id,
@@ -644,6 +646,17 @@ export class LocalStoreMigrationService {
               finding.actorId ?? null,
               finding.baselineId ?? null,
               finding.originatingProjectionId ?? null,
+              finding.severity ?? null,
+              finding.impact ?? null,
+              finding.missingEvidence !== undefined
+                ? JSON.stringify(finding.missingEvidence)
+                : null,
+              finding.stableKey ?? null,
+              finding.inputDigest ?? null,
+              finding.priorityRank ?? null,
+              finding.analysisSource ?? null,
+              finding.supersedesFindingId ?? null,
+              finding.supersededByFindingId ?? null,
               fScope.productId,
               fScope.initiativeId
             ]

@@ -1,4 +1,6 @@
 import type {
+  AnalyzeDiscoverySessionRequestDto,
+  AnalyzeDiscoverySessionResponseDto,
   BackgroundJobDetailResponseDto,
   BackgroundJobDto,
   CancelBackgroundJobRequestDto,
@@ -83,6 +85,22 @@ export async function getDiscoverySession(
   return apiClient<DiscoverySessionDetailResponseDto>(
     `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}`,
     { scope: { productId, ...(initiativeId ? { initiativeId } : {}) } }
+  );
+}
+
+export async function analyzeDiscoverySession(
+  productId: string,
+  sessionId: string,
+  body: AnalyzeDiscoverySessionRequestDto = {},
+  initiativeId?: string
+): Promise<AnalyzeDiscoverySessionResponseDto> {
+  return apiClient<AnalyzeDiscoverySessionResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/analyze`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
+    }
   );
 }
 

@@ -1,0 +1,62 @@
+{
+  "fixtureId": "capability-overlap-existing-repo",
+  "version": "1.0.0",
+  "title": "Existing Repository Capability Overlap",
+  "description": "Tests detection of overlap between an intended requirement and an observed repository capability.",
+  "categories": ["existing-capability-overlap"],
+  "canonicalMessyPackage": false,
+  "sources": [
+    {
+      "sourceRevisionId": "SPEC-CAP-OVL-R1",
+      "sourceId": "SPEC-CAP-OVL",
+      "sourceType": "knowledge-document",
+      "revision": 1,
+      "path": "source.md"
+    }
+  ],
+  "repositorySnapshot": {
+    "id": "SNAP-CAP-1",
+    "capabilities": [
+      {
+        "id": "CAP-WEBHOOK",
+        "kind": "observed_implementation",
+        "title": "Webhook delivery retry queue",
+        "summary": "Existing webhook delivery retry queue worker in src/webhooks/retryQueue.ts",
+        "locator": "repo:SNAP-CAP-1:file:src/webhooks/retryQueue.ts"
+      }
+    ]
+  },
+  "expectedRequirements": [
+    {
+      "requirementKey": "REQ-CAP-01",
+      "category": "business-rule",
+      "origin": "EXPLICIT",
+      "evidence": [
+        {
+          "sourceRevisionId": "SPEC-CAP-OVL-R1",
+          "locator": "purpose#1.1"
+        }
+      ]
+    }
+  ],
+  "expectedFindings": [
+    {
+      "findingKey": "FINDING-CAP-01",
+      "category": "existing-capability-overlap",
+      "type": "capability-overlap",
+      "evidence": [
+        {
+          "sourceRevisionId": "SPEC-CAP-OVL-R1",
+          "locator": "purpose#1.1"
+        },
+        {
+          "sourceRevisionId": "SNAP-CAP-1",
+          "locator": "repo:SNAP-CAP-1:file:src/webhooks/retryQueue.ts"
+        }
+      ],
+      "relatedRequirementKeys": ["REQ-CAP-01"],
+      "rationale": "Intended requirement overlaps with existing observed repository capability."
+    }
+  ],
+  "expectedNonFindings": []
+}

@@ -8,7 +8,6 @@ import {
   createContextManifestId,
   createDiscoverySession,
   createDiscoverySessionId,
-  createFindingId,
   createIdempotencyKey,
   createInitiativeId,
   createInitiativeScope,
@@ -25,11 +24,13 @@ import {
   isReservedLegacyProductId,
   LegacyScopeAssignmentError,
   MAX_DISCOVERY_INTENT_SUMMARY_LENGTH,
+  rankCandidateFindings,
   type AuthenticatedActor,
   type BackgroundJob,
   type BackgroundJobAttempt,
   type CandidateFinding,
   type ConfirmedDesignObservation,
+  type ContextManifest,
   type DiscoverySession,
   type DiscoverySessionStatus,
   type Instant,
@@ -51,6 +52,14 @@ import type { IRequirementsRepository } from '../../ports/persistence/IRequireme
 import type { BackgroundJobWorker } from '../../jobs/BackgroundJobWorker.js';
 import { sanitizeJobMessage } from '../../jobs/JobFailureClassifier.js';
 import { UnknownContextManifestError } from '../product/ContextAssemblyErrors.js';
+import type {
+  GetContextManifestUseCase,
+  ResolvedContextEvidence
+} from '../product/ContextAssemblyUseCases.js';
+import type {
+  AnalyzeDiscoveryGapsResult,
+  AnalyzeDiscoveryGapsUseCase
+} from '../AnalyzeDiscoveryGapsUseCase.js';
 import { UnknownInitiativeError, UnknownProductError } from '../product/ProductErrors.js';
 import { resolveSourceIntakeLimits } from '../product/SourceUseCases.js';
 
@@ -561,7 +570,7 @@ export class StartDiscoverySessionUseCase {
       sessionId,
       ...(idempotencyKey ? { idempotencyKey } : {}),
       inputManifest,
-      totalStages: 3,
+      totalStages: 4,
       initialStageKey: 'validate-scope-and-inputs',
       initialStageLabel: 'Validate scope & pinned context',
       createdBy: input.actor.id,
@@ -784,7 +793,7 @@ export class CompileDiscoverySessionUseCase {
       sessionId: session.id,
       ...(idempotencyKey ? { idempotencyKey } : {}),
       inputManifest,
-      totalStages: 3,
+      totalStages: 4,
       initialStageKey: 'validate-scope-and-inputs',
       initialStageLabel: 'Validate scope & pinned context',
       createdBy: input.actor.id,
@@ -852,6 +861,7 @@ export class GetDiscoverySessionUseCase {
     readonly attempts: readonly BackgroundJobAttempt[];
     readonly compiledRequirements?: readonly RequirementRevision[];
     readonly compiledFindings?: readonly CandidateFinding[];
+    readonly supersededFindings?: readonly CandidateFinding[];
   }> {
     const productId = createProductId(input.productId);
     const sessionId = createDiscoverySessionId(input.sessionId);
@@ -874,9 +884,6 @@ export class GetDiscoverySessionUseCase {
     const reqRevIds = Array.from(
       new Set(refs.filter((r) => r.kind === 'requirement-revision').map((r) => r.id))
     );
-    const findingIds = Array.from(
-      new Set(refs.filter((r) => r.kind === 'candidate-finding').map((r) => r.id))
-    );
 
     const compiledRequirements: RequirementRevision[] = [];
     for (const id of reqRevIds) {
@@ -889,23 +896,91 @@ export class GetDiscoverySessionUseCase {
       }
     }
 
-    const compiledFindings: CandidateFinding[] = [];
-    for (const id of findingIds) {
-      const finding = await this.deps.requirementsRepository.getCandidateFinding(
-        createFindingId(id),
-        session.scope
-      );
-      if (finding) {
-        compiledFindings.push(finding);
-      }
-    }
+    const allScopeFindings = await this.deps.requirementsRepository.listCandidateFindings(
+      session.scope
+    );
+    const compiledFindings = rankCandidateFindings(
+      allScopeFindings.filter((f) => f.disposition !== 'SUPERSEDED')
+    );
+    const supersededFindings = allScopeFindings.filter((f) => f.disposition === 'SUPERSEDED');
 
     return {
       session,
       latestJob,
       attempts,
       compiledRequirements,
-      compiledFindings
+      compiledFindings,
+      supersededFindings
+    };
+  }
+}
+
+export class AnalyzeDiscoverySessionUseCase {
+  constructor(
+    private readonly deps: DiscoveryUseCaseDeps & {
+      readonly analyzeDiscoveryGapsUseCase: AnalyzeDiscoveryGapsUseCase;
+      readonly getContextManifestUseCase?: GetContextManifestUseCase;
+    }
+  ) {}
+
+  async execute(input: {
+    readonly productId: string;
+    readonly sessionId: string;
+    readonly runIndependentPass?: boolean;
+    readonly actor: AuthenticatedActor;
+  }): Promise<AnalyzeDiscoveryGapsResult & { readonly sessionId: string }> {
+    const productId = createProductId(input.productId);
+    const sessionId = createDiscoverySessionId(input.sessionId);
+    const session = await this.deps.jobRepository.getDiscoverySession(sessionId, productId);
+    if (!session) {
+      throw new DiscoverySessionNotFoundError(sessionId);
+    }
+    if (session.scope.kind !== 'initiative') {
+      throw new DomainError(
+        `Cross-source gap analysis requires an initiative-scoped discovery session`
+      );
+    }
+
+    const latestJob = session.latestJobId
+      ? await this.deps.jobRepository.getJob(session.latestJobId, productId)
+      : undefined;
+
+    const manifestRef =
+      latestJob?.checkpoints
+        .flatMap((c) => c.resultRefs)
+        .find((r) => r.kind === 'context-manifest') ??
+      (latestJob?.inputManifest.contextManifestId
+        ? { kind: 'context-manifest' as const, id: latestJob.inputManifest.contextManifestId }
+        : undefined);
+
+    let contextManifest: ContextManifest | undefined;
+    let resolvedContextEvidence: ResolvedContextEvidence | undefined;
+    if (manifestRef && this.deps.getContextManifestUseCase) {
+      const loaded = await this.deps.getContextManifestUseCase.execute({
+        productId: session.scope.productId,
+        manifestId: createContextManifestId(manifestRef.id)
+      });
+      contextManifest = loaded.manifest;
+      resolvedContextEvidence = loaded.evidence;
+    }
+
+    const confirmedDesignObservations =
+      latestJob?.inputManifest.compilationConfig?.confirmedDesignObservations;
+
+    const result = await this.deps.analyzeDiscoveryGapsUseCase.execute({
+      scope: session.scope,
+      ...(contextManifest !== undefined ? { contextManifest } : {}),
+      ...(resolvedContextEvidence !== undefined ? { resolvedContextEvidence } : {}),
+      ...(confirmedDesignObservations !== undefined ? { confirmedDesignObservations } : {}),
+      ...(input.runIndependentPass !== undefined
+        ? { runIndependentPass: input.runIndependentPass }
+        : {}),
+      actorId: input.actor.id
+    });
+
+    return {
+      sessionId: session.id,
+      ...result
     };
   }
 }

@@ -151,8 +151,10 @@ import {
   ListBackgroundJobsUseCase,
   GetBackgroundJobUseCase,
   CancelBackgroundJobUseCase,
-  ResumeBackgroundJobUseCase
+  ResumeBackgroundJobUseCase,
+  AnalyzeDiscoverySessionUseCase
 } from '../application/use-cases/discovery/DiscoverySessionUseCases.js';
+import { AnalyzeDiscoveryGapsUseCase } from '../application/use-cases/AnalyzeDiscoveryGapsUseCase.js';
 import { buildServer } from './server.js';
 
 export interface ComposeHttpServerOptions {
@@ -278,6 +280,7 @@ export interface ComposedHttpServer {
   readonly compileDiscoverySessionUseCase: CompileDiscoverySessionUseCase;
   readonly listDiscoverySessionsUseCase: ListDiscoverySessionsUseCase;
   readonly getDiscoverySessionUseCase: GetDiscoverySessionUseCase;
+  readonly analyzeDiscoverySessionUseCase: AnalyzeDiscoverySessionUseCase;
   readonly listBackgroundJobsUseCase: ListBackgroundJobsUseCase;
   readonly getBackgroundJobUseCase: GetBackgroundJobUseCase;
   readonly cancelBackgroundJobUseCase: CancelBackgroundJobUseCase;
@@ -708,11 +711,17 @@ export function composeOrchestratorHttpServer(
       ? new PostgresBackgroundJobRepository(dbClient)
       : new FilesystemBackgroundJobRepository(storeDir));
 
+  const analyzeDiscoveryGapsUseCase = new AnalyzeDiscoveryGapsUseCase(
+    repository,
+    generationGateway
+  );
+
   const discoveryPipeline = new DiscoveryCompilationStagePipeline(
     repository,
     assembleProductContextUseCase,
     getContextManifestUseCase,
-    compileUseCase
+    compileUseCase,
+    analyzeDiscoveryGapsUseCase
   );
   const backgroundJobWorker = new BackgroundJobWorker({
     jobRepository,
@@ -735,6 +744,11 @@ export function composeOrchestratorHttpServer(
   const compileDiscoverySessionUseCase = new CompileDiscoverySessionUseCase(discoveryUseCaseDeps);
   const listDiscoverySessionsUseCase = new ListDiscoverySessionsUseCase(discoveryUseCaseDeps);
   const getDiscoverySessionUseCase = new GetDiscoverySessionUseCase(discoveryUseCaseDeps);
+  const analyzeDiscoverySessionUseCase = new AnalyzeDiscoverySessionUseCase({
+    ...discoveryUseCaseDeps,
+    analyzeDiscoveryGapsUseCase,
+    getContextManifestUseCase
+  });
   const listBackgroundJobsUseCase = new ListBackgroundJobsUseCase(discoveryUseCaseDeps);
   const getBackgroundJobUseCase = new GetBackgroundJobUseCase(discoveryUseCaseDeps);
   const cancelBackgroundJobUseCase = new CancelBackgroundJobUseCase(discoveryUseCaseDeps);
@@ -830,6 +844,7 @@ export function composeOrchestratorHttpServer(
       compileDiscoverySessionUseCase,
       listDiscoverySessionsUseCase,
       getDiscoverySessionUseCase,
+      analyzeDiscoverySessionUseCase,
       listBackgroundJobsUseCase,
       getBackgroundJobUseCase,
       cancelBackgroundJobUseCase,
@@ -914,6 +929,7 @@ export function composeOrchestratorHttpServer(
     compileDiscoverySessionUseCase,
     listDiscoverySessionsUseCase,
     getDiscoverySessionUseCase,
+    analyzeDiscoverySessionUseCase,
     listBackgroundJobsUseCase,
     getBackgroundJobUseCase,
     cancelBackgroundJobUseCase,
