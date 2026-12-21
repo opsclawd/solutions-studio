@@ -9,7 +9,9 @@ import type {
   CandidateFindingDto,
   ClarificationProposalDto,
   ContextManifestSummaryDto,
+  DecisionQueueReadinessSummaryDto,
   DiscoverySessionDto,
+  FounderDecisionRecordDto,
   NonDecisionRemediationPathDto,
   RequirementRevisionDto
 } from '@solutions-studio/contracts';
@@ -25,6 +27,7 @@ import {
   resumeBackgroundJob,
   startDiscoverySession
 } from '../api/discoveryApi';
+import { FounderDecisionQueue } from './FounderDecisionQueue';
 import { JobProgressPanel } from './JobProgressPanel';
 
 export interface DiscoveryWorkspaceProps {
@@ -74,6 +77,10 @@ export function DiscoveryWorkspace({
   const [remediationPaths, setRemediationPaths] = useState<
     readonly NonDecisionRemediationPathDto[]
   >([]);
+  const [decisionReadiness, setDecisionReadiness] = useState<
+    DecisionQueueReadinessSummaryDto | undefined
+  >(undefined);
+  const [founderDecisions, setFounderDecisions] = useState<readonly FounderDecisionRecordDto[]>([]);
   const [analyzingGaps, setAnalyzingGaps] = useState(false);
   const [generatingProposals, setGeneratingProposals] = useState(false);
 
@@ -131,6 +138,8 @@ export function DiscoveryWorkspace({
         setClarificationProposals(detail.clarificationProposals ?? []);
         setHistoricalProposals(detail.historicalProposals ?? []);
         setRemediationPaths(detail.remediationPaths ?? []);
+        setDecisionReadiness(detail.decisionReadiness);
+        setFounderDecisions(detail.founderDecisions ?? []);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load discovery session detail');
       }
@@ -742,208 +751,20 @@ export function DiscoveryWorkspace({
                       )}
                     </div>
 
-                    <div
-                      data-testid="clarification-proposals-section"
-                      className="pt-4 border-t border-gray-200 space-y-3"
-                    >
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <h4 className="text-xs font-bold uppercase tracking-wide text-gray-700">
-                            Clarification Proposals ({clarificationProposals.length})
-                          </h4>
-                          <p className="text-[11px] text-gray-500">
-                            Read-only inspection of grouped founder decision requests and
-                            remediation paths.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          data-testid="generate-proposals-btn"
-                          onClick={handleGenerateProposals}
-                          disabled={generatingProposals}
-                          className="px-2.5 py-1 text-xs font-semibold rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 disabled:opacity-50"
-                        >
-                          {generatingProposals ? 'Generating...' : 'Generate Proposals'}
-                        </button>
-                      </div>
-
-                      {clarificationProposals.length === 0 ? (
-                        <p className="text-xs text-gray-500">No active clarification proposals.</p>
-                      ) : (
-                        <ul className="space-y-3" data-testid="clarification-proposals-list">
-                          {clarificationProposals.map((proposal) => (
-                            <li
-                              key={proposal.id}
-                              data-testid={`clarification-proposal-${proposal.id}`}
-                              className="p-3 border border-indigo-200 bg-indigo-50/30 rounded-lg space-y-2"
-                            >
-                              <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                                <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold">
-                                  {proposal.status}
-                                </span>
-                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
-                                  Recommendation: {proposal.recommendationStatus}
-                                </span>
-                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
-                                  {proposal.authorityClass}
-                                </span>
-                                {proposal.isDesignRelated && proposal.designResolutionImpact && (
-                                  <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold">
-                                    Design Impact: {proposal.designResolutionImpact}
-                                  </span>
-                                )}
-                                <span className="font-mono text-gray-400 ml-auto">
-                                  {proposal.id}
-                                </span>
-                              </div>
-
-                              <p className="text-sm font-semibold text-gray-900">
-                                {proposal.question}
-                              </p>
-                              <p className="text-xs text-gray-700">
-                                <span className="font-semibold">Why Material:</span>{' '}
-                                {proposal.whyMaterial}
-                              </p>
-                              <p className="text-xs text-gray-600">
-                                <span className="font-semibold">Affected Scope:</span>{' '}
-                                {proposal.affectedScopeSummary}
-                              </p>
-
-                              {proposal.designReferences.length > 0 && (
-                                <div className="text-[11px] text-purple-800 font-mono">
-                                  Design Refs:{' '}
-                                  {proposal.designReferences
-                                    .map(
-                                      (d) =>
-                                        `${d.designArtifactId}@r${d.revisionNumber}${
-                                          d.screenId ? `#${d.screenId}` : ''
-                                        }${d.regionRef ? `/${d.regionRef}` : ''}`
-                                    )
-                                    .join(', ')}
-                                </div>
-                              )}
-
-                              <div className="space-y-1">
-                                <div className="text-[11px] font-semibold text-gray-700">
-                                  Established Facts
-                                </div>
-                                <ul className="list-disc pl-4 text-xs text-gray-700 space-y-0.5">
-                                  {proposal.establishedFacts.map((fact, idx) => (
-                                    <li key={idx}>
-                                      {fact.statement}{' '}
-                                      <span className="font-mono text-[10px] text-gray-500">
-                                        (
-                                        {fact.evidence
-                                          .map((e) => `${e.sourceRevisionId}:${e.locator}`)
-                                          .join(', ')}
-                                        )
-                                      </span>
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-
-                              {proposal.explicitAssumptions.length > 0 && (
-                                <div className="space-y-1">
-                                  <div className="text-[11px] font-semibold text-gray-700">
-                                    Explicit Assumptions
-                                  </div>
-                                  <ul className="list-disc pl-4 text-xs text-gray-600 space-y-0.5">
-                                    {proposal.explicitAssumptions.map((assumption, idx) => (
-                                      <li key={idx}>{assumption}</li>
-                                    ))}
-                                  </ul>
-                                </div>
-                              )}
-
-                              <div className="space-y-1">
-                                <div className="text-[11px] font-semibold text-gray-700">
-                                  Alternatives ({proposal.alternatives.length})
-                                </div>
-                                <ul className="space-y-1">
-                                  {proposal.alternatives.map((alt) => {
-                                    const isRec = alt.id === proposal.recommendedAlternativeId;
-                                    return (
-                                      <li
-                                        key={alt.id}
-                                        className={`p-2 rounded border text-xs ${
-                                          isRec
-                                            ? 'border-indigo-300 bg-white'
-                                            : 'border-gray-200 bg-white/70'
-                                        }`}
-                                      >
-                                        <div className="flex items-center gap-2 font-semibold text-gray-900">
-                                          <span>{alt.label}</span>
-                                          {isRec && (
-                                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px]">
-                                              Proposed Recommendation
-                                            </span>
-                                          )}
-                                          {alt.designAction && (
-                                            <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 text-[10px] font-mono">
-                                              {alt.designAction}
-                                            </span>
-                                          )}
-                                        </div>
-                                        <p className="text-gray-700 mt-0.5">{alt.description}</p>
-                                      </li>
-                                    );
-                                  })}
-                                </ul>
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-
-                      {remediationPaths.length > 0 && (
-                        <div className="space-y-2 pt-2" data-testid="remediation-paths-section">
-                          <h5 className="text-xs font-bold uppercase tracking-wide text-gray-700">
-                            Non-Decision Remediation Paths ({remediationPaths.length})
-                          </h5>
-                          <ul className="space-y-2">
-                            {remediationPaths.map((rem) => (
-                              <li
-                                key={rem.id}
-                                data-testid={`remediation-path-${rem.id}`}
-                                className="p-2.5 border border-amber-200 bg-amber-50/40 rounded-lg text-xs space-y-1"
-                              >
-                                <div className="flex items-center gap-2">
-                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-[11px]">
-                                    {rem.remediationKind}
-                                  </span>
-                                  <span className="font-mono text-[11px] text-gray-500">
-                                    Finding: {rem.findingId}
-                                  </span>
-                                </div>
-                                <p className="font-medium text-gray-900">{rem.actionRequired}</p>
-                                <p className="text-gray-600">{rem.rationale}</p>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-
-                      {historicalProposals.length > 0 && (
-                        <details className="text-xs text-gray-500 pt-1">
-                          <summary className="cursor-pointer font-medium">
-                            Historical proposals ({historicalProposals.length})
-                          </summary>
-                          <ul className="mt-1 space-y-1 pl-3 border-l border-gray-200">
-                            {historicalProposals.map((hp) => (
-                              <li key={hp.id} className="font-mono text-[11px]">
-                                {hp.id} ({hp.status})
-                                {hp.supersededByProposalId
-                                  ? ` → superseded by ${hp.supersededByProposalId}`
-                                  : hp.staleReason
-                                    ? ` — ${hp.staleReason}`
-                                    : ''}
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
-                      )}
-                    </div>
+                    <FounderDecisionQueue
+                      key={selectedSession.id}
+                      productId={productId}
+                      initiativeId={initiativeId}
+                      sessionId={selectedSession.id}
+                      proposals={clarificationProposals}
+                      historicalProposals={historicalProposals}
+                      remediationPaths={remediationPaths}
+                      decisionReadiness={decisionReadiness}
+                      founderDecisions={founderDecisions}
+                      generatingProposals={generatingProposals}
+                      onGenerateProposals={handleGenerateProposals}
+                      onRefreshQueue={() => loadSessionDetail(selectedSession.id)}
+                    />
                   </div>
                 )}
               </>

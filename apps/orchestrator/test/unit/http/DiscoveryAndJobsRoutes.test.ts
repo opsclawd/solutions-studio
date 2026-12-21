@@ -10,7 +10,20 @@ import {
 import { FilesystemRequirementsRepository } from '../../../src/infrastructure/persistence/filesystem/FilesystemRequirementsRepository.js';
 import { FilesystemObjectStore } from '../../../src/infrastructure/persistence/object-store/FilesystemObjectStore.js';
 import { TestAuthenticator } from '../../../src/infrastructure/identity/TestAuthenticator.js';
-import { LEGACY_PRODUCT_ID } from '@solutions-studio/domain';
+import {
+  createActorId,
+  createCandidateFinding,
+  createClarificationProposal,
+  createClarificationProposalId,
+  createDiscoverySessionId,
+  createEvidenceLocator,
+  createEvidenceReference,
+  createFindingId,
+  createInitiativeScope,
+  createInstant,
+  createSourceId,
+  LEGACY_PRODUCT_ID
+} from '@solutions-studio/domain';
 
 const FOUNDER_HEADERS = {
   authorization: 'Bearer test:reviewer'
@@ -273,5 +286,230 @@ describe('HTTP API: Discovery Sessions & Background Jobs', () => {
       headers: VIEWER_HEADERS
     });
     expect(crossListRes.statusCode).toBe(404);
+  });
+
+  it('executes individual and bulk founder decisions with auth, strict DTO, concurrency, and persistence', async () => {
+    const prodId = await createProduct('Founder Queue Prod', 'fq-prod');
+    const initRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/initiatives`,
+      headers: FOUNDER_HEADERS,
+      payload: { name: 'Init FQ', slug: 'init-fq' }
+    });
+    expect(initRes.statusCode).toBe(201);
+    const initiativeId = initRes.json().id as string;
+    const scope = createInitiativeScope(prodId, initiativeId);
+
+    const startRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        initiativeId,
+        title: 'Founder Decision Session',
+        featureIntentSummary: 'Test decision queue'
+      }
+    });
+    expect(startRes.statusCode).toBe(201);
+    const sessionId = startRes.json().session.id as string;
+
+    const nowTs = createInstant('2026-12-21T12:00:00Z');
+    const captured = await composed.repository.captureSourceRevision({
+      sourceId: createSourceId('src-fq-1'),
+      sourceType: 'knowledge-document',
+      category: 'feature-intent',
+      intakeMethod: 'paste',
+      markdownText: '# Intent\nCheckout flow',
+      capturedAt: nowTs,
+      actorId: createActorId('reviewer'),
+      scope
+    });
+    const ev = createEvidenceReference(captured.revision.id, createEvidenceLocator('#L1'));
+
+    const f1 = createCandidateFinding({
+      id: createFindingId('find-fq-1'),
+      type: 'contradiction',
+      severity: 'blocker',
+      impact: 'Conflict 1',
+      affectedRequirementRevisions: [],
+      evidence: [ev],
+      discoveredBy: 'heuristic',
+      disposition: 'OPEN',
+      scope
+    });
+    const f2 = createCandidateFinding({
+      id: createFindingId('find-fq-2'),
+      type: 'contradiction',
+      severity: 'blocker',
+      impact: 'Conflict 2',
+      affectedRequirementRevisions: [],
+      evidence: [ev],
+      discoveredBy: 'heuristic',
+      disposition: 'OPEN',
+      scope
+    });
+    await composed.repository.saveCandidateFinding(f1);
+    await composed.repository.saveCandidateFinding(f2);
+
+    const p1 = createClarificationProposal({
+      id: createClarificationProposalId('prop-fq-1'),
+      scope,
+      sessionId: createDiscoverySessionId(sessionId),
+      inputDigest: '1'.repeat(64),
+      groupKey: 'a'.repeat(64),
+      authorityClass: 'material-product-decision',
+      requiresFounderDecision: true,
+      findingIds: [f1.id],
+      affectedRequirementRevisionIds: [],
+      affectedScopeSummary: 'Checkout',
+      question: 'Question 1?',
+      whyMaterial: 'Material 1',
+      alternatives: [
+        { id: 'alt-1', label: 'A1', description: 'D1', tradeoffs: ['T1'] },
+        { id: 'alt-2', label: 'A2', description: 'D2', tradeoffs: ['T2'] }
+      ],
+      recommendedAlternativeId: 'alt-1',
+      recommendationRationale: 'Safe',
+      recommendationTradeoffs: ['Minor'],
+      evidence: [ev],
+      establishedFacts: [{ statement: 'Fact', evidence: [ev] }],
+      explicitAssumptions: ['Assumes single currency'],
+      isDesignRelated: false,
+      designReferences: [],
+      createdBy: createActorId('agent-1'),
+      createdAt: nowTs,
+      updatedAt: nowTs
+    });
+    const p2 = createClarificationProposal({
+      ...p1,
+      id: createClarificationProposalId('prop-fq-2'),
+      groupKey: 'b'.repeat(64),
+      findingIds: [f2.id],
+      question: 'Question 2?'
+    });
+    await composed.repository.saveClarificationProposal(p1);
+    await composed.repository.saveClarificationProposal(p2);
+
+    // 1. Unauthenticated -> 401
+    const unauthRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/proposals/${p1.id}/decide`,
+      payload: {
+        action: 'defer',
+        expectedVersion: 1,
+        expectedInputDigest: p1.inputDigest,
+        rationale: 'Unauth'
+      }
+    });
+    expect(unauthRes.statusCode).toBe(401);
+
+    // 2. Viewer -> 403 FORBIDDEN
+    const viewerRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/proposals/${p1.id}/decide`,
+      headers: VIEWER_HEADERS,
+      payload: {
+        action: 'defer',
+        expectedVersion: 1,
+        expectedInputDigest: p1.inputDigest,
+        rationale: 'Viewer'
+      }
+    });
+    expect(viewerRes.statusCode).toBe(403);
+
+    // 3. Strict DTO rejects client-supplied actorId -> 400
+    const spoofRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/proposals/${p1.id}/decide`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        action: 'defer',
+        expectedVersion: 1,
+        expectedInputDigest: p1.inputDigest,
+        rationale: 'Spoof attempt',
+        actorId: 'fake-founder'
+      }
+    });
+    expect(spoofRes.statusCode).toBe(400);
+
+    // 4. Individual defer -> 200 DEFERRED
+    const deferRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/proposals/${p1.id}/decide`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        action: 'defer',
+        expectedVersion: 1,
+        expectedInputDigest: p1.inputDigest,
+        rationale: 'Need legal input'
+      }
+    });
+    expect(deferRes.statusCode).toBe(200);
+    expect(deferRes.json().proposal.status).toBe('DEFERRED');
+    expect(deferRes.json().readiness.isDecisionQueueClear).toBe(false);
+
+    // 5. Stale version -> 409 CONCURRENCY_CONFLICT
+    const staleVersionRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/proposals/${p1.id}/decide`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        action: 'approve-recommended',
+        expectedVersion: 1,
+        expectedInputDigest: p1.inputDigest,
+        rationale: 'Stale version'
+      }
+    });
+    expect(staleVersionRes.statusCode).toBe(409);
+    expect(staleVersionRes.json().code).toBe('CONCURRENCY_CONFLICT');
+
+    // 6. Bulk preview -> 200
+    const bulkItems = [
+      {
+        proposalId: p1.id,
+        expectedVersion: 2,
+        expectedInputDigest: p1.inputDigest,
+        expectedRecommendedAlternativeId: p1.recommendedAlternativeId
+      },
+      {
+        proposalId: p2.id,
+        expectedVersion: 1,
+        expectedInputDigest: p2.inputDigest,
+        expectedRecommendedAlternativeId: p2.recommendedAlternativeId
+      }
+    ];
+    const previewRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/decisions/bulk-preview`,
+      headers: FOUNDER_HEADERS,
+      payload: { items: bulkItems }
+    });
+    expect(previewRes.statusCode).toBe(200);
+    expect(previewRes.json().eligible).toBe(true);
+    const previewDigest = previewRes.json().previewDigest as string;
+
+    // 7. Bulk approve -> 200
+    const bulkApproveRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/decisions/bulk-approve`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        items: bulkItems,
+        rationale: 'Bulk approved in test',
+        previewDigest
+      }
+    });
+    expect(bulkApproveRes.statusCode).toBe(200);
+    expect(bulkApproveRes.json().proposals).toHaveLength(2);
+    expect(bulkApproveRes.json().readiness.isDecisionQueueClear).toBe(true);
+
+    // 8. List founder decisions -> 200 (3 records: 1 defer + 2 bulk approve)
+    const listDecisionsRes = await server.inject({
+      method: 'GET',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/decisions`,
+      headers: VIEWER_HEADERS
+    });
+    expect(listDecisionsRes.statusCode).toBe(200);
+    expect(listDecisionsRes.json().decisions).toHaveLength(3);
   });
 });

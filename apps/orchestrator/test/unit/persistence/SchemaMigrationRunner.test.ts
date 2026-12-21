@@ -38,7 +38,7 @@ describe('SchemaMigrationRunner', () => {
 
     const statusAfter = await runner.status();
     expect(statusAfter.pendingCount).toBe(0);
-    expect(statusAfter.currentVersion).toBe(16);
+    expect(statusAfter.currentVersion).toBe(17);
 
     // Verify tables exist
     const tables = await db.query<{ tablename: string }>(
@@ -52,6 +52,7 @@ describe('SchemaMigrationRunner', () => {
     expect(tableNames).toContain('candidate_findings');
     expect(tableNames).toContain('clarification_proposals');
     expect(tableNames).toContain('clarification_remediation_paths');
+    expect(tableNames).toContain('founder_decision_records');
     expect(tableNames).toContain('reconciliation_records');
     expect(tableNames).toContain('baselines');
     expect(tableNames).toContain('policy_constraints');

@@ -55,11 +55,13 @@ import {
   InvalidCandidateReferenceError
 } from '../application/use-cases/CompileRequirementsErrors.js';
 import {
+  BlockedByUnresolvedDecisionsError,
   ClarificationProposalNotFoundError,
   ConflictingClarificationProposalError,
   DuplicateClarificationProposalError,
   InvalidProposalReferenceError,
   MalformedClarificationProposalError,
+  StaleClarificationProposalError,
   UncoveredBlockingFindingsError,
   UnsupportedProposalChoiceError
 } from '../application/use-cases/ClarificationProposalErrors.js';
@@ -1424,6 +1426,35 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 404,
       body: { code: 'CLARIFICATION_PROPOSAL_NOT_FOUND', message: error.message }
+    };
+  }
+
+  if (error instanceof StaleClarificationProposalError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'STALE_CLARIFICATION_PROPOSAL',
+        message: error.message,
+        details: {
+          proposalId: error.proposalId,
+          reason: error.reason,
+          ...(error.staleDetails !== undefined ? { staleDetails: error.staleDetails } : {})
+        }
+      }
+    };
+  }
+
+  if (error instanceof BlockedByUnresolvedDecisionsError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'BLOCKED_BY_UNRESOLVED_DECISIONS',
+        message: error.message,
+        details: {
+          blockingProposalIds: error.blockingProposalIds,
+          blockingReasons: error.blockingReasons
+        }
+      }
     };
   }
 

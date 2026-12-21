@@ -2,25 +2,37 @@ import type { z } from 'zod';
 import type {
   AnalyzeDiscoverySessionRequestDtoSchema,
   AnalyzeDiscoverySessionResponseDtoSchema,
+  BulkApproveDecisionsRequestDtoSchema,
+  BulkApproveDecisionsResponseDtoSchema,
+  BulkDecisionPreviewItemDtoSchema,
+  BulkDecisionPreviewRequestDtoSchema,
+  BulkDecisionPreviewResponseDtoSchema,
+  BulkDecisionSelectionItemDtoSchema,
   ClarificationProposalDtoSchema,
   ClarificationProposalGenerationItemDtoSchema,
   ClarificationProposalGenerationResponseDtoSchema,
   CompileDiscoverySessionRequestDtoSchema,
   CompileDiscoverySessionResponseDtoSchema,
   ConfirmedDesignObservationInputDtoSchema,
+  DecisionQueueReadinessSummaryDtoSchema,
   DesignProposalReferenceDtoSchema,
   DiscoverySessionDetailResponseDtoSchema,
   DiscoverySessionDtoSchema,
   DiscoverySessionStatusSchema,
   EstablishedFactDtoSchema,
+  FounderDecisionActionDtoSchema,
+  FounderDecisionRecordDtoSchema,
   GenerateClarificationProposalsRequestDtoSchema,
   GenerateClarificationProposalsResponseDtoSchema,
   GetClarificationProposalResponseDtoSchema,
   ListClarificationProposalsResponseDtoSchema,
   ListDiscoverySessionsResponseDtoSchema,
+  ListFounderDecisionsResponseDtoSchema,
   NonDecisionRemediationPathDtoSchema,
   ProposalAlternativeDtoSchema,
   ProposalGenerationProvenanceDtoSchema,
+  RecordFounderDecisionRequestDtoSchema,
+  RecordFounderDecisionResponseDtoSchema,
   StartDiscoverySessionRequestDtoSchema,
   StartDiscoverySessionResponseDtoSchema,
   WaitingDecisionSummaryDtoSchema
@@ -78,3 +90,19 @@ export type ListClarificationProposalsResponseDto = z.infer<
 export type GetClarificationProposalResponseDto = z.infer<
   typeof GetClarificationProposalResponseDtoSchema
 >;
+export type FounderDecisionActionDto = z.infer<typeof FounderDecisionActionDtoSchema>;
+export type FounderDecisionRecordDto = z.infer<typeof FounderDecisionRecordDtoSchema>;
+export type DecisionQueueReadinessSummaryDto = z.infer<
+  typeof DecisionQueueReadinessSummaryDtoSchema
+>;
+export type RecordFounderDecisionRequestDto = z.infer<typeof RecordFounderDecisionRequestDtoSchema>;
+export type RecordFounderDecisionResponseDto = z.infer<
+  typeof RecordFounderDecisionResponseDtoSchema
+>;
+export type BulkDecisionSelectionItemDto = z.infer<typeof BulkDecisionSelectionItemDtoSchema>;
+export type BulkDecisionPreviewRequestDto = z.infer<typeof BulkDecisionPreviewRequestDtoSchema>;
+export type BulkDecisionPreviewItemDto = z.infer<typeof BulkDecisionPreviewItemDtoSchema>;
+export type BulkDecisionPreviewResponseDto = z.infer<typeof BulkDecisionPreviewResponseDtoSchema>;
+export type BulkApproveDecisionsRequestDto = z.infer<typeof BulkApproveDecisionsRequestDtoSchema>;
+export type BulkApproveDecisionsResponseDto = z.infer<typeof BulkApproveDecisionsResponseDtoSchema>;
+export type ListFounderDecisionsResponseDto = z.infer<typeof ListFounderDecisionsResponseDtoSchema>;

@@ -7,6 +7,7 @@ import {
   createInstant,
   createRequirementRevisionId,
   createPolicyConstraintRevisionId,
+  isBlockingClarificationProposal,
   now,
   EmptyBaselineError,
   type RequirementsBaseline,
@@ -29,6 +30,7 @@ import {
   UnknownPolicyConstraintRevisionError
 } from './ReconciliationErrors.js';
 import { resolveRevisionLineage, selectBlockingFindings } from './resolveRevisionLineage.js';
+import { BlockedByUnresolvedDecisionsError } from './ClarificationProposalErrors.js';
 import { OperationalLogger } from '../ports/observability/index.js';
 
 export interface CreateRequirementsBaselineInput {
@@ -179,6 +181,37 @@ export class CreateRequirementsBaselineUseCase {
 
     if (blockingMatches.length > 0) {
       throw new BlockedByOpenFindingsError(blockingMatches);
+    }
+
+    if (isNonLegacy && input.scope !== undefined) {
+      const scopeFindingIds = new Set(
+        allFindings
+          .filter(
+            (f) =>
+              f.affectedRequirementRevisions.some((revId) => lineage.closure.has(revId)) ||
+              f.affectedRequirementRevisions.length === 0
+          )
+          .map((f) => f.id)
+      );
+      const activeProposals = await this.repository.listClarificationProposals(input.scope);
+      const blockingProposals = activeProposals.filter((proposal) => {
+        if (!isBlockingClarificationProposal(proposal)) {
+          return false;
+        }
+        if (proposal.affectedRequirementRevisionIds.length === 0) {
+          return true;
+        }
+        if (proposal.affectedRequirementRevisionIds.some((revId) => lineage.closure.has(revId))) {
+          return true;
+        }
+        return proposal.findingIds.some((fid) => scopeFindingIds.has(fid));
+      });
+      if (blockingProposals.length > 0) {
+        throw new BlockedByUnresolvedDecisionsError(
+          blockingProposals.map((p) => p.id),
+          blockingProposals.map((p) => `${p.status}: ${p.question}`)
+        );
+      }
     }
 
     const proposedPolicyIds = policyRevisions.map((p) => p.id);

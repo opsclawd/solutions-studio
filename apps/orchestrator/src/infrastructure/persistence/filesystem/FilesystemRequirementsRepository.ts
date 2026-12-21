@@ -129,11 +129,19 @@ import {
   type DesignVisualIntentApproval,
   type PinnedProductDesignSystemRef,
   type VisualIntentStatus,
-  type LegacyScopeMigrationPlan
+  type LegacyScopeMigrationPlan,
+  createFounderDecisionId,
+  createDecisionBulkBatchId,
+  createFounderDecisionRecord,
+  type FounderDecisionId,
+  type DecisionBulkBatchId,
+  type FounderDecisionRecord
 } from '@solutions-studio/domain';
 import {
   ImmutableRecordConflictError,
   type IRequirementsRepository,
+  type FindingResolutionPersistenceItem,
+  type RecordFounderDecisionPersistenceParams,
   type SourceRecord,
   type SourceRevisionRecord,
   type CaptureSourceRevisionInput,
@@ -5109,5 +5117,166 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
             : 0
     );
     return Object.freeze(items);
+  }
+
+  private getFounderDecisionPath(id: FounderDecisionId): string {
+    const safeId = assertSafeIdentifier(id, 'founderDecisionId');
+    return resolveStorePath(this.baseDir, 'founder-decision-records', `${safeId}.json`);
+  }
+
+  private rehydrateFounderDecisionRecord(raw: Record<string, unknown>): FounderDecisionRecord {
+    const scopeRaw = raw.scope as { productId: string; initiativeId: string };
+    return createFounderDecisionRecord({
+      ...(raw as unknown as Parameters<typeof createFounderDecisionRecord>[0]),
+      id: createFounderDecisionId(String(raw.id)),
+      proposalId: createClarificationProposalId(String(raw.proposalId)),
+      scope: createInitiativeScope(scopeRaw.productId, scopeRaw.initiativeId),
+      ...(raw.supersedesDecisionId !== undefined
+        ? { supersedesDecisionId: createFounderDecisionId(String(raw.supersedesDecisionId)) }
+        : {}),
+      ...(raw.sessionId !== undefined
+        ? { sessionId: createDiscoverySessionId(String(raw.sessionId)) }
+        : {}),
+      ...(raw.contextManifestId !== undefined
+        ? { contextManifestId: createContextManifestId(String(raw.contextManifestId)) }
+        : {}),
+      ...(raw.bulkBatchId !== undefined
+        ? { bulkBatchId: createDecisionBulkBatchId(String(raw.bulkBatchId)) }
+        : {})
+    });
+  }
+
+  async recordFounderDecision(params: RecordFounderDecisionPersistenceParams): Promise<void> {
+    await this.recordBulkFounderDecisions({
+      items: [params],
+      deduplicatedFindingTransitions: params.findingTransitions
+    });
+  }
+
+  async recordBulkFounderDecisions(params: {
+    readonly items: readonly RecordFounderDecisionPersistenceParams[];
+    readonly deduplicatedFindingTransitions: readonly FindingResolutionPersistenceItem[];
+  }): Promise<void> {
+    // Phase 1: Validate all proposal versions and finding dispositions before any write
+    for (const item of params.items) {
+      const proposalPath = this.getClarificationProposalPath(item.proposal.id);
+      let existing: ClarificationProposal;
+      try {
+        const content = await fs.readFile(proposalPath, 'utf8');
+        existing = this.rehydrateClarificationProposal(
+          JSON.parse(content) as Record<string, unknown>
+        );
+      } catch {
+        throw new Error(`ClarificationProposal '${item.proposal.id}' not found`);
+      }
+      if (!isInitiativeScopeMatch(existing.scope, item.proposal.scope)) {
+        throw new Error(`ClarificationProposal '${item.proposal.id}' not found in scope`);
+      }
+      if (existing.version !== item.expectedProposalVersion) {
+        throw new OptimisticConcurrencyConflictError(
+          `ClarificationProposal '${item.proposal.id}' version conflict: expected ${item.expectedProposalVersion}, actual ${existing.version}`
+        );
+      }
+    }
+
+    for (const transition of params.deduplicatedFindingTransitions) {
+      const effectiveScope = resolveEffectiveInitiativeScope(
+        transition.finding.scope ?? transition.reconciliationRecord.scope
+      );
+      const current = await this.getCandidateFinding(transition.finding.id, effectiveScope);
+      if (!current) {
+        throw new Error(`Referenced finding '${transition.finding.id}' does not exist`);
+      }
+      if (current.disposition !== transition.expectedPreviousDisposition) {
+        throw new FindingDispositionConflictError(
+          transition.finding.id,
+          transition.expectedPreviousDisposition,
+          current.disposition,
+          `Concurrency conflict for finding '${transition.finding.id}': current disposition '${current.disposition}' does not match expected '${transition.expectedPreviousDisposition}'`
+        );
+      }
+    }
+
+    // Phase 2: Persist proposal updates and immutable decision records
+    for (const item of params.items) {
+      await this.updateClarificationProposal(item.proposal, item.expectedProposalVersion);
+      const decisionPath = this.getFounderDecisionPath(item.decision.id);
+      await this.acquireFileLock(decisionPath, async () => {
+        await fs.mkdir(path.dirname(decisionPath), { recursive: true });
+        await writeJsonAtomic(decisionPath, item.decision);
+      });
+    }
+
+    // Phase 3: Apply deduplicated finding transitions
+    for (const transition of params.deduplicatedFindingTransitions) {
+      await this.transitionCandidateFinding(
+        transition.finding,
+        transition.reconciliationRecord,
+        transition.expectedPreviousDisposition
+      );
+    }
+  }
+
+  async listFounderDecisionRecords(
+    scope: InitiativeScope,
+    options?: {
+      readonly sessionId?: DiscoverySessionId;
+      readonly proposalId?: ClarificationProposalId;
+      readonly bulkBatchId?: DecisionBulkBatchId;
+    }
+  ): Promise<readonly FounderDecisionRecord[]> {
+    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const files = await this.listJsonFilesInDir('founder-decision-records');
+    const items: FounderDecisionRecord[] = [];
+    for (const filePath of files) {
+      const content = await fs.readFile(filePath, 'utf8');
+      const record = this.rehydrateFounderDecisionRecord(
+        JSON.parse(content) as Record<string, unknown>
+      );
+      if (!isInitiativeScopeMatch(record.scope, validatedScope)) {
+        continue;
+      }
+      if (options?.sessionId !== undefined && record.sessionId !== options.sessionId) {
+        continue;
+      }
+      if (options?.proposalId !== undefined && record.proposalId !== options.proposalId) {
+        continue;
+      }
+      if (options?.bulkBatchId !== undefined && record.bulkBatchId !== options.bulkBatchId) {
+        continue;
+      }
+      items.push(record);
+    }
+    items.sort((a, b) => {
+      if (a.decidedAt !== b.decidedAt) {
+        return a.decidedAt > b.decidedAt ? -1 : 1;
+      }
+      if (a.decisionRevision !== b.decisionRevision) {
+        return b.decisionRevision - a.decisionRevision;
+      }
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+    return Object.freeze(items);
+  }
+
+  async getFounderDecisionRecord(
+    id: FounderDecisionId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<FounderDecisionRecord | undefined> {
+    const normalizedId = createFounderDecisionId(id);
+    const validatedScope = validatePlanningScope(scope);
+    const filePath = this.getFounderDecisionPath(normalizedId);
+    try {
+      const content = await fs.readFile(filePath, 'utf8');
+      const record = this.rehydrateFounderDecisionRecord(
+        JSON.parse(content) as Record<string, unknown>
+      );
+      if (!isPlanningScopeVisible(record.scope, validatedScope)) {
+        return undefined;
+      }
+      return record;
+    } catch {
+      return undefined;
+    }
   }
 }

@@ -3,6 +3,7 @@ import {
   CLARIFICATION_PROPOSAL_STATUSES,
   DESIGN_RESOLUTION_IMPACTS,
   DISCOVERY_SESSION_STATUSES,
+  FOUNDER_DECISION_ACTIONS,
   isValidInstant,
   MAX_BEHAVIORAL_NOTE_LENGTH,
   MAX_DISCOVERY_INTENT_SUMMARY_LENGTH,
@@ -239,6 +240,8 @@ export const ClarificationProposalDtoSchema = z
     decisionRationale: z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH).optional(),
     answeredBy: NonEmptyIdSchema.optional(),
     answeredAt: InstantDtoSchema.optional(),
+    latestDecisionId: NonEmptyIdSchema.optional(),
+    founderEvidenceSourceRevisionId: NonEmptyIdSchema.optional(),
     createdBy: NonEmptyIdSchema,
     createdAt: InstantDtoSchema,
     updatedAt: InstantDtoSchema
@@ -406,12 +409,189 @@ export const GenerateClarificationProposalsResponseDtoSchema = z.object({
   skippedAnsweredCount: z.number().int().nonnegative()
 });
 
+export const FounderDecisionActionDtoSchema = z.enum(FOUNDER_DECISION_ACTIONS);
+
+export const FounderDecisionRecordDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  decisionRevision: z.number().int().min(1),
+  supersedesDecisionId: NonEmptyIdSchema.optional(),
+  proposalId: NonEmptyIdSchema,
+  proposalVersionBefore: z.number().int().min(1),
+  proposalVersionAfter: z.number().int().min(2),
+  proposalInputDigest: Sha256DtoSchema,
+  scope: InitiativeScopeDtoSchema,
+  sessionId: NonEmptyIdSchema.optional(),
+  contextManifestId: NonEmptyIdSchema.optional(),
+  contextManifestHash: Sha256DtoSchema.optional(),
+  action: FounderDecisionActionDtoSchema,
+  authorityClass: z.enum(PROPOSAL_AUTHORITY_CLASSES),
+  selectedAlternativeId: z.string().trim().min(1).max(128).optional(),
+  decisionContent: z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH),
+  rationale: z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH),
+  actorId: NonEmptyIdSchema,
+  actorName: z.string().trim().min(1).max(200),
+  actorType: z.literal('human'),
+  decidedAt: InstantDtoSchema,
+  findingIds: z.array(NonEmptyIdSchema),
+  affectedRequirementRevisionIds: z.array(NonEmptyIdSchema),
+  evidence: z.array(EvidenceReferenceDtoSchema),
+  designReferences: z.array(DesignProposalReferenceDtoSchema),
+  recordedAssumptions: z.array(z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH)),
+  isAcceptedAssumption: z.boolean(),
+  bulkBatchId: NonEmptyIdSchema.optional(),
+  founderEvidenceSourceId: NonEmptyIdSchema.optional(),
+  founderEvidenceSourceRevisionId: NonEmptyIdSchema.optional(),
+  founderEvidenceRef: EvidenceReferenceDtoSchema.optional()
+});
+
+export const DecisionQueueReadinessSummaryDtoSchema = z.object({
+  openCount: z.number().int().nonnegative(),
+  deferredCount: z.number().int().nonnegative(),
+  rejectedCount: z.number().int().nonnegative(),
+  staleCount: z.number().int().nonnegative(),
+  answeredCount: z.number().int().nonnegative(),
+  openRemediationCount: z.number().int().nonnegative(),
+  blockingProposalIds: z.array(NonEmptyIdSchema),
+  isDecisionQueueClear: z.boolean(),
+  blockingReasons: z.array(z.string())
+});
+
+// Strictly omit client-supplied actorId or actorType — derived exclusively from authenticated request.actor
+export const RecordFounderDecisionRequestDtoSchema = z
+  .object({
+    action: FounderDecisionActionDtoSchema,
+    expectedVersion: z.number().int().min(1),
+    expectedInputDigest: Sha256DtoSchema,
+    selectedAlternativeId: z.string().trim().min(1).max(128).optional(),
+    modifiedDecisionContent: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_PROPOSAL_TEXT_FIELD_LENGTH)
+      .optional(),
+    rationale: z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH)
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.action === 'select-alternative' && data.selectedAlternativeId === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "selectedAlternativeId is required for action 'select-alternative'",
+        path: ['selectedAlternativeId']
+      });
+    }
+    if (data.action === 'modify' && data.modifiedDecisionContent === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "modifiedDecisionContent is required for action 'modify'",
+        path: ['modifiedDecisionContent']
+      });
+    }
+  });
+
+export const RecordFounderDecisionResponseDtoSchema = z.object({
+  proposal: ClarificationProposalDtoSchema,
+  decision: FounderDecisionRecordDtoSchema,
+  readiness: DecisionQueueReadinessSummaryDtoSchema,
+  resolvedFindingIds: z.array(NonEmptyIdSchema)
+});
+
+export const BulkDecisionSelectionItemDtoSchema = z
+  .object({
+    proposalId: NonEmptyIdSchema,
+    expectedVersion: z.number().int().min(1),
+    expectedInputDigest: Sha256DtoSchema,
+    expectedRecommendedAlternativeId: z.string().trim().min(1).max(128)
+  })
+  .strict();
+
+export const BulkDecisionPreviewRequestDtoSchema = z
+  .object({
+    items: z
+      .array(BulkDecisionSelectionItemDtoSchema)
+      .min(1)
+      .max(50)
+      .refine((items) => new Set(items.map((i) => i.proposalId)).size === items.length, {
+        message: 'Duplicate proposalId entries are not allowed in bulk selection'
+      })
+  })
+  .strict();
+
+export const BulkDecisionPreviewItemDtoSchema = z.object({
+  proposalId: NonEmptyIdSchema,
+  question: z.string(),
+  status: z.enum(CLARIFICATION_PROPOSAL_STATUSES),
+  authorityClass: z.enum(PROPOSAL_AUTHORITY_CLASSES),
+  version: z.number().int().min(1),
+  inputDigest: Sha256DtoSchema,
+  recommendedAlternativeId: z.string(),
+  recommendedAlternativeLabel: z.string(),
+  explicitAssumptions: z.array(z.string()),
+  eligible: z.boolean(),
+  conflictReason: z.string().optional(),
+  staleReason: z.string().optional()
+});
+
+export const BulkDecisionPreviewResponseDtoSchema = z.object({
+  previewDigest: Sha256DtoSchema,
+  eligible: z.boolean(),
+  items: z.array(BulkDecisionPreviewItemDtoSchema),
+  relatedness: z.object({
+    sharedSessionId: NonEmptyIdSchema.optional(),
+    sharedInitiativeId: NonEmptyIdSchema,
+    authorityClasses: z.array(z.enum(PROPOSAL_AUTHORITY_CLASSES)),
+    sharedRequirementRevisionIds: z.array(NonEmptyIdSchema),
+    sharedDesignArtifactIds: z.array(NonEmptyIdSchema)
+  }),
+  impactSummary: z.object({
+    selectedCount: z.number().int().nonnegative(),
+    findingsToResolveCount: z.number().int().nonnegative(),
+    remainingBlockingCount: z.number().int().nonnegative(),
+    willClearDecisionQueue: z.boolean()
+  }),
+  assumptionsSummary: z.object({
+    proposalsWithAssumptionsCount: z.number().int().nonnegative(),
+    assumptionsToPreserve: z.array(z.string()),
+    notice: z.string()
+  })
+});
+
+export const BulkApproveDecisionsRequestDtoSchema = z
+  .object({
+    items: z
+      .array(BulkDecisionSelectionItemDtoSchema)
+      .min(1)
+      .max(50)
+      .refine((items) => new Set(items.map((i) => i.proposalId)).size === items.length, {
+        message: 'Duplicate proposalId entries are not allowed in bulk approval'
+      }),
+    rationale: z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH),
+    previewDigest: Sha256DtoSchema.optional()
+  })
+  .strict();
+
+export const BulkApproveDecisionsResponseDtoSchema = z.object({
+  bulkBatchId: NonEmptyIdSchema,
+  proposals: z.array(ClarificationProposalDtoSchema),
+  decisions: z.array(FounderDecisionRecordDtoSchema),
+  readiness: DecisionQueueReadinessSummaryDtoSchema,
+  resolvedFindingIds: z.array(NonEmptyIdSchema)
+});
+
+export const ListFounderDecisionsResponseDtoSchema = z.object({
+  sessionId: NonEmptyIdSchema,
+  scope: InitiativeScopeDtoSchema,
+  decisions: z.array(FounderDecisionRecordDtoSchema)
+});
+
 export const ListClarificationProposalsResponseDtoSchema = z.object({
   sessionId: NonEmptyIdSchema,
   scope: InitiativeScopeDtoSchema,
   proposals: z.array(ClarificationProposalDtoSchema),
   historicalProposals: z.array(ClarificationProposalDtoSchema),
-  remediationPaths: z.array(NonDecisionRemediationPathDtoSchema)
+  remediationPaths: z.array(NonDecisionRemediationPathDtoSchema),
+  decisionReadiness: DecisionQueueReadinessSummaryDtoSchema.optional(),
+  founderDecisions: z.array(FounderDecisionRecordDtoSchema).optional()
 });
 
 export const GetClarificationProposalResponseDtoSchema = z.object({
@@ -427,7 +607,9 @@ export const DiscoverySessionDetailResponseDtoSchema = z.object({
   supersededFindings: z.array(CandidateFindingDtoSchema).optional(),
   clarificationProposals: z.array(ClarificationProposalDtoSchema).optional(),
   historicalProposals: z.array(ClarificationProposalDtoSchema).optional(),
-  remediationPaths: z.array(NonDecisionRemediationPathDtoSchema).optional()
+  remediationPaths: z.array(NonDecisionRemediationPathDtoSchema).optional(),
+  decisionReadiness: DecisionQueueReadinessSummaryDtoSchema.optional(),
+  founderDecisions: z.array(FounderDecisionRecordDtoSchema).optional()
 });
 
 export const AnalyzeDiscoverySessionRequestDtoSchema = z.object({

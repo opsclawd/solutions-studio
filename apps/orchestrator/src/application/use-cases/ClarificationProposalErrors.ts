@@ -18,3 +18,24 @@ export class ConflictingClarificationProposalError extends ClarificationProposal
 export class UncoveredBlockingFindingsError extends ClarificationProposalError {}
 
 export class ClarificationProposalNotFoundError extends ClarificationProposalError {}
+
+export class StaleClarificationProposalError extends ClarificationProposalError {
+  constructor(
+    public readonly proposalId: string,
+    public readonly reason: string,
+    public readonly staleDetails?: readonly string[]
+  ) {
+    super(`ClarificationProposal '${proposalId}' is stale and requires refresh: ${reason}`);
+  }
+}
+
+export class BlockedByUnresolvedDecisionsError extends ClarificationProposalError {
+  constructor(
+    public readonly blockingProposalIds: readonly string[],
+    public readonly blockingReasons: readonly string[]
+  ) {
+    super(
+      `Baseline creation blocked by ${blockingProposalIds.length} unresolved material founder decision(s): ${blockingProposalIds.join(', ')}`
+    );
+  }
+}

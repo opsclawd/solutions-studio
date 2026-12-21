@@ -1,4 +1,10 @@
-import type { ActorId, FindingId, Instant, RequirementRevisionId } from '../requirements/ids.js';
+import type {
+  ActorId,
+  FindingId,
+  Instant,
+  RequirementRevisionId,
+  SourceRevisionId
+} from '../requirements/ids.js';
 import type { EvidenceReference } from '../requirements/EvidenceReference.js';
 import { DomainError } from '../requirements/errors.js';
 import type { InitiativeScope } from '../product/Scope.js';
@@ -14,15 +20,23 @@ import {
   createDesignArtifactId,
   createDesignArtifactRevisionId
 } from '../product/ids.js';
-import type { ClarificationProposalId, DiscoverySessionId, RemediationPathId } from './ids.js';
+import type {
+  ClarificationProposalId,
+  DiscoverySessionId,
+  FounderDecisionId,
+  RemediationPathId
+} from './ids.js';
 import {
   createClarificationProposalId,
   createDiscoverySessionId,
+  createFounderDecisionId,
   createRemediationPathId
 } from './ids.js';
 
 export const CLARIFICATION_PROPOSAL_STATUSES = [
   'OPEN',
+  'DEFERRED',
+  'REJECTED',
   'STALE',
   'SUPERSEDED',
   'ANSWERED',
@@ -138,6 +152,8 @@ export interface ClarificationProposal {
   readonly decisionRationale?: string;
   readonly answeredBy?: ActorId;
   readonly answeredAt?: Instant;
+  readonly latestDecisionId?: FounderDecisionId;
+  readonly founderEvidenceSourceRevisionId?: SourceRevisionId;
   readonly createdBy: ActorId;
   readonly createdAt: Instant;
   readonly updatedAt: Instant;
@@ -320,6 +336,8 @@ export interface CreateClarificationProposalParams {
   readonly decisionRationale?: string;
   readonly answeredBy?: ActorId;
   readonly answeredAt?: Instant;
+  readonly latestDecisionId?: FounderDecisionId;
+  readonly founderEvidenceSourceRevisionId?: SourceRevisionId;
   readonly createdBy: ActorId;
   readonly createdAt: Instant;
   readonly updatedAt: Instant;
@@ -584,6 +602,20 @@ export function createClarificationProposal(
         )
       : undefined;
 
+  const latestDecisionId =
+    params.latestDecisionId !== undefined
+      ? createFounderDecisionId(params.latestDecisionId)
+      : undefined;
+
+  const founderEvidenceSourceRevisionId =
+    params.founderEvidenceSourceRevisionId !== undefined
+      ? (requireNonEmptyString(
+          params.founderEvidenceSourceRevisionId,
+          'founderEvidenceSourceRevisionId',
+          200
+        ) as SourceRevisionId)
+      : undefined;
+
   if (status === 'ANSWERED') {
     if (selectedAlternativeId === undefined && modifiedDecisionContent === undefined) {
       throw new DomainError(
@@ -650,10 +682,25 @@ export function createClarificationProposal(
     ...(decisionRationale !== undefined ? { decisionRationale } : {}),
     ...(params.answeredBy !== undefined ? { answeredBy: params.answeredBy } : {}),
     ...(params.answeredAt !== undefined ? { answeredAt: params.answeredAt } : {}),
+    ...(latestDecisionId !== undefined ? { latestDecisionId } : {}),
+    ...(founderEvidenceSourceRevisionId !== undefined ? { founderEvidenceSourceRevisionId } : {}),
     createdBy: params.createdBy,
     createdAt: params.createdAt,
     updatedAt: params.updatedAt
   });
+}
+
+export function isActionableClarificationProposalStatus(
+  status: ClarificationProposalStatus
+): boolean {
+  return status === 'OPEN' || status === 'DEFERRED' || status === 'REJECTED';
+}
+
+export function isBlockingClarificationProposal(proposal: ClarificationProposal): boolean {
+  return (
+    proposal.requiresFounderDecision === true &&
+    isActionableClarificationProposalStatus(proposal.status)
+  );
 }
 
 export function markProposalStale(
@@ -661,7 +708,7 @@ export function markProposalStale(
   staleReason: string,
   updatedAt: Instant
 ): ClarificationProposal {
-  if (proposal.status !== 'OPEN') {
+  if (!isActionableClarificationProposalStatus(proposal.status)) {
     throw new DomainError(
       `Cannot mark ClarificationProposal '${proposal.id}' stale from status '${proposal.status}'`
     );
@@ -680,7 +727,7 @@ export function supersedeProposal(
   supersededByProposalId: ClarificationProposalId,
   updatedAt: Instant
 ): ClarificationProposal {
-  if (proposal.status !== 'OPEN') {
+  if (!isActionableClarificationProposalStatus(proposal.status)) {
     throw new DomainError(
       `Cannot supersede ClarificationProposal '${proposal.id}' from status '${proposal.status}'`
     );
@@ -692,6 +739,140 @@ export function supersedeProposal(
     supersededByProposalId,
     updatedAt
   });
+}
+
+export type ProposalDecisionTransitionAction =
+  'approve-recommended' | 'select-alternative' | 'modify' | 'reject' | 'defer';
+
+export interface ApplyFounderDecisionToProposalParams {
+  readonly action: ProposalDecisionTransitionAction;
+  readonly decisionId: FounderDecisionId;
+  readonly rationale: string;
+  readonly actorId: ActorId;
+  readonly decidedAt: Instant;
+  readonly selectedAlternativeId?: string;
+  readonly modifiedDecisionContent?: string;
+  readonly founderEvidenceSourceRevisionId?: SourceRevisionId;
+}
+
+export function applyFounderDecisionToProposal(
+  proposal: ClarificationProposal,
+  params: ApplyFounderDecisionToProposalParams
+): ClarificationProposal {
+  if (!isActionableClarificationProposalStatus(proposal.status)) {
+    throw new DomainError(
+      `Cannot apply decision '${params.action}' to ClarificationProposal '${proposal.id}' from status '${proposal.status}'`
+    );
+  }
+
+  const decisionId = createFounderDecisionId(params.decisionId);
+  const rationale = requireNonEmptyString(
+    params.rationale,
+    'rationale',
+    MAX_PROPOSAL_TEXT_FIELD_LENGTH
+  );
+
+  if (params.action === 'approve-recommended') {
+    return createClarificationProposal({
+      ...proposal,
+      version: proposal.version + 1,
+      status: 'ANSWERED',
+      selectedAlternativeId: proposal.recommendedAlternativeId,
+      modifiedDecisionContent: undefined,
+      decisionRationale: rationale,
+      answeredBy: params.actorId,
+      answeredAt: params.decidedAt,
+      latestDecisionId: decisionId,
+      updatedAt: params.decidedAt
+    });
+  }
+
+  if (params.action === 'select-alternative') {
+    const altId = requireNonEmptyString(params.selectedAlternativeId, 'selectedAlternativeId', 128);
+    if (!proposal.alternatives.some((alt) => alt.id === altId)) {
+      throw new DomainError(
+        `selectedAlternativeId '${altId}' does not match any alternative on proposal '${proposal.id}'`
+      );
+    }
+    return createClarificationProposal({
+      ...proposal,
+      version: proposal.version + 1,
+      status: 'ANSWERED',
+      selectedAlternativeId: altId,
+      modifiedDecisionContent: undefined,
+      decisionRationale: rationale,
+      answeredBy: params.actorId,
+      answeredAt: params.decidedAt,
+      latestDecisionId: decisionId,
+      updatedAt: params.decidedAt
+    });
+  }
+
+  if (params.action === 'modify') {
+    const modifiedContent = requireNonEmptyString(
+      params.modifiedDecisionContent,
+      'modifiedDecisionContent',
+      MAX_PROPOSAL_TEXT_FIELD_LENGTH
+    );
+    if (
+      params.selectedAlternativeId !== undefined &&
+      !proposal.alternatives.some((alt) => alt.id === params.selectedAlternativeId)
+    ) {
+      throw new DomainError(
+        `selectedAlternativeId '${params.selectedAlternativeId}' does not match any alternative on proposal '${proposal.id}'`
+      );
+    }
+    if (params.founderEvidenceSourceRevisionId === undefined) {
+      throw new DomainError(
+        "applyFounderDecisionToProposal with action 'modify' requires founderEvidenceSourceRevisionId"
+      );
+    }
+    return createClarificationProposal({
+      ...proposal,
+      version: proposal.version + 1,
+      status: 'ANSWERED',
+      selectedAlternativeId: params.selectedAlternativeId,
+      modifiedDecisionContent: modifiedContent,
+      decisionRationale: rationale,
+      answeredBy: params.actorId,
+      answeredAt: params.decidedAt,
+      latestDecisionId: decisionId,
+      founderEvidenceSourceRevisionId: params.founderEvidenceSourceRevisionId,
+      updatedAt: params.decidedAt
+    });
+  }
+
+  if (params.action === 'reject') {
+    return createClarificationProposal({
+      ...proposal,
+      version: proposal.version + 1,
+      status: 'REJECTED',
+      selectedAlternativeId: undefined,
+      modifiedDecisionContent: undefined,
+      decisionRationale: rationale,
+      answeredBy: undefined,
+      answeredAt: undefined,
+      latestDecisionId: decisionId,
+      updatedAt: params.decidedAt
+    });
+  }
+
+  if (params.action === 'defer') {
+    return createClarificationProposal({
+      ...proposal,
+      version: proposal.version + 1,
+      status: 'DEFERRED',
+      selectedAlternativeId: undefined,
+      modifiedDecisionContent: undefined,
+      decisionRationale: rationale,
+      answeredBy: undefined,
+      answeredAt: undefined,
+      latestDecisionId: decisionId,
+      updatedAt: params.decidedAt
+    });
+  }
+
+  throw new DomainError(`Unsupported founder decision action: '${String(params.action)}'`);
 }
 
 export interface CreateNonDecisionRemediationPathParams {

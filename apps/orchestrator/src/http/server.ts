@@ -65,6 +65,12 @@ import type {
   ListDiscoveryProposalsUseCase
 } from '../application/use-cases/discovery/DiscoverySessionUseCases.js';
 import type {
+  BulkApproveFounderDecisionsUseCase,
+  ListFounderDecisionsUseCase,
+  PreviewBulkFounderDecisionsUseCase,
+  RecordFounderDecisionUseCase
+} from '../application/use-cases/discovery/FounderDecisionUseCases.js';
+import type {
   CreateProductUseCase,
   ListProductsUseCase,
   GetProductUseCase,
@@ -230,6 +236,10 @@ export interface OrchestratorServerDependencies {
   readonly generateDiscoveryProposalsUseCase?: GenerateDiscoveryProposalsUseCase;
   readonly listDiscoveryProposalsUseCase?: ListDiscoveryProposalsUseCase;
   readonly getDiscoveryProposalUseCase?: GetDiscoveryProposalUseCase;
+  readonly recordFounderDecisionUseCase?: RecordFounderDecisionUseCase;
+  readonly previewBulkFounderDecisionsUseCase?: PreviewBulkFounderDecisionsUseCase;
+  readonly bulkApproveFounderDecisionsUseCase?: BulkApproveFounderDecisionsUseCase;
+  readonly listFounderDecisionsUseCase?: ListFounderDecisionsUseCase;
   readonly listBackgroundJobsUseCase?: ListBackgroundJobsUseCase;
   readonly getBackgroundJobUseCase?: GetBackgroundJobUseCase;
   readonly cancelBackgroundJobUseCase?: CancelBackgroundJobUseCase;
@@ -861,6 +871,10 @@ export function buildServer(
       generateDiscoveryProposalsUseCase: deps.generateDiscoveryProposalsUseCase,
       listDiscoveryProposalsUseCase: deps.listDiscoveryProposalsUseCase,
       getDiscoveryProposalUseCase: deps.getDiscoveryProposalUseCase,
+      recordFounderDecisionUseCase: deps.recordFounderDecisionUseCase,
+      previewBulkFounderDecisionsUseCase: deps.previewBulkFounderDecisionsUseCase,
+      bulkApproveFounderDecisionsUseCase: deps.bulkApproveFounderDecisionsUseCase,
+      listFounderDecisionsUseCase: deps.listFounderDecisionsUseCase,
       authorizer: deps.authorizer
     });
   }

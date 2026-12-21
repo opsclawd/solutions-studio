@@ -3,18 +3,27 @@ import type {
   AnalyzeDiscoverySessionResponseDto,
   BackgroundJobDetailResponseDto,
   BackgroundJobDto,
+  BulkApproveDecisionsRequestDto,
+  BulkApproveDecisionsResponseDto,
+  BulkDecisionPreviewRequestDto,
+  BulkDecisionPreviewResponseDto,
   CancelBackgroundJobRequestDto,
   ClarificationProposalDto,
   CompileDiscoverySessionRequestDto,
   CompileDiscoverySessionResponseDto,
+  DecisionQueueReadinessSummaryDto,
   DiscoverySessionDetailResponseDto,
   DiscoverySessionStatusDto,
+  FounderDecisionRecordDto,
   GenerateClarificationProposalsResponseDto,
   JobKindDto,
   JobStatusDto,
   ListBackgroundJobsResponseDto,
   ListClarificationProposalsResponseDto,
   ListDiscoverySessionsResponseDto,
+  ListFounderDecisionsResponseDto,
+  RecordFounderDecisionRequestDto,
+  RecordFounderDecisionResponseDto,
   ResumeBackgroundJobRequestDto,
   StartDiscoverySessionRequestDto,
   StartDiscoverySessionResponseDto
@@ -133,7 +142,75 @@ export async function listDiscoveryProposals(
   );
 }
 
-export type { ClarificationProposalDto };
+export type {
+  ClarificationProposalDto,
+  DecisionQueueReadinessSummaryDto,
+  FounderDecisionRecordDto
+};
+
+export async function recordFounderDecision(
+  productId: string,
+  sessionId: string,
+  proposalId: string,
+  body: RecordFounderDecisionRequestDto,
+  initiativeId?: string
+): Promise<RecordFounderDecisionResponseDto> {
+  return apiClient<RecordFounderDecisionResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/proposals/${encodeURIComponent(proposalId)}/decide`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
+    }
+  );
+}
+
+export async function previewBulkFounderDecisions(
+  productId: string,
+  sessionId: string,
+  body: BulkDecisionPreviewRequestDto,
+  initiativeId?: string
+): Promise<BulkDecisionPreviewResponseDto> {
+  return apiClient<BulkDecisionPreviewResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/decisions/bulk-preview`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
+    }
+  );
+}
+
+export async function bulkApproveFounderDecisions(
+  productId: string,
+  sessionId: string,
+  body: BulkApproveDecisionsRequestDto,
+  initiativeId?: string
+): Promise<BulkApproveDecisionsResponseDto> {
+  return apiClient<BulkApproveDecisionsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/decisions/bulk-approve`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
+    }
+  );
+}
+
+export async function listFounderDecisions(
+  productId: string,
+  sessionId: string,
+  proposalId?: string,
+  initiativeId?: string
+): Promise<ListFounderDecisionsResponseDto> {
+  const qs = proposalId ? `?proposalId=${encodeURIComponent(proposalId)}` : '';
+  return apiClient<ListFounderDecisionsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/decisions${qs}`,
+    {
+      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
+    }
+  );
+}
 
 export async function listBackgroundJobs(
   productId: string,

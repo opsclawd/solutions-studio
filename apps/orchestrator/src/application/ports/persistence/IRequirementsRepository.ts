@@ -60,7 +60,10 @@ import type {
   DesignArtifactRevisionId,
   ClarificationProposal,
   ClarificationProposalId,
+  DecisionBulkBatchId,
   DiscoverySessionId,
+  FounderDecisionId,
+  FounderDecisionRecord,
   NonDecisionRemediationPath,
   LegacyScopeMigrationPlan
 } from '@solutions-studio/domain';
@@ -70,6 +73,19 @@ import type {
   EvaluationReportDto
 } from '@solutions-studio/contracts';
 import type { StorageHealthReport } from './IStorageHealthCheck.js';
+
+export interface FindingResolutionPersistenceItem {
+  readonly finding: CandidateFinding;
+  readonly expectedPreviousDisposition: FindingDisposition;
+  readonly reconciliationRecord: FindingReconciliationRecord;
+}
+
+export interface RecordFounderDecisionPersistenceParams {
+  readonly proposal: ClarificationProposal;
+  readonly expectedProposalVersion: number;
+  readonly decision: FounderDecisionRecord;
+  readonly findingTransitions: readonly FindingResolutionPersistenceItem[];
+}
 
 export interface LocatorIndexEntry {
   readonly locator: EvidenceLocator;
@@ -604,6 +620,23 @@ export interface IRequirementsRepository {
     scope: InitiativeScope,
     options?: { readonly sessionId?: DiscoverySessionId; readonly includeResolved?: boolean }
   ): Promise<readonly NonDecisionRemediationPath[]>;
+  recordFounderDecision(params: RecordFounderDecisionPersistenceParams): Promise<void>;
+  recordBulkFounderDecisions(params: {
+    readonly items: readonly RecordFounderDecisionPersistenceParams[];
+    readonly deduplicatedFindingTransitions: readonly FindingResolutionPersistenceItem[];
+  }): Promise<void>;
+  listFounderDecisionRecords(
+    scope: InitiativeScope,
+    options?: {
+      readonly sessionId?: DiscoverySessionId;
+      readonly proposalId?: ClarificationProposalId;
+      readonly bulkBatchId?: DecisionBulkBatchId;
+    }
+  ): Promise<readonly FounderDecisionRecord[]>;
+  getFounderDecisionRecord(
+    id: FounderDecisionId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<FounderDecisionRecord | undefined>;
   withBacklogExportLock?<T>(
     key: {
       provider: string;
