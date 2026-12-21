@@ -39,3 +39,25 @@ export class BlockedByUnresolvedDecisionsError extends ClarificationProposalErro
     );
   }
 }
+
+export class ConflictingFounderDecisionError extends ClarificationProposalError {
+  constructor(
+    message: string,
+    public readonly conflicts: readonly {
+      readonly proposalIds: readonly string[];
+      readonly decisionIds: readonly string[];
+      readonly reason: string;
+    }[] = []
+  ) {
+    super(message);
+  }
+}
+
+export class StaleReconciliationInputError extends ClarificationProposalError {
+  constructor(
+    message: string,
+    public readonly staleDetails: readonly string[] = []
+  ) {
+    super(message);
+  }
+}

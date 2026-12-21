@@ -103,15 +103,21 @@ import {
   createClarificationProposalId,
   createDecisionBulkBatchId,
   createDiscoverySessionId,
+  createBackgroundJobId,
+  createDiscoveryReconciliationRun,
+  createDiscoveryReconciliationRunId,
   createFounderDecisionId,
   createFounderDecisionRecord,
   createRemediationPathId,
   createContextManifestId,
   type Instant,
+  type BaselinePinnedDesignRevision,
   type ClarificationProposal,
   type ClarificationProposalId,
   type ClarificationProposalStatus,
   type DecisionBulkBatchId,
+  type DiscoveryReconciliationRun,
+  type DiscoveryReconciliationRunId,
   type FounderDecisionAction,
   type FounderDecisionId,
   type FounderDecisionRecord,
@@ -204,6 +210,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   StaleRevisionTargetError,
   UnknownRequirementRevisionError,
+  UnknownRequirementsBaselineError,
   UnknownPolicyConstraintRevisionError,
   UnknownEngineeringDecisionError,
   InvalidEngineeringDecisionStateError,
@@ -4219,10 +4226,32 @@ export class PostgresRequirementsRepository
         throw new BlockedByOpenFindingsError(blockingMatches);
       }
 
+      if (baseline.supersedesBaselineId !== undefined) {
+        assertSafeIdentifier(baseline.supersedesBaselineId, 'supersedesBaselineId');
+        const predRes = await tx.query<{ product_id: string; initiative_id: string }>(
+          `SELECT product_id, initiative_id FROM baselines WHERE id = $1;`,
+          [baseline.supersedesBaselineId]
+        );
+        if (predRes.rows.length === 0) {
+          throw new UnknownRequirementsBaselineError(baseline.supersedesBaselineId);
+        }
+        if (
+          predRes.rows[0].product_id !== scope.productId ||
+          predRes.rows[0].initiative_id !== scope.initiativeId
+        ) {
+          throw new CrossScopeOwnershipError(
+            `Predecessor baseline '${baseline.supersedesBaselineId}' belongs to '${predRes.rows[0].product_id}/${predRes.rows[0].initiative_id}', not '${scope.productId}/${scope.initiativeId}'`
+          );
+        }
+      }
+
       try {
         await tx.query(
-          `INSERT INTO baselines (id, requirement_revisions, policy_constraint_revisions, created_at, created_by, product_id, initiative_id)
-           VALUES ($1, $2, $3, $4, $5, $6, $7);`,
+          `INSERT INTO baselines (
+            id, requirement_revisions, policy_constraint_revisions, created_at, created_by, product_id, initiative_id,
+            supersedes_baseline_id, supersession_rationale, context_manifest_id, context_manifest_hash, pinned_design_revisions, session_id
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);`,
           [
             baseline.id,
             JSON.stringify(baseline.requirementRevisions),
@@ -4230,7 +4259,15 @@ export class PostgresRequirementsRepository
             baseline.createdAt,
             baseline.createdBy,
             scope.productId,
-            scope.initiativeId
+            scope.initiativeId,
+            baseline.supersedesBaselineId ?? null,
+            baseline.supersessionRationale ?? null,
+            baseline.contextManifestId ?? null,
+            baseline.contextManifestHash ?? null,
+            baseline.pinnedDesignRevisions !== undefined
+              ? JSON.stringify(baseline.pinnedDesignRevisions)
+              : null,
+            baseline.sessionId ?? null
           ]
         );
       } catch (err) {
@@ -4304,10 +4341,31 @@ export class PostgresRequirementsRepository
         );
       }
     }
+    if (baseline.supersedesBaselineId !== undefined) {
+      assertSafeIdentifier(baseline.supersedesBaselineId, 'supersedesBaselineId');
+      const predRes = await this.activeDb.query<{ product_id: string; initiative_id: string }>(
+        `SELECT product_id, initiative_id FROM baselines WHERE id = $1;`,
+        [baseline.supersedesBaselineId]
+      );
+      if (predRes.rows.length === 0) {
+        throw new UnknownRequirementsBaselineError(baseline.supersedesBaselineId);
+      }
+      if (
+        predRes.rows[0].product_id !== scope.productId ||
+        predRes.rows[0].initiative_id !== scope.initiativeId
+      ) {
+        throw new CrossScopeOwnershipError(
+          `Predecessor baseline '${baseline.supersedesBaselineId}' belongs to '${predRes.rows[0].product_id}/${predRes.rows[0].initiative_id}', not '${scope.productId}/${scope.initiativeId}'`
+        );
+      }
+    }
     try {
       await this.activeDb.query(
-        `INSERT INTO baselines (id, requirement_revisions, policy_constraint_revisions, created_at, created_by, product_id, initiative_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7);`,
+        `INSERT INTO baselines (
+          id, requirement_revisions, policy_constraint_revisions, created_at, created_by, product_id, initiative_id,
+          supersedes_baseline_id, supersession_rationale, context_manifest_id, context_manifest_hash, pinned_design_revisions, session_id
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);`,
         [
           baseline.id,
           JSON.stringify(baseline.requirementRevisions),
@@ -4315,7 +4373,15 @@ export class PostgresRequirementsRepository
           baseline.createdAt,
           baseline.createdBy,
           scope.productId,
-          scope.initiativeId
+          scope.initiativeId,
+          baseline.supersedesBaselineId ?? null,
+          baseline.supersessionRationale ?? null,
+          baseline.contextManifestId ?? null,
+          baseline.contextManifestHash ?? null,
+          baseline.pinnedDesignRevisions !== undefined
+            ? JSON.stringify(baseline.pinnedDesignRevisions)
+            : null,
+          baseline.sessionId ?? null
         ]
       );
     } catch (err) {
@@ -4344,6 +4410,12 @@ export class PostgresRequirementsRepository
       created_by: string;
       product_id: string;
       initiative_id: string;
+      supersedes_baseline_id?: string | null;
+      supersession_rationale?: string | null;
+      context_manifest_id?: string | null;
+      context_manifest_hash?: string | null;
+      pinned_design_revisions?: string | BaselinePinnedDesignRevision[] | null;
+      session_id?: string | null;
     }>(`SELECT * FROM baselines WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`, [
       id,
       effectiveScope.productId,
@@ -4364,6 +4436,11 @@ export class PostgresRequirementsRepository
         ? JSON.parse(row.policy_constraint_revisions)
         : row.policy_constraint_revisions
       : [];
+    const rawPinnedDesigns = row.pinned_design_revisions
+      ? typeof row.pinned_design_revisions === 'string'
+        ? (JSON.parse(row.pinned_design_revisions) as BaselinePinnedDesignRevision[])
+        : row.pinned_design_revisions
+      : undefined;
 
     return Object.freeze({
       id: createRequirementsBaselineId(row.id),
@@ -4377,7 +4454,19 @@ export class PostgresRequirementsRepository
         row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at
       ),
       createdBy: createReviewerId(row.created_by),
-      scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
+      scope: columnsToInitiativeScope(row.product_id, row.initiative_id),
+      ...(row.supersedes_baseline_id
+        ? { supersedesBaselineId: createRequirementsBaselineId(row.supersedes_baseline_id) }
+        : {}),
+      ...(row.supersession_rationale ? { supersessionRationale: row.supersession_rationale } : {}),
+      ...(row.context_manifest_id
+        ? { contextManifestId: createContextManifestId(row.context_manifest_id) }
+        : {}),
+      ...(row.context_manifest_hash ? { contextManifestHash: row.context_manifest_hash } : {}),
+      ...(rawPinnedDesigns !== undefined
+        ? { pinnedDesignRevisions: Object.freeze(rawPinnedDesigns.map((d) => Object.freeze(d))) }
+        : {}),
+      ...(row.session_id ? { sessionId: createDiscoverySessionId(row.session_id) } : {})
     });
   }
 
@@ -7739,5 +7828,190 @@ export class PostgresRequirementsRepository
       return undefined;
     }
     return this.mapFounderDecisionRow(result.rows[0]);
+  }
+
+  private mapDiscoveryReconciliationRunRow(row: {
+    id: string;
+    product_id: string;
+    initiative_id: string;
+    session_id: string;
+    idempotency_key: string | null;
+    input_digest: string;
+    context_manifest_id: string | null;
+    context_manifest_hash: string | null;
+    decision_ids: unknown;
+    changed_requirements: unknown;
+    stale_artifacts: unknown;
+    status: string;
+    job_id: string | null;
+    actor_id: string;
+    created_at: string | Date;
+    completed_at: string | Date | null;
+  }): DiscoveryReconciliationRun {
+    const parseJson = <T>(val: unknown): T =>
+      typeof val === 'string' ? (JSON.parse(val) as T) : (val as T);
+    return createDiscoveryReconciliationRun({
+      id: createDiscoveryReconciliationRunId(row.id),
+      scope: createInitiativeScope(row.product_id, row.initiative_id),
+      sessionId: createDiscoverySessionId(row.session_id),
+      ...(row.idempotency_key ? { idempotencyKey: row.idempotency_key } : {}),
+      inputDigest: row.input_digest,
+      ...(row.context_manifest_id && row.context_manifest_hash
+        ? {
+            contextManifestId: createContextManifestId(row.context_manifest_id),
+            contextManifestHash: row.context_manifest_hash
+          }
+        : {}),
+      decisionIds: parseJson<FounderDecisionId[]>(row.decision_ids),
+      changedRequirements: parseJson<DiscoveryReconciliationRun['changedRequirements']>(
+        row.changed_requirements
+      ),
+      staleArtifacts: parseJson<DiscoveryReconciliationRun['staleArtifacts']>(row.stale_artifacts),
+      status: row.status as DiscoveryReconciliationRun['status'],
+      ...(row.job_id ? { jobId: createBackgroundJobId(row.job_id) } : {}),
+      actorId: createActorId(row.actor_id),
+      createdAt: createInstant(
+        row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at
+      ),
+      ...(row.completed_at
+        ? {
+            completedAt: createInstant(
+              row.completed_at instanceof Date ? row.completed_at.toISOString() : row.completed_at
+            )
+          }
+        : {})
+    });
+  }
+
+  async saveDiscoveryReconciliationRun(run: DiscoveryReconciliationRun): Promise<void> {
+    assertSafeIdentifier(run.id, 'discoveryReconciliationRunId');
+    const scope = validatePlanningScope(run.scope) as InitiativeScope;
+    try {
+      await this.activeDb.query(
+        `INSERT INTO discovery_reconciliation_runs (
+          id, product_id, initiative_id, session_id, idempotency_key, input_digest,
+          context_manifest_id, context_manifest_hash, decision_ids, changed_requirements,
+          stale_artifacts, status, job_id, actor_id, created_at, completed_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
+        [
+          run.id,
+          scope.productId,
+          scope.initiativeId,
+          run.sessionId,
+          run.idempotencyKey ?? null,
+          run.inputDigest,
+          run.contextManifestId ?? null,
+          run.contextManifestHash ?? null,
+          JSON.stringify(run.decisionIds),
+          JSON.stringify(run.changedRequirements),
+          JSON.stringify(run.staleArtifacts),
+          run.status,
+          run.jobId ?? null,
+          run.actorId,
+          run.createdAt,
+          run.completedAt ?? null
+        ]
+      );
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        throw new ImmutableRecordConflictError(
+          `discovery_reconciliation_runs/${run.id}`,
+          `DiscoveryReconciliationRun '${run.id}' already exists`
+        );
+      }
+      throw err;
+    }
+  }
+
+  async updateDiscoveryReconciliationRun(run: DiscoveryReconciliationRun): Promise<void> {
+    assertSafeIdentifier(run.id, 'discoveryReconciliationRunId');
+    const scope = validatePlanningScope(run.scope) as InitiativeScope;
+    await this.activeDb.query(
+      `UPDATE discovery_reconciliation_runs
+       SET context_manifest_id = $1,
+           context_manifest_hash = $2,
+           changed_requirements = $3,
+           stale_artifacts = $4,
+           status = $5,
+           job_id = $6,
+           completed_at = $7
+       WHERE id = $8 AND product_id = $9 AND initiative_id = $10;`,
+      [
+        run.contextManifestId ?? null,
+        run.contextManifestHash ?? null,
+        JSON.stringify(run.changedRequirements),
+        JSON.stringify(run.staleArtifacts),
+        run.status,
+        run.jobId ?? null,
+        run.completedAt ?? null,
+        run.id,
+        scope.productId,
+        scope.initiativeId
+      ]
+    );
+  }
+
+  async getDiscoveryReconciliationRun(
+    id: DiscoveryReconciliationRunId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<DiscoveryReconciliationRun | undefined> {
+    assertSafeIdentifier(id, 'discoveryReconciliationRunId');
+    const validatedScope = validatePlanningScope(scope);
+    const result =
+      validatedScope.kind === 'product'
+        ? await this.activeDb.query<
+            Parameters<PostgresRequirementsRepository['mapDiscoveryReconciliationRunRow']>[0]
+          >(`SELECT * FROM discovery_reconciliation_runs WHERE id = $1 AND product_id = $2;`, [
+            id.trim(),
+            validatedScope.productId
+          ])
+        : await this.activeDb.query<
+            Parameters<PostgresRequirementsRepository['mapDiscoveryReconciliationRunRow']>[0]
+          >(
+            `SELECT * FROM discovery_reconciliation_runs WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`,
+            [id.trim(), validatedScope.productId, validatedScope.initiativeId]
+          );
+    if (result.rows.length === 0) {
+      return undefined;
+    }
+    return this.mapDiscoveryReconciliationRunRow(result.rows[0]);
+  }
+
+  async findDiscoveryReconciliationRunByIdempotencyKey(
+    scope: InitiativeScope,
+    sessionId: DiscoverySessionId,
+    idempotencyKey: string
+  ): Promise<DiscoveryReconciliationRun | undefined> {
+    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const result = await this.activeDb.query<
+      Parameters<PostgresRequirementsRepository['mapDiscoveryReconciliationRunRow']>[0]
+    >(
+      `SELECT * FROM discovery_reconciliation_runs
+       WHERE product_id = $1 AND initiative_id = $2 AND session_id = $3 AND idempotency_key = $4;`,
+      [validatedScope.productId, validatedScope.initiativeId, sessionId, idempotencyKey]
+    );
+    if (result.rows.length === 0) {
+      return undefined;
+    }
+    return this.mapDiscoveryReconciliationRunRow(result.rows[0]);
+  }
+
+  async listDiscoveryReconciliationRuns(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId }
+  ): Promise<readonly DiscoveryReconciliationRun[]> {
+    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const params: unknown[] = [validatedScope.productId, validatedScope.initiativeId];
+    let sql = `SELECT * FROM discovery_reconciliation_runs WHERE product_id = $1 AND initiative_id = $2`;
+    if (options?.sessionId !== undefined) {
+      assertSafeIdentifier(options.sessionId, 'sessionId');
+      params.push(options.sessionId.trim());
+      sql += ` AND session_id = $${params.length}`;
+    }
+    sql += ` ORDER BY created_at DESC, id ASC;`;
+    const result = await this.activeDb.query<
+      Parameters<PostgresRequirementsRepository['mapDiscoveryReconciliationRunRow']>[0]
+    >(sql, params);
+    return Object.freeze(result.rows.map((r) => this.mapDiscoveryReconciliationRunRow(r)));
   }
 }

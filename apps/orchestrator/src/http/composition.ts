@@ -161,8 +161,14 @@ import {
   BulkApproveFounderDecisionsUseCase,
   ListFounderDecisionsUseCase,
   PreviewBulkFounderDecisionsUseCase,
-  RecordFounderDecisionUseCase
+  RecordFounderDecisionUseCase,
+  ReverseFounderDecisionUseCase
 } from '../application/use-cases/discovery/FounderDecisionUseCases.js';
+import {
+  EvaluateDiscoveryStalenessUseCase,
+  FreezeSuccessorBaselineUseCase,
+  ReconcileDiscoveryDecisionsUseCase
+} from '../application/use-cases/discovery/IterativeReconciliationUseCases.js';
 import { AnalyzeDiscoveryGapsUseCase } from '../application/use-cases/AnalyzeDiscoveryGapsUseCase.js';
 import { GenerateClarificationProposalsUseCase } from '../application/use-cases/GenerateClarificationProposalsUseCase.js';
 import { buildServer } from './server.js';
@@ -298,6 +304,10 @@ export interface ComposedHttpServer {
   readonly previewBulkFounderDecisionsUseCase: PreviewBulkFounderDecisionsUseCase;
   readonly bulkApproveFounderDecisionsUseCase: BulkApproveFounderDecisionsUseCase;
   readonly listFounderDecisionsUseCase: ListFounderDecisionsUseCase;
+  readonly reverseFounderDecisionUseCase: ReverseFounderDecisionUseCase;
+  readonly reconcileDiscoveryDecisionsUseCase: ReconcileDiscoveryDecisionsUseCase;
+  readonly evaluateDiscoveryStalenessUseCase: EvaluateDiscoveryStalenessUseCase;
+  readonly freezeSuccessorBaselineUseCase: FreezeSuccessorBaselineUseCase;
   readonly listBackgroundJobsUseCase: ListBackgroundJobsUseCase;
   readonly getBackgroundJobUseCase: GetBackgroundJobUseCase;
   readonly cancelBackgroundJobUseCase: CancelBackgroundJobUseCase;
@@ -737,13 +747,32 @@ export function composeOrchestratorHttpServer(
     generationGateway
   );
 
+  const evaluateDiscoveryStalenessUseCase = new EvaluateDiscoveryStalenessUseCase({
+    requirementsRepository: repository,
+    jobRepository
+  });
+
+  const reconcileDiscoveryDecisionsUseCase = new ReconcileDiscoveryDecisionsUseCase({
+    requirementsRepository: repository,
+    jobRepository,
+    authorizationPolicy: authorizer,
+    assembleProductContextUseCase,
+    compileRequirementsUseCase: compileUseCase,
+    reconcileRequirementsUseCase: reconcileUseCase,
+    recordRequirementsDiscoveryUseCase: recordDiscoveryUseCase,
+    analyzeDiscoveryGapsUseCase,
+    generateClarificationProposalsUseCase,
+    evaluateDiscoveryStalenessUseCase
+  });
+
   const discoveryPipeline = new DiscoveryCompilationStagePipeline(
     repository,
     assembleProductContextUseCase,
     getContextManifestUseCase,
     compileUseCase,
     analyzeDiscoveryGapsUseCase,
-    generateClarificationProposalsUseCase
+    generateClarificationProposalsUseCase,
+    reconcileDiscoveryDecisionsUseCase
   );
   const backgroundJobWorker = new BackgroundJobWorker({
     jobRepository,
@@ -765,7 +794,10 @@ export function composeOrchestratorHttpServer(
   const startDiscoverySessionUseCase = new StartDiscoverySessionUseCase(discoveryUseCaseDeps);
   const compileDiscoverySessionUseCase = new CompileDiscoverySessionUseCase(discoveryUseCaseDeps);
   const listDiscoverySessionsUseCase = new ListDiscoverySessionsUseCase(discoveryUseCaseDeps);
-  const getDiscoverySessionUseCase = new GetDiscoverySessionUseCase(discoveryUseCaseDeps);
+  const getDiscoverySessionUseCase = new GetDiscoverySessionUseCase({
+    ...discoveryUseCaseDeps,
+    evaluateDiscoveryStalenessUseCase
+  });
   const analyzeDiscoverySessionUseCase = new AnalyzeDiscoverySessionUseCase({
     ...discoveryUseCaseDeps,
     analyzeDiscoveryGapsUseCase,
@@ -786,6 +818,14 @@ export function composeOrchestratorHttpServer(
     founderDecisionDeps
   );
   const listFounderDecisionsUseCase = new ListFounderDecisionsUseCase(founderDecisionDeps);
+  const reverseFounderDecisionUseCase = new ReverseFounderDecisionUseCase(founderDecisionDeps);
+  const freezeSuccessorBaselineUseCase = new FreezeSuccessorBaselineUseCase({
+    requirementsRepository: repository,
+    jobRepository,
+    authorizationPolicy: authorizer,
+    createRequirementsBaselineUseCase: baselineUseCase,
+    evaluateDiscoveryStalenessUseCase
+  });
   const listBackgroundJobsUseCase = new ListBackgroundJobsUseCase(discoveryUseCaseDeps);
   const getBackgroundJobUseCase = new GetBackgroundJobUseCase(discoveryUseCaseDeps);
   const cancelBackgroundJobUseCase = new CancelBackgroundJobUseCase(discoveryUseCaseDeps);
@@ -889,6 +929,10 @@ export function composeOrchestratorHttpServer(
       previewBulkFounderDecisionsUseCase,
       bulkApproveFounderDecisionsUseCase,
       listFounderDecisionsUseCase,
+      reverseFounderDecisionUseCase,
+      reconcileDiscoveryDecisionsUseCase,
+      evaluateDiscoveryStalenessUseCase,
+      freezeSuccessorBaselineUseCase,
       listBackgroundJobsUseCase,
       getBackgroundJobUseCase,
       cancelBackgroundJobUseCase,
@@ -981,6 +1025,10 @@ export function composeOrchestratorHttpServer(
     previewBulkFounderDecisionsUseCase,
     bulkApproveFounderDecisionsUseCase,
     listFounderDecisionsUseCase,
+    reverseFounderDecisionUseCase,
+    reconcileDiscoveryDecisionsUseCase,
+    evaluateDiscoveryStalenessUseCase,
+    freezeSuccessorBaselineUseCase,
     listBackgroundJobsUseCase,
     getBackgroundJobUseCase,
     cancelBackgroundJobUseCase,

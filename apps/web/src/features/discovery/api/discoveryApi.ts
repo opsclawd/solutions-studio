@@ -14,7 +14,10 @@ import type {
   DecisionQueueReadinessSummaryDto,
   DiscoverySessionDetailResponseDto,
   DiscoverySessionStatusDto,
+  DiscoveryStalenessReportDto,
   FounderDecisionRecordDto,
+  FreezeSuccessorBaselineRequestDto,
+  FreezeSuccessorBaselineResponseDto,
   GenerateClarificationProposalsResponseDto,
   JobKindDto,
   JobStatusDto,
@@ -22,9 +25,13 @@ import type {
   ListClarificationProposalsResponseDto,
   ListDiscoverySessionsResponseDto,
   ListFounderDecisionsResponseDto,
+  ReconcileDiscoverySessionRequestDto,
+  ReconcileDiscoverySessionResponseDto,
   RecordFounderDecisionRequestDto,
   RecordFounderDecisionResponseDto,
   ResumeBackgroundJobRequestDto,
+  ReverseFounderDecisionRequestDto,
+  ReverseFounderDecisionResponseDto,
   StartDiscoverySessionRequestDto,
   StartDiscoverySessionResponseDto
 } from '@solutions-studio/contracts';
@@ -264,6 +271,68 @@ export async function resumeBackgroundJob(
 ): Promise<{ readonly job: BackgroundJobDto }> {
   return apiClient<{ readonly job: BackgroundJobDto }>(
     `/api/products/${encodeURIComponent(productId)}/jobs/${encodeURIComponent(jobId)}/resume`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
+    }
+  );
+}
+
+export async function reverseFounderDecision(
+  productId: string,
+  sessionId: string,
+  proposalId: string,
+  body: ReverseFounderDecisionRequestDto,
+  initiativeId?: string
+): Promise<ReverseFounderDecisionResponseDto> {
+  return apiClient<ReverseFounderDecisionResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/proposals/${encodeURIComponent(proposalId)}/reverse`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
+    }
+  );
+}
+
+export async function reconcileDiscoverySession(
+  productId: string,
+  sessionId: string,
+  body: ReconcileDiscoverySessionRequestDto = {},
+  initiativeId?: string
+): Promise<ReconcileDiscoverySessionResponseDto> {
+  return apiClient<ReconcileDiscoverySessionResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/reconcile`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
+    }
+  );
+}
+
+export async function getDiscoveryStaleness(
+  productId: string,
+  sessionId: string,
+  initiativeId?: string
+): Promise<DiscoveryStalenessReportDto> {
+  return apiClient<DiscoveryStalenessReportDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/staleness`,
+    {
+      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
+    }
+  );
+}
+
+export async function freezeSuccessorBaseline(
+  productId: string,
+  sessionId: string,
+  body: FreezeSuccessorBaselineRequestDto,
+  initiativeId?: string
+): Promise<FreezeSuccessorBaselineResponseDto> {
+  return apiClient<FreezeSuccessorBaselineResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/baselines/successor`,
     {
       method: 'POST',
       body: JSON.stringify(body),

@@ -7,9 +7,14 @@ import {
   createInstant,
   createRequirementRevisionId,
   createPolicyConstraintRevisionId,
+  createContextManifestId,
+  createDiscoverySessionId,
   isBlockingClarificationProposal,
   now,
   EmptyBaselineError,
+  type BaselinePinnedDesignRevision,
+  type ContextManifestId,
+  type DiscoverySessionId,
   type RequirementsBaseline,
   type RequirementsBaselineId,
   type RequirementRevisionId,
@@ -27,10 +32,12 @@ import {
   UnauditedRequirementRevisionError,
   UnauditedFindingDispositionError,
   UnknownRequirementRevisionError,
-  UnknownPolicyConstraintRevisionError
+  UnknownPolicyConstraintRevisionError,
+  UnknownRequirementsBaselineError
 } from './ReconciliationErrors.js';
 import { resolveRevisionLineage, selectBlockingFindings } from './resolveRevisionLineage.js';
 import { BlockedByUnresolvedDecisionsError } from './ClarificationProposalErrors.js';
+import { UnknownContextManifestError } from './product/ContextAssemblyErrors.js';
 import { OperationalLogger } from '../ports/observability/index.js';
 
 export interface CreateRequirementsBaselineInput {
@@ -40,6 +47,12 @@ export interface CreateRequirementsBaselineInput {
   readonly createdBy: ReviewerId | string;
   readonly createdAt?: Instant | string;
   readonly scope?: InitiativeScope;
+  readonly supersedesBaselineId?: RequirementsBaselineId | string;
+  readonly supersessionRationale?: string;
+  readonly contextManifestId?: ContextManifestId | string;
+  readonly contextManifestHash?: string;
+  readonly pinnedDesignRevisions?: readonly BaselinePinnedDesignRevision[];
+  readonly sessionId?: DiscoverySessionId | string;
 }
 
 export class CreateRequirementsBaselineUseCase {
@@ -78,13 +91,74 @@ export class CreateRequirementsBaselineUseCase {
     const createdBy = createReviewerId(input.createdBy);
     const createdAt = input.createdAt ? createInstant(input.createdAt) : now();
 
+    const supersedesBaselineId =
+      input.supersedesBaselineId !== undefined
+        ? createRequirementsBaselineId(input.supersedesBaselineId)
+        : undefined;
+    if (supersedesBaselineId !== undefined) {
+      const predecessor = await this.repository.getRequirementsBaseline(
+        supersedesBaselineId,
+        input.scope
+      );
+      if (!predecessor) {
+        throw new UnknownRequirementsBaselineError(supersedesBaselineId);
+      }
+    }
+
+    const contextManifestId =
+      input.contextManifestId !== undefined
+        ? createContextManifestId(input.contextManifestId)
+        : undefined;
+    let contextManifestHash = input.contextManifestHash;
+    let pinnedDesignRevisions = input.pinnedDesignRevisions;
+
+    if (
+      contextManifestId !== undefined &&
+      (contextManifestHash === undefined || pinnedDesignRevisions === undefined)
+    ) {
+      const productId = input.scope?.productId ?? revisions[0].scope?.productId;
+      const manifest = productId
+        ? await this.repository.getContextManifest?.(contextManifestId, productId)
+        : undefined;
+      if (!manifest) {
+        throw new UnknownContextManifestError(contextManifestId, productId ?? '');
+      }
+      contextManifestHash = contextManifestHash ?? manifest.contextHash;
+      if (
+        pinnedDesignRevisions === undefined &&
+        manifest.designContext.pinnedArtifacts.length > 0
+      ) {
+        pinnedDesignRevisions = manifest.designContext.pinnedArtifacts.map((p) => ({
+          designArtifactId: p.designArtifactId,
+          designRevisionId: p.revisionId,
+          revisionNumber: p.revisionNumber,
+          manifestDigest: p.manifestDigest,
+          visualIntentStatus: p.visualIntentStatus
+        }));
+      }
+    }
+
+    const sessionId =
+      input.sessionId !== undefined ? createDiscoverySessionId(input.sessionId) : undefined;
+
     const baseline = createRequirementsBaseline({
       id: baselineId,
       requirements: revisions,
       policyConstraints: policyRevisions,
       createdBy,
       createdAt,
-      scope: input.scope
+      scope: input.scope,
+      ...(supersedesBaselineId !== undefined
+        ? {
+            supersedesBaselineId,
+            supersessionRationale: input.supersessionRationale
+          }
+        : {}),
+      ...(contextManifestId !== undefined && contextManifestHash !== undefined
+        ? { contextManifestId, contextManifestHash }
+        : {}),
+      ...(pinnedDesignRevisions !== undefined ? { pinnedDesignRevisions } : {}),
+      ...(sessionId !== undefined ? { sessionId } : {})
     });
 
     // Authority gate: verify that each proposed revision is the requirement's current latest revision
@@ -206,10 +280,21 @@ export class CreateRequirementsBaselineUseCase {
         }
         return proposal.findingIds.some((fid) => scopeFindingIds.has(fid));
       });
-      if (blockingProposals.length > 0) {
+      const openRemediations = (
+        await this.repository.listClarificationRemediationPaths(input.scope, {
+          ...(sessionId !== undefined ? { sessionId } : {})
+        })
+      ).filter((r) => r.status === 'OPEN' && scopeFindingIds.has(r.findingId));
+
+      if (blockingProposals.length > 0 || openRemediations.length > 0) {
         throw new BlockedByUnresolvedDecisionsError(
           blockingProposals.map((p) => p.id),
-          blockingProposals.map((p) => `${p.status}: ${p.question}`)
+          [
+            ...blockingProposals.map((p) => `${p.status}: ${p.question}`),
+            ...openRemediations.map(
+              (r) => `OPEN REMEDIATION (${r.remediationKind}): ${r.actionRequired}`
+            )
+          ]
         );
       }
     }

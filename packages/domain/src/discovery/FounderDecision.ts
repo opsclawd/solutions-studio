@@ -258,16 +258,21 @@ export function createFounderDecisionRecord(
   const bulkBatchId =
     params.bulkBatchId !== undefined ? createDecisionBulkBatchId(params.bulkBatchId) : undefined;
 
-  if (params.action === 'modify') {
-    if (
-      params.founderEvidenceSourceId === undefined ||
-      params.founderEvidenceSourceRevisionId === undefined ||
-      params.founderEvidenceRef === undefined
-    ) {
-      throw new DomainError(
-        "FounderDecisionRecord with action 'modify' requires founderEvidenceSourceId, founderEvidenceSourceRevisionId, and founderEvidenceRef"
-      );
-    }
+  const hasEvidenceSourceId = params.founderEvidenceSourceId !== undefined;
+  const hasEvidenceRevisionId = params.founderEvidenceSourceRevisionId !== undefined;
+  const hasEvidenceRef = params.founderEvidenceRef !== undefined;
+  const evidenceTupleCount =
+    Number(hasEvidenceSourceId) + Number(hasEvidenceRevisionId) + Number(hasEvidenceRef);
+  if (evidenceTupleCount !== 0 && evidenceTupleCount !== 3) {
+    throw new DomainError(
+      'FounderDecisionRecord requires founderEvidenceSourceId, founderEvidenceSourceRevisionId, and founderEvidenceRef to all be provided together or all omitted'
+    );
+  }
+
+  if (params.action === 'modify' && evidenceTupleCount !== 3) {
+    throw new DomainError(
+      "FounderDecisionRecord with action 'modify' requires founderEvidenceSourceId, founderEvidenceSourceRevisionId, and founderEvidenceRef"
+    );
   }
 
   return Object.freeze({

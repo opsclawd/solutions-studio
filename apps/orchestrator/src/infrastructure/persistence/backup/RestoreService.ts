@@ -166,6 +166,7 @@ export class RestoreService {
         DELETE FROM policy_constraint_revisions;
         DELETE FROM policy_constraints;
         DELETE FROM baselines;
+        DELETE FROM discovery_reconciliation_runs;
         DELETE FROM reconciliation_records;
         DELETE FROM founder_decision_records;
         DELETE FROM clarification_remediation_paths;
@@ -934,6 +935,39 @@ export class RestoreService {
         );
       }
 
+      // 6d. discovery_reconciliation_runs
+      for (const row of await loadRows('discovery_reconciliation_runs')) {
+        await tx.query(
+          `INSERT INTO discovery_reconciliation_runs (
+             id, product_id, initiative_id, session_id, idempotency_key, input_digest,
+             context_manifest_id, context_manifest_hash, decision_ids, changed_requirements,
+             stale_artifacts, status, job_id, actor_id, created_at, completed_at
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13, $14, $15, $16
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.session_id,
+            row.idempotency_key ?? null,
+            row.input_digest,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            jsonCol(row.decision_ids),
+            jsonCol(row.changed_requirements),
+            jsonCol(row.stale_artifacts),
+            row.status,
+            row.job_id ?? null,
+            row.actor_id,
+            row.created_at,
+            row.completed_at ?? null
+          ]
+        );
+      }
+
       // 7. reconciliation_records
       for (const row of await loadRows('reconciliation_records')) {
         await tx.query(
@@ -969,8 +1003,9 @@ export class RestoreService {
         await tx.query(
           `INSERT INTO baselines (
              id, requirement_revisions, policy_constraint_revisions, created_at, created_by,
-             product_id, initiative_id
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7);`,
+             product_id, initiative_id, supersedes_baseline_id, supersession_rationale,
+             context_manifest_id, context_manifest_hash, pinned_design_revisions, session_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);`,
           [
             row.id,
             jsonCol(row.requirement_revisions),
@@ -978,7 +1013,15 @@ export class RestoreService {
             row.created_at,
             row.created_by,
             row.product_id ?? LEGACY_PRODUCT_ID,
-            row.initiative_id ?? LEGACY_INITIATIVE_ID
+            row.initiative_id ?? LEGACY_INITIATIVE_ID,
+            row.supersedes_baseline_id ?? null,
+            row.supersession_rationale ?? null,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            row.pinned_design_revisions !== null && row.pinned_design_revisions !== undefined
+              ? jsonCol(row.pinned_design_revisions)
+              : null,
+            row.session_id ?? null
           ]
         );
       }

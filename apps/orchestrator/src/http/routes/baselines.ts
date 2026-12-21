@@ -92,7 +92,17 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
         policyConstraintRevisionIds: request.body.policyConstraintRevisions,
         createdBy,
         createdAt: request.body.createdAt,
-        scope
+        scope,
+        supersedesBaselineId: request.body.supersedesBaselineId,
+        supersessionRationale: request.body.supersessionRationale,
+        contextManifestId: request.body.contextManifestId,
+        contextManifestHash: request.body.contextManifestHash,
+        pinnedDesignRevisions: request.body.pinnedDesignRevisions?.map((p) => ({
+          ...p,
+          designArtifactId: p.designArtifactId as never,
+          designRevisionId: p.designRevisionId as never
+        })),
+        sessionId: request.body.sessionId
       });
       return reply.status(200).send(mapRequirementsBaselineToDto(result));
     }

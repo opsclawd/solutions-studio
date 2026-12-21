@@ -110,7 +110,24 @@ export function mapRequirementsBaselineToDto(
       ? { policyConstraintRevisions: [...baseline.policyConstraintRevisions] }
       : {}),
     createdAt: baseline.createdAt,
-    createdBy: baseline.createdBy
+    createdBy: baseline.createdBy,
+    ...(baseline.scope !== undefined ? { scope: baseline.scope } : {}),
+    ...(baseline.supersedesBaselineId !== undefined
+      ? { supersedesBaselineId: baseline.supersedesBaselineId }
+      : {}),
+    ...(baseline.supersessionRationale !== undefined
+      ? { supersessionRationale: baseline.supersessionRationale }
+      : {}),
+    ...(baseline.contextManifestId !== undefined
+      ? { contextManifestId: baseline.contextManifestId }
+      : {}),
+    ...(baseline.contextManifestHash !== undefined
+      ? { contextManifestHash: baseline.contextManifestHash }
+      : {}),
+    ...(baseline.pinnedDesignRevisions !== undefined
+      ? { pinnedDesignRevisions: baseline.pinnedDesignRevisions.map((p) => ({ ...p })) }
+      : {}),
+    ...(baseline.sessionId !== undefined ? { sessionId: baseline.sessionId } : {})
   };
 }
 

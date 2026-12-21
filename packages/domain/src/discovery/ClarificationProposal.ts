@@ -783,6 +783,9 @@ export function applyFounderDecisionToProposal(
       answeredBy: params.actorId,
       answeredAt: params.decidedAt,
       latestDecisionId: decisionId,
+      ...(params.founderEvidenceSourceRevisionId !== undefined
+        ? { founderEvidenceSourceRevisionId: params.founderEvidenceSourceRevisionId }
+        : {}),
       updatedAt: params.decidedAt
     });
   }
@@ -804,6 +807,9 @@ export function applyFounderDecisionToProposal(
       answeredBy: params.actorId,
       answeredAt: params.decidedAt,
       latestDecisionId: decisionId,
+      ...(params.founderEvidenceSourceRevisionId !== undefined
+        ? { founderEvidenceSourceRevisionId: params.founderEvidenceSourceRevisionId }
+        : {}),
       updatedAt: params.decidedAt
     });
   }
@@ -873,6 +879,118 @@ export function applyFounderDecisionToProposal(
   }
 
   throw new DomainError(`Unsupported founder decision action: '${String(params.action)}'`);
+}
+
+export function reverseClarificationProposalDecision(
+  proposal: ClarificationProposal,
+  params: ApplyFounderDecisionToProposalParams
+): ClarificationProposal {
+  if (proposal.status !== 'ANSWERED') {
+    throw new DomainError(
+      `Cannot reverse decision on ClarificationProposal '${proposal.id}' from status '${proposal.status}' (must be 'ANSWERED')`
+    );
+  }
+
+  const decisionId = createFounderDecisionId(params.decisionId);
+  const rationale = requireNonEmptyString(
+    params.rationale,
+    'rationale',
+    MAX_PROPOSAL_TEXT_FIELD_LENGTH
+  );
+
+  if (params.action === 'approve-recommended') {
+    return createClarificationProposal({
+      ...proposal,
+      version: proposal.version + 1,
+      status: 'ANSWERED',
+      selectedAlternativeId: proposal.recommendedAlternativeId,
+      modifiedDecisionContent: undefined,
+      decisionRationale: rationale,
+      answeredBy: params.actorId,
+      answeredAt: params.decidedAt,
+      latestDecisionId: decisionId,
+      ...(params.founderEvidenceSourceRevisionId !== undefined
+        ? { founderEvidenceSourceRevisionId: params.founderEvidenceSourceRevisionId }
+        : {}),
+      updatedAt: params.decidedAt
+    });
+  }
+
+  if (params.action === 'select-alternative') {
+    const altId = requireNonEmptyString(params.selectedAlternativeId, 'selectedAlternativeId', 128);
+    if (!proposal.alternatives.some((alt) => alt.id === altId)) {
+      throw new DomainError(
+        `selectedAlternativeId '${altId}' does not match any alternative on proposal '${proposal.id}'`
+      );
+    }
+    return createClarificationProposal({
+      ...proposal,
+      version: proposal.version + 1,
+      status: 'ANSWERED',
+      selectedAlternativeId: altId,
+      modifiedDecisionContent: undefined,
+      decisionRationale: rationale,
+      answeredBy: params.actorId,
+      answeredAt: params.decidedAt,
+      latestDecisionId: decisionId,
+      ...(params.founderEvidenceSourceRevisionId !== undefined
+        ? { founderEvidenceSourceRevisionId: params.founderEvidenceSourceRevisionId }
+        : {}),
+      updatedAt: params.decidedAt
+    });
+  }
+
+  if (params.action === 'modify') {
+    const modifiedContent = requireNonEmptyString(
+      params.modifiedDecisionContent,
+      'modifiedDecisionContent',
+      MAX_PROPOSAL_TEXT_FIELD_LENGTH
+    );
+    if (
+      params.selectedAlternativeId !== undefined &&
+      !proposal.alternatives.some((alt) => alt.id === params.selectedAlternativeId)
+    ) {
+      throw new DomainError(
+        `selectedAlternativeId '${params.selectedAlternativeId}' does not match any alternative on proposal '${proposal.id}'`
+      );
+    }
+    if (params.founderEvidenceSourceRevisionId === undefined) {
+      throw new DomainError(
+        "reverseClarificationProposalDecision with action 'modify' requires founderEvidenceSourceRevisionId"
+      );
+    }
+    return createClarificationProposal({
+      ...proposal,
+      version: proposal.version + 1,
+      status: 'ANSWERED',
+      selectedAlternativeId: params.selectedAlternativeId,
+      modifiedDecisionContent: modifiedContent,
+      decisionRationale: rationale,
+      answeredBy: params.actorId,
+      answeredAt: params.decidedAt,
+      latestDecisionId: decisionId,
+      founderEvidenceSourceRevisionId: params.founderEvidenceSourceRevisionId,
+      updatedAt: params.decidedAt
+    });
+  }
+
+  if (params.action === 'reject' || params.action === 'defer') {
+    return createClarificationProposal({
+      ...proposal,
+      version: proposal.version + 1,
+      status: params.action === 'reject' ? 'REJECTED' : 'DEFERRED',
+      selectedAlternativeId: undefined,
+      modifiedDecisionContent: undefined,
+      decisionRationale: rationale,
+      answeredBy: undefined,
+      answeredAt: undefined,
+      latestDecisionId: decisionId,
+      founderEvidenceSourceRevisionId: params.founderEvidenceSourceRevisionId,
+      updatedAt: params.decidedAt
+    });
+  }
+
+  throw new DomainError(`Unsupported founder decision reversal action: '${String(params.action)}'`);
 }
 
 export interface CreateNonDecisionRemediationPathParams {

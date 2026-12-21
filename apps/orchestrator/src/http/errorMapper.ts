@@ -58,10 +58,12 @@ import {
   BlockedByUnresolvedDecisionsError,
   ClarificationProposalNotFoundError,
   ConflictingClarificationProposalError,
+  ConflictingFounderDecisionError,
   DuplicateClarificationProposalError,
   InvalidProposalReferenceError,
   MalformedClarificationProposalError,
   StaleClarificationProposalError,
+  StaleReconciliationInputError,
   UncoveredBlockingFindingsError,
   UnsupportedProposalChoiceError
 } from '../application/use-cases/ClarificationProposalErrors.js';
@@ -1453,6 +1455,32 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
         details: {
           blockingProposalIds: error.blockingProposalIds,
           blockingReasons: error.blockingReasons
+        }
+      }
+    };
+  }
+
+  if (error instanceof ConflictingFounderDecisionError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'CONFLICTING_FOUNDER_DECISION',
+        message: error.message,
+        details: {
+          conflicts: error.conflicts
+        }
+      }
+    };
+  }
+
+  if (error instanceof StaleReconciliationInputError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'STALE_RECONCILIATION_INPUT',
+        message: error.message,
+        details: {
+          staleDetails: error.staleDetails
         }
       }
     };

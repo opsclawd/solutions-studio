@@ -9,18 +9,23 @@ import {
   createSourceRevisionId,
   createEvidenceLocator,
   createActorId,
+  buildDesignObservationLocator,
   REQUIREMENT_CATEGORIES,
   FINDING_TYPES,
   DomainError,
   type RequirementRevision,
   type CandidateFinding,
   type RequirementCategory,
+  type RequirementOrigin,
+  type RequirementEvidenceBasis,
   type FindingType,
   type RequirementsBaselineId,
   type RequirementId,
   type RequirementRevisionId,
   type FindingId,
-  type InitiativeScope
+  type InitiativeScope,
+  type ContextManifest,
+  type ConfirmedDesignObservation
 } from '@solutions-studio/domain';
 import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
 import {
@@ -28,7 +33,11 @@ import {
   UnknownRequirementsBaselineError,
   UnknownRequirementRevisionError
 } from './ReconciliationErrors.js';
-import { UnknownSourceRevisionError, UnresolvedLocatorError } from './CompileRequirementsErrors.js';
+import {
+  FabricatedVisualObservationError,
+  UnknownSourceRevisionError,
+  UnresolvedLocatorError
+} from './CompileRequirementsErrors.js';
 import {
   UnknownProjectionError,
   ProjectionBaselineMismatchError,
@@ -38,6 +47,8 @@ import {
 export interface RecordRequirementDiscoveryInput {
   readonly statement: string;
   readonly category: RequirementCategory;
+  readonly origin?: RequirementOrigin;
+  readonly evidenceBasis?: RequirementEvidenceBasis;
   readonly rationale: string;
   readonly actorId?: string;
   readonly baselineId?: string;
@@ -48,6 +59,8 @@ export interface RecordRequirementDiscoveryInput {
     readonly sourceRevisionId: string;
     readonly locator: string;
   }[];
+  readonly contextManifest?: ContextManifest;
+  readonly confirmedDesignObservations?: readonly ConfirmedDesignObservation[];
   readonly requirementId?: string;
   readonly revisionId?: string;
   readonly scope?: InitiativeScope;
@@ -58,6 +71,8 @@ export interface RecordFindingDiscoveryInput {
   readonly discoveredBy: 'human' | 'artifact-validation';
   readonly rationale: string;
   readonly actorId?: string;
+  readonly contextManifest?: ContextManifest;
+  readonly confirmedDesignObservations?: readonly ConfirmedDesignObservation[];
   readonly baselineId?: string;
   readonly originatingProjectionId?: string;
   readonly affectedRequirementRevisions?: readonly string[];
@@ -171,7 +186,52 @@ export class RecordRequirementsDiscoveryUseCase {
           input.scope
         );
         if (!loc) {
-          throw new UnresolvedLocatorError(ref.sourceRevisionId, ref.locator);
+          const isDesignLocator =
+            ref.locator.includes('#screen:') ||
+            ref.locator.includes('#region:') ||
+            ref.locator.includes('#observation:');
+          const pinnedDesign = input.contextManifest?.designContext.pinnedArtifacts.find(
+            (p) => p.companionSourceRevisionId === ref.sourceRevisionId
+          );
+          if (isDesignLocator && pinnedDesign) {
+            if (ref.locator.includes('#observation:')) {
+              const confirmedSet = new Set(
+                (input.confirmedDesignObservations ?? [])
+                  .filter((o) => o.designRevisionId === pinnedDesign.revisionId)
+                  .map((o) =>
+                    buildDesignObservationLocator({
+                      designArtifactId: o.designArtifactId,
+                      revisionNumber: pinnedDesign.revisionNumber,
+                      screenId: o.screenId,
+                      regionRef: o.regionRef,
+                      observationId: o.observationId
+                    })
+                  )
+              );
+              if (!confirmedSet.has(ref.locator)) {
+                throw new FabricatedVisualObservationError(ref.sourceRevisionId, ref.locator);
+              }
+            } else {
+              const allowedDesignLocs = new Set<string>([
+                ...pinnedDesign.evidenceLocators.map((l) => l.locator),
+                ...pinnedDesign.includedTextAssets.map((t) => t.locator),
+                ...pinnedDesign.screens.flatMap((s) => [
+                  `design:${pinnedDesign.designArtifactId}@r${pinnedDesign.revisionNumber}:screen:${s.screenId}`,
+                  ...(s.regions ?? []).map(
+                    (r) =>
+                      `design:${pinnedDesign.designArtifactId}@r${pinnedDesign.revisionNumber}:screen:${s.screenId}#region:${r.regionRef}`
+                  )
+                ])
+              ]);
+              if (!allowedDesignLocs.has(ref.locator)) {
+                throw new UnresolvedLocatorError(ref.sourceRevisionId, ref.locator);
+              }
+            }
+          } else if (isDesignLocator) {
+            throw new FabricatedVisualObservationError(ref.sourceRevisionId, ref.locator);
+          } else {
+            throw new UnresolvedLocatorError(ref.sourceRevisionId, ref.locator);
+          }
         }
       }
     }
@@ -205,7 +265,8 @@ export class RecordRequirementsDiscoveryUseCase {
       revision: 1,
       statement: input.statement.trim(),
       category: input.category,
-      origin: 'REVIEWER_PROPOSAL',
+      origin: input.origin ?? 'REVIEWER_PROPOSAL',
+      ...(input.evidenceBasis !== undefined ? { evidenceBasis: input.evidenceBasis } : {}),
       reviewState: 'PENDING',
       resolutionState: 'UNRESOLVED',
       evidence: input.evidence?.map((e) => ({
@@ -310,7 +371,52 @@ export class RecordRequirementsDiscoveryUseCase {
           input.scope
         );
         if (!loc) {
-          throw new UnresolvedLocatorError(ref.sourceRevisionId, ref.locator);
+          const isDesignLocator =
+            ref.locator.includes('#screen:') ||
+            ref.locator.includes('#region:') ||
+            ref.locator.includes('#observation:');
+          const pinnedDesign = input.contextManifest?.designContext.pinnedArtifacts.find(
+            (p) => p.companionSourceRevisionId === ref.sourceRevisionId
+          );
+          if (isDesignLocator && pinnedDesign) {
+            if (ref.locator.includes('#observation:')) {
+              const confirmedSet = new Set(
+                (input.confirmedDesignObservations ?? [])
+                  .filter((o) => o.designRevisionId === pinnedDesign.revisionId)
+                  .map((o) =>
+                    buildDesignObservationLocator({
+                      designArtifactId: o.designArtifactId,
+                      revisionNumber: pinnedDesign.revisionNumber,
+                      screenId: o.screenId,
+                      regionRef: o.regionRef,
+                      observationId: o.observationId
+                    })
+                  )
+              );
+              if (!confirmedSet.has(ref.locator)) {
+                throw new FabricatedVisualObservationError(ref.sourceRevisionId, ref.locator);
+              }
+            } else {
+              const allowedDesignLocs = new Set<string>([
+                ...pinnedDesign.evidenceLocators.map((l) => l.locator),
+                ...pinnedDesign.includedTextAssets.map((t) => t.locator),
+                ...pinnedDesign.screens.flatMap((s) => [
+                  `design:${pinnedDesign.designArtifactId}@r${pinnedDesign.revisionNumber}:screen:${s.screenId}`,
+                  ...(s.regions ?? []).map(
+                    (r) =>
+                      `design:${pinnedDesign.designArtifactId}@r${pinnedDesign.revisionNumber}:screen:${s.screenId}#region:${r.regionRef}`
+                  )
+                ])
+              ]);
+              if (!allowedDesignLocs.has(ref.locator)) {
+                throw new UnresolvedLocatorError(ref.sourceRevisionId, ref.locator);
+              }
+            }
+          } else if (isDesignLocator) {
+            throw new FabricatedVisualObservationError(ref.sourceRevisionId, ref.locator);
+          } else {
+            throw new UnresolvedLocatorError(ref.sourceRevisionId, ref.locator);
+          }
         }
       }
     }

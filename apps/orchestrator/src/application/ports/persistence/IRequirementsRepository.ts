@@ -61,6 +61,8 @@ import type {
   ClarificationProposal,
   ClarificationProposalId,
   DecisionBulkBatchId,
+  DiscoveryReconciliationRun,
+  DiscoveryReconciliationRunId,
   DiscoverySessionId,
   FounderDecisionId,
   FounderDecisionRecord,
@@ -637,6 +639,21 @@ export interface IRequirementsRepository {
     id: FounderDecisionId,
     scope: InitiativeScope | PlanningScope
   ): Promise<FounderDecisionRecord | undefined>;
+  saveDiscoveryReconciliationRun(run: DiscoveryReconciliationRun): Promise<void>;
+  updateDiscoveryReconciliationRun(run: DiscoveryReconciliationRun): Promise<void>;
+  getDiscoveryReconciliationRun(
+    id: DiscoveryReconciliationRunId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<DiscoveryReconciliationRun | undefined>;
+  findDiscoveryReconciliationRunByIdempotencyKey(
+    scope: InitiativeScope,
+    sessionId: DiscoverySessionId,
+    idempotencyKey: string
+  ): Promise<DiscoveryReconciliationRun | undefined>;
+  listDiscoveryReconciliationRuns(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId }
+  ): Promise<readonly DiscoveryReconciliationRun[]>;
   withBacklogExportLock?<T>(
     key: {
       provider: string;

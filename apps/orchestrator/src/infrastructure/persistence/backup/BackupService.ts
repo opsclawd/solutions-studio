@@ -51,6 +51,7 @@ export const BACKUP_TABLES = [
   'clarification_proposals',
   'clarification_remediation_paths',
   'founder_decision_records',
+  'discovery_reconciliation_runs',
   'reconciliation_records',
   'baselines',
   'policy_constraints',
