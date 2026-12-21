@@ -31,8 +31,19 @@ import {
   UngroundedCapabilityClaimError,
   RequiredContextUnavailableError,
   RequiredContextBudgetExceededError,
-  InvalidContextBudgetError
+  InvalidContextBudgetError,
+  IdempotencyConflictError,
+  InvalidJobStateTransitionError,
+  StaleJobAttemptError,
+  JobCancelledError,
+  JobRetryBudgetExhaustedError,
+  InvalidJobCheckpointError,
+  InvalidJobInputManifestError
 } from '@solutions-studio/domain';
+import {
+  DiscoverySessionNotFoundError,
+  BackgroundJobNotFoundError
+} from '../application/ports/persistence/IBackgroundJobRepository.js';
 import {
   UnknownContextManifestError,
   ContextEvidenceIntegrityError
@@ -1156,6 +1167,107 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
       statusCode: 403,
       body: {
         code: 'REPOSITORY_PRODUCT_MISMATCH',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof DiscoverySessionNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'DISCOVERY_SESSION_NOT_FOUND',
+        message: error.message,
+        details: { sessionId: error.sessionId }
+      }
+    };
+  }
+
+  if (error instanceof BackgroundJobNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'BACKGROUND_JOB_NOT_FOUND',
+        message: error.message,
+        details: { jobId: error.jobId }
+      }
+    };
+  }
+
+  if (error instanceof IdempotencyConflictError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'IDEMPOTENCY_CONFLICT',
+        message: error.message,
+        details: {
+          idempotencyKey: error.idempotencyKey,
+          existingJobId: error.existingJobId
+        }
+      }
+    };
+  }
+
+  if (error instanceof InvalidJobStateTransitionError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'INVALID_JOB_STATE_TRANSITION',
+        message: error.message,
+        details: {
+          jobId: error.jobId,
+          fromStatus: error.fromStatus,
+          toStatus: error.toStatus
+        }
+      }
+    };
+  }
+
+  if (error instanceof StaleJobAttemptError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'STALE_JOB_ATTEMPT',
+        message: error.message,
+        details: {
+          jobId: error.jobId,
+          expectedAttemptId: error.expectedAttemptId
+        }
+      }
+    };
+  }
+
+  if (error instanceof JobCancelledError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'JOB_CANCELLED',
+        message: error.message,
+        details: { jobId: error.jobId }
+      }
+    };
+  }
+
+  if (error instanceof JobRetryBudgetExhaustedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'JOB_RETRY_BUDGET_EXHAUSTED',
+        message: error.message,
+        details: {
+          jobId: error.jobId,
+          attemptCount: error.attemptCount,
+          maxAttempts: error.maxAttempts
+        }
+      }
+    };
+  }
+
+  if (error instanceof InvalidJobCheckpointError || error instanceof InvalidJobInputManifestError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'VALIDATION_ERROR',
         message: error.message
       }
     };

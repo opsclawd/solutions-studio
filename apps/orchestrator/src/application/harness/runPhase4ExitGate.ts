@@ -2005,7 +2005,8 @@ export async function runPhase4ExitGate(
       authenticator: new TestAuthenticator(),
       generationGateway,
       linterGateway: new HarnessMermaidLinterGateway(),
-      autoMigrate: false
+      autoMigrate: false,
+      startBackgroundWorker: false
     });
     await dbFailServer.app.ready();
     openServers.push(dbFailServer.app);

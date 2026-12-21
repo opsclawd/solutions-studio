@@ -1,0 +1,24 @@
+import type { z } from 'zod';
+import type {
+  DiscoverySessionDetailResponseDtoSchema,
+  DiscoverySessionDtoSchema,
+  DiscoverySessionStatusSchema,
+  ListDiscoverySessionsResponseDtoSchema,
+  StartDiscoverySessionRequestDtoSchema,
+  StartDiscoverySessionResponseDtoSchema,
+  WaitingDecisionSummaryDtoSchema
+} from './schemas.js';
+
+export type DiscoverySessionStatusDto = z.infer<typeof DiscoverySessionStatusSchema>;
+export type WaitingDecisionSummaryDto = z.infer<typeof WaitingDecisionSummaryDtoSchema>;
+export type DiscoverySessionDto = z.infer<typeof DiscoverySessionDtoSchema>;
+export type StartDiscoverySessionRequestDto = z.infer<typeof StartDiscoverySessionRequestDtoSchema>;
+export type StartDiscoverySessionResponseDto = z.infer<
+  typeof StartDiscoverySessionResponseDtoSchema
+>;
+export type ListDiscoverySessionsResponseDto = z.infer<
+  typeof ListDiscoverySessionsResponseDtoSchema
+>;
+export type DiscoverySessionDetailResponseDto = z.infer<
+  typeof DiscoverySessionDetailResponseDtoSchema
+>;

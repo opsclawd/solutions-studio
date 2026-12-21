@@ -136,6 +136,22 @@ import {
   GetContextManifestUseCase
 } from '../application/use-cases/product/index.js';
 import { GenerationContextRelevanceAdvisor } from '../infrastructure/context/GenerationContextRelevanceAdvisor.js';
+import type { IBackgroundJobRepository } from '../application/ports/persistence/IBackgroundJobRepository.js';
+import { PostgresBackgroundJobRepository } from '../infrastructure/persistence/postgres/PostgresBackgroundJobRepository.js';
+import { FilesystemBackgroundJobRepository } from '../infrastructure/persistence/filesystem/FilesystemBackgroundJobRepository.js';
+import { BaselineDiscoveryStagePipeline } from '../application/jobs/BaselineDiscoveryStagePipeline.js';
+import { BackgroundJobWorker } from '../application/jobs/BackgroundJobWorker.js';
+import type { IJobStagePipeline } from '../application/jobs/IJobStagePipeline.js';
+import type { JobKind } from '@solutions-studio/domain';
+import {
+  StartDiscoverySessionUseCase,
+  ListDiscoverySessionsUseCase,
+  GetDiscoverySessionUseCase,
+  ListBackgroundJobsUseCase,
+  GetBackgroundJobUseCase,
+  CancelBackgroundJobUseCase,
+  ResumeBackgroundJobUseCase
+} from '../application/use-cases/discovery/DiscoverySessionUseCases.js';
 import { buildServer } from './server.js';
 
 export interface ComposeHttpServerOptions {
@@ -160,6 +176,8 @@ export interface ComposeHttpServerOptions {
   readonly modelName?: string;
   readonly allowFixtureProvider?: boolean;
   readonly repository?: IRequirementsRepository;
+  readonly jobRepository?: IBackgroundJobRepository;
+  readonly startBackgroundWorker?: boolean;
   readonly generationGateway?: IGenerationGateway;
   readonly linterGateway?: IMermaidLinterGateway;
   readonly prototypeValidatorGateway?: IPrototypeValidatorGateway;
@@ -253,6 +271,15 @@ export interface ComposedHttpServer {
   readonly telemetryRegistry: ITelemetryRegistry;
   readonly operationalLogger: IOperationalLogger;
   readonly pruneRetentionUseCase?: PruneRetentionUseCase;
+  readonly jobRepository: IBackgroundJobRepository;
+  readonly backgroundJobWorker: BackgroundJobWorker;
+  readonly startDiscoverySessionUseCase: StartDiscoverySessionUseCase;
+  readonly listDiscoverySessionsUseCase: ListDiscoverySessionsUseCase;
+  readonly getDiscoverySessionUseCase: GetDiscoverySessionUseCase;
+  readonly listBackgroundJobsUseCase: ListBackgroundJobsUseCase;
+  readonly getBackgroundJobUseCase: GetBackgroundJobUseCase;
+  readonly cancelBackgroundJobUseCase: CancelBackgroundJobUseCase;
+  readonly resumeBackgroundJobUseCase: ResumeBackgroundJobUseCase;
 }
 
 export function composeOrchestratorHttpServer(
@@ -673,6 +700,35 @@ export function composeOrchestratorHttpServer(
 
   const defaultBacklogGateway = backlogGatewayFactory.getGateway('github-issues');
 
+  const jobRepository: IBackgroundJobRepository =
+    options.jobRepository ??
+    (dbClient
+      ? new PostgresBackgroundJobRepository(dbClient)
+      : new FilesystemBackgroundJobRepository(storeDir));
+
+  const discoveryPipeline = new BaselineDiscoveryStagePipeline(repository);
+  const backgroundJobWorker = new BackgroundJobWorker({
+    jobRepository,
+    pipelines: new Map<JobKind, IJobStagePipeline>([['discovery', discoveryPipeline]]),
+    operationalLogger,
+    telemetryRegistry
+  });
+
+  const discoveryUseCaseDeps = {
+    jobRepository,
+    requirementsRepository: repository,
+    worker: backgroundJobWorker,
+    operationalLogger
+  };
+
+  const startDiscoverySessionUseCase = new StartDiscoverySessionUseCase(discoveryUseCaseDeps);
+  const listDiscoverySessionsUseCase = new ListDiscoverySessionsUseCase(discoveryUseCaseDeps);
+  const getDiscoverySessionUseCase = new GetDiscoverySessionUseCase(discoveryUseCaseDeps);
+  const listBackgroundJobsUseCase = new ListBackgroundJobsUseCase(discoveryUseCaseDeps);
+  const getBackgroundJobUseCase = new GetBackgroundJobUseCase(discoveryUseCaseDeps);
+  const cancelBackgroundJobUseCase = new CancelBackgroundJobUseCase(discoveryUseCaseDeps);
+  const resumeBackgroundJobUseCase = new ResumeBackgroundJobUseCase(discoveryUseCaseDeps);
+
   const app = buildServer(
     {
       repository,
@@ -758,7 +814,14 @@ export function composeOrchestratorHttpServer(
       designIntakeLimits,
       assembleProductContextUseCase,
       listContextManifestsUseCase,
-      getContextManifestUseCase
+      getContextManifestUseCase,
+      startDiscoverySessionUseCase,
+      listDiscoverySessionsUseCase,
+      getDiscoverySessionUseCase,
+      listBackgroundJobsUseCase,
+      getBackgroundJobUseCase,
+      cancelBackgroundJobUseCase,
+      resumeBackgroundJobUseCase
     },
     options.fastifyOptions
   );
@@ -775,6 +838,16 @@ export function composeOrchestratorHttpServer(
       await runner.migrate();
     });
   }
+
+  if (options.startBackgroundWorker !== false) {
+    app.addHook('onReady', async () => {
+      await backgroundJobWorker.start();
+    });
+  }
+
+  app.addHook('onClose', async () => {
+    await backgroundJobWorker.stop();
+  });
 
   return {
     app,
@@ -822,7 +895,16 @@ export function composeOrchestratorHttpServer(
     authorizer,
     telemetryRegistry,
     operationalLogger,
-    pruneRetentionUseCase
+    pruneRetentionUseCase,
+    jobRepository,
+    backgroundJobWorker,
+    startDiscoverySessionUseCase,
+    listDiscoverySessionsUseCase,
+    getDiscoverySessionUseCase,
+    listBackgroundJobsUseCase,
+    getBackgroundJobUseCase,
+    cancelBackgroundJobUseCase,
+    resumeBackgroundJobUseCase
   };
 }
 

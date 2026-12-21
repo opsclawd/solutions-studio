@@ -1,0 +1,460 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import type {
+  BackgroundJobAttemptDto,
+  BackgroundJobDto,
+  ContextManifestSummaryDto,
+  DiscoverySessionDto
+} from '@solutions-studio/contracts';
+import { ScopeHeaderBar } from '../../products/components/ScopeHeaderBar';
+import { listContextManifests } from '../../knowledge/api/contextManifestsApi';
+import {
+  cancelBackgroundJob,
+  getDiscoverySession,
+  listDiscoverySessions,
+  resumeBackgroundJob,
+  startDiscoverySession
+} from '../api/discoveryApi';
+import { JobProgressPanel } from './JobProgressPanel';
+
+export interface DiscoveryWorkspaceProps {
+  readonly productId?: string;
+  readonly initiativeId?: string;
+  readonly initialSessionId?: string;
+}
+
+const SESSION_BADGE_CLASS: Record<DiscoverySessionDto['status'], string> = {
+  active: 'bg-blue-100 text-blue-800',
+  'waiting-for-decision': 'bg-amber-100 text-amber-800',
+  completed: 'bg-emerald-100 text-emerald-800',
+  failed: 'bg-rose-100 text-rose-800',
+  cancelled: 'bg-gray-200 text-gray-700',
+  archived: 'bg-gray-200 text-gray-600'
+};
+
+export function DiscoveryWorkspace({
+  productId,
+  initiativeId,
+  initialSessionId
+}: DiscoveryWorkspaceProps) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
+  const [sessions, setSessions] = useState<readonly DiscoverySessionDto[]>([]);
+  const [manifests, setManifests] = useState<readonly ContextManifestSummaryDto[]>([]);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | undefined>(
+    initialSessionId ?? searchParams.get('sessionId') ?? undefined
+  );
+  const [selectedSession, setSelectedSession] = useState<DiscoverySessionDto | undefined>(
+    undefined
+  );
+  const [latestJob, setLatestJob] = useState<BackgroundJobDto | undefined>(undefined);
+  const [attempts, setAttempts] = useState<readonly BackgroundJobAttemptDto[]>([]);
+
+  const [title, setTitle] = useState('');
+  const [featureIntentSummary, setFeatureIntentSummary] = useState('');
+  const [contextManifestId, setContextManifestId] = useState('');
+  const [idempotencyKey, setIdempotencyKey] = useState('');
+
+  const [loadingList, setLoadingList] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [banner, setBanner] = useState<string | undefined>(undefined);
+
+  const selectSessionInUrl = useCallback(
+    (nextSessionId: string) => {
+      setSelectedSessionId(nextSessionId);
+      const params = new URLSearchParams(searchParams.toString());
+      if (productId) params.set('productId', productId);
+      if (initiativeId) params.set('initiativeId', initiativeId);
+      params.set('sessionId', nextSessionId);
+      router.replace(`/discovery?${params.toString()}`, { scroll: false });
+    },
+    [initiativeId, productId, router, searchParams]
+  );
+
+  const loadSessionsAndManifests = useCallback(async () => {
+    if (!productId) return;
+    setLoadingList(true);
+    try {
+      const [sessionsRes, manifestsRes] = await Promise.all([
+        listDiscoverySessions(productId, { initiativeId }),
+        listContextManifests(productId, { initiativeId, limit: 50 }).catch(() => ({ items: [] }))
+      ]);
+      setSessions(sessionsRes.sessions);
+      setManifests(manifestsRes.items);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load discovery sessions');
+    } finally {
+      setLoadingList(false);
+    }
+  }, [initiativeId, productId]);
+
+  const loadSessionDetail = useCallback(
+    async (sessionId: string) => {
+      if (!productId) return;
+      try {
+        const detail = await getDiscoverySession(productId, sessionId, initiativeId);
+        setSelectedSession(detail.session);
+        setLatestJob(detail.latestJob);
+        setAttempts(detail.attempts);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load discovery session detail');
+      }
+    },
+    [initiativeId, productId]
+  );
+
+  useEffect(() => {
+    void loadSessionsAndManifests();
+  }, [loadSessionsAndManifests]);
+
+  useEffect(() => {
+    if (selectedSessionId && productId) {
+      void loadSessionDetail(selectedSessionId);
+    } else {
+      setSelectedSession(undefined);
+      setLatestJob(undefined);
+      setAttempts([]);
+    }
+  }, [loadSessionDetail, productId, selectedSessionId]);
+
+  // Auto-poll while job is queued or running
+  useEffect(() => {
+    if (!productId || !selectedSessionId) return;
+    if (latestJob?.status !== 'queued' && latestJob?.status !== 'running') {
+      return;
+    }
+    const timer = setInterval(() => {
+      void loadSessionDetail(selectedSessionId);
+      void loadSessionsAndManifests();
+    }, 500);
+    return () => clearInterval(timer);
+  }, [
+    latestJob?.status,
+    loadSessionDetail,
+    loadSessionsAndManifests,
+    productId,
+    selectedSessionId
+  ]);
+
+  if (!productId) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <ScopeHeaderBar currentView="discovery" />
+        <div className="max-w-3xl mx-auto p-8 text-center">
+          <h1 className="text-xl font-bold text-gray-900">Discovery Workspace</h1>
+          <p className="text-sm text-gray-600 mt-2">
+            Select a product workspace first to start or inspect persistent discovery sessions.
+          </p>
+          <Link
+            href="/"
+            className="inline-block mt-4 px-4 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700"
+          >
+            Go to Products
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const handleStartDiscovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !featureIntentSummary.trim()) return;
+    setSubmitting(true);
+    setError(undefined);
+    setBanner(undefined);
+    try {
+      const res = await startDiscoverySession(productId, {
+        ...(initiativeId ? { initiativeId } : {}),
+        title: title.trim(),
+        featureIntentSummary: featureIntentSummary.trim(),
+        ...(contextManifestId ? { contextManifestId } : {}),
+        ...(idempotencyKey.trim() ? { idempotencyKey: idempotencyKey.trim() } : {})
+      });
+      setBanner(
+        res.idempotentReplay
+          ? `Idempotent replay: returned existing session ${res.session.id}`
+          : `Started discovery session ${res.session.id} (job ${res.job.id})`
+      );
+      setSelectedSession(res.session);
+      setLatestJob(res.job);
+      setAttempts([]);
+      selectSessionInUrl(res.session.id);
+      await loadSessionsAndManifests();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to start discovery session');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancelJob = async (jobId: string, reason?: string) => {
+    setBusyAction(true);
+    setError(undefined);
+    try {
+      await cancelBackgroundJob(productId, jobId, reason ? { reason } : {}, initiativeId);
+      if (selectedSessionId) {
+        await loadSessionDetail(selectedSessionId);
+      }
+      await loadSessionsAndManifests();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to cancel job');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleResumeJob = async (jobId: string, rationale: string) => {
+    setBusyAction(true);
+    setError(undefined);
+    try {
+      await resumeBackgroundJob(productId, jobId, { rationale }, initiativeId);
+      if (selectedSessionId) {
+        await loadSessionDetail(selectedSessionId);
+      }
+      await loadSessionsAndManifests();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to resume job');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <ScopeHeaderBar productId={productId} initiativeId={initiativeId} currentView="discovery" />
+
+      <main className="max-w-6xl mx-auto p-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900">Persistent Discovery Sessions</h1>
+            <p className="text-sm text-gray-600 mt-0.5">
+              Start durable background discovery jobs, monitor checkpoint progress, and recover or
+              cancel safely.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadSessionsAndManifests()}
+            className="px-3 py-1.5 text-xs font-semibold border border-gray-300 bg-white rounded-lg hover:bg-gray-50"
+          >
+            Refresh
+          </button>
+        </div>
+
+        {error && (
+          <div
+            data-testid="discovery-error-banner"
+            className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-sm rounded-lg"
+          >
+            {error}
+          </div>
+        )}
+
+        {banner && (
+          <div
+            data-testid="discovery-info-banner"
+            className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm rounded-lg"
+          >
+            {banner}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Left column: Start form + session list */}
+          <div className="space-y-6">
+            <form
+              onSubmit={handleStartDiscovery}
+              data-testid="start-discovery-form"
+              className="bg-white border border-gray-200 rounded-xl p-5 space-y-3 shadow-sm"
+            >
+              <h2 className="text-sm font-bold text-gray-900">Start Discovery Session</h2>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Session Title
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. Usage Billing Discovery"
+                  data-testid="discovery-title-input"
+                  className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Feature Intent Summary
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={featureIntentSummary}
+                  onChange={(e) => setFeatureIntentSummary(e.target.value)}
+                  placeholder="Describe the feature goal and scope..."
+                  data-testid="discovery-intent-input"
+                  className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Pinned Context Manifest (Optional)
+                </label>
+                <select
+                  value={contextManifestId}
+                  onChange={(e) => setContextManifestId(e.target.value)}
+                  data-testid="discovery-manifest-select"
+                  className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg bg-white"
+                >
+                  <option value="">None (scope-only baseline)</option>
+                  {manifests.map((m) => (
+                    <option key={m.manifest.id} value={m.manifest.id}>
+                      {m.manifest.id} ({m.manifest.operationType} · {m.manifest.completeness})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Idempotency Key (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={idempotencyKey}
+                  onChange={(e) => setIdempotencyKey(e.target.value)}
+                  placeholder="e.g. billing-v1"
+                  data-testid="discovery-idempotency-input"
+                  className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg font-mono"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                data-testid="start-discovery-submit"
+                className="w-full py-2 px-4 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {submitting ? 'Starting…' : 'Start Discovery'}
+              </button>
+            </form>
+
+            <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-3 shadow-sm">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-gray-900">Sessions ({sessions.length})</h2>
+                {loadingList && <span className="text-xs text-gray-400">Loading…</span>}
+              </div>
+
+              {sessions.length === 0 ? (
+                <p className="text-xs text-gray-500" data-testid="discovery-empty-state">
+                  No discovery sessions yet in this scope.
+                </p>
+              ) : (
+                <ul className="space-y-2" data-testid="discovery-sessions-list">
+                  {sessions.map((s) => (
+                    <li key={s.id}>
+                      <button
+                        type="button"
+                        onClick={() => selectSessionInUrl(s.id)}
+                        data-testid={`session-item-${s.id}`}
+                        className={`w-full text-left p-3 rounded-lg border transition ${
+                          selectedSessionId === s.id
+                            ? 'border-indigo-500 bg-indigo-50/50'
+                            : 'border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-gray-900 truncate">
+                            {s.title}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 text-[11px] font-semibold rounded ${SESSION_BADGE_CLASS[s.status]}`}
+                          >
+                            {s.status}
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-500 font-mono mt-1 truncate">{s.id}</p>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+
+          {/* Right column: Selected session & JobProgressPanel */}
+          <div className="lg:col-span-2 space-y-4">
+            {selectedSession ? (
+              <>
+                <div
+                  data-testid="selected-discovery-session"
+                  className="bg-white border border-gray-200 rounded-xl p-5 space-y-3 shadow-sm"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-lg font-bold text-gray-900">{selectedSession.title}</h2>
+                      <p className="text-xs font-mono text-gray-500" data-testid="session-id">
+                        {selectedSession.id}
+                      </p>
+                    </div>
+                    <span
+                      data-testid="session-status-badge"
+                      className={`px-2.5 py-1 text-xs font-semibold rounded ${SESSION_BADGE_CLASS[selectedSession.status]}`}
+                    >
+                      {selectedSession.status}
+                    </span>
+                  </div>
+
+                  <p className="text-sm text-gray-700">{selectedSession.featureIntentSummary}</p>
+
+                  <div className="text-xs text-gray-500 flex flex-wrap gap-4 pt-2 border-t border-gray-100">
+                    <span>
+                      Intent Digest:{' '}
+                      <code className="text-gray-700">
+                        {selectedSession.featureIntentDigest.slice(0, 12)}…
+                      </code>
+                    </span>
+                    {selectedSession.contextManifestId && (
+                      <span>
+                        Pinned Context:{' '}
+                        <code className="text-gray-700">{selectedSession.contextManifestId}</code>
+                      </span>
+                    )}
+                    <span>
+                      Jobs:{' '}
+                      <strong className="text-gray-700">{selectedSession.jobIds.length}</strong>
+                    </span>
+                  </div>
+                </div>
+
+                {latestJob && (
+                  <JobProgressPanel
+                    job={latestJob}
+                    attempts={attempts}
+                    busyAction={busyAction}
+                    onCancel={handleCancelJob}
+                    onResume={handleResumeJob}
+                  />
+                )}
+              </>
+            ) : (
+              <div className="bg-white border border-dashed border-gray-300 rounded-xl p-10 text-center text-sm text-gray-500">
+                Start a new discovery session or select an existing session from the list to view
+                durable job progress and checkpoints.
+              </div>
+            )}
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}

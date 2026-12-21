@@ -170,6 +170,9 @@ export class RestoreService {
         DELETE FROM candidate_findings;
         DELETE FROM requirement_revisions;
         DELETE FROM requirements;
+        DELETE FROM background_job_attempts;
+        DELETE FROM background_jobs;
+        DELETE FROM discovery_sessions;
         DELETE FROM context_manifests;
         DELETE FROM design_artifact_revisions;
         DELETE FROM design_artifacts;
@@ -557,6 +560,96 @@ export class RestoreService {
             row.total_included_bytes,
             row.created_at,
             row.created_by,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 3f. discovery_sessions
+      for (const row of await loadRows('discovery_sessions')) {
+        await tx.query(
+          `INSERT INTO discovery_sessions (
+             id, product_id, initiative_id, scope_kind, title, feature_intent_digest,
+             context_manifest_id, context_manifest_hash, status, latest_job_id,
+             created_by, created_at, updated_at, version, payload_json
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id ?? null,
+            row.scope_kind,
+            row.title,
+            row.feature_intent_digest,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            row.status,
+            row.latest_job_id ?? null,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.version,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 3g. background_jobs
+      for (const row of await loadRows('background_jobs')) {
+        await tx.query(
+          `INSERT INTO background_jobs (
+             id, product_id, initiative_id, scope_kind, session_id, kind, status,
+             idempotency_key, idempotency_scope_key, input_digest, attempt_count, max_attempts,
+             current_attempt_id, claimed_by_worker_id, lease_expires_at, next_eligible_at,
+             cancel_requested_at, created_by, created_at, updated_at, started_at, completed_at,
+             version, payload_json
+           ) VALUES (
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24::jsonb
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id ?? null,
+            row.scope_kind,
+            row.session_id ?? null,
+            row.kind,
+            row.status,
+            row.idempotency_key ?? null,
+            row.idempotency_scope_key ?? null,
+            row.input_digest,
+            row.attempt_count,
+            row.max_attempts,
+            row.current_attempt_id ?? null,
+            row.claimed_by_worker_id ?? null,
+            row.lease_expires_at ?? null,
+            row.next_eligible_at ?? null,
+            row.cancel_requested_at ?? null,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.started_at ?? null,
+            row.completed_at ?? null,
+            row.version,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 3h. background_job_attempts
+      for (const row of await loadRows('background_job_attempts')) {
+        await tx.query(
+          `INSERT INTO background_job_attempts (
+             attempt_id, job_id, product_id, attempt_number, worker_id,
+             started_at, ended_at, outcome, payload_json
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb);`,
+          [
+            row.attempt_id,
+            row.job_id,
+            row.product_id,
+            row.attempt_number,
+            row.worker_id,
+            row.started_at,
+            row.ended_at ?? null,
+            row.outcome,
             jsonCol(row.payload_json)
           ]
         );
