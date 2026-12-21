@@ -43,6 +43,7 @@ import { dependencyGraphRoutes } from './routes/dependency-graph.js';
 import { handoffRoutes } from './routes/handoff.js';
 import { governanceRoutes } from './routes/governance.js';
 import { productsRoutes } from './routes/products.js';
+import { repositoriesRoutes } from './routes/repositories.js';
 import { sourcesRoutes } from './routes/sources.js';
 import type {
   CreateProductUseCase,
@@ -55,6 +56,12 @@ import type {
   GetInitiativeUseCase,
   UpdateInitiativeUseCase,
   ArchiveInitiativeUseCase,
+  SelectInitiativeRepositoryUseCase,
+  RegisterRepositoryUseCase,
+  ListRepositoriesUseCase,
+  GetRepositoryUseCase,
+  VerifyRepositoryUseCase,
+  RemoveRepositoryUseCase,
   MigrateLegacyScopeUseCase,
   CreateSourceUseCase,
   ListSourcesUseCase,
@@ -139,6 +146,12 @@ export interface OrchestratorServerDependencies {
   readonly getInitiativeUseCase?: GetInitiativeUseCase;
   readonly updateInitiativeUseCase?: UpdateInitiativeUseCase;
   readonly archiveInitiativeUseCase?: ArchiveInitiativeUseCase;
+  readonly selectInitiativeRepositoryUseCase?: SelectInitiativeRepositoryUseCase;
+  readonly registerRepositoryUseCase?: RegisterRepositoryUseCase;
+  readonly listRepositoriesUseCase?: ListRepositoriesUseCase;
+  readonly getRepositoryUseCase?: GetRepositoryUseCase;
+  readonly verifyRepositoryUseCase?: VerifyRepositoryUseCase;
+  readonly removeRepositoryUseCase?: RemoveRepositoryUseCase;
   readonly migrateLegacyScopeUseCase?: MigrateLegacyScopeUseCase;
   readonly createSourceUseCase?: CreateSourceUseCase;
   readonly listSourcesUseCase?: ListSourcesUseCase;
@@ -661,6 +674,25 @@ export function buildServer(
       updateInitiativeUseCase: deps.updateInitiativeUseCase,
       archiveInitiativeUseCase: deps.archiveInitiativeUseCase,
       migrateLegacyScopeUseCase: deps.migrateLegacyScopeUseCase,
+      authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.registerRepositoryUseCase &&
+    deps.listRepositoriesUseCase &&
+    deps.getRepositoryUseCase &&
+    deps.verifyRepositoryUseCase &&
+    deps.removeRepositoryUseCase &&
+    deps.selectInitiativeRepositoryUseCase
+  ) {
+    app.register(repositoriesRoutes, {
+      registerRepositoryUseCase: deps.registerRepositoryUseCase,
+      listRepositoriesUseCase: deps.listRepositoriesUseCase,
+      getRepositoryUseCase: deps.getRepositoryUseCase,
+      verifyRepositoryUseCase: deps.verifyRepositoryUseCase,
+      removeRepositoryUseCase: deps.removeRepositoryUseCase,
+      selectInitiativeRepositoryUseCase: deps.selectInitiativeRepositoryUseCase,
       authorizer: deps.authorizer
     });
   }

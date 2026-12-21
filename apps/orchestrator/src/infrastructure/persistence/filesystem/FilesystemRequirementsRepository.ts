@@ -71,6 +71,7 @@ import {
   createProductId,
   createInitiative,
   createInitiativeId,
+  createRegisteredRepository,
   createRegisteredRepositoryId,
   createLegacyProduct,
   createLegacyInitiative,
@@ -90,6 +91,12 @@ import {
   type Initiative,
   type InitiativeId,
   type InitiativeLifecycleState,
+  type RegisteredRepository,
+  type RegisteredRepositoryId,
+  type RepositoryProvider,
+  type RegisteredRepositoryStatus,
+  type RepositoryRefreshStatus,
+  type RepositoryVisibility,
   type PlanningScope,
   type InitiativeScope,
   type LegacyScopeMigrationPlan
@@ -625,6 +632,141 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     await this.acquireFileLock(`initiative:${initiative.id}`, async () => {
       const filePath = resolveStorePath(this.baseDir, 'initiatives', `${initiative.id}.json`);
       await writeJsonAtomic(filePath, initiative);
+    });
+  }
+
+  // --- REGISTERED REPOSITORIES ---
+
+  private normalizeRegisteredRepository(raw: Record<string, unknown>): RegisteredRepository {
+    return createRegisteredRepository({
+      id: createRegisteredRepositoryId(String(raw.id)),
+      productId: createProductId(String(raw.productId)),
+      provider: raw.provider as RepositoryProvider,
+      repositorySlug: String(raw.repositorySlug),
+      externalRepositoryId:
+        typeof raw.externalRepositoryId === 'string' ? raw.externalRepositoryId : undefined,
+      defaultBranch: typeof raw.defaultBranch === 'string' ? raw.defaultBranch : undefined,
+      visibility:
+        typeof raw.visibility === 'string' ? (raw.visibility as RepositoryVisibility) : undefined,
+      accessMode: 'read-only',
+      status: raw.status as RegisteredRepositoryStatus,
+      refreshStatus:
+        typeof raw.refreshStatus === 'string'
+          ? (raw.refreshStatus as RepositoryRefreshStatus)
+          : undefined,
+      lastVerifiedAt:
+        typeof raw.lastVerifiedAt === 'string' ? createInstant(raw.lastVerifiedAt) : undefined,
+      lastRefreshedAt:
+        typeof raw.lastRefreshedAt === 'string' ? createInstant(raw.lastRefreshedAt) : undefined,
+      lastVerifiedCommitSha:
+        typeof raw.lastVerifiedCommitSha === 'string' ? raw.lastVerifiedCommitSha : undefined,
+      lastRefreshErrorCode:
+        typeof raw.lastRefreshErrorCode === 'string' ? raw.lastRefreshErrorCode : undefined,
+      lastRefreshErrorMessage:
+        typeof raw.lastRefreshErrorMessage === 'string' ? raw.lastRefreshErrorMessage : undefined,
+      registeredAt: createInstant(String(raw.registeredAt)),
+      registeredBy: createActorId(String(raw.registeredBy)),
+      archivedAt: typeof raw.archivedAt === 'string' ? createInstant(raw.archivedAt) : undefined,
+      archivedBy: typeof raw.archivedBy === 'string' ? createActorId(raw.archivedBy) : undefined,
+      archiveRationale: typeof raw.archiveRationale === 'string' ? raw.archiveRationale : undefined
+    });
+  }
+
+  async saveRegisteredRepository(repository: RegisteredRepository): Promise<void> {
+    assertSafeIdentifier(repository.id, 'repositoryId');
+    assertSafeIdentifier(repository.productId, 'productId');
+    await this.acquireFileLock(`registered-repository:${repository.id}`, async () => {
+      const existingBySlug = await this.getRegisteredRepositoryBySlug(
+        repository.productId,
+        repository.provider,
+        repository.repositorySlug
+      );
+      if (existingBySlug) {
+        throw new ImmutableRecordConflictError(
+          `registered-repositories/${repository.id}`,
+          `Active repository '${repository.repositorySlug}' already exists in product '${repository.productId}'`
+        );
+      }
+      const filePath = resolveStorePath(
+        this.baseDir,
+        'registered-repositories',
+        `${repository.id}.json`
+      );
+      const existing = await readJson<Record<string, unknown>>(filePath);
+      if (existing) {
+        throw new ImmutableRecordConflictError(
+          `registered-repositories/${repository.id}`,
+          `Registered repository '${repository.id}' already exists`
+        );
+      }
+      await writeJsonExclusive(filePath, repository);
+    });
+  }
+
+  async getRegisteredRepository(
+    id: RegisteredRepositoryId | string,
+    productId?: ProductId | string
+  ): Promise<RegisteredRepository | undefined> {
+    assertSafeIdentifier(id, 'repositoryId');
+    const filePath = resolveStorePath(this.baseDir, 'registered-repositories', `${id.trim()}.json`);
+    const raw = await readJson<Record<string, unknown>>(filePath);
+    if (!raw) return undefined;
+    const repo = this.normalizeRegisteredRepository(raw);
+    if (productId !== undefined && repo.productId !== productId.trim()) {
+      return undefined;
+    }
+    return repo;
+  }
+
+  async getRegisteredRepositoryBySlug(
+    productId: ProductId | string,
+    provider: RepositoryProvider,
+    repositorySlug: string
+  ): Promise<RegisteredRepository | undefined> {
+    assertSafeIdentifier(productId, 'productId');
+    const active = await this.listRegisteredRepositories(productId, { includeArchived: false });
+    const targetSlug = repositorySlug.trim().toLowerCase();
+    return active.find(
+      (r) => r.provider === provider && r.repositorySlug.toLowerCase() === targetSlug
+    );
+  }
+
+  async listRegisteredRepositories(
+    productId: ProductId | string,
+    options?: { readonly includeArchived?: boolean }
+  ): Promise<readonly RegisteredRepository[]> {
+    assertSafeIdentifier(productId, 'productId');
+    const includeArchived = options?.includeArchived ?? false;
+    const dir = path.resolve(this.baseDir, 'registered-repositories');
+    let files: string[];
+    try {
+      files = await fs.readdir(dir);
+    } catch {
+      return Object.freeze([]);
+    }
+    const repos: RegisteredRepository[] = [];
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      const raw = await readJson<Record<string, unknown>>(path.resolve(dir, file));
+      if (!raw) continue;
+      const repo = this.normalizeRegisteredRepository(raw);
+      if (repo.productId !== productId.trim()) continue;
+      if (!includeArchived && repo.status === 'ARCHIVED') continue;
+      repos.push(repo);
+    }
+    repos.sort((a, b) => a.registeredAt.localeCompare(b.registeredAt) || a.id.localeCompare(b.id));
+    return Object.freeze(repos);
+  }
+
+  async updateRegisteredRepository(repository: RegisteredRepository): Promise<void> {
+    assertSafeIdentifier(repository.id, 'repositoryId');
+    await this.acquireFileLock(`registered-repository:${repository.id}`, async () => {
+      const filePath = resolveStorePath(
+        this.baseDir,
+        'registered-repositories',
+        `${repository.id}.json`
+      );
+      await writeJsonAtomic(filePath, repository);
     });
   }
 

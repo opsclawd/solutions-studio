@@ -1,8 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import type { InitiativeDto, ProductDetailDto, ProductDto } from '@solutions-studio/contracts';
+import type {
+  InitiativeDto,
+  ProductDetailDto,
+  ProductDto,
+  RegisteredRepositoryDto
+} from '@solutions-studio/contracts';
 import {
   archiveInitiative,
   archiveProduct,
@@ -12,6 +17,13 @@ import {
   listProducts,
   renameProduct
 } from '../api/productsApi';
+import {
+  listRepositories,
+  registerRepository,
+  removeRepository,
+  selectInitiativeRepository,
+  verifyRepository
+} from '../api/repositoriesApi';
 import { ApiError, setActiveRequestScope } from '../../review/api/client';
 import { ActorIdentity } from '../../review/components/ActorIdentity';
 
@@ -49,35 +61,64 @@ export function ProductsWorkspace() {
   const [newInitDesc, setNewInitDesc] = useState('');
   const [creatingInit, setCreatingInit] = useState(false);
 
+  // Read-only Repositories state
+  const [repositories, setRepositories] = useState<readonly RegisteredRepositoryDto[]>([]);
+  const [includeArchivedRepos, setIncludeArchivedRepos] = useState(false);
+  const includeArchivedReposRef = useRef(includeArchivedRepos);
+  includeArchivedReposRef.current = includeArchivedRepos;
+  const [newRepoSlug, setNewRepoSlug] = useState('');
+  const [newRepoBranch, setNewRepoBranch] = useState('');
+  const [registeringRepo, setRegisteringRepo] = useState(false);
+  const [verifyingRepoId, setVerifyingRepoId] = useState<string | undefined>(undefined);
+  const [removingRepoId, setRemovingRepoId] = useState<string | undefined>(undefined);
+  const [selectingInitRepoId, setSelectingInitRepoId] = useState<string | undefined>(undefined);
+
   useEffect(() => {
     setActiveRequestScope(undefined);
   }, []);
 
-  const loadProducts = useCallback(async (selectProductId?: string) => {
-    setLoading(true);
-    setError(undefined);
-    try {
-      const res = await listProducts({ includeArchived: true, includeLegacy: true });
-      setProducts(res.products);
-
-      const targetId =
-        selectProductId ??
-        res.products.find((p) => !p.isLegacy && p.lifecycleState === 'ACTIVE')?.id ??
-        res.products[0]?.id;
-
-      if (targetId) {
-        const detail = await getProductDetail(targetId);
-        setSelectedDetail(detail);
-        setRenameValue(detail.product.name);
-      } else {
-        setSelectedDetail(undefined);
+  const loadRepositoriesForProduct = useCallback(
+    async (productId: string, includeArchived: boolean) => {
+      try {
+        const res = await listRepositories(productId, { includeArchived });
+        setRepositories(res.repositories);
+      } catch {
+        setRepositories([]);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load products');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
+
+  const loadProducts = useCallback(
+    async (selectProductId?: string) => {
+      setLoading(true);
+      setError(undefined);
+      try {
+        const res = await listProducts({ includeArchived: true, includeLegacy: true });
+        setProducts(res.products);
+
+        const targetId =
+          selectProductId ??
+          res.products.find((p) => !p.isLegacy && p.lifecycleState === 'ACTIVE')?.id ??
+          res.products[0]?.id;
+
+        if (targetId) {
+          const detail = await getProductDetail(targetId);
+          setSelectedDetail(detail);
+          setRenameValue(detail.product.name);
+          await loadRepositoriesForProduct(targetId, includeArchivedReposRef.current);
+        } else {
+          setSelectedDetail(undefined);
+          setRepositories([]);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load products');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [loadRepositoriesForProduct]
+  );
 
   useEffect(() => {
     void loadProducts();
@@ -89,6 +130,7 @@ export function ProductsWorkspace() {
       const detail = await getProductDetail(productId);
       setSelectedDetail(detail);
       setRenameValue(detail.product.name);
+      await loadRepositoriesForProduct(productId, includeArchivedRepos);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load product');
     }
@@ -185,7 +227,76 @@ export function ProductsWorkspace() {
     }
   };
 
+  const handleRegisterRepository = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedDetail || !newRepoSlug.trim()) return;
+    setRegisteringRepo(true);
+    setError(undefined);
+    try {
+      await registerRepository(selectedDetail.product.id, {
+        provider: 'github',
+        repositorySlug: newRepoSlug.trim(),
+        defaultBranch: newRepoBranch.trim() || undefined
+      });
+      setNewRepoSlug('');
+      setNewRepoBranch('');
+      await loadRepositoriesForProduct(selectedDetail.product.id, includeArchivedRepos);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to register repository');
+    } finally {
+      setRegisteringRepo(false);
+    }
+  };
+
+  const handleVerifyRepository = async (repositoryId: string) => {
+    if (!selectedDetail) return;
+    setVerifyingRepoId(repositoryId);
+    setError(undefined);
+    try {
+      await verifyRepository(selectedDetail.product.id, repositoryId);
+      await loadRepositoriesForProduct(selectedDetail.product.id, includeArchivedRepos);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to verify repository');
+      await loadRepositoriesForProduct(selectedDetail.product.id, includeArchivedRepos);
+    } finally {
+      setVerifyingRepoId(undefined);
+    }
+  };
+
+  const handleRemoveRepository = async (repositoryId: string) => {
+    if (!selectedDetail) return;
+    setRemovingRepoId(repositoryId);
+    setError(undefined);
+    try {
+      await removeRepository(selectedDetail.product.id, repositoryId, {
+        rationale: 'Removed by operator in Products workspace'
+      });
+      await loadRepositoriesForProduct(selectedDetail.product.id, includeArchivedRepos);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to remove repository');
+    } finally {
+      setRemovingRepoId(undefined);
+    }
+  };
+
+  const handleSelectInitiativeRepo = async (initiativeId: string, repositoryId: string | null) => {
+    if (!selectedDetail) return;
+    setSelectingInitRepoId(initiativeId);
+    setError(undefined);
+    try {
+      await selectInitiativeRepository(selectedDetail.product.id, initiativeId, repositoryId);
+      await loadProducts(selectedDetail.product.id);
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : 'Failed to update initiative target repository'
+      );
+    } finally {
+      setSelectingInitRepoId(undefined);
+    }
+  };
+
   const selectedProduct = selectedDetail?.product;
+  const activeRepositories = repositories.filter((r) => r.status === 'ACTIVE');
   const isProductReadOnly =
     selectedProduct?.lifecycleState === 'ARCHIVED' || selectedProduct?.isLegacy === true;
 
@@ -412,6 +523,159 @@ export function ProductsWorkspace() {
                 )}
               </div>
 
+              {/* Read-Only Repositories */}
+              <div
+                className="bg-white border border-gray-200 rounded-xl p-5 shadow-xs space-y-4"
+                data-testid="repositories-section"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-gray-900">Read-Only Repositories</h3>
+                    <p className="text-xs text-gray-500">
+                      Associate allowlisted GitHub repositories in strictly read-only mode.
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeArchivedRepos}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        includeArchivedReposRef.current = checked;
+                        setIncludeArchivedRepos(checked);
+                        if (selectedProduct) {
+                          void loadRepositoriesForProduct(selectedProduct.id, checked);
+                        }
+                      }}
+                    />
+                    Show archived
+                  </label>
+                </div>
+
+                {repositories.length > 0 ? (
+                  <ul className="divide-y divide-gray-100" data-testid="repository-list">
+                    {repositories.map((repo) => (
+                      <li
+                        key={repo.id}
+                        className="py-3 flex flex-wrap items-center justify-between gap-3"
+                        data-testid={`repository-item-${repo.id}`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold text-gray-900">
+                              {repo.repositorySlug}
+                            </span>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                              {repo.provider} · {repo.accessMode}
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                                repo.refreshStatus === 'VERIFIED'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : repo.refreshStatus === 'FAILED'
+                                    ? 'bg-red-100 text-red-800'
+                                    : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {repo.refreshStatus ?? 'PENDING'}
+                            </span>
+                            {repo.status === 'ARCHIVED' && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-gray-200 text-gray-700">
+                                ARCHIVED
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-gray-500 flex flex-wrap gap-x-3 gap-y-0.5">
+                            <span>id: {repo.id}</span>
+                            {repo.externalRepositoryId && (
+                              <span>remoteId: {repo.externalRepositoryId}</span>
+                            )}
+                            {repo.defaultBranch && <span>branch: {repo.defaultBranch}</span>}
+                            {repo.lastVerifiedCommitSha && (
+                              <span>sha: {repo.lastVerifiedCommitSha.slice(0, 12)}</span>
+                            )}
+                            {repo.lastVerifiedAt && <span>verified: {repo.lastVerifiedAt}</span>}
+                          </div>
+                          {repo.lastRefreshErrorMessage && (
+                            <div className="text-xs text-red-700">
+                              {repo.lastRefreshErrorCode ? `[${repo.lastRefreshErrorCode}] ` : ''}
+                              {repo.lastRefreshErrorMessage}
+                            </div>
+                          )}
+                        </div>
+                        {!isProductReadOnly && repo.status === 'ACTIVE' && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleVerifyRepository(repo.id)}
+                              disabled={verifyingRepoId === repo.id}
+                              data-testid={`verify-repo-${repo.id}`}
+                              className="px-2.5 py-1.5 bg-indigo-600 text-white text-xs font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+                            >
+                              {verifyingRepoId === repo.id ? 'Verifying...' : 'Verify'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveRepository(repo.id)}
+                              disabled={removingRepoId === repo.id}
+                              data-testid={`remove-repo-${repo.id}`}
+                              className="px-2.5 py-1.5 border border-gray-300 text-gray-700 text-xs font-medium rounded-lg hover:bg-gray-50 disabled:opacity-50"
+                            >
+                              {removingRepoId === repo.id ? 'Removing...' : 'Remove'}
+                            </button>
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-gray-500">
+                    No read-only repositories registered for this product yet.
+                  </p>
+                )}
+
+                {!isProductReadOnly && (
+                  <form
+                    onSubmit={handleRegisterRepository}
+                    className="pt-4 border-t border-gray-100 grid grid-cols-1 md:grid-cols-3 gap-3 items-end"
+                    data-testid="register-repository-form"
+                  >
+                    <div>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">
+                        GitHub Repository (owner/repo)
+                      </label>
+                      <input
+                        type="text"
+                        value={newRepoSlug}
+                        onChange={(e) => setNewRepoSlug(e.target.value)}
+                        placeholder="e.g. acme/solutions-studio"
+                        className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">
+                        Default Branch (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={newRepoBranch}
+                        onChange={(e) => setNewRepoBranch(e.target.value)}
+                        placeholder="main"
+                        className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={registeringRepo || !newRepoSlug.trim()}
+                      className="px-4 py-2 bg-indigo-600 text-white text-xs font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      {registeringRepo ? 'Verifying & Registering...' : 'Register Repository'}
+                    </button>
+                  </form>
+                )}
+              </div>
+
               {/* Initiatives */}
               <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-xs space-y-4">
                 <h3 className="text-sm font-bold text-gray-900">Initiatives</h3>
@@ -441,7 +705,31 @@ export function ProductsWorkspace() {
                               {init.id} · {init.slug}
                             </div>
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {!isProductReadOnly &&
+                              init.lifecycleState !== 'ARCHIVED' &&
+                              init.lifecycleState !== 'COMPLETED' && (
+                                <select
+                                  aria-label={`Target repository for ${init.name}`}
+                                  data-testid={`select-init-repo-${init.id}`}
+                                  value={init.selectedRepositoryId ?? ''}
+                                  disabled={selectingInitRepoId === init.id}
+                                  onChange={(e) =>
+                                    handleSelectInitiativeRepo(
+                                      init.id,
+                                      e.target.value === '' ? null : e.target.value
+                                    )
+                                  }
+                                  className="px-2 py-1.5 text-xs border border-gray-300 rounded-lg bg-white text-gray-700"
+                                >
+                                  <option value="">No target repository</option>
+                                  {activeRepositories.map((repo) => (
+                                    <option key={repo.id} value={repo.id}>
+                                      {repo.repositorySlug}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
                             <Link
                               href={`/knowledge?${qs}`}
                               className="px-3 py-1.5 bg-emerald-600 text-white text-xs font-semibold rounded-lg hover:bg-emerald-700"

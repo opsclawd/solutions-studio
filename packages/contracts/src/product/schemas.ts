@@ -8,6 +8,8 @@ import {
   PRODUCT_LIFECYCLE_STATES,
   REGISTERED_REPOSITORY_STATUSES,
   REPOSITORY_PROVIDERS,
+  REPOSITORY_REFRESH_STATUSES,
+  REPOSITORY_VISIBILITIES,
   isReservedLegacyInitiativeId,
   isReservedLegacyProductId,
   isValidInstant
@@ -252,6 +254,15 @@ export const ArchiveProductRequestDtoSchema = z.object({
 
 export const RepositoryProviderSchema = z.enum(REPOSITORY_PROVIDERS);
 export const RegisteredRepositoryStatusSchema = z.enum(REGISTERED_REPOSITORY_STATUSES);
+export const RepositoryRefreshStatusSchema = z.enum(REPOSITORY_REFRESH_STATUSES);
+export const RepositoryVisibilitySchema = z.enum(REPOSITORY_VISIBILITIES);
+
+export const CommitShaSchema = z
+  .string()
+  .trim()
+  .regex(/^[a-f0-9]{40}$/, {
+    message: 'Commit SHA must be a 40-character lowercase hexadecimal string'
+  });
 
 export const RegisteredRepositoryDtoSchema = z
   .object({
@@ -261,9 +272,17 @@ export const RegisteredRepositoryDtoSchema = z
     }),
     provider: RepositoryProviderSchema,
     repositorySlug: RepositorySlugSchema,
+    externalRepositoryId: NonEmptyIdentifierSchema.optional(),
     defaultBranch: BranchNameSchema.optional(),
+    visibility: RepositoryVisibilitySchema.optional(),
     accessMode: z.literal('read-only'),
     status: RegisteredRepositoryStatusSchema,
+    refreshStatus: RepositoryRefreshStatusSchema.optional(),
+    lastVerifiedAt: InstantDtoSchema.optional(),
+    lastRefreshedAt: InstantDtoSchema.optional(),
+    lastVerifiedCommitSha: CommitShaSchema.optional(),
+    lastRefreshErrorCode: z.string().min(1).optional(),
+    lastRefreshErrorMessage: z.string().min(1).optional(),
     registeredAt: InstantDtoSchema,
     registeredBy: NonEmptyIdentifierSchema,
     archivedAt: InstantDtoSchema.optional(),
@@ -310,6 +329,30 @@ export const RegisterRepositoryRequestDtoSchema = z.object({
 export const ArchiveRepositoryRequestDtoSchema = z.object({
   archivedBy: NonEmptyIdentifierSchema.optional(),
   rationale: z.string().trim().min(1).optional()
+});
+
+export const RepositoryVerificationResultDtoSchema = z.object({
+  provider: RepositoryProviderSchema,
+  repositorySlug: RepositorySlugSchema,
+  externalRepositoryId: NonEmptyIdentifierSchema,
+  defaultBranch: BranchNameSchema,
+  visibility: RepositoryVisibilitySchema,
+  commitSha: CommitShaSchema,
+  verifiedAt: InstantDtoSchema
+});
+
+export const RegisterRepositoryResponseDtoSchema = z.object({
+  repository: RegisteredRepositoryDtoSchema,
+  verification: RepositoryVerificationResultDtoSchema
+});
+
+export const VerifyRepositoryResponseDtoSchema = z.object({
+  repository: RegisteredRepositoryDtoSchema,
+  verification: RepositoryVerificationResultDtoSchema
+});
+
+export const ListRepositoriesResponseDtoSchema = z.object({
+  repositories: z.array(RegisteredRepositoryDtoSchema)
 });
 
 export const InitiativeLifecycleStateSchema = z.enum(INITIATIVE_LIFECYCLE_STATES);
@@ -416,7 +459,7 @@ export const RenameInitiativeRequestDtoSchema = z
   });
 
 export const SelectInitiativeRepositoryRequestDtoSchema = z.object({
-  repositoryId: NonEmptyIdentifierSchema
+  repositoryId: NonEmptyIdentifierSchema.nullable()
 });
 
 export const TransitionInitiativeLifecycleRequestDtoSchema = z.object({

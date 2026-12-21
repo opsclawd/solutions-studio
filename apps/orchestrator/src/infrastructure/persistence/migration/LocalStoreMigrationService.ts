@@ -21,7 +21,8 @@ import {
   type PolicyConstraintRevision,
   type EngineeringDecision,
   type Product,
-  type Initiative
+  type Initiative,
+  type RegisteredRepository
 } from '@solutions-studio/domain';
 import { computeContentHash } from '../markdown/deriveLocatorIndex.js';
 import {
@@ -44,6 +45,7 @@ export interface MigrationAttestationReport {
   readonly dryRun: boolean;
   readonly recordCounts: {
     products?: number;
+    registeredRepositories?: number;
     initiatives?: number;
     scopedBinaryObjects?: number;
     sources: number;
@@ -131,6 +133,7 @@ export class LocalStoreMigrationService {
   async migrate(): Promise<MigrationAttestationReport> {
     const counts = {
       products: 0,
+      registeredRepositories: 0,
       initiatives: 0,
       scopedBinaryObjects: 0,
       sources: 0,
@@ -174,6 +177,48 @@ export class LocalStoreMigrationService {
               prod.archivedAt ?? null,
               prod.archivedBy ?? null,
               prod.archiveRationale ?? null
+            ]
+          );
+        }
+      }
+    }
+
+    const registeredRepoFiles = await this.listJsonFiles('registered-repositories');
+    for (const file of registeredRepoFiles) {
+      const repo = await this.readJsonFile<RegisteredRepository>(file);
+      if (repo?.id) {
+        counts.registeredRepositories++;
+        if (!this.dryRun) {
+          await this.targetDb.query(
+            `INSERT INTO registered_repositories (
+               id, product_id, provider, repository_slug, external_repository_id,
+               default_branch, visibility, access_mode, status, refresh_status,
+               last_verified_at, last_refreshed_at, last_verified_commit_sha,
+               last_refresh_error_code, last_refresh_error_message,
+               registered_at, registered_by, archived_at, archived_by, archive_rationale
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+             ON CONFLICT (id) DO NOTHING;`,
+            [
+              repo.id,
+              repo.productId,
+              repo.provider,
+              repo.repositorySlug,
+              repo.externalRepositoryId ?? null,
+              repo.defaultBranch ?? null,
+              repo.visibility ?? null,
+              repo.accessMode ?? 'read-only',
+              repo.status,
+              repo.refreshStatus ?? 'PENDING',
+              repo.lastVerifiedAt ?? null,
+              repo.lastRefreshedAt ?? null,
+              repo.lastVerifiedCommitSha ?? null,
+              repo.lastRefreshErrorCode ?? null,
+              repo.lastRefreshErrorMessage ?? null,
+              repo.registeredAt,
+              repo.registeredBy,
+              repo.archivedAt ?? null,
+              repo.archivedBy ?? null,
+              repo.archiveRationale ?? null
             ]
           );
         }

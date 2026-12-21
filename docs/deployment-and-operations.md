@@ -569,3 +569,22 @@ echo "Verifying candidate SHA: ${CANDIDATE_SHA}"
 - [ ] **Deployment Smoke Executed (`./scripts/pilot-smoke.sh --verify-restart`):** `<actual outcome>`
 - [ ] **Authenticated Browser & GitHub Readiness Verified:** `<actual outcome>`
 - [ ] **Operator Disposition (Human-Only):** `[ ] APPROVED` / `[ ] REJECTED` — Operator: `<name>`, Date: `<YYYY-MM-DD>`
+
+---
+
+## 11. Read-Only GitHub Repository Registration Workflow (Founder MVP 2.5)
+
+Operators can associate one or more allowlisted GitHub repositories with a product in strictly read-only mode without granting planning paths write access.
+
+### 11.1 Credential Isolation & Allowlist Configuration
+
+1. **Read-Only Credential**: Configure `GITHUB_READ_TOKEN` (recommended via `GITHUB_READ_TOKEN_FILE=/run/secrets/github_read_token`) with a least-privilege read-only token, or leave unset to allow public-only GitHub repository reads. The read-only repository adapter never reads `GITHUB_EXPORT_TOKEN` or `GITHUB_TOKEN`.
+2. **Explicit Allowlist (Fail-Closed)**: Set `GITHUB_ALLOWED_REPOS` to a comma-separated list of approved `owner/repo` or `owner/*` patterns (e.g. `GITHUB_ALLOWED_REPOS=acme/*,partner/docs`). When unset or empty, all repository registration and verification requests fail closed with HTTP `403` (`REPOSITORY_NOT_ALLOWLISTED`).
+3. **Safe Endpoint**: `GITHUB_API_BASE_URL` defaults to `https://api.github.com`. Remote endpoints must use HTTPS; plain HTTP is restricted to strict loopback addresses (`localhost`, `127.0.0.1`, `::1`) for local testing. Redirects (`3xx`) are rejected.
+
+### 11.2 Local Operator Workflow
+
+1. **Register a Repository**: In the **Products** workspace (or via `POST /api/products/:productId/repositories`), enter `owner/repo` and optional default branch. The orchestrator verifies connectivity, resolves the remote `externalRepositoryId` and exact 40-char commit SHA, and persists the association with `accessMode: "read-only"` and `refreshStatus: "VERIFIED"`.
+2. **Re-verify & Refresh**: Click **Verify** (or `POST /api/products/:productId/repositories/:repositoryId/verify`) to refresh the default branch commit SHA and confirm the remote `externalRepositoryId` has not changed.
+3. **Select Initiative Implementation Target**: On an active initiative in the same product, choose a single active registered repository from the **Target Repository** selector (or `PUT /api/products/:productId/initiatives/:initiativeId/repository` with `{ "repositoryId": "<id>" }` or `{ "repositoryId": null }` to clear). Cross-product or archived repository selections are rejected server-side.
+4. **Remove Association**: Click **Remove** (or `DELETE /api/products/:productId/repositories/:repositoryId`) to soft-archive the repository association while preserving audit provenance.

@@ -2,11 +2,14 @@ import { randomUUID } from 'node:crypto';
 import {
   archiveInitiative,
   assertProductCanInitiateWork,
+  clearInitiativeRepository,
   createInitiative,
   createInitiativeId,
   createProductId,
+  createRegisteredRepositoryId,
   CrossScopeOwnershipError,
   renameInitiative,
+  selectInitiativeRepository,
   transitionInitiativeLifecycle,
   validateProductSlug,
   type ActorId,
@@ -14,7 +17,9 @@ import {
   type InitiativeId,
   type InitiativeLifecycleState,
   type Instant,
-  type ProductId
+  type ProductId,
+  type RegisteredRepository,
+  type RegisteredRepositoryId
 } from '@solutions-studio/domain';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
 import {
@@ -22,6 +27,7 @@ import {
   UnknownInitiativeError,
   UnknownProductError
 } from './ProductErrors.js';
+import { UnknownRepositoryError } from './RepositoryErrors.js';
 
 export interface CreateInitiativeInput {
   readonly id?: InitiativeId | string;
@@ -73,6 +79,15 @@ export class CreateInitiativeUseCase {
       throw new DuplicateInitiativeSlugError(productId, slug);
     }
 
+    let selectedRepository: RegisteredRepository | undefined;
+    if (input.selectedRepositoryId !== undefined) {
+      const repoId = createRegisteredRepositoryId(input.selectedRepositoryId);
+      selectedRepository = await this.repository.getRegisteredRepository(repoId);
+      if (!selectedRepository) {
+        throw new UnknownRepositoryError(repoId, productId);
+      }
+    }
+
     const initiative = createInitiative(
       {
         id,
@@ -85,7 +100,7 @@ export class CreateInitiativeUseCase {
         createdBy: input.createdBy,
         createdAt: input.createdAt
       },
-      { product }
+      { product, selectedRepository }
     );
 
     await this.repository.saveInitiative(initiative);
@@ -215,5 +230,54 @@ export class ArchiveInitiativeUseCase {
 
     await this.repository.updateInitiative(archived);
     return archived;
+  }
+}
+
+export interface SelectInitiativeRepositoryInput {
+  readonly productId: ProductId | string;
+  readonly initiativeId: InitiativeId | string;
+  readonly repositoryId: RegisteredRepositoryId | string | null;
+  readonly updatedAt?: Instant;
+}
+
+export class SelectInitiativeRepositoryUseCase {
+  constructor(private readonly repository: IRequirementsRepository) {}
+
+  async execute(input: SelectInitiativeRepositoryInput): Promise<Initiative> {
+    const productId = createProductId(input.productId);
+    const initiativeId = createInitiativeId(input.initiativeId);
+
+    const product = await this.repository.getProduct(productId);
+    if (!product) {
+      throw new UnknownProductError(productId);
+    }
+    assertProductCanInitiateWork(product, 'select initiative repository');
+
+    const initiative = await this.repository.getInitiative(initiativeId);
+    if (!initiative) {
+      throw new UnknownInitiativeError(initiativeId, productId);
+    }
+    if (initiative.productId !== productId) {
+      throw new CrossScopeOwnershipError(
+        `Initiative '${initiativeId}' belongs to product '${initiative.productId}', not '${productId}'`
+      );
+    }
+
+    let updated: Initiative;
+    if (input.repositoryId === null) {
+      updated = clearInitiativeRepository(initiative, { updatedAt: input.updatedAt });
+    } else {
+      const repoId = createRegisteredRepositoryId(input.repositoryId);
+      const targetRepo = await this.repository.getRegisteredRepository(repoId);
+      if (!targetRepo) {
+        throw new UnknownRepositoryError(repoId, productId);
+      }
+      updated = selectInitiativeRepository(initiative, targetRepo, {
+        updatedAt: input.updatedAt
+      });
+    }
+
+    await this.repository.updateInitiative(updated);
+    return updated;
   }
 }

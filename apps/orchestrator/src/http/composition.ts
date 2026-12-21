@@ -43,6 +43,10 @@ import { EvaluateExportStalenessUseCase } from '../application/use-cases/Evaluat
 import { GetBacklogExportMappingsUseCase } from '../application/use-cases/GetBacklogExportMappingsUseCase.js';
 import { BacklogExportGatewayFactory } from '../infrastructure/backlog/BacklogExportGatewayFactory.js';
 import {
+  RepositoryReaderFactory,
+  type RepositoryReaderFactoryOptions
+} from '../infrastructure/repository/RepositoryReaderFactory.js';
+import {
   RepositoryFactory,
   createRequirementsRepository
 } from '../infrastructure/persistence/RepositoryFactory.js';
@@ -87,6 +91,12 @@ import {
   GetInitiativeUseCase,
   UpdateInitiativeUseCase,
   ArchiveInitiativeUseCase,
+  SelectInitiativeRepositoryUseCase,
+  RegisterRepositoryUseCase,
+  ListRepositoriesUseCase,
+  GetRepositoryUseCase,
+  VerifyRepositoryUseCase,
+  RemoveRepositoryUseCase,
   MigrateLegacyScopeUseCase,
   CreateSourceUseCase,
   ListSourcesUseCase,
@@ -137,6 +147,8 @@ export interface ComposeHttpServerOptions {
   readonly gherkinValidatorGateway?: IGherkinValidatorGateway;
   readonly fastifyOptions?: FastifyServerOptions;
   readonly sourceIntakeLimits?: Partial<SourceIntakeLimits>;
+  readonly repositoryReaderFactory?: RepositoryReaderFactory;
+  readonly repositoryReaderOptions?: RepositoryReaderFactoryOptions;
   // Use cases overrides (e.g. for testing)
   readonly compileUseCase?: CompileRequirementsUseCase;
   readonly reconcileUseCase?: ReconcileRequirementsUseCase;
@@ -545,6 +557,17 @@ export function composeOrchestratorHttpServer(
   const getInitiativeUseCase = new GetInitiativeUseCase(repository);
   const updateInitiativeUseCase = new UpdateInitiativeUseCase(repository);
   const archiveInitiativeUseCase = new ArchiveInitiativeUseCase(repository);
+  const selectInitiativeRepositoryUseCase = new SelectInitiativeRepositoryUseCase(repository);
+  const repositoryReaderFactory =
+    options.repositoryReaderFactory ?? new RepositoryReaderFactory(options.repositoryReaderOptions);
+  const registerRepositoryUseCase = new RegisterRepositoryUseCase(
+    repository,
+    repositoryReaderFactory
+  );
+  const listRepositoriesUseCase = new ListRepositoriesUseCase(repository);
+  const getRepositoryUseCase = new GetRepositoryUseCase(repository);
+  const verifyRepositoryUseCase = new VerifyRepositoryUseCase(repository, repositoryReaderFactory);
+  const removeRepositoryUseCase = new RemoveRepositoryUseCase(repository);
   const migrateLegacyScopeUseCase = new MigrateLegacyScopeUseCase(repository);
   const sourceIntakeLimits = resolveSourceIntakeLimits(options.sourceIntakeLimits);
   const createSourceUseCase = new CreateSourceUseCase(repository, sourceIntakeLimits);
@@ -636,6 +659,12 @@ export function composeOrchestratorHttpServer(
       getInitiativeUseCase,
       updateInitiativeUseCase,
       archiveInitiativeUseCase,
+      selectInitiativeRepositoryUseCase,
+      registerRepositoryUseCase,
+      listRepositoriesUseCase,
+      getRepositoryUseCase,
+      verifyRepositoryUseCase,
+      removeRepositoryUseCase,
       migrateLegacyScopeUseCase,
       createSourceUseCase,
       listSourcesUseCase,

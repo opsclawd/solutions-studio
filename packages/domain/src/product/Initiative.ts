@@ -275,6 +275,28 @@ export function selectInitiativeRepository(
   });
 }
 
+export function clearInitiativeRepository(
+  initiative: Initiative,
+  options?: { readonly updatedAt?: Instant }
+): Initiative {
+  if (initiative.lifecycleState === 'ARCHIVED' || initiative.isLegacy === true) {
+    throw new ArchivedScopeMutationError(
+      'initiative',
+      initiative.id,
+      'clear implementation repository'
+    );
+  }
+  if (initiative.lifecycleState === 'COMPLETED') {
+    throw new InvalidInitiativeLifecycleTransitionError(initiative.id, 'COMPLETED', 'COMPLETED');
+  }
+
+  return Object.freeze({
+    ...initiative,
+    selectedRepositoryId: undefined,
+    updatedAt: options?.updatedAt ?? now()
+  });
+}
+
 export function transitionInitiativeLifecycle(
   initiative: Initiative,
   params: {

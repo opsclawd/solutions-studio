@@ -11,6 +11,7 @@ import {
   archiveProduct,
   archiveRegisteredRepository,
   assertInitiativeReadyForCompilation,
+  clearInitiativeRepository,
   createInitiative,
   createInstant,
   createLegacyInitiative,
@@ -214,6 +215,13 @@ describe('Initiative entity and lifecycle', () => {
     expect(() =>
       assertInitiativeReadyForCompilation(activeWithRepo, productA, repoA)
     ).not.toThrow();
+
+    // Clearing target repository removes selectedRepositoryId and blocks compilation again
+    const cleared = clearInitiativeRepository(activeWithRepo);
+    expect(cleared.selectedRepositoryId).toBeUndefined();
+    expect(() => assertInitiativeReadyForCompilation(cleared, productA, repoA)).toThrow(
+      ImplementationRepositoryRequiredError
+    );
 
     // Archived product blocks compilation
     const archivedProductA = archiveProduct(productA, { archivedBy: 'founder-1' });

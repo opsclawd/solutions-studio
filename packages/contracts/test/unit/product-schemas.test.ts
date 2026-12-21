@@ -11,6 +11,8 @@ import {
   ProductScopeDtoSchema,
   RegisterRepositoryRequestDtoSchema,
   RegisteredRepositoryDtoSchema,
+  RepositoryVerificationResultDtoSchema,
+  SelectInitiativeRepositoryRequestDtoSchema,
   SourceRevisionDtoSchema
 } from '../../src/index.js';
 import { LEGACY_INITIATIVE_ID, LEGACY_PRODUCT_ID } from '@solutions-studio/domain';
@@ -165,6 +167,45 @@ describe('Product, Initiative, Scope, and Design Evidence contract schemas', () 
         repositorySlug: 'https://user:pass@github.com/acme/studio'
       }).success
     ).toBe(false);
+
+    expect(
+      RegisteredRepositoryDtoSchema.safeParse({
+        id: 'repo-1',
+        productId: 'prod-1',
+        provider: 'github',
+        repositorySlug: 'acme/studio',
+        externalRepositoryId: '42',
+        defaultBranch: 'main',
+        visibility: 'private',
+        accessMode: 'read-only',
+        status: 'ACTIVE',
+        refreshStatus: 'VERIFIED',
+        lastVerifiedAt: nowIso,
+        lastRefreshedAt: nowIso,
+        lastVerifiedCommitSha: '0123456789abcdef0123456789abcdef01234567',
+        registeredAt: nowIso,
+        registeredBy: 'founder-1'
+      }).success
+    ).toBe(true);
+
+    expect(
+      RepositoryVerificationResultDtoSchema.safeParse({
+        provider: 'github',
+        repositorySlug: 'acme/studio',
+        externalRepositoryId: '42',
+        defaultBranch: 'main',
+        visibility: 'public',
+        commitSha: '0123456789abcdef0123456789abcdef01234567',
+        verifiedAt: nowIso
+      }).success
+    ).toBe(true);
+
+    expect(
+      SelectInitiativeRepositoryRequestDtoSchema.safeParse({ repositoryId: null }).success
+    ).toBe(true);
+    expect(
+      SelectInitiativeRepositoryRequestDtoSchema.safeParse({ repositoryId: 'repo-1' }).success
+    ).toBe(true);
 
     expect(
       RegisteredRepositoryDtoSchema.safeParse({

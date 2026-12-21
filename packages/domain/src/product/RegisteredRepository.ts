@@ -18,7 +18,14 @@ export type RepositoryProvider = (typeof REPOSITORY_PROVIDERS)[number];
 export const REGISTERED_REPOSITORY_STATUSES = ['ACTIVE', 'ARCHIVED'] as const;
 export type RegisteredRepositoryStatus = (typeof REGISTERED_REPOSITORY_STATUSES)[number];
 
+export const REPOSITORY_REFRESH_STATUSES = ['PENDING', 'VERIFIED', 'FAILED', 'STALE'] as const;
+export type RepositoryRefreshStatus = (typeof REPOSITORY_REFRESH_STATUSES)[number];
+
+export const REPOSITORY_VISIBILITIES = ['public', 'private', 'unknown'] as const;
+export type RepositoryVisibility = (typeof REPOSITORY_VISIBILITIES)[number];
+
 const REPOSITORY_SLUG_REGEX = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const COMMIT_SHA_REGEX = /^[a-f0-9]{40}$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
 const WHITESPACE_REGEX = /\s/;
@@ -63,14 +70,35 @@ export function validateBranchName(branch: string): string {
   return trimmed;
 }
 
+export function validateCommitSha(sha: string): string {
+  if (typeof sha !== 'string') {
+    throw new DomainError('Commit SHA must be a 40-character lowercase hex string');
+  }
+  const trimmed = sha.trim();
+  if (!COMMIT_SHA_REGEX.test(trimmed)) {
+    throw new DomainError(
+      `Commit SHA '${trimmed}' must be a 40-character lowercase hexadecimal string`
+    );
+  }
+  return trimmed;
+}
+
 export interface RegisteredRepository {
   readonly id: RegisteredRepositoryId;
   readonly productId: ProductId;
   readonly provider: RepositoryProvider;
   readonly repositorySlug: string;
+  readonly externalRepositoryId?: string;
   readonly defaultBranch?: string;
+  readonly visibility?: RepositoryVisibility;
   readonly accessMode: 'read-only';
   readonly status: RegisteredRepositoryStatus;
+  readonly refreshStatus?: RepositoryRefreshStatus;
+  readonly lastVerifiedAt?: Instant;
+  readonly lastRefreshedAt?: Instant;
+  readonly lastVerifiedCommitSha?: string;
+  readonly lastRefreshErrorCode?: string;
+  readonly lastRefreshErrorMessage?: string;
   readonly registeredAt: Instant;
   readonly registeredBy: ActorId;
   readonly archivedAt?: Instant;
@@ -83,9 +111,17 @@ export interface CreateRegisteredRepositoryParams {
   readonly productId: ProductId | string;
   readonly provider: RepositoryProvider;
   readonly repositorySlug: string;
+  readonly externalRepositoryId?: string;
   readonly defaultBranch?: string;
+  readonly visibility?: RepositoryVisibility;
   readonly accessMode?: 'read-only';
   readonly status?: RegisteredRepositoryStatus;
+  readonly refreshStatus?: RepositoryRefreshStatus;
+  readonly lastVerifiedAt?: Instant;
+  readonly lastRefreshedAt?: Instant;
+  readonly lastVerifiedCommitSha?: string;
+  readonly lastRefreshErrorCode?: string;
+  readonly lastRefreshErrorMessage?: string;
   readonly registeredAt?: Instant;
   readonly registeredBy: ActorId | string;
   readonly archivedAt?: Instant;
@@ -129,10 +165,43 @@ export function createRegisteredRepository(
   const defaultBranch =
     params.defaultBranch !== undefined ? validateBranchName(params.defaultBranch) : undefined;
 
+  const externalRepositoryId =
+    params.externalRepositoryId !== undefined && params.externalRepositoryId.trim().length > 0
+      ? params.externalRepositoryId.trim()
+      : undefined;
+  if (externalRepositoryId !== undefined && CONTROL_CHAR_REGEX.test(externalRepositoryId)) {
+    throw new DomainError('externalRepositoryId must not contain control characters');
+  }
+
+  const visibility = params.visibility;
+  if (visibility !== undefined && !REPOSITORY_VISIBILITIES.includes(visibility)) {
+    throw new DomainError(`Invalid RepositoryVisibility: '${String(visibility)}'`);
+  }
+
   const status = params.status ?? 'ACTIVE';
   if (!REGISTERED_REPOSITORY_STATUSES.includes(status)) {
     throw new DomainError(`Invalid RegisteredRepositoryStatus: '${String(status)}'`);
   }
+
+  const refreshStatus = params.refreshStatus ?? 'PENDING';
+  if (!REPOSITORY_REFRESH_STATUSES.includes(refreshStatus)) {
+    throw new DomainError(`Invalid RepositoryRefreshStatus: '${String(refreshStatus)}'`);
+  }
+
+  const lastVerifiedCommitSha =
+    params.lastVerifiedCommitSha !== undefined
+      ? validateCommitSha(params.lastVerifiedCommitSha)
+      : undefined;
+
+  const lastRefreshErrorCode =
+    params.lastRefreshErrorCode !== undefined && params.lastRefreshErrorCode.trim().length > 0
+      ? params.lastRefreshErrorCode.trim()
+      : undefined;
+
+  const lastRefreshErrorMessage =
+    params.lastRefreshErrorMessage !== undefined && params.lastRefreshErrorMessage.trim().length > 0
+      ? params.lastRefreshErrorMessage.trim()
+      : undefined;
 
   const registeredBy = createActorId(params.registeredBy);
   const registeredAt = params.registeredAt ?? now();
@@ -163,14 +232,110 @@ export function createRegisteredRepository(
     productId,
     provider: params.provider,
     repositorySlug,
+    ...(externalRepositoryId !== undefined ? { externalRepositoryId } : {}),
     ...(defaultBranch !== undefined ? { defaultBranch } : {}),
+    ...(visibility !== undefined ? { visibility } : {}),
     accessMode: 'read-only',
     status,
+    refreshStatus,
+    ...(params.lastVerifiedAt !== undefined ? { lastVerifiedAt: params.lastVerifiedAt } : {}),
+    ...(params.lastRefreshedAt !== undefined ? { lastRefreshedAt: params.lastRefreshedAt } : {}),
+    ...(lastVerifiedCommitSha !== undefined ? { lastVerifiedCommitSha } : {}),
+    ...(lastRefreshErrorCode !== undefined ? { lastRefreshErrorCode } : {}),
+    ...(lastRefreshErrorMessage !== undefined ? { lastRefreshErrorMessage } : {}),
     registeredAt,
     registeredBy,
     ...(archivedAt !== undefined ? { archivedAt } : {}),
     ...(archivedBy !== undefined ? { archivedBy } : {}),
     ...(archiveRationale !== undefined ? { archiveRationale } : {})
+  });
+}
+
+export function recordRepositoryVerificationSuccess(
+  repository: RegisteredRepository,
+  params: {
+    readonly externalRepositoryId: string;
+    readonly defaultBranch: string;
+    readonly visibility: RepositoryVisibility;
+    readonly commitSha: string;
+    readonly verifiedAt?: Instant;
+  }
+): RegisteredRepository {
+  if (repository.status === 'ARCHIVED') {
+    throw new ArchivedScopeMutationError('repository', repository.id, 'verify');
+  }
+  const externalRepositoryId = params.externalRepositoryId.trim();
+  if (externalRepositoryId.length === 0 || CONTROL_CHAR_REGEX.test(externalRepositoryId)) {
+    throw new DomainError(
+      'externalRepositoryId must be a non-empty string without control characters'
+    );
+  }
+  if (!REPOSITORY_VISIBILITIES.includes(params.visibility)) {
+    throw new DomainError(`Invalid RepositoryVisibility: '${String(params.visibility)}'`);
+  }
+  const defaultBranch = validateBranchName(params.defaultBranch);
+  const lastVerifiedCommitSha = validateCommitSha(params.commitSha);
+  const verifiedAt = params.verifiedAt ?? now();
+
+  return Object.freeze({
+    ...repository,
+    externalRepositoryId,
+    defaultBranch,
+    visibility: params.visibility,
+    refreshStatus: 'VERIFIED',
+    lastVerifiedAt: verifiedAt,
+    lastRefreshedAt: verifiedAt,
+    lastVerifiedCommitSha,
+    lastRefreshErrorCode: undefined,
+    lastRefreshErrorMessage: undefined
+  });
+}
+
+export function recordRepositoryVerificationFailure(
+  repository: RegisteredRepository,
+  params: {
+    readonly errorCode: string;
+    readonly errorMessage: string;
+    readonly failedAt?: Instant;
+  }
+): RegisteredRepository {
+  if (repository.status === 'ARCHIVED') {
+    throw new ArchivedScopeMutationError(
+      'repository',
+      repository.id,
+      'record verification failure'
+    );
+  }
+  const errorCode = params.errorCode.trim();
+  const errorMessage = params.errorMessage.trim();
+  if (errorCode.length === 0) {
+    throw new DomainError('Verification failure errorCode must be non-empty');
+  }
+  if (errorMessage.length === 0) {
+    throw new DomainError('Verification failure errorMessage must be non-empty');
+  }
+  const failedAt = params.failedAt ?? now();
+
+  return Object.freeze({
+    ...repository,
+    refreshStatus: 'FAILED',
+    lastRefreshedAt: failedAt,
+    lastRefreshErrorCode: errorCode,
+    lastRefreshErrorMessage: errorMessage
+  });
+}
+
+export function markRepositoryRefreshStale(
+  repository: RegisteredRepository,
+  options?: { readonly markedAt?: Instant }
+): RegisteredRepository {
+  if (repository.status === 'ARCHIVED') {
+    throw new ArchivedScopeMutationError('repository', repository.id, 'mark stale');
+  }
+  return Object.freeze({
+    ...repository,
+    refreshStatus: 'STALE',
+    lastRefreshedAt: options?.markedAt ?? repository.lastRefreshedAt ?? now()
   });
 }
 

@@ -10,9 +10,15 @@ import type {
   ArchiveProductRequestDtoSchema,
   RepositoryProviderSchema,
   RegisteredRepositoryStatusSchema,
+  RepositoryRefreshStatusSchema,
+  RepositoryVisibilitySchema,
   RegisteredRepositoryDtoSchema,
   RegisterRepositoryRequestDtoSchema,
   ArchiveRepositoryRequestDtoSchema,
+  RepositoryVerificationResultDtoSchema,
+  RegisterRepositoryResponseDtoSchema,
+  VerifyRepositoryResponseDtoSchema,
+  ListRepositoriesResponseDtoSchema,
   InitiativeLifecycleStateSchema,
   InitiativeDtoSchema,
   CreateInitiativeRequestDtoSchema,
@@ -45,9 +51,15 @@ export type ArchiveProductRequestDto = z.infer<typeof ArchiveProductRequestDtoSc
 
 export type RepositoryProviderDto = z.infer<typeof RepositoryProviderSchema>;
 export type RegisteredRepositoryStatusDto = z.infer<typeof RegisteredRepositoryStatusSchema>;
+export type RepositoryRefreshStatusDto = z.infer<typeof RepositoryRefreshStatusSchema>;
+export type RepositoryVisibilityDto = z.infer<typeof RepositoryVisibilitySchema>;
 export type RegisteredRepositoryDto = z.infer<typeof RegisteredRepositoryDtoSchema>;
 export type RegisterRepositoryRequestDto = z.input<typeof RegisterRepositoryRequestDtoSchema>;
 export type ArchiveRepositoryRequestDto = z.infer<typeof ArchiveRepositoryRequestDtoSchema>;
+export type RepositoryVerificationResultDto = z.infer<typeof RepositoryVerificationResultDtoSchema>;
+export type RegisterRepositoryResponseDto = z.infer<typeof RegisterRepositoryResponseDtoSchema>;
+export type VerifyRepositoryResponseDto = z.infer<typeof VerifyRepositoryResponseDtoSchema>;
+export type ListRepositoriesResponseDto = z.infer<typeof ListRepositoriesResponseDtoSchema>;
 
 export type InitiativeLifecycleStateDto = z.infer<typeof InitiativeLifecycleStateSchema>;
 export type InitiativeDto = z.infer<typeof InitiativeDtoSchema>;

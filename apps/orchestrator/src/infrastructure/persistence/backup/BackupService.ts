@@ -33,6 +33,7 @@ export interface BackupManifest {
 export const BACKUP_TABLES = [
   'schema_migrations',
   'products',
+  'registered_repositories',
   'initiatives',
   'sources',
   'source_revisions',
