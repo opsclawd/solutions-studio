@@ -15,6 +15,8 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
   }
 
   async generate(request: GenerationRequest): Promise<GenerationResult> {
+    const isRequirementsCompiler = request.prompt.toLowerCase().includes('requirements compiler');
+
     const isStory =
       request.prompt.toLowerCase().includes('gherkin') ||
       request.prompt.toLowerCase().includes('user story') ||
@@ -40,7 +42,9 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       request.prompt.toLowerCase().includes('state diagram');
 
     let text: string;
-    if (isStory) {
+    if (isRequirementsCompiler) {
+      text = this.buildRequirementsCompilerResponse(request.prompt);
+    } else if (isStory) {
       const baselineMatch = request.prompt.match(/baseline\s+([A-Za-z0-9_-]+)/i);
       const baselineId = baselineMatch ? baselineMatch[1] : 'BASE-001';
       const reqMatches = [...request.prompt.matchAll(/-\s*\[([A-Za-z0-9_-]+)\]/g)].map((m) => m[1]);
@@ -218,5 +222,74 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       mode: 'fixture',
       model: 'deterministic-fallback'
     };
+  }
+
+  private buildRequirementsCompilerResponse(prompt: string): string {
+    const sections = prompt.split(
+      /(?=^### (?:Source Revision|Design Companion Source Revision|Repository Snapshot): )/m
+    );
+    const requirements: Array<Record<string, unknown>> = [];
+    let counter = 1;
+
+    for (const section of sections) {
+      const headerMatch = section.match(
+        /^### (?:Source Revision|Design Companion Source Revision|Repository Snapshot): ([^\r\n]+)/m
+      );
+      if (!headerMatch) continue;
+      const sourceRevisionId = headerMatch[1].trim();
+      const availIdx = section.indexOf('Available Locators:');
+      if (availIdx === -1) continue;
+      const afterAvail = section.slice(availIdx);
+      const endIdx = afterAvail.search(/\r?\n(?:<<<|###|Binary Assets)/);
+      const locBlock = endIdx === -1 ? afterAvail : afterAvail.slice(0, endIdx);
+
+      const locMatches = [
+        ...locBlock.matchAll(/^\s*-\s*Locator:\s*"([^"]+)"[^\r\n]*?:\s*"([^"]*)"/gm)
+      ];
+      for (const m of locMatches.slice(0, 2)) {
+        const locator = m[1];
+        const excerpt = m[2].trim() || `Requirement from ${locator}`;
+        let origin: 'EXPLICIT' | 'INFERRED' = 'EXPLICIT';
+        let evidenceBasis = 'explicit-source';
+
+        if (locator.includes('#observation:')) {
+          origin = 'EXPLICIT';
+          evidenceBasis = 'design-observed-element';
+        } else if (locator.startsWith('design:') && locator.includes(':file:')) {
+          origin = 'EXPLICIT';
+          evidenceBasis = 'design-observed-element';
+        } else if (locator.startsWith('design:')) {
+          origin = 'INFERRED';
+          evidenceBasis = 'design-inferred-behavior';
+        } else if (locator.startsWith('repo:')) {
+          origin = 'INFERRED';
+          evidenceBasis = 'inferred-from-evidence';
+        }
+
+        requirements.push({
+          requirementKey: `REQ-DET-${counter++}`,
+          statement: excerpt.length >= 8 ? excerpt : `System must satisfy: ${excerpt}`,
+          category: 'business-rule',
+          origin,
+          evidenceBasis,
+          evidence: [{ sourceRevisionId, locator }],
+          rationale: `Compiled deterministically from ${locator}`
+        });
+      }
+    }
+
+    if (requirements.length === 0) {
+      requirements.push({
+        requirementKey: 'REQ-DET-1',
+        statement: 'System shall support the requested feature intent with traceable scope.',
+        category: 'business-rule',
+        origin: 'GENERATED_PROPOSAL',
+        evidenceBasis: 'proposed-default',
+        evidence: [],
+        rationale: 'Fallback proposal when no locators were extracted'
+      });
+    }
+
+    return JSON.stringify({ requirements, findings: [] }, null, 2);
   }
 }

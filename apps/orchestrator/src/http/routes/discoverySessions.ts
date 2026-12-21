@@ -1,12 +1,14 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
+  CompileDiscoverySessionRequestDtoSchema,
   DiscoverySessionStatusSchema,
   StartDiscoverySessionRequestDtoSchema
 } from '@solutions-studio/contracts';
 import { InvalidScopeError } from '@solutions-studio/domain';
 import type { IAuthorizationPolicy } from '../../application/ports/identity/IAuthorizationPolicy.js';
 import type {
+  CompileDiscoverySessionUseCase,
   GetDiscoverySessionUseCase,
   ListDiscoverySessionsUseCase,
   StartDiscoverySessionUseCase
@@ -14,6 +16,7 @@ import type {
 
 export interface DiscoverySessionsRoutesOptions {
   readonly startDiscoverySessionUseCase: StartDiscoverySessionUseCase;
+  readonly compileDiscoverySessionUseCase: CompileDiscoverySessionUseCase;
   readonly listDiscoverySessionsUseCase: ListDiscoverySessionsUseCase;
   readonly getDiscoverySessionUseCase: GetDiscoverySessionUseCase;
   readonly authorizer?: IAuthorizationPolicy;
@@ -73,15 +76,103 @@ export async function discoverySessionsRoutes(
       productId: params.productId,
       ...(body.initiativeId !== undefined ? { initiativeId: body.initiativeId } : {}),
       title: body.title,
-      featureIntentSummary: body.featureIntentSummary,
+      ...(body.featureIntent !== undefined ? { featureIntent: body.featureIntent } : {}),
+      ...(body.featureIntentSummary !== undefined
+        ? { featureIntentSummary: body.featureIntentSummary }
+        : {}),
+      ...(body.featureIntentSourceId !== undefined
+        ? { featureIntentSourceId: body.featureIntentSourceId }
+        : {}),
       ...(body.contextManifestId !== undefined
         ? { contextManifestId: body.contextManifestId }
+        : {}),
+      ...(body.repositoryId !== undefined ? { repositoryId: body.repositoryId } : {}),
+      ...(body.repositorySnapshotId !== undefined
+        ? { repositorySnapshotId: body.repositorySnapshotId }
+        : {}),
+      ...(body.requiredSourceIds !== undefined
+        ? { requiredSourceIds: body.requiredSourceIds }
+        : {}),
+      ...(body.excludedSourceIds !== undefined
+        ? { excludedSourceIds: body.excludedSourceIds }
+        : {}),
+      ...(body.selectedSourceRevisionIds !== undefined
+        ? { selectedSourceRevisionIds: body.selectedSourceRevisionIds }
+        : {}),
+      ...(body.productDesignSystemRevisionId !== undefined
+        ? { productDesignSystemRevisionId: body.productDesignSystemRevisionId }
+        : {}),
+      ...(body.initiativeDesignPackageRevisionId !== undefined
+        ? { initiativeDesignPackageRevisionId: body.initiativeDesignPackageRevisionId }
+        : {}),
+      ...(body.requireDesignArtifacts !== undefined
+        ? { requireDesignArtifacts: body.requireDesignArtifacts }
+        : {}),
+      ...(body.requireRepositorySnapshot !== undefined
+        ? { requireRepositorySnapshot: body.requireRepositorySnapshot }
+        : {}),
+      ...(body.confirmedDesignObservations !== undefined
+        ? { confirmedDesignObservations: body.confirmedDesignObservations }
         : {}),
       ...(body.idempotencyKey !== undefined ? { idempotencyKey: body.idempotencyKey } : {}),
       actor: request.actor!
     });
     return reply.status(result.idempotentReplay ? 200 : 201).send(result);
   });
+
+  app.post(
+    '/api/products/:productId/discovery-sessions/:sessionId/compile',
+    async (request, reply) => {
+      if (options.authorizer) {
+        options.authorizer.authorize(request.actor!, 'product:manage');
+      }
+      const params = SessionParamsSchema.parse(request.params);
+      assertHeaderProductMatchesPath(request, params.productId);
+      const body = CompileDiscoverySessionRequestDtoSchema.parse(request.body ?? {});
+      const result = await options.compileDiscoverySessionUseCase.execute({
+        productId: params.productId,
+        sessionId: params.sessionId,
+        ...(body.featureIntent !== undefined ? { featureIntent: body.featureIntent } : {}),
+        ...(body.featureIntentSummary !== undefined
+          ? { featureIntentSummary: body.featureIntentSummary }
+          : {}),
+        ...(body.contextManifestId !== undefined
+          ? { contextManifestId: body.contextManifestId }
+          : {}),
+        ...(body.repositoryId !== undefined ? { repositoryId: body.repositoryId } : {}),
+        ...(body.repositorySnapshotId !== undefined
+          ? { repositorySnapshotId: body.repositorySnapshotId }
+          : {}),
+        ...(body.requiredSourceIds !== undefined
+          ? { requiredSourceIds: body.requiredSourceIds }
+          : {}),
+        ...(body.excludedSourceIds !== undefined
+          ? { excludedSourceIds: body.excludedSourceIds }
+          : {}),
+        ...(body.selectedSourceRevisionIds !== undefined
+          ? { selectedSourceRevisionIds: body.selectedSourceRevisionIds }
+          : {}),
+        ...(body.productDesignSystemRevisionId !== undefined
+          ? { productDesignSystemRevisionId: body.productDesignSystemRevisionId }
+          : {}),
+        ...(body.initiativeDesignPackageRevisionId !== undefined
+          ? { initiativeDesignPackageRevisionId: body.initiativeDesignPackageRevisionId }
+          : {}),
+        ...(body.requireDesignArtifacts !== undefined
+          ? { requireDesignArtifacts: body.requireDesignArtifacts }
+          : {}),
+        ...(body.requireRepositorySnapshot !== undefined
+          ? { requireRepositorySnapshot: body.requireRepositorySnapshot }
+          : {}),
+        ...(body.confirmedDesignObservations !== undefined
+          ? { confirmedDesignObservations: body.confirmedDesignObservations }
+          : {}),
+        ...(body.idempotencyKey !== undefined ? { idempotencyKey: body.idempotencyKey } : {}),
+        actor: request.actor!
+      });
+      return reply.status(result.idempotentReplay ? 200 : 201).send(result);
+    }
+  );
 
   app.get('/api/products/:productId/discovery-sessions', async (request, reply) => {
     const params = ProductParamsSchema.parse(request.params);

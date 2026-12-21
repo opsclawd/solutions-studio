@@ -1,0 +1,387 @@
+import crypto from 'node:crypto';
+import {
+  ArchivedScopeMutationError,
+  createContextManifestId,
+  createSourceRevisionId,
+  CrossScopeOwnershipError,
+  DomainError,
+  type ConfirmedDesignObservation,
+  type ContextManifest,
+  type JobResultReference,
+  type SourceRevisionId
+} from '@solutions-studio/domain';
+import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
+import type {
+  AssembleProductContextUseCase,
+  GetContextManifestUseCase
+} from '../use-cases/product/ContextAssemblyUseCases.js';
+import type { CompileRequirementsUseCase } from '../use-cases/CompileRequirementsUseCase.js';
+import { IncompleteCompilationContextError } from '../use-cases/CompileRequirementsErrors.js';
+import type {
+  IJobStagePipeline,
+  JobStageDescriptor,
+  JobStageExecutionContext,
+  JobStageOutcome
+} from './IJobStagePipeline.js';
+
+function sha256Json(value: unknown): string {
+  return crypto.createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex');
+}
+
+function assertConfirmedObservationsPinned(
+  manifest: ContextManifest,
+  observations?: readonly ConfirmedDesignObservation[]
+): void {
+  if (!observations || observations.length === 0) {
+    return;
+  }
+  for (const obs of observations) {
+    const pin = manifest.designContext.pinnedArtifacts.find(
+      (p) => p.designArtifactId === obs.designArtifactId && p.revisionId === obs.designRevisionId
+    );
+    if (!pin) {
+      throw new IncompleteCompilationContextError(
+        `Confirmed design observation '${obs.observationId}' targets unpinned or stale design artifact '${obs.designArtifactId}' revision '${obs.designRevisionId}'`
+      );
+    }
+    const screen = pin.screens.find((s) => s.screenId === obs.screenId);
+    if (!screen) {
+      throw new IncompleteCompilationContextError(
+        `Confirmed design observation '${obs.observationId}' references unknown screen '${obs.screenId}' on design artifact '${obs.designArtifactId}'`
+      );
+    }
+    if (obs.regionRef) {
+      const region = (screen.regions ?? []).find((r) => r.regionRef === obs.regionRef);
+      if (!region) {
+        throw new IncompleteCompilationContextError(
+          `Confirmed design observation '${obs.observationId}' references unknown region '${obs.regionRef}' on screen '${obs.screenId}'`
+        );
+      }
+    }
+  }
+}
+
+export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
+  readonly stages: readonly JobStageDescriptor[] = Object.freeze([
+    {
+      stageKey: 'validate-scope-and-inputs',
+      stageLabel: 'Validate scope & pinned context',
+      stageOrder: 0
+    },
+    {
+      stageKey: 'compile-candidate-requirements',
+      stageLabel: 'Compile candidate requirements & findings',
+      stageOrder: 1
+    },
+    {
+      stageKey: 'finalize-session-snapshot',
+      stageLabel: 'Finalize discovery session snapshot',
+      stageOrder: 2
+    }
+  ]);
+
+  constructor(
+    private readonly requirementsRepo: IRequirementsRepository,
+    private readonly assembleContextUseCase: AssembleProductContextUseCase,
+    private readonly getContextManifestUseCase: GetContextManifestUseCase,
+    private readonly compileRequirementsUseCase: CompileRequirementsUseCase
+  ) {}
+
+  async executeStage(
+    stage: JobStageDescriptor,
+    context: JobStageExecutionContext
+  ): Promise<JobStageOutcome> {
+    context.assertActive();
+    const { job } = context;
+
+    if (stage.stageKey === 'validate-scope-and-inputs') {
+      await context.reportProgress('Validating scope, feature intent, and pinned context manifest');
+      const product = await this.requirementsRepo.getProduct(job.scope.productId);
+      if (!product) {
+        throw new DomainError(`Product '${job.scope.productId}' was not found`);
+      }
+      if (product.lifecycleState === 'ARCHIVED') {
+        throw new ArchivedScopeMutationError('product', product.id, 'run discovery');
+      }
+
+      if (job.scope.kind === 'product') {
+        if (job.kind === 'requirements-compile') {
+          throw new DomainError(
+            'Candidate requirements compilation requires an initiative-scoped discovery session'
+          );
+        }
+
+        const resultRefs: JobResultReference[] = [];
+        if (job.inputManifest.contextManifestId) {
+          const manifest = await this.requirementsRepo.getContextManifest(
+            job.inputManifest.contextManifestId,
+            job.scope.productId
+          );
+          if (!manifest) {
+            throw new CrossScopeOwnershipError(
+              `Context manifest '${job.inputManifest.contextManifestId}' is unavailable in product '${job.scope.productId}'`
+            );
+          }
+          if (manifest.contextHash !== job.inputManifest.contextManifestHash) {
+            throw new DomainError(
+              `Context manifest '${manifest.id}' hash mismatch against pinned job manifest`
+            );
+          }
+          resultRefs.push({
+            kind: 'context-manifest',
+            id: manifest.id,
+            digest: manifest.contextHash,
+            label: `Pinned context (${manifest.completeness})`
+          });
+        }
+
+        return {
+          kind: 'completed',
+          outputDigest: sha256Json({
+            stage: stage.stageKey,
+            productId: job.scope.productId,
+            contextManifestId: job.inputManifest.contextManifestId ?? null
+          }),
+          resultRefs,
+          summary: job.inputManifest.contextManifestId
+            ? `Scope verified with pinned context manifest ${job.inputManifest.contextManifestId}`
+            : 'Product scope and input manifest verified'
+        };
+      }
+
+      // Initiative-scoped discovery / requirements-compile
+      const initiative = await this.requirementsRepo.getInitiative(
+        job.scope.initiativeId,
+        job.scope.productId
+      );
+      if (!initiative) {
+        throw new DomainError(`Initiative '${job.scope.initiativeId}' was not found`);
+      }
+      if (initiative.lifecycleState === 'ARCHIVED') {
+        throw new ArchivedScopeMutationError('initiative', initiative.id, 'run discovery');
+      }
+
+      const cfg = job.inputManifest.compilationConfig;
+      const intentRevIdRaw = cfg?.featureIntentSourceRevisionId;
+      if (!intentRevIdRaw) {
+        throw new IncompleteCompilationContextError(
+          'Initiative discovery compilation requires an immutable featureIntentSourceRevisionId'
+        );
+      }
+      const intentRevId = createSourceRevisionId(intentRevIdRaw);
+      const intentRecord = await this.requirementsRepo.getSourceRevision(intentRevId, job.scope);
+      if (!intentRecord) {
+        throw new IncompleteCompilationContextError(
+          `Feature intent source revision '${intentRevId}' was not found in initiative scope`
+        );
+      }
+
+      let manifest: ContextManifest;
+      if (job.inputManifest.contextManifestId) {
+        const loaded = await this.getContextManifestUseCase.execute({
+          productId: job.scope.productId,
+          manifestId: job.inputManifest.contextManifestId
+        });
+        manifest = loaded.manifest;
+        if (
+          manifest.scope.kind !== 'initiative' ||
+          manifest.scope.initiativeId !== job.scope.initiativeId
+        ) {
+          throw new CrossScopeOwnershipError(
+            `Context manifest '${manifest.id}' does not belong to initiative '${job.scope.initiativeId}'`
+          );
+        }
+        if (
+          job.inputManifest.contextManifestHash &&
+          manifest.contextHash !== job.inputManifest.contextManifestHash
+        ) {
+          throw new DomainError(
+            `Context manifest '${manifest.id}' hash mismatch against pinned job manifest`
+          );
+        }
+      } else {
+        const requiredSourceIds = Array.from(
+          new Set<string>([
+            ...(cfg?.requiredSourceIds ?? []),
+            ...(cfg?.featureIntentSourceId ? [cfg.featureIntentSourceId] : [])
+          ])
+        );
+        const assembled = await this.assembleContextUseCase.execute({
+          productId: job.scope.productId,
+          actorId: job.createdBy,
+          persist: true,
+          request: {
+            initiativeId: job.scope.initiativeId,
+            operationType: 'requirements-compile',
+            relevanceMode: 'deterministic',
+            focusQuery: job.inputManifest.parametersSummary,
+            ...(requiredSourceIds.length > 0 ? { requiredSourceIds } : {}),
+            ...(cfg?.excludedSourceIds ? { excludedSourceIds: [...cfg.excludedSourceIds] } : {}),
+            ...(cfg?.selectedSourceRevisionIds
+              ? { selectedSourceRevisionIds: { ...cfg.selectedSourceRevisionIds } }
+              : {}),
+            ...(cfg?.repositoryId ? { repositoryId: cfg.repositoryId } : {}),
+            ...(cfg?.repositorySnapshotId
+              ? { repositorySnapshotId: cfg.repositorySnapshotId }
+              : {}),
+            requireRepositorySnapshot: cfg?.requireRepositorySnapshot ?? false,
+            ...(cfg?.productDesignSystemRevisionId
+              ? { productDesignSystemRevisionId: cfg.productDesignSystemRevisionId }
+              : {}),
+            ...(cfg?.initiativeDesignPackageRevisionId
+              ? { initiativeDesignPackageRevisionId: cfg.initiativeDesignPackageRevisionId }
+              : {}),
+            requireDesignArtifacts: cfg?.requireDesignArtifacts ?? false
+          }
+        });
+        manifest = assembled.manifest;
+      }
+
+      assertConfirmedObservationsPinned(manifest, cfg?.confirmedDesignObservations);
+
+      const resultRefs: JobResultReference[] = [
+        {
+          kind: 'source-revision',
+          id: intentRevId,
+          digest: intentRecord.revision.contentHash,
+          revision: intentRecord.revision.revision,
+          label: 'Feature intent source revision'
+        },
+        {
+          kind: 'context-manifest',
+          id: manifest.id,
+          digest: manifest.contextHash,
+          label: `Pinned context (${manifest.completeness})`
+        }
+      ];
+
+      return {
+        kind: 'completed',
+        outputDigest: sha256Json({
+          stage: stage.stageKey,
+          productId: job.scope.productId,
+          initiativeId: job.scope.initiativeId,
+          featureIntentSourceRevisionId: intentRevId,
+          contextManifestId: manifest.id,
+          contextManifestHash: manifest.contextHash
+        }),
+        resultRefs,
+        summary: `Scope verified with pinned context manifest ${manifest.id}`
+      };
+    }
+
+    if (stage.stageKey === 'compile-candidate-requirements') {
+      if (job.scope.kind === 'product') {
+        await context.reportProgress('Inspecting product baseline sources');
+        const sourceCount = await this.requirementsRepo.countSourcesInProduct(job.scope.productId);
+        return {
+          kind: 'completed',
+          outputDigest: sha256Json({
+            stage: stage.stageKey,
+            productId: job.scope.productId,
+            sourceCount
+          }),
+          resultRefs: [],
+          summary: `Product baseline inventory ready (${sourceCount} registered sources)`
+        };
+      }
+
+      await context.reportProgress(
+        'Compiling candidate requirements and findings from pinned context'
+      );
+
+      const manifestRef =
+        job.checkpoints.flatMap((c) => c.resultRefs).find((r) => r.kind === 'context-manifest') ??
+        (job.inputManifest.contextManifestId
+          ? { kind: 'context-manifest' as const, id: job.inputManifest.contextManifestId }
+          : undefined);
+
+      if (!manifestRef) {
+        throw new IncompleteCompilationContextError(
+          'No pinned context manifest found from Stage 0 checkpoint'
+        );
+      }
+
+      const loaded = await this.getContextManifestUseCase.execute({
+        productId: job.scope.productId,
+        manifestId: createContextManifestId(manifestRef.id)
+      });
+
+      const cfg = job.inputManifest.compilationConfig;
+      const intentRevIdRaw = cfg?.featureIntentSourceRevisionId;
+      if (!intentRevIdRaw) {
+        throw new IncompleteCompilationContextError(
+          'Missing featureIntentSourceRevisionId in job compilationConfig'
+        );
+      }
+      const featureIntentSourceRevisionId = createSourceRevisionId(intentRevIdRaw);
+
+      const sourceRevisionIds = Array.from(
+        new Set<SourceRevisionId>([
+          featureIntentSourceRevisionId,
+          ...loaded.manifest.sources.map((s) => s.revisionId)
+        ])
+      );
+
+      const compileResult = await this.compileRequirementsUseCase.compile({
+        scope: job.scope,
+        sourceRevisionIds,
+        selectionMode: 'historical',
+        contextManifest: loaded.manifest,
+        resolvedContextEvidence: loaded.evidence,
+        featureIntentSourceRevisionId,
+        confirmedDesignObservations: cfg?.confirmedDesignObservations,
+        stageAgainstExisting: true,
+        failOnInvalidReferences: true
+      });
+
+      const resultRefs: JobResultReference[] = [
+        ...compileResult.acceptedRequirementRevisions.map((id) => ({
+          kind: 'requirement-revision' as const,
+          id,
+          label: 'Candidate requirement revision'
+        })),
+        ...compileResult.acceptedFindingIds.map((id) => ({
+          kind: 'candidate-finding' as const,
+          id,
+          label: 'Candidate finding'
+        }))
+      ];
+
+      const stagedCount = compileResult.stagedRevisionIds?.length ?? 0;
+      const unchangedCount = compileResult.unchangedRequirementRevisions?.length ?? 0;
+      return {
+        kind: 'completed',
+        outputDigest: sha256Json({
+          stage: stage.stageKey,
+          acceptedRequirementRevisions: compileResult.acceptedRequirementRevisions,
+          acceptedFindingIds: compileResult.acceptedFindingIds
+        }),
+        resultRefs,
+        summary: `Compiled ${compileResult.acceptedRequirementRevisions.length} requirements (${stagedCount} staged, ${unchangedCount} unchanged) and ${compileResult.acceptedFindingIds.length} findings`
+      };
+    }
+
+    if (stage.stageKey === 'finalize-session-snapshot') {
+      await context.reportProgress('Finalizing discovery session snapshot');
+      const sessionRef: JobResultReference = {
+        kind: 'discovery-session',
+        id: job.sessionId ?? job.id,
+        digest: job.inputManifest.inputDigest,
+        label: 'Discovery compilation completed'
+      };
+      return {
+        kind: 'completed',
+        outputDigest: sha256Json({
+          stage: stage.stageKey,
+          sessionId: job.sessionId ?? null,
+          inputDigest: job.inputManifest.inputDigest
+        }),
+        resultRefs: [sessionRef],
+        summary: 'Discovery session snapshot finalized'
+      };
+    }
+
+    throw new DomainError(`Unknown discovery stage '${stage.stageKey}'`);
+  }
+}

@@ -18,6 +18,17 @@ import type { InitiativeScope } from '../product/Scope.js';
 import { resolveInitiativeScope, scopesEqual } from '../product/Scope.js';
 import { CrossScopeOwnershipError } from '../product/errors.js';
 
+export const REQUIREMENT_EVIDENCE_BASES = [
+  'explicit-source',
+  'inferred-from-evidence',
+  'design-observed-element',
+  'design-inferred-behavior',
+  'proposed-default',
+  'assumption'
+] as const;
+
+export type RequirementEvidenceBasis = (typeof REQUIREMENT_EVIDENCE_BASES)[number];
+
 export interface RequirementRevision {
   readonly id: RequirementRevisionId;
   readonly requirementId: RequirementId;
@@ -25,6 +36,7 @@ export interface RequirementRevision {
   readonly statement: string;
   readonly category: RequirementCategory;
   readonly origin: RequirementOrigin;
+  readonly evidenceBasis?: RequirementEvidenceBasis;
   readonly reviewState: RequirementReviewState;
   readonly resolutionState: RequirementResolutionState;
   readonly evidence: readonly EvidenceReference[];
@@ -45,6 +57,7 @@ export function createRequirementRevision(params: {
   statement: string;
   category: RequirementCategory;
   origin: RequirementOrigin;
+  evidenceBasis?: RequirementEvidenceBasis;
   reviewState?: RequirementReviewState;
   resolutionState?: RequirementResolutionState;
   evidence?: readonly EvidenceReference[];
@@ -71,6 +84,13 @@ export function createRequirementRevision(params: {
 
   if (!REQUIREMENT_ORIGINS.includes(params.origin)) {
     throw new DomainError(`Invalid RequirementOrigin: '${String(params.origin)}'`);
+  }
+
+  if (
+    params.evidenceBasis !== undefined &&
+    !REQUIREMENT_EVIDENCE_BASES.includes(params.evidenceBasis)
+  ) {
+    throw new DomainError(`Invalid RequirementEvidenceBasis: '${String(params.evidenceBasis)}'`);
   }
 
   const reviewState = params.reviewState ?? 'PENDING';
@@ -108,6 +128,7 @@ export function createRequirementRevision(params: {
     statement: params.statement.trim(),
     category: params.category,
     origin: params.origin,
+    ...(params.evidenceBasis !== undefined ? { evidenceBasis: params.evidenceBasis } : {}),
     reviewState,
     resolutionState,
     evidence,
@@ -157,6 +178,7 @@ export function reviseRequirement(
     statement?: string;
     category?: RequirementCategory;
     origin?: RequirementOrigin;
+    evidenceBasis?: RequirementEvidenceBasis;
     reviewState?: RequirementReviewState;
     resolutionState?: RequirementResolutionState;
     evidence?: readonly EvidenceReference[];
@@ -188,6 +210,8 @@ export function reviseRequirement(
     changes.statement !== undefined && changes.statement.trim() !== previous.statement;
   const categoryChanged = changes.category !== undefined && changes.category !== previous.category;
   const originChanged = changes.origin !== undefined && changes.origin !== previous.origin;
+  const evidenceBasisChanged =
+    changes.evidenceBasis !== undefined && changes.evidenceBasis !== previous.evidenceBasis;
   const evidenceChanged =
     changes.evidence !== undefined && !evidenceEqual(changes.evidence, previous.evidence);
   const actorsChanged =
@@ -201,6 +225,7 @@ export function reviseRequirement(
     statementChanged ||
     categoryChanged ||
     originChanged ||
+    evidenceBasisChanged ||
     evidenceChanged ||
     actorsChanged ||
     dependenciesChanged;
@@ -218,6 +243,11 @@ export function reviseRequirement(
     statement: changes.statement ?? previous.statement,
     category: changes.category ?? previous.category,
     origin: changes.origin ?? previous.origin,
+    ...(changes.evidenceBasis !== undefined
+      ? { evidenceBasis: changes.evidenceBasis }
+      : previous.evidenceBasis !== undefined
+        ? { evidenceBasis: previous.evidenceBasis }
+        : {}),
     reviewState,
     resolutionState,
     evidence: changes.evidence ?? previous.evidence,

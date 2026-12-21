@@ -49,6 +49,12 @@ import {
   ContextEvidenceIntegrityError
 } from '../application/use-cases/product/ContextAssemblyErrors.js';
 import {
+  CompilationError,
+  FabricatedVisualObservationError,
+  IncompleteCompilationContextError,
+  InvalidCandidateReferenceError
+} from '../application/use-cases/CompileRequirementsErrors.js';
+import {
   UnknownProductError,
   UnknownInitiativeError,
   DuplicateProductSlugError,
@@ -1381,6 +1387,34 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 409,
       body: { code: 'CONTEXT_EVIDENCE_INTEGRITY_ERROR', message: error.message }
+    };
+  }
+
+  if (error instanceof FabricatedVisualObservationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'FABRICATED_VISUAL_OBSERVATION', message: error.message }
+    };
+  }
+
+  if (error instanceof InvalidCandidateReferenceError) {
+    return {
+      statusCode: 422,
+      body: { code: 'INVALID_CANDIDATE_REFERENCE', message: error.message }
+    };
+  }
+
+  if (error instanceof IncompleteCompilationContextError) {
+    return {
+      statusCode: 422,
+      body: { code: 'INCOMPLETE_COMPILATION_CONTEXT', message: error.message }
+    };
+  }
+
+  if (error instanceof CompilationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'COMPILATION_ERROR', message: error.message }
     };
   }
 

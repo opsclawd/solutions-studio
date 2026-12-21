@@ -13,6 +13,7 @@ import {
   type BackgroundJobId,
   type DiscoverySession,
   type DiscoverySessionId,
+  type IdempotencyKey,
   type Instant,
   type JobAttemptId,
   type JobKind,
@@ -30,6 +31,7 @@ import {
 import {
   BackgroundJobNotFoundError,
   DiscoverySessionNotFoundError,
+  type AttachJobToSessionAtomicInput,
   type BackgroundJobFilter,
   type ClaimNextQueuedJobInput,
   type CommitJobCheckpointInput,
@@ -182,6 +184,105 @@ export class FilesystemBackgroundJobRepository implements IBackgroundJobReposito
     if (synced !== session) {
       await writeJsonAtomic(this.sessionPath(synced.id), synced);
     }
+  }
+
+  async findJobByIdempotencyKey(
+    scope: PlanningScope,
+    kind: JobKind,
+    idempotencyKey: IdempotencyKey
+  ): Promise<BackgroundJob | undefined> {
+    const scopeKey = buildIdempotencyScopeKey(scope, kind, idempotencyKey);
+    if (!scopeKey) {
+      return undefined;
+    }
+    const record = await readJson<{ jobId: BackgroundJobId; inputDigest: string }>(
+      this.idempotencyPath(scopeKey)
+    );
+    if (!record) {
+      return undefined;
+    }
+    return readJson<BackgroundJob>(this.jobPath(record.jobId));
+  }
+
+  async attachJobToSessionAtomic(
+    input: AttachJobToSessionAtomicInput
+  ): Promise<CreateSessionAndJobAtomicResult> {
+    return this.withMutex(async () => {
+      const scopeKey = buildIdempotencyScopeKey(
+        input.job.scope,
+        input.job.kind,
+        input.job.idempotencyKey
+      );
+      if (scopeKey) {
+        const record = await readJson<{ jobId: BackgroundJobId; inputDigest: string }>(
+          this.idempotencyPath(scopeKey)
+        );
+        if (record) {
+          if (record.inputDigest !== input.job.inputManifest.inputDigest) {
+            throw new IdempotencyConflictError(input.job.idempotencyKey ?? '', record.jobId);
+          }
+          const existingJob = await readJson<BackgroundJob>(this.jobPath(record.jobId));
+          if (!existingJob || !existingJob.sessionId) {
+            throw new DiscoverySessionNotFoundError(input.sessionId);
+          }
+          const existingSession = await readJson<DiscoverySession>(
+            this.sessionPath(existingJob.sessionId)
+          );
+          if (!existingSession) {
+            throw new DiscoverySessionNotFoundError(existingJob.sessionId);
+          }
+          return {
+            session: existingSession,
+            job: existingJob,
+            idempotentReplay: true
+          };
+        }
+      }
+
+      const current = await readJson<DiscoverySession>(this.sessionPath(input.sessionId));
+      if (!current || current.scope.productId !== input.productId) {
+        throw new DiscoverySessionNotFoundError(input.sessionId);
+      }
+
+      const restSession = { ...current };
+      delete (restSession as { waitingDecisionSummary?: unknown }).waitingDecisionSummary;
+
+      const updatedSession: DiscoverySession = Object.freeze({
+        ...restSession,
+        ...(input.featureIntentSummary !== undefined
+          ? { featureIntentSummary: input.featureIntentSummary }
+          : {}),
+        ...(input.featureIntentDigest !== undefined
+          ? { featureIntentDigest: input.featureIntentDigest }
+          : {}),
+        ...(input.featureIntentSourceRevisionId !== undefined
+          ? { featureIntentSourceRevisionId: input.featureIntentSourceRevisionId }
+          : {}),
+        ...(input.contextManifestId !== undefined
+          ? { contextManifestId: input.contextManifestId }
+          : {}),
+        ...(input.contextManifestHash !== undefined
+          ? { contextManifestHash: input.contextManifestHash }
+          : {}),
+        status: 'active',
+        latestJobId: input.job.id,
+        jobIds: Object.freeze(
+          current.jobIds.includes(input.job.id) ? current.jobIds : [...current.jobIds, input.job.id]
+        ),
+        updatedAt: input.job.createdAt,
+        version: current.version + 1
+      });
+
+      await writeJsonAtomic(this.sessionPath(updatedSession.id), updatedSession);
+      await writeJsonAtomic(this.jobPath(input.job.id), input.job);
+      if (scopeKey) {
+        await writeJsonAtomic(this.idempotencyPath(scopeKey), {
+          jobId: input.job.id,
+          inputDigest: input.job.inputManifest.inputDigest
+        });
+      }
+      return { session: updatedSession, job: input.job, idempotentReplay: false };
+    });
   }
 
   async createSessionAndJobAtomic(

@@ -2440,6 +2440,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       statement: raw.statement,
       category: raw.category,
       origin: raw.origin,
+      ...(raw.evidenceBasis !== undefined ? { evidenceBasis: raw.evidenceBasis } : {}),
       reviewState: raw.reviewState,
       resolutionState: raw.resolutionState,
       evidence: (raw.evidence ?? []).map((e) => ({

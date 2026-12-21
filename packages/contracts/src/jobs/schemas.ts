@@ -7,10 +7,12 @@ import {
   JOB_RESULT_REFERENCE_KINDS,
   JOB_STAGE_CHECKPOINT_STATUSES,
   JOB_STATUSES,
+  MAX_BEHAVIORAL_NOTE_LENGTH,
   MAX_JOB_ATTEMPTS_HARD_CAP,
   MAX_JOB_FAILURE_MESSAGE_LENGTH,
   MAX_JOB_PARAMETERS_SUMMARY_LENGTH,
-  MAX_JOB_SUMMARY_LENGTH
+  MAX_JOB_SUMMARY_LENGTH,
+  MAX_OBSERVED_ELEMENT_LENGTH
 } from '@solutions-studio/domain';
 import { PlanningScopeDtoSchema } from '../product/schemas.js';
 
@@ -40,6 +42,43 @@ export const JobModelRuntimeDtoSchema = z.object({
   modelId: z.string().trim().min(1).max(120).optional()
 });
 
+export const ConfirmedDesignObservationDtoSchema = z.object({
+  observationId: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9._-]{1,64}$/),
+  designArtifactId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  screenId: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9._:-]{1,128}$/),
+  regionRef: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9._:-]{1,128}$/)
+    .optional(),
+  observedElement: z.string().trim().min(1).max(MAX_OBSERVED_ELEMENT_LENGTH),
+  behavioralNote: z.string().trim().min(1).max(MAX_BEHAVIORAL_NOTE_LENGTH).optional(),
+  confirmedBy: NonEmptyIdSchema,
+  confirmedAt: InstantDtoSchema
+});
+
+export const JobCompilationConfigDtoSchema = z.object({
+  featureIntentSourceId: NonEmptyIdSchema.optional(),
+  featureIntentSourceRevisionId: NonEmptyIdSchema.optional(),
+  repositoryId: NonEmptyIdSchema.optional(),
+  repositorySnapshotId: NonEmptyIdSchema.optional(),
+  requiredSourceIds: z.array(NonEmptyIdSchema).optional(),
+  excludedSourceIds: z.array(NonEmptyIdSchema).optional(),
+  selectedSourceRevisionIds: z.record(NonEmptyIdSchema, NonEmptyIdSchema).optional(),
+  productDesignSystemRevisionId: NonEmptyIdSchema.optional(),
+  initiativeDesignPackageRevisionId: NonEmptyIdSchema.optional(),
+  requireDesignArtifacts: z.boolean().optional(),
+  requireRepositorySnapshot: z.boolean().optional(),
+  confirmedDesignObservations: z.array(ConfirmedDesignObservationDtoSchema).optional()
+});
+
 export const JobInputManifestDtoSchema = z.object({
   operationType: JobKindSchema,
   scope: PlanningScopeDtoSchema,
@@ -48,7 +87,8 @@ export const JobInputManifestDtoSchema = z.object({
   contextManifestHash: Sha256DtoSchema.optional(),
   inputDigest: Sha256DtoSchema,
   parametersSummary: z.string().max(MAX_JOB_PARAMETERS_SUMMARY_LENGTH),
-  modelRuntime: JobModelRuntimeDtoSchema.optional()
+  modelRuntime: JobModelRuntimeDtoSchema.optional(),
+  compilationConfig: JobCompilationConfigDtoSchema.optional()
 });
 
 export const JobResultReferenceDtoSchema = z.object({

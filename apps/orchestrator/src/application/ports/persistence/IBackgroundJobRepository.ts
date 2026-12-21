@@ -3,9 +3,11 @@ import type {
   BackgroundJob,
   BackgroundJobAttempt,
   BackgroundJobId,
+  ContextManifestId,
   DiscoverySession,
   DiscoverySessionId,
   DiscoverySessionStatus,
+  IdempotencyKey,
   InitiativeId,
   Instant,
   JobAttemptId,
@@ -14,7 +16,9 @@ import type {
   JobResultReference,
   JobStageCheckpoint,
   JobStatus,
+  PlanningScope,
   ProductId,
+  SourceRevisionId,
   TypedJobFailure
 } from '@solutions-studio/domain';
 
@@ -55,6 +59,17 @@ export interface CreateSessionAndJobAtomicResult {
   readonly session: DiscoverySession;
   readonly job: BackgroundJob;
   readonly idempotentReplay: boolean;
+}
+
+export interface AttachJobToSessionAtomicInput {
+  readonly sessionId: DiscoverySessionId;
+  readonly productId: ProductId;
+  readonly job: BackgroundJob;
+  readonly featureIntentSummary?: string;
+  readonly featureIntentDigest?: string;
+  readonly featureIntentSourceRevisionId?: SourceRevisionId;
+  readonly contextManifestId?: ContextManifestId;
+  readonly contextManifestHash?: string;
 }
 
 export interface CreateJobWithIdempotencyResult {
@@ -140,6 +155,16 @@ export interface IBackgroundJobRepository {
   createSessionAndJobAtomic(
     input: CreateSessionAndJobAtomicInput
   ): Promise<CreateSessionAndJobAtomicResult>;
+
+  attachJobToSessionAtomic(
+    input: AttachJobToSessionAtomicInput
+  ): Promise<CreateSessionAndJobAtomicResult>;
+
+  findJobByIdempotencyKey(
+    scope: PlanningScope,
+    kind: JobKind,
+    idempotencyKey: IdempotencyKey
+  ): Promise<BackgroundJob | undefined>;
 
   createJobWithIdempotency(job: BackgroundJob): Promise<CreateJobWithIdempotencyResult>;
 

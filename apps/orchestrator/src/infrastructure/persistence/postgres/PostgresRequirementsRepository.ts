@@ -52,6 +52,7 @@ import {
   type FindingDisposition,
   type RequirementCategory,
   type RequirementOrigin,
+  type RequirementEvidenceBasis,
   type RequirementReviewState,
   type RequirementResolutionState,
   type FindingType,
@@ -2903,11 +2904,11 @@ export class PostgresRequirementsRepository
     try {
       await executor.query(
         `INSERT INTO requirement_revisions (
-           id, requirement_id, revision, statement, category, origin,
+           id, requirement_id, revision, statement, category, origin, evidence_basis,
            review_state, resolution_state, evidence, rationale, actor_id,
            baseline_id, originating_projection_id, affected_actors,
            dependencies, supersedes, product_id, initiative_id
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);`,
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19);`,
         [
           revision.id,
           revision.requirementId,
@@ -2915,6 +2916,7 @@ export class PostgresRequirementsRepository
           revision.statement,
           revision.category,
           revision.origin,
+          revision.evidenceBasis ?? null,
           revision.reviewState,
           revision.resolutionState,
           JSON.stringify(revision.evidence ?? []),
@@ -2954,6 +2956,7 @@ export class PostgresRequirementsRepository
       statement: string;
       category: string;
       origin: string;
+      evidence_basis?: string | null;
       review_state: string;
       resolution_state: string;
       evidence: string | unknown[];
@@ -2996,6 +2999,9 @@ export class PostgresRequirementsRepository
       statement: row.statement,
       category: row.category as RequirementCategory,
       origin: row.origin as RequirementOrigin,
+      ...(row.evidence_basis
+        ? { evidenceBasis: row.evidence_basis as RequirementEvidenceBasis }
+        : {}),
       reviewState: row.review_state as RequirementReviewState,
       resolutionState: row.resolution_state as RequirementResolutionState,
       evidence: (rawEvidence as { sourceRevisionId: string; locator: string }[]).map((e) => ({
@@ -3238,11 +3244,11 @@ export class PostgresRequirementsRepository
 
       await tx.query(
         `INSERT INTO requirement_revisions (
-           id, requirement_id, revision, statement, category, origin,
+           id, requirement_id, revision, statement, category, origin, evidence_basis,
            review_state, resolution_state, evidence, rationale, actor_id,
            baseline_id, originating_projection_id, affected_actors,
            dependencies, supersedes, product_id, initiative_id
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);`,
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19);`,
         [
           successor.id,
           successor.requirementId,
@@ -3250,6 +3256,7 @@ export class PostgresRequirementsRepository
           successor.statement,
           successor.category,
           successor.origin,
+          successor.evidenceBasis ?? null,
           successor.reviewState,
           successor.resolutionState,
           JSON.stringify(successor.evidence ?? []),

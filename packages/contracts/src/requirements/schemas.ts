@@ -12,6 +12,7 @@ import {
   REQUIREMENT_CATEGORIES,
   REQUIREMENT_ORIGINS,
   CANDIDATE_REQUIREMENT_ORIGINS,
+  REQUIREMENT_EVIDENCE_BASES,
   REQUIREMENT_REVIEW_STATES,
   REQUIREMENT_RESOLUTION_STATES,
   REQUIREMENT_RECONCILIATION_ACTIONS,
@@ -57,6 +58,7 @@ export const SourceTypeSchema = z.enum(SOURCE_TYPES);
 export const RequirementCategorySchema = z.enum(REQUIREMENT_CATEGORIES);
 export const RequirementOriginSchema = z.enum(REQUIREMENT_ORIGINS);
 export const CandidateRequirementOriginSchema = z.enum(CANDIDATE_REQUIREMENT_ORIGINS);
+export const RequirementEvidenceBasisSchema = z.enum(REQUIREMENT_EVIDENCE_BASES);
 
 export const EvidenceLocatorDtoSchema = z.string().min(1);
 
@@ -95,6 +97,7 @@ export const RequirementRevisionDtoSchema = z.object({
   statement: z.string().min(1),
   category: z.enum(REQUIREMENT_CATEGORIES),
   origin: z.enum(REQUIREMENT_ORIGINS),
+  evidenceBasis: RequirementEvidenceBasisSchema.optional(),
   reviewState: z.enum(REQUIREMENT_REVIEW_STATES),
   resolutionState: z.enum(REQUIREMENT_RESOLUTION_STATES),
   evidence: z.array(EvidenceReferenceDtoSchema),
@@ -137,9 +140,11 @@ export const CandidateEvidenceRefDtoSchema = EvidenceReferenceDtoSchema;
 
 export const CandidateRequirementDtoSchema = z.object({
   requirementKey: z.string().min(1),
+  targetRequirementId: z.string().min(1).optional(),
   statement: z.string().min(1),
   category: RequirementCategorySchema,
   origin: CandidateRequirementOriginSchema,
+  evidenceBasis: RequirementEvidenceBasisSchema.optional(),
   evidence: z.array(CandidateEvidenceRefDtoSchema),
   rationale: z.string().optional()
 });

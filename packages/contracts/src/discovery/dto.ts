@@ -1,5 +1,8 @@
 import type { z } from 'zod';
 import type {
+  CompileDiscoverySessionRequestDtoSchema,
+  CompileDiscoverySessionResponseDtoSchema,
+  ConfirmedDesignObservationInputDtoSchema,
   DiscoverySessionDetailResponseDtoSchema,
   DiscoverySessionDtoSchema,
   DiscoverySessionStatusSchema,
@@ -9,12 +12,21 @@ import type {
   WaitingDecisionSummaryDtoSchema
 } from './schemas.js';
 
+export type ConfirmedDesignObservationInputDto = z.infer<
+  typeof ConfirmedDesignObservationInputDtoSchema
+>;
 export type DiscoverySessionStatusDto = z.infer<typeof DiscoverySessionStatusSchema>;
 export type WaitingDecisionSummaryDto = z.infer<typeof WaitingDecisionSummaryDtoSchema>;
 export type DiscoverySessionDto = z.infer<typeof DiscoverySessionDtoSchema>;
 export type StartDiscoverySessionRequestDto = z.infer<typeof StartDiscoverySessionRequestDtoSchema>;
 export type StartDiscoverySessionResponseDto = z.infer<
   typeof StartDiscoverySessionResponseDtoSchema
+>;
+export type CompileDiscoverySessionRequestDto = z.infer<
+  typeof CompileDiscoverySessionRequestDtoSchema
+>;
+export type CompileDiscoverySessionResponseDto = z.infer<
+  typeof CompileDiscoverySessionResponseDtoSchema
 >;
 export type ListDiscoverySessionsResponseDto = z.infer<
   typeof ListDiscoverySessionsResponseDtoSchema

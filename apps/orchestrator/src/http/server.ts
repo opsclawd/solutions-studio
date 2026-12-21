@@ -51,6 +51,7 @@ import { contextManifestsRoutes } from './routes/contextManifests.js';
 import { discoverySessionsRoutes } from './routes/discoverySessions.js';
 import { backgroundJobsRoutes } from './routes/backgroundJobs.js';
 import type {
+  CompileDiscoverySessionUseCase,
   StartDiscoverySessionUseCase,
   ListDiscoverySessionsUseCase,
   GetDiscoverySessionUseCase,
@@ -218,6 +219,7 @@ export interface OrchestratorServerDependencies {
   readonly listContextManifestsUseCase?: ListContextManifestsUseCase;
   readonly getContextManifestUseCase?: GetContextManifestUseCase;
   readonly startDiscoverySessionUseCase?: StartDiscoverySessionUseCase;
+  readonly compileDiscoverySessionUseCase?: CompileDiscoverySessionUseCase;
   readonly listDiscoverySessionsUseCase?: ListDiscoverySessionsUseCase;
   readonly getDiscoverySessionUseCase?: GetDiscoverySessionUseCase;
   readonly listBackgroundJobsUseCase?: ListBackgroundJobsUseCase;
@@ -838,11 +840,13 @@ export function buildServer(
 
   if (
     deps.startDiscoverySessionUseCase &&
+    deps.compileDiscoverySessionUseCase &&
     deps.listDiscoverySessionsUseCase &&
     deps.getDiscoverySessionUseCase
   ) {
     app.register(discoverySessionsRoutes, {
       startDiscoverySessionUseCase: deps.startDiscoverySessionUseCase,
+      compileDiscoverySessionUseCase: deps.compileDiscoverySessionUseCase,
       listDiscoverySessionsUseCase: deps.listDiscoverySessionsUseCase,
       getDiscoverySessionUseCase: deps.getDiscoverySessionUseCase,
       authorizer: deps.authorizer
