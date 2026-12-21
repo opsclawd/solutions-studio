@@ -14,3 +14,5 @@ export * from './SourceLineageUseCases.js';
 export * from './DesignArtifactErrors.js';
 export * from './DesignPackageValidator.js';
 export * from './DesignArtifactUseCases.js';
+export * from './ContextAssemblyErrors.js';
+export * from './ContextAssemblyUseCases.js';

@@ -118,6 +118,9 @@ import {
   type DesignArtifactLifecycleState,
   type DesignArtifactRevision,
   type DesignArtifactRevisionId,
+  createContextManifest,
+  type ContextManifest,
+  type ContextManifestId,
   type DesignEvidenceLocatorEntry,
   type DesignOverrideDeclaration,
   type DesignPackageAssetEntry,
@@ -139,6 +142,7 @@ import {
   type ArchiveSourceInput,
   type ListSourcesInProductFilter,
   type ListDesignArtifactsFilter,
+  type ListContextManifestsFilter,
   type LocatorIndexEntry,
   type ReconciliationRecord,
   type EvaluationRunRecord,
@@ -920,6 +924,71 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
   ): Promise<RepositoryContextSnapshot | undefined> {
     const snapshots = await this.listRepositoryContextSnapshots(productId, repositoryId);
     return snapshots[0];
+  }
+
+  // --- CONTEXT MANIFESTS ---
+
+  async saveContextManifest(manifest: ContextManifest): Promise<void> {
+    assertSafeIdentifier(manifest.id, 'contextManifestId');
+    assertSafeIdentifier(manifest.productId, 'productId');
+    await this.acquireFileLock(`context-manifests:${manifest.id}`, async () => {
+      const filePath = resolveStorePath(this.baseDir, 'context-manifests', `${manifest.id}.json`);
+      const existing = await readJson<Record<string, unknown>>(filePath);
+      if (existing) {
+        throw new ImmutableRecordConflictError(
+          `context-manifests/${manifest.id}`,
+          `Context manifest '${manifest.id}' already exists`
+        );
+      }
+      await writeJsonExclusive(filePath, manifest);
+    });
+  }
+
+  async getContextManifest(
+    id: ContextManifestId | string,
+    productId: ProductId | string
+  ): Promise<ContextManifest | undefined> {
+    assertSafeIdentifier(id, 'contextManifestId');
+    assertSafeIdentifier(productId, 'productId');
+    const filePath = resolveStorePath(this.baseDir, 'context-manifests', `${id.trim()}.json`);
+    const raw = await readJson<ContextManifest>(filePath);
+    if (!raw) return undefined;
+    if (raw.productId !== productId.trim()) {
+      return undefined;
+    }
+    return createContextManifest(raw);
+  }
+
+  async listContextManifests(
+    productId: ProductId | string,
+    filter?: ListContextManifestsFilter
+  ): Promise<readonly ContextManifest[]> {
+    assertSafeIdentifier(productId, 'productId');
+    const dir = path.resolve(this.baseDir, 'context-manifests');
+    let files: string[];
+    try {
+      files = await fs.readdir(dir);
+    } catch {
+      return Object.freeze([]);
+    }
+    const manifests: ContextManifest[] = [];
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      const raw = await readJson<ContextManifest>(path.join(dir, file));
+      if (!raw || raw.productId !== productId.trim()) continue;
+      if (filter?.initiativeId !== undefined) {
+        if (raw.scope.kind !== 'initiative' || raw.scope.initiativeId !== filter.initiativeId) {
+          continue;
+        }
+      }
+      if (filter?.operationType !== undefined && raw.operationType !== filter.operationType) {
+        continue;
+      }
+      manifests.push(createContextManifest(raw));
+    }
+    manifests.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const limited = filter?.limit ? manifests.slice(0, filter.limit) : manifests;
+    return Object.freeze(limited);
   }
 
   // --- SCOPED BINARY OBJECTS ---

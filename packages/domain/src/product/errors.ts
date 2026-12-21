@@ -144,3 +144,21 @@ export class CompanionDesignSourceMutationError extends DomainError {
     );
   }
 }
+
+export class RequiredContextUnavailableError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class RequiredContextBudgetExceededError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class InvalidContextBudgetError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}

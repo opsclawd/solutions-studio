@@ -116,6 +116,9 @@ import {
   type DesignEvidenceMimeType,
   createDesignArtifact,
   createDesignArtifactRevision,
+  createContextManifest,
+  type ContextManifest,
+  type ContextManifestId,
   createProductScope,
   createInitiativeScope,
   type DesignArtifact,
@@ -144,6 +147,7 @@ import {
   type UpdateSourceMetadataInput,
   type ListSourcesInProductFilter,
   type ListDesignArtifactsFilter,
+  type ListContextManifestsFilter,
   type LocatorIndexEntry,
   type ReconciliationRecord,
   type EvaluationRunRecord,
@@ -1059,6 +1063,95 @@ export class PostgresRequirementsRepository
       [productId.trim(), repositoryId.trim()]
     );
     return Object.freeze(result.rows.map((r) => this.mapRepositoryContextSnapshotRow(r)));
+  }
+
+  // --- CONTEXT MANIFESTS ---
+
+  async saveContextManifest(manifest: ContextManifest): Promise<void> {
+    const initiativeId = manifest.scope.kind === 'initiative' ? manifest.scope.initiativeId : null;
+    try {
+      await this.activeDb.query(
+        `INSERT INTO context_manifests (
+          id, product_id, initiative_id, scope_kind, operation_type, context_hash,
+          completeness, total_included_bytes, created_at, created_by, payload_json
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb);`,
+        [
+          manifest.id,
+          manifest.productId,
+          initiativeId,
+          manifest.scope.kind,
+          manifest.operationType,
+          manifest.contextHash,
+          manifest.completeness,
+          manifest.totalIncludedBytes,
+          manifest.createdAt,
+          manifest.createdBy,
+          JSON.stringify(manifest)
+        ]
+      );
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        throw new ImmutableRecordConflictError(
+          `context_manifests/${manifest.id}`,
+          `Context manifest '${manifest.id}' already exists`
+        );
+      }
+      throw error;
+    }
+  }
+
+  async getContextManifest(
+    id: ContextManifestId | string,
+    productId: ProductId | string
+  ): Promise<ContextManifest | undefined> {
+    assertSafeIdentifier(id, 'contextManifestId');
+    assertSafeIdentifier(productId, 'productId');
+    const result = await this.activeDb.query<{ payload_json: string | ContextManifest }>(
+      `SELECT payload_json FROM context_manifests WHERE id = $1 AND product_id = $2;`,
+      [id.trim(), productId.trim()]
+    );
+    const row = result.rows[0];
+    if (!row) return undefined;
+    const raw =
+      typeof row.payload_json === 'string'
+        ? (JSON.parse(row.payload_json) as ContextManifest)
+        : row.payload_json;
+    return createContextManifest(raw);
+  }
+
+  async listContextManifests(
+    productId: ProductId | string,
+    filter?: ListContextManifestsFilter
+  ): Promise<readonly ContextManifest[]> {
+    assertSafeIdentifier(productId, 'productId');
+    const params: unknown[] = [productId.trim()];
+    const conditions: string[] = ['product_id = $1'];
+    if (filter?.initiativeId !== undefined) {
+      params.push(String(filter.initiativeId).trim());
+      conditions.push(`initiative_id = $${params.length}`);
+    }
+    if (filter?.operationType !== undefined) {
+      params.push(filter.operationType);
+      conditions.push(`operation_type = $${params.length}`);
+    }
+    let sql = `SELECT payload_json FROM context_manifests WHERE ${conditions.join(' AND ')} ORDER BY created_at DESC`;
+    if (filter?.limit !== undefined && filter.limit > 0) {
+      params.push(filter.limit);
+      sql += ` LIMIT $${params.length}`;
+    }
+    const result = await this.activeDb.query<{ payload_json: string | ContextManifest }>(
+      sql,
+      params
+    );
+    return Object.freeze(
+      result.rows.map((row) => {
+        const raw =
+          typeof row.payload_json === 'string'
+            ? (JSON.parse(row.payload_json) as ContextManifest)
+            : row.payload_json;
+        return createContextManifest(raw);
+      })
+    );
   }
 
   async getLatestRepositoryContextSnapshot(
