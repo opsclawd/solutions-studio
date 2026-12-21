@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   ArchivedScopeMutationError,
+  CompanionDesignSourceMutationError,
   CrossScopeOwnershipError,
   DomainError,
   InvalidScopeError,
@@ -419,6 +420,13 @@ export class AppendSourceRevisionUseCase {
     if (!source) {
       throw new UnknownSourceError(sourceId, productId);
     }
+    if (source.sourceType === 'design-system' || source.sourceType === 'design-package') {
+      throw new CompanionDesignSourceMutationError(
+        source.id,
+        source.sourceType,
+        'append source revision'
+      );
+    }
     assertSourceActive(source, 'append source revision');
 
     if (input.headerInitiativeId !== undefined) {
@@ -529,6 +537,13 @@ export class UpdateSourceMetadataUseCase {
     const source = await this.repository.getSource(sourceId, productId);
     if (!source) {
       throw new UnknownSourceError(sourceId, productId);
+    }
+    if (source.sourceType === 'design-system' || source.sourceType === 'design-package') {
+      throw new CompanionDesignSourceMutationError(
+        source.id,
+        source.sourceType,
+        'update source metadata'
+      );
     }
     assertSourceActive(source, 'update source metadata');
 

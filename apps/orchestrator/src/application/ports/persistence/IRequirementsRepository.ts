@@ -51,6 +51,10 @@ import type {
   InitiativeScope,
   DesignArtifactKind,
   DesignEvidenceMimeType,
+  DesignArtifact,
+  DesignArtifactId,
+  DesignArtifactRevision,
+  DesignArtifactRevisionId,
   LegacyScopeMigrationPlan
 } from '@solutions-studio/domain';
 import type {
@@ -243,6 +247,12 @@ export interface SaveScopedBinaryObjectInput {
   readonly content: Uint8Array;
 }
 
+export interface ListDesignArtifactsFilter {
+  readonly initiativeId?: InitiativeId | string;
+  readonly artifactKind?: DesignArtifactKind;
+  readonly includeArchived?: boolean;
+}
+
 export interface LegacyMigrationCounts {
   readonly sources: number;
   readonly sourceRevisions: number;
@@ -324,6 +334,10 @@ export interface IRequirementsRepository {
   ): Promise<RepositoryContextSnapshot | undefined>;
 
   saveScopedBinaryObject(input: SaveScopedBinaryObjectInput): Promise<ScopedBinaryObjectRecord>;
+  findScopedBinaryObjectByKey(
+    objectKey: string,
+    scope: PlanningScope
+  ): Promise<ScopedBinaryObjectRecord | undefined>;
   getScopedBinaryObject(
     id: string,
     scope: PlanningScope
@@ -335,6 +349,32 @@ export interface IRequirementsRepository {
     { readonly record: ScopedBinaryObjectRecord; readonly content: Uint8Array } | undefined
   >;
   listScopedBinaryObjects(scope: PlanningScope): Promise<readonly ScopedBinaryObjectRecord[]>;
+
+  saveDesignArtifact(artifact: DesignArtifact): Promise<void>;
+  updateDesignArtifact(artifact: DesignArtifact): Promise<void>;
+  getDesignArtifact(
+    id: DesignArtifactId | string,
+    productId: ProductId | string
+  ): Promise<DesignArtifact | undefined>;
+  listDesignArtifacts(
+    productId: ProductId | string,
+    filter?: ListDesignArtifactsFilter
+  ): Promise<readonly DesignArtifact[]>;
+  countDesignArtifactsInProduct(productId: ProductId | string): Promise<number>;
+  saveDesignArtifactRevision(revision: DesignArtifactRevision): Promise<void>;
+  updateDesignArtifactRevision(revision: DesignArtifactRevision): Promise<void>;
+  getDesignArtifactRevision(
+    id: DesignArtifactRevisionId | string,
+    scope?: PlanningScope
+  ): Promise<DesignArtifactRevision | undefined>;
+  findDesignArtifactRevisionByDigest(
+    designArtifactId: DesignArtifactId | string,
+    manifestDigest: string
+  ): Promise<DesignArtifactRevision | undefined>;
+  listDesignArtifactRevisions(
+    designArtifactId: DesignArtifactId | string,
+    scope?: PlanningScope
+  ): Promise<readonly DesignArtifactRevision[]>;
 
   listLegacyEntityIds(sourceScope: PlanningScope): Promise<readonly string[]>;
   migrateLegacyRecordsToScope(plan: LegacyScopeMigrationPlan): Promise<LegacyMigrationCounts>;

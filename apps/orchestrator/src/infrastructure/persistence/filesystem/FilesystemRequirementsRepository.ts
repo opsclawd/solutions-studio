@@ -106,6 +106,26 @@ import {
   type RepositoryVisibility,
   type PlanningScope,
   type InitiativeScope,
+  createDesignArtifact,
+  createDesignArtifactId,
+  createDesignArtifactRevision,
+  createDesignArtifactRevisionId,
+  createProductScope,
+  createInitiativeScope,
+  type DesignArtifact,
+  type DesignArtifactId,
+  type DesignArtifactKind,
+  type DesignArtifactLifecycleState,
+  type DesignArtifactRevision,
+  type DesignArtifactRevisionId,
+  type DesignEvidenceLocatorEntry,
+  type DesignOverrideDeclaration,
+  type DesignPackageAssetEntry,
+  type DesignScreenMetadata,
+  type DesignSourceToolAttribution,
+  type DesignVisualIntentApproval,
+  type PinnedProductDesignSystemRef,
+  type VisualIntentStatus,
   type LegacyScopeMigrationPlan
 } from '@solutions-studio/domain';
 import {
@@ -118,6 +138,7 @@ import {
   type SetActiveSourceRevisionInput,
   type ArchiveSourceInput,
   type ListSourcesInProductFilter,
+  type ListDesignArtifactsFilter,
   type LocatorIndexEntry,
   type ReconciliationRecord,
   type EvaluationRunRecord,
@@ -1021,6 +1042,17 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       );
     }
     return { record, content };
+  }
+
+  async findScopedBinaryObjectByKey(
+    objectKey: string,
+    scope: PlanningScope
+  ): Promise<ScopedBinaryObjectRecord | undefined> {
+    if (typeof objectKey !== 'string' || objectKey.trim().length === 0) {
+      return undefined;
+    }
+    const items = await this.listScopedBinaryObjects(scope);
+    return items.find((item) => item.objectKey === objectKey.trim());
   }
 
   async listScopedBinaryObjects(
@@ -4540,5 +4572,226 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         }
       };
     }
+  }
+
+  // --- DESIGN ARTIFACTS & PACKAGES ---
+
+  private getDesignArtifactPath(id: string): string {
+    return path.resolve(this.baseDir, 'design-artifacts', `${id}.json`);
+  }
+
+  private getDesignArtifactRevisionPath(id: string): string {
+    return path.resolve(this.baseDir, 'design-artifact-revisions', `${id}.json`);
+  }
+
+  private rehydrateDesignArtifact(raw: Record<string, unknown>): DesignArtifact {
+    const rawScope = raw.scope as {
+      kind: 'product' | 'initiative';
+      productId: string;
+      initiativeId?: string;
+    };
+    const scope =
+      rawScope.kind === 'initiative' && rawScope.initiativeId
+        ? createInitiativeScope(rawScope.productId, rawScope.initiativeId)
+        : createProductScope(rawScope.productId);
+    return createDesignArtifact({
+      id: raw.id as string,
+      scope,
+      artifactKind: raw.artifactKind as DesignArtifactKind,
+      title: raw.title as string,
+      ...(typeof raw.description === 'string' ? { description: raw.description } : {}),
+      companionSourceId: raw.companionSourceId as string,
+      lifecycleState: raw.lifecycleState as DesignArtifactLifecycleState,
+      ...(typeof raw.activeRevisionId === 'string'
+        ? { activeRevisionId: raw.activeRevisionId }
+        : {}),
+      ...(typeof raw.approvedRevisionId === 'string'
+        ? { approvedRevisionId: raw.approvedRevisionId }
+        : {}),
+      latestRevisionNumber: Number(raw.latestRevisionNumber),
+      ...(typeof raw.archivedAt === 'string' ? { archivedAt: raw.archivedAt } : {}),
+      ...(typeof raw.archivedBy === 'string' ? { archivedBy: raw.archivedBy } : {}),
+      ...(typeof raw.archiveRationale === 'string'
+        ? { archiveRationale: raw.archiveRationale }
+        : {}),
+      createdAt: raw.createdAt as string,
+      createdBy: raw.createdBy as string,
+      updatedAt: raw.updatedAt as string,
+      updatedBy: raw.updatedBy as string
+    });
+  }
+
+  private rehydrateDesignArtifactRevision(raw: Record<string, unknown>): DesignArtifactRevision {
+    const rawScope = raw.scope as {
+      kind: 'product' | 'initiative';
+      productId: string;
+      initiativeId?: string;
+    };
+    const scope =
+      rawScope.kind === 'initiative' && rawScope.initiativeId
+        ? createInitiativeScope(rawScope.productId, rawScope.initiativeId)
+        : createProductScope(rawScope.productId);
+    return createDesignArtifactRevision({
+      id: raw.id as string,
+      designArtifactId: raw.designArtifactId as string,
+      scope,
+      artifactKind: raw.artifactKind as DesignArtifactKind,
+      revision: Number(raw.revision),
+      ...(typeof raw.supersedes === 'string' ? { supersedes: raw.supersedes } : {}),
+      companionSourceRevisionId: raw.companionSourceRevisionId as string,
+      manifestDigest: raw.manifestDigest as string,
+      sourceAttribution: raw.sourceAttribution as DesignSourceToolAttribution,
+      ...(raw.pinnedProductDesignSystem
+        ? {
+            pinnedProductDesignSystem: raw.pinnedProductDesignSystem as PinnedProductDesignSystemRef
+          }
+        : {}),
+      ...(raw.overrideDeclaration
+        ? { overrideDeclaration: raw.overrideDeclaration as DesignOverrideDeclaration }
+        : {}),
+      assets: raw.assets as DesignPackageAssetEntry[],
+      screens: raw.screens as DesignScreenMetadata[],
+      evidenceLocators: raw.evidenceLocators as DesignEvidenceLocatorEntry[],
+      visualIntentStatus: raw.visualIntentStatus as VisualIntentStatus,
+      ...(raw.approvalRecord
+        ? { approvalRecord: raw.approvalRecord as DesignVisualIntentApproval }
+        : {}),
+      createdAt: raw.createdAt as string,
+      createdBy: raw.createdBy as string
+    });
+  }
+
+  async saveDesignArtifact(artifact: DesignArtifact): Promise<void> {
+    const filePath = this.getDesignArtifactPath(artifact.id);
+    await this.acquireFileLock(filePath, async () => {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await writeJsonAtomic(filePath, artifact);
+    });
+  }
+
+  async updateDesignArtifact(artifact: DesignArtifact): Promise<void> {
+    const filePath = this.getDesignArtifactPath(artifact.id);
+    await this.acquireFileLock(filePath, async () => {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await writeJsonAtomic(filePath, artifact);
+    });
+  }
+
+  async getDesignArtifact(
+    id: DesignArtifactId | string,
+    productId: ProductId | string
+  ): Promise<DesignArtifact | undefined> {
+    const normalizedId = createDesignArtifactId(id);
+    const normalizedProductId = createProductId(productId);
+    const filePath = this.getDesignArtifactPath(normalizedId);
+    try {
+      const content = await fs.readFile(filePath, 'utf8');
+      const parsed = this.rehydrateDesignArtifact(JSON.parse(content) as Record<string, unknown>);
+      if (parsed.productId !== normalizedProductId) {
+        return undefined;
+      }
+      return parsed;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async listDesignArtifacts(
+    productId: ProductId | string,
+    filter?: ListDesignArtifactsFilter
+  ): Promise<readonly DesignArtifact[]> {
+    const normalizedProductId = createProductId(productId);
+    const files = await this.listJsonFilesInDir('design-artifacts');
+    const items: DesignArtifact[] = [];
+    for (const filePath of files) {
+      const content = await fs.readFile(filePath, 'utf8');
+      const artifact = this.rehydrateDesignArtifact(JSON.parse(content) as Record<string, unknown>);
+      if (artifact.productId !== normalizedProductId) continue;
+      if (!filter?.includeArchived && artifact.lifecycleState === 'ARCHIVED') continue;
+      if (filter?.artifactKind && artifact.artifactKind !== filter.artifactKind) continue;
+      if (
+        filter?.initiativeId !== undefined &&
+        artifact.scope.kind === 'initiative' &&
+        artifact.scope.initiativeId !== filter.initiativeId.trim()
+      ) {
+        continue;
+      }
+      items.push(artifact);
+    }
+    items.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    return Object.freeze(items);
+  }
+
+  async countDesignArtifactsInProduct(productId: ProductId | string): Promise<number> {
+    const all = await this.listDesignArtifacts(productId, { includeArchived: true });
+    return all.length;
+  }
+
+  async saveDesignArtifactRevision(revision: DesignArtifactRevision): Promise<void> {
+    const filePath = this.getDesignArtifactRevisionPath(revision.id);
+    await this.acquireFileLock(filePath, async () => {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await writeJsonAtomic(filePath, revision);
+    });
+  }
+
+  async updateDesignArtifactRevision(revision: DesignArtifactRevision): Promise<void> {
+    const filePath = this.getDesignArtifactRevisionPath(revision.id);
+    await this.acquireFileLock(filePath, async () => {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await writeJsonAtomic(filePath, revision);
+    });
+  }
+
+  async getDesignArtifactRevision(
+    id: DesignArtifactRevisionId | string,
+    scope?: PlanningScope
+  ): Promise<DesignArtifactRevision | undefined> {
+    const normalizedId = createDesignArtifactRevisionId(id);
+    const filePath = this.getDesignArtifactRevisionPath(normalizedId);
+    try {
+      const content = await fs.readFile(filePath, 'utf8');
+      const rev = this.rehydrateDesignArtifactRevision(
+        JSON.parse(content) as Record<string, unknown>
+      );
+      if (scope) {
+        const validated = validatePlanningScope(scope);
+        if (!isPlanningScopeVisible(rev.scope, validated)) {
+          return undefined;
+        }
+      }
+      return rev;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async findDesignArtifactRevisionByDigest(
+    designArtifactId: DesignArtifactId | string,
+    manifestDigest: string
+  ): Promise<DesignArtifactRevision | undefined> {
+    const revisions = await this.listDesignArtifactRevisions(designArtifactId);
+    return revisions.find((r) => r.manifestDigest === manifestDigest);
+  }
+
+  async listDesignArtifactRevisions(
+    designArtifactId: DesignArtifactId | string,
+    scope?: PlanningScope
+  ): Promise<readonly DesignArtifactRevision[]> {
+    const normalizedArtifactId = createDesignArtifactId(designArtifactId);
+    const validatedScope = scope ? validatePlanningScope(scope) : undefined;
+    const files = await this.listJsonFilesInDir('design-artifact-revisions');
+    const items: DesignArtifactRevision[] = [];
+    for (const filePath of files) {
+      const content = await fs.readFile(filePath, 'utf8');
+      const rev = this.rehydrateDesignArtifactRevision(
+        JSON.parse(content) as Record<string, unknown>
+      );
+      if (rev.designArtifactId !== normalizedArtifactId) continue;
+      if (validatedScope && !isPlanningScopeVisible(rev.scope, validatedScope)) continue;
+      items.push(rev);
+    }
+    items.sort((a, b) => a.revision - b.revision);
+    return Object.freeze(items);
   }
 }

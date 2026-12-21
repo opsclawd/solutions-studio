@@ -118,7 +118,19 @@ import {
   ResolvePlanningSourceSelectionUseCase,
   EvaluateBaselineSourceStalenessUseCase,
   resolveSourceIntakeLimits,
-  type SourceIntakeLimits
+  type SourceIntakeLimits,
+  ImportDesignArtifactUseCase,
+  AppendDesignArtifactRevisionUseCase,
+  ListDesignArtifactsUseCase,
+  GetDesignArtifactUseCase,
+  GetDesignArtifactRevisionUseCase,
+  GetDesignAssetContentUseCase,
+  SelectActiveDesignRevisionUseCase,
+  ApproveDesignVisualIntentUseCase,
+  ArchiveDesignArtifactUseCase,
+  GetDesignContextUseCase,
+  resolveDesignIntakeLimits,
+  type DesignIntakeLimits
 } from '../application/use-cases/product/index.js';
 import { buildServer } from './server.js';
 
@@ -152,6 +164,7 @@ export interface ComposeHttpServerOptions {
   readonly gherkinValidatorGateway?: IGherkinValidatorGateway;
   readonly fastifyOptions?: FastifyServerOptions;
   readonly sourceIntakeLimits?: Partial<SourceIntakeLimits>;
+  readonly designIntakeLimits?: Partial<DesignIntakeLimits>;
   readonly repositoryReaderFactory?: RepositoryReaderFactory;
   readonly repositoryReaderOptions?: RepositoryReaderFactoryOptions;
   // Use cases overrides (e.g. for testing)
@@ -608,6 +621,23 @@ export function composeOrchestratorHttpServer(
   const evaluateBaselineSourceStalenessUseCase = new EvaluateBaselineSourceStalenessUseCase(
     repository
   );
+  const designIntakeLimits = resolveDesignIntakeLimits(options.designIntakeLimits);
+  const importDesignArtifactUseCase = new ImportDesignArtifactUseCase(
+    repository,
+    designIntakeLimits
+  );
+  const appendDesignArtifactRevisionUseCase = new AppendDesignArtifactRevisionUseCase(
+    repository,
+    designIntakeLimits
+  );
+  const listDesignArtifactsUseCase = new ListDesignArtifactsUseCase(repository, designIntakeLimits);
+  const getDesignArtifactUseCase = new GetDesignArtifactUseCase(repository);
+  const getDesignArtifactRevisionUseCase = new GetDesignArtifactRevisionUseCase(repository);
+  const getDesignAssetContentUseCase = new GetDesignAssetContentUseCase(repository);
+  const selectActiveDesignRevisionUseCase = new SelectActiveDesignRevisionUseCase(repository);
+  const approveDesignVisualIntentUseCase = new ApproveDesignVisualIntentUseCase(repository);
+  const archiveDesignArtifactUseCase = new ArchiveDesignArtifactUseCase(repository);
+  const getDesignContextUseCase = new GetDesignContextUseCase(repository);
 
   const dbClient: ISqlDatabaseClient | undefined =
     options.dbClient ??
@@ -700,7 +730,18 @@ export function composeOrchestratorHttpServer(
       resolveSourceLocatorUseCase,
       getSourceImpactUseCase,
       resolvePlanningSourceSelectionUseCase,
-      evaluateBaselineSourceStalenessUseCase
+      evaluateBaselineSourceStalenessUseCase,
+      importDesignArtifactUseCase,
+      appendDesignArtifactRevisionUseCase,
+      listDesignArtifactsUseCase,
+      getDesignArtifactUseCase,
+      getDesignArtifactRevisionUseCase,
+      getDesignAssetContentUseCase,
+      selectActiveDesignRevisionUseCase,
+      approveDesignVisualIntentUseCase,
+      archiveDesignArtifactUseCase,
+      getDesignContextUseCase,
+      designIntakeLimits
     },
     options.fastifyOptions
   );

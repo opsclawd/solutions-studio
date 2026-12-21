@@ -46,6 +46,7 @@ import { productsRoutes } from './routes/products.js';
 import { repositoriesRoutes } from './routes/repositories.js';
 import { repositorySnapshotsRoutes } from './routes/repositorySnapshots.js';
 import { sourcesRoutes } from './routes/sources.js';
+import { designArtifactsRoutes } from './routes/designArtifacts.js';
 import type {
   CreateProductUseCase,
   ListProductsUseCase,
@@ -81,7 +82,18 @@ import type {
   ResolveSourceLocatorUseCase,
   GetSourceImpactUseCase,
   ResolvePlanningSourceSelectionUseCase,
-  EvaluateBaselineSourceStalenessUseCase
+  EvaluateBaselineSourceStalenessUseCase,
+  ImportDesignArtifactUseCase,
+  AppendDesignArtifactRevisionUseCase,
+  ListDesignArtifactsUseCase,
+  GetDesignArtifactUseCase,
+  GetDesignArtifactRevisionUseCase,
+  GetDesignAssetContentUseCase,
+  SelectActiveDesignRevisionUseCase,
+  ApproveDesignVisualIntentUseCase,
+  ArchiveDesignArtifactUseCase,
+  GetDesignContextUseCase,
+  DesignIntakeLimits
 } from '../application/use-cases/product/index.js';
 import type { ExportBacklogUseCase } from '../application/use-cases/ExportBacklogUseCase.js';
 import type { EvaluateExportStalenessUseCase } from '../application/use-cases/EvaluateExportStalenessUseCase.js';
@@ -176,6 +188,17 @@ export interface OrchestratorServerDependencies {
   readonly getSourceImpactUseCase?: GetSourceImpactUseCase;
   readonly resolvePlanningSourceSelectionUseCase?: ResolvePlanningSourceSelectionUseCase;
   readonly evaluateBaselineSourceStalenessUseCase?: EvaluateBaselineSourceStalenessUseCase;
+  readonly importDesignArtifactUseCase?: ImportDesignArtifactUseCase;
+  readonly appendDesignArtifactRevisionUseCase?: AppendDesignArtifactRevisionUseCase;
+  readonly listDesignArtifactsUseCase?: ListDesignArtifactsUseCase;
+  readonly getDesignArtifactUseCase?: GetDesignArtifactUseCase;
+  readonly getDesignArtifactRevisionUseCase?: GetDesignArtifactRevisionUseCase;
+  readonly getDesignAssetContentUseCase?: GetDesignAssetContentUseCase;
+  readonly selectActiveDesignRevisionUseCase?: SelectActiveDesignRevisionUseCase;
+  readonly approveDesignVisualIntentUseCase?: ApproveDesignVisualIntentUseCase;
+  readonly archiveDesignArtifactUseCase?: ArchiveDesignArtifactUseCase;
+  readonly getDesignContextUseCase?: GetDesignContextUseCase;
+  readonly designIntakeLimits?: DesignIntakeLimits;
 }
 
 export function buildServer(
@@ -744,6 +767,34 @@ export function buildServer(
       getSourceImpactUseCase: deps.getSourceImpactUseCase,
       resolvePlanningSourceSelectionUseCase: deps.resolvePlanningSourceSelectionUseCase,
       authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.importDesignArtifactUseCase &&
+    deps.appendDesignArtifactRevisionUseCase &&
+    deps.listDesignArtifactsUseCase &&
+    deps.getDesignArtifactUseCase &&
+    deps.getDesignArtifactRevisionUseCase &&
+    deps.getDesignAssetContentUseCase &&
+    deps.selectActiveDesignRevisionUseCase &&
+    deps.approveDesignVisualIntentUseCase &&
+    deps.archiveDesignArtifactUseCase &&
+    deps.getDesignContextUseCase
+  ) {
+    app.register(designArtifactsRoutes, {
+      importDesignArtifactUseCase: deps.importDesignArtifactUseCase,
+      appendDesignArtifactRevisionUseCase: deps.appendDesignArtifactRevisionUseCase,
+      listDesignArtifactsUseCase: deps.listDesignArtifactsUseCase,
+      getDesignArtifactUseCase: deps.getDesignArtifactUseCase,
+      getDesignArtifactRevisionUseCase: deps.getDesignArtifactRevisionUseCase,
+      getDesignAssetContentUseCase: deps.getDesignAssetContentUseCase,
+      selectActiveDesignRevisionUseCase: deps.selectActiveDesignRevisionUseCase,
+      approveDesignVisualIntentUseCase: deps.approveDesignVisualIntentUseCase,
+      archiveDesignArtifactUseCase: deps.archiveDesignArtifactUseCase,
+      getDesignContextUseCase: deps.getDesignContextUseCase,
+      authorizer: deps.authorizer,
+      limits: deps.designIntakeLimits
     });
   }
 

@@ -6,4 +6,5 @@ export * from './RegisteredRepository.js';
 export * from './RepositoryContextSnapshot.js';
 export * from './Initiative.js';
 export * from './DesignEvidence.js';
+export * from './DesignArtifact.js';
 export * from './ScopeInvariants.js';

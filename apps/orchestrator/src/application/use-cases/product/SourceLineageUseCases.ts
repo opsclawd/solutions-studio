@@ -1,6 +1,7 @@
 import {
   ArchivedScopeMutationError,
   ArchivedSourceAuthorityError,
+  CompanionDesignSourceMutationError,
   CrossScopeOwnershipError,
   InvalidSourceLocatorError,
   InvalidSourceSupersessionError,
@@ -136,6 +137,13 @@ export class SetActiveSourceRevisionUseCase {
       input.sourceId,
       input.headerInitiativeId
     );
+    if (source.sourceType === 'design-system' || source.sourceType === 'design-package') {
+      throw new CompanionDesignSourceMutationError(
+        source.id,
+        source.sourceType,
+        'set active source revision'
+      );
+    }
     assertSourceActive(source, 'change active revision');
 
     if (source.scope.kind === 'initiative') {
@@ -201,6 +209,9 @@ export class ArchiveSourceUseCase {
       input.sourceId,
       input.headerInitiativeId
     );
+    if (source.sourceType === 'design-system' || source.sourceType === 'design-package') {
+      throw new CompanionDesignSourceMutationError(source.id, source.sourceType, 'archive source');
+    }
     assertSourceActive(source, 'archive');
 
     if (source.scope.kind === 'initiative') {

@@ -170,6 +170,8 @@ export class RestoreService {
         DELETE FROM candidate_findings;
         DELETE FROM requirement_revisions;
         DELETE FROM requirements;
+        DELETE FROM design_artifact_revisions;
+        DELETE FROM design_artifacts;
         DELETE FROM scoped_binary_objects;
         UPDATE sources SET active_revision_id = NULL;
         DELETE FROM source_revisions;
@@ -461,6 +463,75 @@ export class RestoreService {
             row.artifact_kind ?? null,
             row.source_revision_id ?? null,
             jsonCol(row.metadata ?? {}),
+            row.created_at,
+            row.created_by
+          ]
+        );
+      }
+
+      // 3c. design_artifacts
+      for (const row of await loadRows('design_artifacts')) {
+        await tx.query(
+          `INSERT INTO design_artifacts (
+             id, product_id, initiative_id, scope_kind, artifact_kind, applicability,
+             title, description, companion_source_id, lifecycle_state,
+             active_revision_id, approved_revision_id, latest_revision_number,
+             archived_at, archived_by, archive_rationale,
+             created_at, created_by, updated_at, updated_by
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id ?? null,
+            row.scope_kind,
+            row.artifact_kind,
+            row.applicability,
+            row.title,
+            row.description ?? null,
+            row.companion_source_id,
+            row.lifecycle_state,
+            row.active_revision_id ?? null,
+            row.approved_revision_id ?? null,
+            row.latest_revision_number,
+            row.archived_at ?? null,
+            row.archived_by ?? null,
+            row.archive_rationale ?? null,
+            row.created_at,
+            row.created_by,
+            row.updated_at,
+            row.updated_by
+          ]
+        );
+      }
+
+      // 3d. design_artifact_revisions (insert ancestors before children)
+      const designRevRows = [...(await loadRows('design_artifact_revisions'))].sort(
+        (a, b) => Number(a.revision) - Number(b.revision)
+      );
+      for (const row of designRevRows) {
+        await tx.query(
+          `INSERT INTO design_artifact_revisions (
+             id, design_artifact_id, product_id, initiative_id, scope_kind, artifact_kind,
+             revision, supersedes, companion_source_revision_id, manifest_digest,
+             source_tool, visual_intent_status, authority_classification,
+             total_byte_count, payload_json, created_at, created_by
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17);`,
+          [
+            row.id,
+            row.design_artifact_id,
+            row.product_id,
+            row.initiative_id ?? null,
+            row.scope_kind,
+            row.artifact_kind,
+            row.revision,
+            row.supersedes ?? null,
+            row.companion_source_revision_id,
+            row.manifest_digest,
+            row.source_tool,
+            row.visual_intent_status,
+            row.authority_classification,
+            row.total_byte_count,
+            jsonCol(row.payload_json),
             row.created_at,
             row.created_by
           ]

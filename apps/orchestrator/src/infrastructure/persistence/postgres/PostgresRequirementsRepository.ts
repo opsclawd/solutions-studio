@@ -114,6 +114,23 @@ import {
   type InitiativeScope,
   type DesignArtifactKind,
   type DesignEvidenceMimeType,
+  createDesignArtifact,
+  createDesignArtifactRevision,
+  createProductScope,
+  createInitiativeScope,
+  type DesignArtifact,
+  type DesignArtifactId,
+  type DesignArtifactLifecycleState,
+  type DesignArtifactRevision,
+  type DesignArtifactRevisionId,
+  type DesignEvidenceLocatorEntry,
+  type DesignOverrideDeclaration,
+  type DesignPackageAssetEntry,
+  type DesignScreenMetadata,
+  type DesignSourceToolAttribution,
+  type DesignVisualIntentApproval,
+  type PinnedProductDesignSystemRef,
+  type VisualIntentStatus,
   type LegacyScopeMigrationPlan
 } from '@solutions-studio/domain';
 import {
@@ -126,6 +143,7 @@ import {
   type ArchiveSourceInput,
   type UpdateSourceMetadataInput,
   type ListSourcesInProductFilter,
+  type ListDesignArtifactsFilter,
   type LocatorIndexEntry,
   type ReconciliationRecord,
   type EvaluationRunRecord,
@@ -1200,6 +1218,38 @@ export class PostgresRequirementsRepository
 
       return record;
     });
+  }
+
+  async findScopedBinaryObjectByKey(
+    objectKey: string,
+    scope: PlanningScope
+  ): Promise<ScopedBinaryObjectRecord | undefined> {
+    if (typeof objectKey !== 'string' || objectKey.trim().length === 0) {
+      return undefined;
+    }
+    const validatedScope = validatePlanningScope(scope);
+    const cond = this.buildPlanningScopeCondition(validatedScope, 2);
+    const result = await this.activeDb.query<{
+      id: string;
+      product_id: string;
+      initiative_id: string | null;
+      scope_kind: string;
+      object_key: string;
+      original_path: string;
+      mime_type: string;
+      byte_count: number | string;
+      content_hash: string;
+      artifact_kind: string | null;
+      source_revision_id: string | null;
+      metadata: string | Record<string, unknown> | null;
+      created_at: string | Date;
+      created_by: string;
+    }>(`SELECT * FROM scoped_binary_objects WHERE object_key = $1 AND ${cond.clause};`, [
+      objectKey.trim(),
+      ...cond.params
+    ]);
+    if (result.rows.length === 0) return undefined;
+    return this.mapScopedBinaryObjectRow(result.rows[0]);
   }
 
   async getScopedBinaryObject(
@@ -6268,5 +6318,365 @@ export class PostgresRequirementsRepository
         message: objHealth.message
       }
     };
+  }
+
+  // --- DESIGN ARTIFACTS & PACKAGES ---
+
+  private mapDesignArtifactRow(row: {
+    id: string;
+    product_id: string;
+    initiative_id: string | null;
+    scope_kind: string;
+    artifact_kind: string;
+    applicability: string;
+    title: string;
+    description: string | null;
+    companion_source_id: string;
+    lifecycle_state: string;
+    active_revision_id: string | null;
+    approved_revision_id: string | null;
+    latest_revision_number: number;
+    archived_at: string | Date | null;
+    archived_by: string | null;
+    archive_rationale: string | null;
+    created_at: string | Date;
+    created_by: string;
+    updated_at: string | Date;
+    updated_by: string;
+  }): DesignArtifact {
+    const toIso = (val: string | Date): string => (val instanceof Date ? val.toISOString() : val);
+    const scope =
+      row.scope_kind === 'initiative' && row.initiative_id
+        ? createInitiativeScope(row.product_id, row.initiative_id)
+        : createProductScope(row.product_id);
+    return createDesignArtifact({
+      id: row.id,
+      scope,
+      artifactKind: row.artifact_kind as DesignArtifactKind,
+      title: row.title,
+      ...(row.description !== null ? { description: row.description } : {}),
+      companionSourceId: row.companion_source_id,
+      lifecycleState: row.lifecycle_state as DesignArtifactLifecycleState,
+      ...(row.active_revision_id !== null ? { activeRevisionId: row.active_revision_id } : {}),
+      ...(row.approved_revision_id !== null
+        ? { approvedRevisionId: row.approved_revision_id }
+        : {}),
+      latestRevisionNumber: Number(row.latest_revision_number),
+      ...(row.archived_at !== null ? { archivedAt: toIso(row.archived_at) } : {}),
+      ...(row.archived_by !== null ? { archivedBy: row.archived_by } : {}),
+      ...(row.archive_rationale !== null ? { archiveRationale: row.archive_rationale } : {}),
+      createdAt: toIso(row.created_at),
+      createdBy: row.created_by,
+      updatedAt: toIso(row.updated_at),
+      updatedBy: row.updated_by
+    });
+  }
+
+  private mapDesignArtifactRevisionRow(row: {
+    id: string;
+    design_artifact_id: string;
+    product_id: string;
+    initiative_id: string | null;
+    scope_kind: string;
+    artifact_kind: string;
+    revision: number;
+    supersedes: string | null;
+    companion_source_revision_id: string;
+    manifest_digest: string;
+    visual_intent_status: string;
+    payload_json: string | Record<string, unknown>;
+    created_at: string | Date;
+    created_by: string;
+  }): DesignArtifactRevision {
+    const toIso = (val: string | Date): string => (val instanceof Date ? val.toISOString() : val);
+    const scope =
+      row.scope_kind === 'initiative' && row.initiative_id
+        ? createInitiativeScope(row.product_id, row.initiative_id)
+        : createProductScope(row.product_id);
+    const payload = (
+      typeof row.payload_json === 'string' ? JSON.parse(row.payload_json) : row.payload_json
+    ) as {
+      sourceAttribution: DesignSourceToolAttribution;
+      pinnedProductDesignSystem?: PinnedProductDesignSystemRef;
+      overrideDeclaration?: DesignOverrideDeclaration;
+      assets: DesignPackageAssetEntry[];
+      screens: DesignScreenMetadata[];
+      evidenceLocators: DesignEvidenceLocatorEntry[];
+      approvalRecord?: DesignVisualIntentApproval;
+    };
+    return createDesignArtifactRevision({
+      id: row.id,
+      designArtifactId: row.design_artifact_id,
+      scope,
+      artifactKind: row.artifact_kind as DesignArtifactKind,
+      revision: Number(row.revision),
+      ...(row.supersedes !== null ? { supersedes: row.supersedes } : {}),
+      companionSourceRevisionId: row.companion_source_revision_id,
+      manifestDigest: row.manifest_digest,
+      sourceAttribution: payload.sourceAttribution,
+      ...(payload.pinnedProductDesignSystem
+        ? { pinnedProductDesignSystem: payload.pinnedProductDesignSystem }
+        : {}),
+      ...(payload.overrideDeclaration ? { overrideDeclaration: payload.overrideDeclaration } : {}),
+      assets: payload.assets,
+      screens: payload.screens,
+      evidenceLocators: payload.evidenceLocators,
+      visualIntentStatus: row.visual_intent_status as VisualIntentStatus,
+      ...(payload.approvalRecord ? { approvalRecord: payload.approvalRecord } : {}),
+      createdAt: toIso(row.created_at),
+      createdBy: row.created_by
+    });
+  }
+
+  async saveDesignArtifact(artifact: DesignArtifact): Promise<void> {
+    await this.activeDb.query(
+      `INSERT INTO design_artifacts (
+         id, product_id, initiative_id, scope_kind, artifact_kind, applicability,
+         title, description, companion_source_id, lifecycle_state,
+         active_revision_id, approved_revision_id, latest_revision_number,
+         archived_at, archived_by, archive_rationale,
+         created_at, created_by, updated_at, updated_by
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20);`,
+      [
+        artifact.id,
+        artifact.productId,
+        artifact.scope.kind === 'initiative' ? artifact.scope.initiativeId : null,
+        artifact.scope.kind,
+        artifact.artifactKind,
+        artifact.applicability,
+        artifact.title,
+        artifact.description ?? null,
+        artifact.companionSourceId,
+        artifact.lifecycleState,
+        artifact.activeRevisionId ?? null,
+        artifact.approvedRevisionId ?? null,
+        artifact.latestRevisionNumber,
+        artifact.archivedAt ?? null,
+        artifact.archivedBy ?? null,
+        artifact.archiveRationale ?? null,
+        artifact.createdAt,
+        artifact.createdBy,
+        artifact.updatedAt,
+        artifact.updatedBy
+      ]
+    );
+  }
+
+  async updateDesignArtifact(artifact: DesignArtifact): Promise<void> {
+    await this.activeDb.query(
+      `UPDATE design_artifacts
+       SET lifecycle_state = $2,
+           active_revision_id = $3,
+           approved_revision_id = $4,
+           latest_revision_number = $5,
+           archived_at = $6,
+           archived_by = $7,
+           archive_rationale = $8,
+           updated_at = $9,
+           updated_by = $10
+       WHERE id = $1 AND product_id = $11;`,
+      [
+        artifact.id,
+        artifact.lifecycleState,
+        artifact.activeRevisionId ?? null,
+        artifact.approvedRevisionId ?? null,
+        artifact.latestRevisionNumber,
+        artifact.archivedAt ?? null,
+        artifact.archivedBy ?? null,
+        artifact.archiveRationale ?? null,
+        artifact.updatedAt,
+        artifact.updatedBy,
+        artifact.productId
+      ]
+    );
+  }
+
+  async getDesignArtifact(
+    id: DesignArtifactId | string,
+    productId: ProductId | string
+  ): Promise<DesignArtifact | undefined> {
+    assertSafeIdentifier(id, 'designArtifactId');
+    assertSafeIdentifier(productId, 'productId');
+    const result = await this.activeDb.query<
+      Parameters<PostgresRequirementsRepository['mapDesignArtifactRow']>[0]
+    >(`SELECT * FROM design_artifacts WHERE id = $1 AND product_id = $2;`, [
+      id.trim(),
+      productId.trim()
+    ]);
+    if (result.rows.length === 0) return undefined;
+    return this.mapDesignArtifactRow(result.rows[0]);
+  }
+
+  async listDesignArtifacts(
+    productId: ProductId | string,
+    filter?: ListDesignArtifactsFilter
+  ): Promise<readonly DesignArtifact[]> {
+    assertSafeIdentifier(productId, 'productId');
+    const clauses: string[] = ['product_id = $1'];
+    const params: unknown[] = [productId.trim()];
+    if (!filter?.includeArchived) {
+      clauses.push(`lifecycle_state != 'ARCHIVED'`);
+    }
+    if (filter?.artifactKind) {
+      params.push(filter.artifactKind);
+      clauses.push(`artifact_kind = $${params.length}`);
+    }
+    if (filter?.initiativeId !== undefined) {
+      params.push(filter.initiativeId.trim());
+      clauses.push(`(scope_kind = 'product' OR initiative_id = $${params.length})`);
+    }
+    const result = await this.activeDb.query<
+      Parameters<PostgresRequirementsRepository['mapDesignArtifactRow']>[0]
+    >(
+      `SELECT * FROM design_artifacts WHERE ${clauses.join(' AND ')} ORDER BY created_at ASC, id ASC;`,
+      params
+    );
+    return Object.freeze(result.rows.map((r) => this.mapDesignArtifactRow(r)));
+  }
+
+  async countDesignArtifactsInProduct(productId: ProductId | string): Promise<number> {
+    assertSafeIdentifier(productId, 'productId');
+    const result = await this.activeDb.query<{ count: string | number }>(
+      `SELECT COUNT(*)::int AS count FROM design_artifacts WHERE product_id = $1;`,
+      [productId.trim()]
+    );
+    return Number(result.rows[0]?.count ?? 0);
+  }
+
+  async saveDesignArtifactRevision(revision: DesignArtifactRevision): Promise<void> {
+    const payload = {
+      sourceAttribution: revision.sourceAttribution,
+      ...(revision.pinnedProductDesignSystem
+        ? { pinnedProductDesignSystem: revision.pinnedProductDesignSystem }
+        : {}),
+      ...(revision.overrideDeclaration
+        ? { overrideDeclaration: revision.overrideDeclaration }
+        : {}),
+      assets: revision.assets,
+      screens: revision.screens,
+      evidenceLocators: revision.evidenceLocators,
+      ...(revision.approvalRecord ? { approvalRecord: revision.approvalRecord } : {})
+    };
+    await this.activeDb.query(
+      `INSERT INTO design_artifact_revisions (
+         id, design_artifact_id, product_id, initiative_id, scope_kind, artifact_kind,
+         revision, supersedes, companion_source_revision_id, manifest_digest,
+         source_tool, visual_intent_status, authority_classification,
+         total_byte_count, payload_json, created_at, created_by
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17);`,
+      [
+        revision.id,
+        revision.designArtifactId,
+        revision.productId,
+        revision.scope.kind === 'initiative' ? revision.scope.initiativeId : null,
+        revision.scope.kind,
+        revision.artifactKind,
+        revision.revision,
+        revision.supersedes ?? null,
+        revision.companionSourceRevisionId,
+        revision.manifestDigest,
+        revision.sourceAttribution.sourceTool,
+        revision.visualIntentStatus,
+        revision.authorityClassification,
+        revision.totalByteCount,
+        JSON.stringify(payload),
+        revision.createdAt,
+        revision.createdBy
+      ]
+    );
+  }
+
+  async updateDesignArtifactRevision(revision: DesignArtifactRevision): Promise<void> {
+    const payload = {
+      sourceAttribution: revision.sourceAttribution,
+      ...(revision.pinnedProductDesignSystem
+        ? { pinnedProductDesignSystem: revision.pinnedProductDesignSystem }
+        : {}),
+      ...(revision.overrideDeclaration
+        ? { overrideDeclaration: revision.overrideDeclaration }
+        : {}),
+      assets: revision.assets,
+      screens: revision.screens,
+      evidenceLocators: revision.evidenceLocators,
+      ...(revision.approvalRecord ? { approvalRecord: revision.approvalRecord } : {})
+    };
+    await this.activeDb.query(
+      `UPDATE design_artifact_revisions
+       SET visual_intent_status = $2,
+           authority_classification = $3,
+           payload_json = $4::jsonb
+       WHERE id = $1 AND product_id = $5;`,
+      [
+        revision.id,
+        revision.visualIntentStatus,
+        revision.authorityClassification,
+        JSON.stringify(payload),
+        revision.productId
+      ]
+    );
+  }
+
+  async getDesignArtifactRevision(
+    id: DesignArtifactRevisionId | string,
+    scope?: PlanningScope
+  ): Promise<DesignArtifactRevision | undefined> {
+    assertSafeIdentifier(id, 'designArtifactRevisionId');
+    if (scope) {
+      const validatedScope = validatePlanningScope(scope);
+      const cond = this.buildPlanningScopeCondition(validatedScope, 2);
+      const result = await this.activeDb.query<
+        Parameters<PostgresRequirementsRepository['mapDesignArtifactRevisionRow']>[0]
+      >(`SELECT * FROM design_artifact_revisions WHERE id = $1 AND ${cond.clause};`, [
+        id.trim(),
+        ...cond.params
+      ]);
+      if (result.rows.length === 0) return undefined;
+      return this.mapDesignArtifactRevisionRow(result.rows[0]);
+    }
+    const result = await this.activeDb.query<
+      Parameters<PostgresRequirementsRepository['mapDesignArtifactRevisionRow']>[0]
+    >(`SELECT * FROM design_artifact_revisions WHERE id = $1;`, [id.trim()]);
+    if (result.rows.length === 0) return undefined;
+    return this.mapDesignArtifactRevisionRow(result.rows[0]);
+  }
+
+  async findDesignArtifactRevisionByDigest(
+    designArtifactId: DesignArtifactId | string,
+    manifestDigest: string
+  ): Promise<DesignArtifactRevision | undefined> {
+    assertSafeIdentifier(designArtifactId, 'designArtifactId');
+    const result = await this.activeDb.query<
+      Parameters<PostgresRequirementsRepository['mapDesignArtifactRevisionRow']>[0]
+    >(
+      `SELECT * FROM design_artifact_revisions WHERE design_artifact_id = $1 AND manifest_digest = $2;`,
+      [designArtifactId.trim(), manifestDigest]
+    );
+    if (result.rows.length === 0) return undefined;
+    return this.mapDesignArtifactRevisionRow(result.rows[0]);
+  }
+
+  async listDesignArtifactRevisions(
+    designArtifactId: DesignArtifactId | string,
+    scope?: PlanningScope
+  ): Promise<readonly DesignArtifactRevision[]> {
+    assertSafeIdentifier(designArtifactId, 'designArtifactId');
+    if (scope) {
+      const validatedScope = validatePlanningScope(scope);
+      const cond = this.buildPlanningScopeCondition(validatedScope, 2);
+      const result = await this.activeDb.query<
+        Parameters<PostgresRequirementsRepository['mapDesignArtifactRevisionRow']>[0]
+      >(
+        `SELECT * FROM design_artifact_revisions WHERE design_artifact_id = $1 AND ${cond.clause} ORDER BY revision ASC;`,
+        [designArtifactId.trim(), ...cond.params]
+      );
+      return Object.freeze(result.rows.map((r) => this.mapDesignArtifactRevisionRow(r)));
+    }
+    const result = await this.activeDb.query<
+      Parameters<PostgresRequirementsRepository['mapDesignArtifactRevisionRow']>[0]
+    >(
+      `SELECT * FROM design_artifact_revisions WHERE design_artifact_id = $1 ORDER BY revision ASC;`,
+      [designArtifactId.trim()]
+    );
+    return Object.freeze(result.rows.map((r) => this.mapDesignArtifactRevisionRow(r)));
   }
 }
