@@ -12,9 +12,10 @@ test.describe('Product Knowledge Intake and Source Management', () => {
 
     // 1. Create a brand-new empty Product A in the browser (no seeding)
     await page.goto('/');
-    await page.getByPlaceholder('e.g. Core Platform').fill(productAName);
-    await page.getByPlaceholder('e.g. core-platform').fill(productASlug);
-    await page.getByRole('button', { name: 'Create Product' }).click();
+    const createFormA = page.getByTestId('create-product-form');
+    await createFormA.locator('input').nth(0).fill(productAName);
+    await createFormA.locator('input').nth(1).fill(productASlug);
+    await createFormA.getByRole('button', { name: 'Create Product' }).click();
 
     await expect(page.getByTestId('selected-product-name')).toHaveText(productAName);
 
@@ -99,9 +100,10 @@ test.describe('Product Knowledge Intake and Source Management', () => {
 
     // 9. Create a second Product B and verify complete isolation
     await page.goto('/');
-    await page.getByPlaceholder('e.g. Core Platform').fill(productBName);
-    await page.getByPlaceholder('e.g. core-platform').fill(productBSlug);
-    await page.getByRole('button', { name: 'Create Product' }).click();
+    const createFormB = page.getByTestId('create-product-form');
+    await createFormB.locator('input').nth(0).fill(productBName);
+    await createFormB.locator('input').nth(1).fill(productBSlug);
+    await createFormB.getByRole('button', { name: 'Create Product' }).click();
 
     await expect(page.getByTestId('selected-product-name')).toHaveText(productBName);
     await page.getByTestId('open-product-knowledge').click();
