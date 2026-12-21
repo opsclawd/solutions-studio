@@ -61,7 +61,15 @@ import type {
   GetSourceUseCase,
   GetSourceRevisionUseCase,
   AppendSourceRevisionUseCase,
-  UpdateSourceMetadataUseCase
+  UpdateSourceMetadataUseCase,
+  SetActiveSourceRevisionUseCase,
+  ArchiveSourceUseCase,
+  DiffSourceRevisionsUseCase,
+  ListSourceLocatorsUseCase,
+  ResolveSourceLocatorUseCase,
+  GetSourceImpactUseCase,
+  ResolvePlanningSourceSelectionUseCase,
+  EvaluateBaselineSourceStalenessUseCase
 } from '../application/use-cases/product/index.js';
 import type { ExportBacklogUseCase } from '../application/use-cases/ExportBacklogUseCase.js';
 import type { EvaluateExportStalenessUseCase } from '../application/use-cases/EvaluateExportStalenessUseCase.js';
@@ -138,6 +146,14 @@ export interface OrchestratorServerDependencies {
   readonly getSourceRevisionUseCase?: GetSourceRevisionUseCase;
   readonly appendSourceRevisionUseCase?: AppendSourceRevisionUseCase;
   readonly updateSourceMetadataUseCase?: UpdateSourceMetadataUseCase;
+  readonly setActiveSourceRevisionUseCase?: SetActiveSourceRevisionUseCase;
+  readonly archiveSourceUseCase?: ArchiveSourceUseCase;
+  readonly diffSourceRevisionsUseCase?: DiffSourceRevisionsUseCase;
+  readonly listSourceLocatorsUseCase?: ListSourceLocatorsUseCase;
+  readonly resolveSourceLocatorUseCase?: ResolveSourceLocatorUseCase;
+  readonly getSourceImpactUseCase?: GetSourceImpactUseCase;
+  readonly resolvePlanningSourceSelectionUseCase?: ResolvePlanningSourceSelectionUseCase;
+  readonly evaluateBaselineSourceStalenessUseCase?: EvaluateBaselineSourceStalenessUseCase;
 }
 
 export function buildServer(
@@ -563,6 +579,7 @@ export function buildServer(
     recordEngineeringDecisionUseCase: deps.recordEngineeringDecisionUseCase,
     getEngineeringDecisionsUseCase: deps.getEngineeringDecisionsUseCase,
     computeRequirementCoverageUseCase: deps.computeRequirementCoverageUseCase,
+    evaluateBaselineSourceStalenessUseCase: deps.evaluateBaselineSourceStalenessUseCase,
     authorizer: deps.authorizer,
     repository: deps.repository
   });
@@ -663,6 +680,13 @@ export function buildServer(
       getSourceRevisionUseCase: deps.getSourceRevisionUseCase,
       appendSourceRevisionUseCase: deps.appendSourceRevisionUseCase,
       updateSourceMetadataUseCase: deps.updateSourceMetadataUseCase,
+      setActiveSourceRevisionUseCase: deps.setActiveSourceRevisionUseCase,
+      archiveSourceUseCase: deps.archiveSourceUseCase,
+      diffSourceRevisionsUseCase: deps.diffSourceRevisionsUseCase,
+      listSourceLocatorsUseCase: deps.listSourceLocatorsUseCase,
+      resolveSourceLocatorUseCase: deps.resolveSourceLocatorUseCase,
+      getSourceImpactUseCase: deps.getSourceImpactUseCase,
+      resolvePlanningSourceSelectionUseCase: deps.resolvePlanningSourceSelectionUseCase,
       authorizer: deps.authorizer
     });
   }

@@ -157,7 +157,19 @@ export function mapEvidenceExcerptToDto(excerpt: EvidenceExcerpt): EvidenceExcer
     blockLabelSource: excerpt.blockLabelSource,
     text: excerpt.text,
     startLine: excerpt.startLine,
-    endLine: excerpt.endLine
+    endLine: excerpt.endLine,
+    ...(excerpt.sourceId !== undefined ? { sourceId: excerpt.sourceId } : {}),
+    ...(excerpt.sourceTitle !== undefined ? { sourceTitle: excerpt.sourceTitle } : {}),
+    ...(excerpt.sourceType !== undefined ? { sourceType: excerpt.sourceType } : {}),
+    ...(excerpt.sourceCategory !== undefined ? { sourceCategory: excerpt.sourceCategory } : {}),
+    ...(excerpt.revisionNumber !== undefined ? { revisionNumber: excerpt.revisionNumber } : {}),
+    ...(excerpt.contentHash !== undefined ? { contentHash: excerpt.contentHash } : {}),
+    ...(excerpt.revisionStatus !== undefined ? { revisionStatus: excerpt.revisionStatus } : {}),
+    ...(excerpt.activeRevisionId !== undefined
+      ? { activeRevisionId: excerpt.activeRevisionId }
+      : {}),
+    ...(excerpt.supersedes !== undefined ? { supersedes: excerpt.supersedes } : {}),
+    ...(excerpt.isStale !== undefined ? { isStale: excerpt.isStale } : {})
   };
 }
 
@@ -173,7 +185,41 @@ export function mapReviewStateToDto(state: RequirementsReviewState): Requirement
       revisionId: entry.revisionId,
       requirementId: entry.requirementId
     })),
-    availableBaselines: state.availableBaselines ? [...state.availableBaselines] : undefined
+    availableBaselines: state.availableBaselines ? [...state.availableBaselines] : undefined,
+    ...(state.sourceStaleness !== undefined
+      ? {
+          sourceStaleness: {
+            isStale: state.sourceStaleness.isStale,
+            staleReferenceCount: state.sourceStaleness.staleReferenceCount,
+            staleInputs: state.sourceStaleness.staleInputs.map((item) => ({
+              sourceId: item.sourceId,
+              ...(item.sourceTitle !== undefined ? { sourceTitle: item.sourceTitle } : {}),
+              sourceType: item.sourceType,
+              ...(item.sourceCategory !== undefined ? { sourceCategory: item.sourceCategory } : {}),
+              referencedRevisionId: item.referencedRevisionId,
+              ...(item.referencedRevisionNumber !== undefined
+                ? { referencedRevisionNumber: item.referencedRevisionNumber }
+                : {}),
+              ...(item.referencedContentHash !== undefined
+                ? { referencedContentHash: item.referencedContentHash }
+                : {}),
+              cause: item.cause,
+              ...(item.activeRevisionId !== undefined
+                ? { activeRevisionId: item.activeRevisionId }
+                : {}),
+              ...(item.activeRevisionNumber !== undefined
+                ? { activeRevisionNumber: item.activeRevisionNumber }
+                : {}),
+              ...(item.activeContentHash !== undefined
+                ? { activeContentHash: item.activeContentHash }
+                : {}),
+              affectedRequirementRevisionIds: [...item.affectedRequirementRevisionIds],
+              affectedFindingIds: [...item.affectedFindingIds],
+              affectedLocators: [...item.affectedLocators]
+            }))
+          }
+        }
+      : {})
   };
 }
 

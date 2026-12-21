@@ -423,7 +423,8 @@ export async function runPhase1ExitGate(
     generationGateway.queueResponse(JSON.stringify(scriptedResponse));
 
     const compileResult = await compileUseCase.compile({
-      sourceRevisionIds: capturedSourceRevisionIds.map((id) => createSourceRevisionId(id))
+      sourceRevisionIds: capturedSourceRevisionIds.map((id) => createSourceRevisionId(id)),
+      selectionMode: 'historical'
     });
 
     if (compileResult.rejectedRequirements.length > 0) {

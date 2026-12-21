@@ -94,6 +94,14 @@ import {
   GetSourceRevisionUseCase,
   AppendSourceRevisionUseCase,
   UpdateSourceMetadataUseCase,
+  SetActiveSourceRevisionUseCase,
+  ArchiveSourceUseCase,
+  DiffSourceRevisionsUseCase,
+  ListSourceLocatorsUseCase,
+  ResolveSourceLocatorUseCase,
+  GetSourceImpactUseCase,
+  ResolvePlanningSourceSelectionUseCase,
+  EvaluateBaselineSourceStalenessUseCase,
   resolveSourceIntakeLimits,
   type SourceIntakeLimits
 } from '../application/use-cases/product/index.js';
@@ -548,6 +556,18 @@ export function composeOrchestratorHttpServer(
     sourceIntakeLimits
   );
   const updateSourceMetadataUseCase = new UpdateSourceMetadataUseCase(repository);
+  const setActiveSourceRevisionUseCase = new SetActiveSourceRevisionUseCase(repository);
+  const archiveSourceUseCase = new ArchiveSourceUseCase(repository);
+  const diffSourceRevisionsUseCase = new DiffSourceRevisionsUseCase(repository);
+  const listSourceLocatorsUseCase = new ListSourceLocatorsUseCase(repository);
+  const resolveSourceLocatorUseCase = new ResolveSourceLocatorUseCase(repository);
+  const getSourceImpactUseCase = new GetSourceImpactUseCase(repository);
+  const resolvePlanningSourceSelectionUseCase = new ResolvePlanningSourceSelectionUseCase(
+    repository
+  );
+  const evaluateBaselineSourceStalenessUseCase = new EvaluateBaselineSourceStalenessUseCase(
+    repository
+  );
 
   const dbClient: ISqlDatabaseClient | undefined =
     options.dbClient ??
@@ -622,7 +642,15 @@ export function composeOrchestratorHttpServer(
       getSourceUseCase,
       getSourceRevisionUseCase,
       appendSourceRevisionUseCase,
-      updateSourceMetadataUseCase
+      updateSourceMetadataUseCase,
+      setActiveSourceRevisionUseCase,
+      archiveSourceUseCase,
+      diffSourceRevisionsUseCase,
+      listSourceLocatorsUseCase,
+      resolveSourceLocatorUseCase,
+      getSourceImpactUseCase,
+      resolvePlanningSourceSelectionUseCase,
+      evaluateBaselineSourceStalenessUseCase
     },
     options.fastifyOptions
   );

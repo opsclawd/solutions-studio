@@ -44,7 +44,11 @@ import {
   type SourceType,
   type SourceCategory,
   type SourceIntakeMethod,
+  type SourceLifecycleState,
   type KnowledgeSourceMimeType,
+  ArchivedSourceMutationError,
+  InvalidSourceSupersessionError,
+  validateSourceArchiveRationale,
   type FindingDisposition,
   type RequirementCategory,
   type RequirementOrigin,
@@ -104,6 +108,8 @@ import {
   type SourceRecord,
   type SourceRevisionRecord,
   type CaptureSourceRevisionInput,
+  type SetActiveSourceRevisionInput,
+  type ArchiveSourceInput,
   type UpdateSourceMetadataInput,
   type ListSourcesInProductFilter,
   type LocatorIndexEntry,
@@ -1450,9 +1456,13 @@ export class PostgresRequirementsRepository
         product_id: string;
         initiative_id: string | null;
         scope_kind: string;
-      }>(`SELECT product_id, initiative_id, scope_kind FROM sources WHERE id = $1;`, [
-        input.sourceId
-      ]);
+        lifecycle_state: string | null;
+        active_revision_id: string | null;
+      }>(
+        `SELECT product_id, initiative_id, scope_kind, lifecycle_state, active_revision_id
+         FROM sources WHERE id = $1;`,
+        [input.sourceId]
+      );
       if (existingSource.rows.length > 0) {
         const existingScope = columnsToPlanningScope(
           existingSource.rows[0].product_id,
@@ -1468,13 +1478,17 @@ export class PostgresRequirementsRepository
             `Source '${input.sourceId}' already belongs to a different scope ('${existingScope.productId}')`
           );
         }
+        if (existingSource.rows[0].lifecycle_state === 'ARCHIVED') {
+          throw new ArchivedSourceMutationError(input.sourceId, 'append a revision');
+        }
       } else {
         await tx.query(
           `INSERT INTO sources (
              id, source_type, product_id, initiative_id, scope_kind,
-             title, category, description, created_at, created_by, updated_at, updated_by
+             title, category, description, lifecycle_state, active_revision_id,
+             created_at, created_by, updated_at, updated_by
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ACTIVE', NULL, $9, $10, $11, $12)
            ON CONFLICT (id) DO NOTHING;`,
           [
             input.sourceId,
@@ -1506,11 +1520,20 @@ export class PostgresRequirementsRepository
         [input.sourceId, productId]
       );
 
-      if (latestQuery.rows.length > 0) {
-        const latest = latestQuery.rows[0];
-        if (latest.content_hash === contentHash) {
+      const currentActiveId = existingSource.rows[0]?.active_revision_id ?? latestQuery.rows[0]?.id;
+      if (currentActiveId) {
+        const activeRevQuery = await tx.query<{
+          id: string;
+          content_hash: string;
+        }>(
+          `SELECT id, content_hash
+           FROM source_revisions
+           WHERE id = $1 AND source_id = $2 AND product_id = $3;`,
+          [currentActiveId, input.sourceId, productId]
+        );
+        if (activeRevQuery.rows[0]?.content_hash === contentHash) {
           const existing = await this.getSourceRevision(
-            createSourceRevisionId(latest.id),
+            createSourceRevisionId(activeRevQuery.rows[0].id),
             planningScope,
             tx
           );
@@ -1521,7 +1544,26 @@ export class PostgresRequirementsRepository
       }
 
       const nextRevisionNumber = latestQuery.rows.length > 0 ? latestQuery.rows[0].revision + 1 : 1;
-      const supersedesRevisionId = latestQuery.rows.length > 0 ? latestQuery.rows[0].id : undefined;
+      let supersedesRevisionId: string | undefined;
+      if (input.supersedesRevisionId !== undefined) {
+        if (latestQuery.rows.length === 0) {
+          throw new InvalidSourceSupersessionError(
+            `Cannot specify supersedesRevisionId '${input.supersedesRevisionId}' on initial revision of source '${input.sourceId}'`
+          );
+        }
+        const supCheck = await tx.query<{ id: string }>(
+          `SELECT id FROM source_revisions WHERE id = $1 AND source_id = $2 AND product_id = $3;`,
+          [input.supersedesRevisionId, input.sourceId, productId]
+        );
+        if (supCheck.rows.length === 0) {
+          throw new InvalidSourceSupersessionError(
+            `Supersedes revision '${input.supersedesRevisionId}' does not belong to source '${input.sourceId}' in product '${productId}'`
+          );
+        }
+        supersedesRevisionId = input.supersedesRevisionId;
+      } else {
+        supersedesRevisionId = currentActiveId;
+      }
 
       const newRevisionId = createSourceRevisionId(`${input.sourceId}-R${nextRevisionNumber}`);
       const locatorIndex = deriveLocatorIndex(input.markdownText);
@@ -1574,15 +1616,14 @@ export class PostgresRequirementsRepository
         throw err;
       }
 
-      if (existingSource.rows.length > 0) {
-        await tx.query(
-          `UPDATE sources
-           SET updated_at = $2,
-               updated_by = COALESCE($3, updated_by)
-           WHERE id = $1 AND product_id = $4;`,
-          [input.sourceId, capturedAt, input.actorId ?? null, productId]
-        );
-      }
+      await tx.query(
+        `UPDATE sources
+         SET active_revision_id = $2,
+             updated_at = $3,
+             updated_by = COALESCE($4, updated_by)
+         WHERE id = $1 AND product_id = $5;`,
+        [input.sourceId, newRevisionId, capturedAt, input.actorId ?? null, productId]
+      );
 
       const sourceRevision = createSourceRevision({
         id: newRevisionId,
@@ -1662,6 +1703,11 @@ export class PostgresRequirementsRepository
       title: string | null;
       category: string | null;
       description: string | null;
+      lifecycle_state?: string | null;
+      active_revision_id?: string | null;
+      archived_at?: string | Date | null;
+      archived_by?: string | null;
+      archive_rationale?: string | null;
       created_at: string | Date | null;
       created_by: string | null;
       updated_at: string | Date | null;
@@ -1702,16 +1748,27 @@ export class PostgresRequirementsRepository
 
     const countsBySource = new Map<string, number>();
     const latestBySource = new Map<string, SourceRevision>();
+    const revisionsById = new Map<string, SourceRevision>();
     for (const revRow of revResult.rows) {
+      const mapped = this.mapSourceRevisionRow(revRow);
+      revisionsById.set(revRow.id, mapped);
       countsBySource.set(revRow.source_id, (countsBySource.get(revRow.source_id) ?? 0) + 1);
       if (!latestBySource.has(revRow.source_id)) {
-        latestBySource.set(revRow.source_id, this.mapSourceRevisionRow(revRow));
+        latestBySource.set(revRow.source_id, mapped);
       }
     }
 
     return Object.freeze(
       sourceRows.map((row) => {
         const latestRevision = latestBySource.get(row.id);
+        const activeRevisionId = row.active_revision_id
+          ? createSourceRevisionId(row.active_revision_id)
+          : latestRevision?.id;
+        const activeRevision = activeRevisionId
+          ? (revisionsById.get(activeRevisionId) ?? latestRevision)
+          : latestRevision;
+        const lifecycleState = (row.lifecycle_state ?? 'ACTIVE') as SourceLifecycleState;
+
         return Object.freeze({
           id: createSourceId(row.id),
           sourceType: (row.source_type ?? 'knowledge-document') as SourceType,
@@ -1719,6 +1776,17 @@ export class PostgresRequirementsRepository
           title: row.title ?? row.id,
           category: (row.category ?? 'other') as SourceCategory,
           ...(row.description != null ? { description: row.description } : {}),
+          lifecycleState,
+          ...(activeRevisionId !== undefined ? { activeRevisionId } : {}),
+          ...(row.archived_at
+            ? {
+                archivedAt: createInstant(
+                  row.archived_at instanceof Date ? row.archived_at.toISOString() : row.archived_at
+                )
+              }
+            : {}),
+          ...(row.archived_by ? { archivedBy: createActorId(row.archived_by) } : {}),
+          ...(row.archive_rationale != null ? { archiveRationale: row.archive_rationale } : {}),
           ...(row.created_at
             ? {
                 createdAt: createInstant(
@@ -1736,7 +1804,8 @@ export class PostgresRequirementsRepository
             : {}),
           ...(row.updated_by ? { updatedBy: createActorId(row.updated_by) } : {}),
           revisionCount: countsBySource.get(row.id) ?? 0,
-          ...(latestRevision !== undefined ? { latestRevision } : {})
+          ...(latestRevision !== undefined ? { latestRevision } : {}),
+          ...(activeRevision !== undefined ? { activeRevision } : {})
         });
       })
     );
@@ -1758,11 +1827,50 @@ export class PostgresRequirementsRepository
       title: string | null;
       category: string | null;
       description: string | null;
+      lifecycle_state?: string | null;
+      active_revision_id?: string | null;
+      archived_at?: string | Date | null;
+      archived_by?: string | null;
+      archive_rationale?: string | null;
       created_at: string | Date | null;
       created_by: string | null;
       updated_at: string | Date | null;
       updated_by: string | null;
     }>(`SELECT * FROM sources WHERE id = $1 AND product_id = $2;`, [sourceId, productId]);
+    if (result.rows.length === 0) {
+      return undefined;
+    }
+    const hydrated = await this.hydrateSourceRecords(result.rows, executor);
+    return hydrated[0];
+  }
+
+  async getSourceForScope(
+    sourceId: SourceId,
+    scope: PlanningScope,
+    executor: ISqlDatabaseClient = this.activeDb
+  ): Promise<SourceRecord | undefined> {
+    assertSafeIdentifier(sourceId, 'sourceId');
+    const validatedScope = validatePlanningScope(scope);
+    const cond = this.buildPlanningScopeCondition(validatedScope, 2);
+    const result = await executor.query<{
+      id: string;
+      source_type: string | null;
+      product_id: string;
+      initiative_id: string | null;
+      scope_kind: string;
+      title: string | null;
+      category: string | null;
+      description: string | null;
+      lifecycle_state?: string | null;
+      active_revision_id?: string | null;
+      archived_at?: string | Date | null;
+      archived_by?: string | null;
+      archive_rationale?: string | null;
+      created_at: string | Date | null;
+      created_by: string | null;
+      updated_at: string | Date | null;
+      updated_by: string | null;
+    }>(`SELECT * FROM sources WHERE id = $1 AND ${cond.clause};`, [sourceId, ...cond.params]);
     if (result.rows.length === 0) {
       return undefined;
     }
@@ -1792,6 +1900,9 @@ export class PostgresRequirementsRepository
       params.push(filter.category);
       conditions.push(`category = $${params.length}`);
     }
+    if (filter?.includeArchived === false) {
+      conditions.push(`lifecycle_state = 'ACTIVE'`);
+    }
 
     const result = await executor.query<{
       id: string;
@@ -1802,6 +1913,11 @@ export class PostgresRequirementsRepository
       title: string | null;
       category: string | null;
       description: string | null;
+      lifecycle_state?: string | null;
+      active_revision_id?: string | null;
+      archived_at?: string | Date | null;
+      archived_by?: string | null;
+      archive_rationale?: string | null;
       created_at: string | Date | null;
       created_by: string | null;
       updated_at: string | Date | null;
@@ -1815,7 +1931,7 @@ export class PostgresRequirementsRepository
 
   async listSourcesForScope(
     scope: PlanningScope,
-    filter?: { readonly category?: SourceCategory },
+    filter?: { readonly category?: SourceCategory; readonly includeArchived?: boolean },
     executor: ISqlDatabaseClient = this.activeDb
   ): Promise<readonly SourceRecord[]> {
     const validatedScope = validatePlanningScope(scope);
@@ -1825,6 +1941,9 @@ export class PostgresRequirementsRepository
     if (filter?.category !== undefined) {
       params.push(filter.category);
       whereClause = `${whereClause} AND category = $${params.length}`;
+    }
+    if (filter?.includeArchived === false) {
+      whereClause = `${whereClause} AND lifecycle_state = 'ACTIVE'`;
     }
 
     const result = await executor.query<{
@@ -1836,6 +1955,11 @@ export class PostgresRequirementsRepository
       title: string | null;
       category: string | null;
       description: string | null;
+      lifecycle_state?: string | null;
+      active_revision_id?: string | null;
+      archived_at?: string | Date | null;
+      archived_by?: string | null;
+      archive_rationale?: string | null;
       created_at: string | Date | null;
       created_by: string | null;
       updated_at: string | Date | null;
@@ -1850,6 +1974,14 @@ export class PostgresRequirementsRepository
   ): Promise<SourceRecord> {
     assertSafeIdentifier(input.sourceId, 'sourceId');
     assertSafeIdentifier(input.productId, 'productId');
+
+    const existing = await this.getSource(input.sourceId, input.productId, executor);
+    if (!existing) {
+      throw new Error(`Source '${input.sourceId}' not found in product '${input.productId}'`);
+    }
+    if (existing.lifecycleState === 'ARCHIVED') {
+      throw new ArchivedSourceMutationError(input.sourceId, 'update metadata');
+    }
 
     const setClauses: string[] = ['updated_at = $3', 'updated_by = $4'];
     const params: unknown[] = [input.sourceId, input.productId, input.updatedAt, input.updatedBy];
@@ -1879,6 +2011,81 @@ export class PostgresRequirementsRepository
       throw new Error(`Source '${input.sourceId}' not found after metadata update`);
     }
     return updated;
+  }
+
+  async setActiveSourceRevision(input: SetActiveSourceRevisionInput): Promise<SourceRecord> {
+    assertSafeIdentifier(input.sourceId, 'sourceId');
+    assertSafeIdentifier(input.productId, 'productId');
+    assertSafeIdentifier(input.revisionId, 'revisionId');
+
+    return this.activeDb.transaction(async (tx) => {
+      const existing = await this.getSource(input.sourceId, input.productId, tx);
+      if (!existing) {
+        throw new Error(`Source '${input.sourceId}' not found in product '${input.productId}'`);
+      }
+      if (existing.lifecycleState === 'ARCHIVED') {
+        throw new ArchivedSourceMutationError(input.sourceId, 'change active revision');
+      }
+
+      const revCheck = await tx.query<{ id: string }>(
+        `SELECT id FROM source_revisions WHERE id = $1 AND source_id = $2 AND product_id = $3;`,
+        [input.revisionId, input.sourceId, input.productId]
+      );
+      if (revCheck.rows.length === 0) {
+        throw new InvalidSourceSupersessionError(
+          `Revision '${input.revisionId}' does not belong to source '${input.sourceId}' in product '${input.productId}'`
+        );
+      }
+
+      await tx.query(
+        `UPDATE sources
+         SET active_revision_id = $3,
+             updated_at = $4,
+             updated_by = $5
+         WHERE id = $1 AND product_id = $2;`,
+        [input.sourceId, input.productId, input.revisionId, input.updatedAt, input.updatedBy]
+      );
+
+      const updated = await this.getSource(input.sourceId, input.productId, tx);
+      if (!updated) {
+        throw new Error(`Source '${input.sourceId}' not found after setting active revision`);
+      }
+      return updated;
+    });
+  }
+
+  async archiveSource(input: ArchiveSourceInput): Promise<SourceRecord> {
+    assertSafeIdentifier(input.sourceId, 'sourceId');
+    assertSafeIdentifier(input.productId, 'productId');
+    const rationale = validateSourceArchiveRationale(input.rationale);
+
+    return this.activeDb.transaction(async (tx) => {
+      const existing = await this.getSource(input.sourceId, input.productId, tx);
+      if (!existing) {
+        throw new Error(`Source '${input.sourceId}' not found in product '${input.productId}'`);
+      }
+      if (existing.lifecycleState === 'ARCHIVED') {
+        throw new ArchivedSourceMutationError(input.sourceId, 'archive');
+      }
+
+      await tx.query(
+        `UPDATE sources
+         SET lifecycle_state = 'ARCHIVED',
+             archived_at = $3,
+             archived_by = $4,
+             archive_rationale = $5,
+             updated_at = $3,
+             updated_by = $4
+         WHERE id = $1 AND product_id = $2;`,
+        [input.sourceId, input.productId, input.archivedAt, input.archivedBy, rationale]
+      );
+
+      const updated = await this.getSource(input.sourceId, input.productId, tx);
+      if (!updated) {
+        throw new Error(`Source '${input.sourceId}' not found after archive`);
+      }
+      return updated;
+    });
   }
 
   async countSourcesInProduct(

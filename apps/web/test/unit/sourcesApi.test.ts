@@ -5,7 +5,13 @@ import {
   getSourceRevision,
   createSource,
   appendSourceRevision,
-  updateSourceMetadata
+  updateSourceMetadata,
+  setActiveSourceRevision,
+  archiveSource,
+  diffSourceRevisions,
+  getSourceImpact,
+  resolveSourceLocator,
+  resolveSourceSelection
 } from '../../src/features/knowledge/api/sourcesApi';
 
 describe('Knowledge sourcesApi client', () => {
@@ -73,5 +79,39 @@ describe('Knowledge sourcesApi client', () => {
     const [url6, init6] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[5];
     expect(url6).toContain('/api/products/PROD-1/sources/SRC-1');
     expect(init6.method).toBe('PATCH');
+
+    await setActiveSourceRevision('PROD-1', 'SRC-1', { revisionId: 'SRC-1-R1' });
+    const [url7, init7] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[6];
+    expect(url7).toContain('/api/products/PROD-1/sources/SRC-1/active-revision');
+    expect(init7.method).toBe('POST');
+
+    await archiveSource('PROD-1', 'SRC-1', { rationale: 'Retired' });
+    const [url8, init8] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[7];
+    expect(url8).toContain('/api/products/PROD-1/sources/SRC-1/archive');
+    expect(init8.method).toBe('POST');
+
+    await diffSourceRevisions('PROD-1', 'SRC-1', 'SRC-1-R1', 'SRC-1-R2');
+    const [url9] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[8];
+    expect(url9).toContain(
+      '/api/products/PROD-1/sources/SRC-1/diff?fromRevisionId=SRC-1-R1&toRevisionId=SRC-1-R2'
+    );
+
+    await getSourceImpact('PROD-1', 'SRC-1');
+    const [url10] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[9];
+    expect(url10).toContain('/api/products/PROD-1/sources/SRC-1/impact');
+
+    await resolveSourceLocator('PROD-1', 'SRC-1', 'SRC-1-R1', 'sec-1#p1');
+    const [url11] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[10];
+    expect(url11).toContain(
+      '/api/products/PROD-1/sources/SRC-1/revisions/SRC-1-R1/locators/resolve?locator=sec-1%23p1'
+    );
+
+    await resolveSourceSelection('PROD-1', {
+      selectionMode: 'historical',
+      selections: [{ sourceRevisionId: 'SRC-1-R1' }]
+    });
+    const [url12, init12] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[11];
+    expect(url12).toContain('/api/products/PROD-1/sources/resolve-selection');
+    expect(init12.method).toBe('POST');
   });
 });

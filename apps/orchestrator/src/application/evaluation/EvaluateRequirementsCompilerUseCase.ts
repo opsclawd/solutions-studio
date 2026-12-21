@@ -214,7 +214,8 @@ export class EvaluateRequirementsCompilerUseCase {
         const compiler = new CompileRequirementsUseCase(gateway, fixtureRepo);
         const startTime = Date.now();
         const compileResult = await compiler.compile({
-          sourceRevisionIds: capturedRecords.map((r) => r.revision.id)
+          sourceRevisionIds: capturedRecords.map((r) => r.revision.id),
+          selectionMode: 'historical'
         });
         const durationMs = Date.now() - startTime;
 

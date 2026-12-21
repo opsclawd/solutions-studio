@@ -1,8 +1,10 @@
-import type { ActorId, Instant, SourceId } from './ids.js';
+import type { ActorId, Instant, SourceId, SourceRevisionId } from './ids.js';
 import { now } from './ids.js';
 import {
+  ArchivedSourceMutationError,
   DomainError,
   EmptySourceContentError,
+  InvalidSourceLocatorError,
   UnsafeSourceFilenameError,
   UnsupportedSourceFormatError
 } from './errors.js';
@@ -38,6 +40,12 @@ export type SourceCategory = (typeof SOURCE_CATEGORIES)[number];
 export const SOURCE_INTAKE_METHODS = ['paste', 'upload'] as const;
 export type SourceIntakeMethod = (typeof SOURCE_INTAKE_METHODS)[number];
 
+export const SOURCE_LIFECYCLE_STATES = ['ACTIVE', 'ARCHIVED'] as const;
+export type SourceLifecycleState = (typeof SOURCE_LIFECYCLE_STATES)[number];
+
+export const SOURCE_REVISION_STATUSES = ['ACTIVE', 'SUPERSEDED', 'ARCHIVED'] as const;
+export type SourceRevisionStatus = (typeof SOURCE_REVISION_STATUSES)[number];
+
 export const ALLOWED_KNOWLEDGE_MIME_TYPES = ['text/markdown', 'text/plain'] as const;
 export type KnowledgeSourceMimeType = (typeof ALLOWED_KNOWLEDGE_MIME_TYPES)[number];
 
@@ -59,6 +67,11 @@ export interface Source {
   readonly title?: string;
   readonly category?: SourceCategory;
   readonly description?: string;
+  readonly lifecycleState?: SourceLifecycleState;
+  readonly activeRevisionId?: SourceRevisionId;
+  readonly archivedAt?: Instant;
+  readonly archivedBy?: ActorId;
+  readonly archiveRationale?: string;
   readonly createdAt?: Instant;
   readonly createdBy?: ActorId;
   readonly updatedAt?: Instant;
@@ -197,6 +210,75 @@ export function validateKnowledgeTextContent(content: string): void {
   }
 }
 
+export function validateSourceArchiveRationale(rationale: string): string {
+  if (typeof rationale !== 'string') {
+    throw new DomainError('Source archive rationale must be a string');
+  }
+  const trimmed = rationale.trim();
+  if (trimmed.length === 0) {
+    throw new DomainError('Source archive rationale must be non-empty');
+  }
+  if (trimmed.length > MAX_SOURCE_DESCRIPTION_LENGTH) {
+    throw new DomainError(
+      `Source archive rationale exceeds maximum length of ${MAX_SOURCE_DESCRIPTION_LENGTH} characters`
+    );
+  }
+  if (CONTROL_CHARS_DISALLOWED_IN_TEXT_RE.test(trimmed)) {
+    throw new DomainError(
+      'Source archive rationale must not contain disallowed control characters'
+    );
+  }
+  return trimmed;
+}
+
+export function validateSourceLocatorSyntax(locator: string): string {
+  if (typeof locator !== 'string') {
+    throw new InvalidSourceLocatorError(String(locator), undefined, 'locator must be a string');
+  }
+  if (locator.trim().length === 0) {
+    throw new InvalidSourceLocatorError(locator, undefined, 'locator must be non-empty');
+  }
+  if (locator !== locator.trim()) {
+    throw new InvalidSourceLocatorError(
+      locator,
+      undefined,
+      'locator must not have leading or trailing whitespace'
+    );
+  }
+  if (CONTROL_CHARS_ALL_RE.test(locator)) {
+    throw new InvalidSourceLocatorError(
+      locator,
+      undefined,
+      'locator must not contain control characters or null bytes'
+    );
+  }
+  return locator;
+}
+
+export function assertSourceActive(
+  source: Pick<Source, 'id' | 'lifecycleState'>,
+  operation = 'modify'
+): void {
+  if (source.lifecycleState === 'ARCHIVED') {
+    throw new ArchivedSourceMutationError(source.id, operation);
+  }
+}
+
+export function classifySourceRevisionStatus(
+  source: Pick<Source, 'lifecycleState' | 'activeRevisionId'>,
+  revisionId: SourceRevisionId,
+  fallbackLatestRevisionId?: SourceRevisionId
+): SourceRevisionStatus {
+  if (source.lifecycleState === 'ARCHIVED') {
+    return 'ARCHIVED';
+  }
+  const effectiveActiveRevisionId = source.activeRevisionId ?? fallbackLatestRevisionId;
+  if (effectiveActiveRevisionId !== undefined && revisionId === effectiveActiveRevisionId) {
+    return 'ACTIVE';
+  }
+  return 'SUPERSEDED';
+}
+
 export function createSource(params: {
   id: SourceId;
   sourceType: SourceType;
@@ -204,6 +286,11 @@ export function createSource(params: {
   title?: string;
   category?: SourceCategory;
   description?: string;
+  lifecycleState?: SourceLifecycleState;
+  activeRevisionId?: SourceRevisionId;
+  archivedAt?: Instant;
+  archivedBy?: ActorId;
+  archiveRationale?: string;
   createdAt?: Instant;
   createdBy?: ActorId;
   updatedAt?: Instant;
@@ -218,6 +305,14 @@ export function createSource(params: {
     throw new DomainError(`Invalid SourceCategory: '${String(params.category)}'`);
   }
   const description = validateSafeSourceDescription(params.description);
+  const lifecycleState = params.lifecycleState ?? 'ACTIVE';
+  if (!SOURCE_LIFECYCLE_STATES.includes(lifecycleState)) {
+    throw new DomainError(`Invalid SourceLifecycleState: '${String(lifecycleState)}'`);
+  }
+  const archiveRationale =
+    params.archiveRationale !== undefined
+      ? validateSourceArchiveRationale(params.archiveRationale)
+      : undefined;
 
   return Object.freeze({
     id: params.id,
@@ -226,6 +321,11 @@ export function createSource(params: {
     ...(title !== undefined ? { title } : {}),
     ...(params.category !== undefined ? { category: params.category } : {}),
     ...(description !== undefined ? { description } : {}),
+    lifecycleState,
+    ...(params.activeRevisionId !== undefined ? { activeRevisionId: params.activeRevisionId } : {}),
+    ...(params.archivedAt !== undefined ? { archivedAt: params.archivedAt } : {}),
+    ...(params.archivedBy !== undefined ? { archivedBy: params.archivedBy } : {}),
+    ...(archiveRationale !== undefined ? { archiveRationale } : {}),
     ...(params.createdAt !== undefined ? { createdAt: params.createdAt } : {}),
     ...(params.createdBy !== undefined ? { createdBy: params.createdBy } : {}),
     ...(params.updatedAt !== undefined ? { updatedAt: params.updatedAt } : {}),
@@ -243,6 +343,8 @@ export function updateSourceMetadata(
     updatedBy?: ActorId;
   }
 ): Source {
+  assertSourceActive(source, 'update metadata');
+
   const nextTitle = patch.title !== undefined ? validateSafeSourceTitle(patch.title) : source.title;
   if (patch.category !== undefined && !SOURCE_CATEGORIES.includes(patch.category)) {
     throw new DomainError(`Invalid SourceCategory: '${String(patch.category)}'`);
@@ -259,6 +361,8 @@ export function updateSourceMetadata(
     ...(nextTitle !== undefined ? { title: nextTitle } : {}),
     ...(nextCategory !== undefined ? { category: nextCategory } : {}),
     ...(nextDescription !== undefined ? { description: nextDescription } : {}),
+    lifecycleState: source.lifecycleState ?? 'ACTIVE',
+    ...(source.activeRevisionId !== undefined ? { activeRevisionId: source.activeRevisionId } : {}),
     ...(source.createdAt !== undefined ? { createdAt: source.createdAt } : {}),
     ...(source.createdBy !== undefined ? { createdBy: source.createdBy } : {}),
     updatedAt,
@@ -267,5 +371,28 @@ export function updateSourceMetadata(
       : source.updatedBy !== undefined
         ? { updatedBy: source.updatedBy }
         : {})
+  });
+}
+
+export function archiveSourceEntity(
+  source: Source,
+  params: {
+    archivedBy: ActorId;
+    archivedAt?: Instant;
+    rationale: string;
+  }
+): Source {
+  assertSourceActive(source, 'archive');
+  const archiveRationale = validateSourceArchiveRationale(params.rationale);
+  const archivedAt = params.archivedAt ?? now();
+
+  return Object.freeze({
+    ...source,
+    lifecycleState: 'ARCHIVED' as const,
+    archivedAt,
+    archivedBy: params.archivedBy,
+    archiveRationale,
+    updatedAt: archivedAt,
+    updatedBy: params.archivedBy
   });
 }

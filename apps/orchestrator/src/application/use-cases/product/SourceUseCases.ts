@@ -6,6 +6,7 @@ import {
   InvalidScopeError,
   SOURCE_CATEGORIES,
   assertProductCanInitiateWork,
+  assertSourceActive,
   assertSourceVisibleToScope,
   createActorId,
   createInitiativeId,
@@ -218,6 +219,9 @@ export class CreateSourceUseCase {
       title,
       category: input.category,
       ...(description !== undefined ? { description } : {}),
+      lifecycleState: 'ACTIVE' as const,
+      activeRevisionId: revisionRecord.revision.id,
+      activeRevision: revisionRecord.revision,
       createdAt: capturedAt,
       createdBy: actorId,
       updatedAt: capturedAt,
@@ -336,7 +340,9 @@ export class GetSourceUseCase {
     const targetRevId =
       input.revisionId !== undefined
         ? createSourceRevisionId(input.revisionId)
-        : (source.latestRevision?.id ?? revisions[revisions.length - 1]?.id);
+        : (source.activeRevisionId ??
+          source.latestRevision?.id ??
+          revisions[revisions.length - 1]?.id);
 
     if (!targetRevId) {
       throw new UnknownSourceError(sourceId, productId);
@@ -382,6 +388,7 @@ export interface AppendSourceRevisionInput {
   readonly originalFilename?: string;
   readonly mimeType?: string;
   readonly content: string;
+  readonly supersedesRevisionId?: string;
   readonly actorId: ActorId | string;
   readonly capturedAt?: Instant;
   readonly headerInitiativeId?: string;
@@ -412,6 +419,7 @@ export class AppendSourceRevisionUseCase {
     if (!source) {
       throw new UnknownSourceError(sourceId, productId);
     }
+    assertSourceActive(source, 'append source revision');
 
     if (input.headerInitiativeId !== undefined) {
       const headerInitiative = await resolveInitiativeOwnedByProduct(
@@ -458,8 +466,9 @@ export class AppendSourceRevisionUseCase {
     }
 
     const incomingHash = createHash('sha256').update(input.content, 'utf8').digest('hex');
+    const currentActiveRevision = source.activeRevision ?? source.latestRevision;
     const isDeduplicated =
-      source.latestRevision !== undefined && source.latestRevision.contentHash === incomingHash;
+      currentActiveRevision !== undefined && currentActiveRevision.contentHash === incomingHash;
 
     if (!isDeduplicated && source.revisionCount >= this.limits.maxRevisionsPerSource) {
       throw new SourceLimitExceededError(
@@ -479,7 +488,10 @@ export class AppendSourceRevisionUseCase {
       ...(originalFilename !== undefined ? { originalFilename } : {}),
       mimeType,
       intakeMethod,
-      byteCount
+      byteCount,
+      ...(input.supersedesRevisionId !== undefined
+        ? { supersedesRevisionId: createSourceRevisionId(input.supersedesRevisionId) }
+        : {})
     });
 
     const updatedSource = (await this.repository.getSource(source.id, productId)) ?? source;
@@ -518,6 +530,7 @@ export class UpdateSourceMetadataUseCase {
     if (!source) {
       throw new UnknownSourceError(sourceId, productId);
     }
+    assertSourceActive(source, 'update source metadata');
 
     if (input.headerInitiativeId !== undefined) {
       const headerInitiative = await resolveInitiativeOwnedByProduct(

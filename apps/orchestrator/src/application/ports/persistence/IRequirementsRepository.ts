@@ -21,6 +21,7 @@ import type {
   SourceType,
   SourceCategory,
   SourceIntakeMethod,
+  SourceLifecycleState,
   KnowledgeSourceMimeType,
   FindingDisposition,
   RequirementReviewState,
@@ -85,6 +86,7 @@ export interface CaptureSourceRevisionInput {
   readonly mimeType?: KnowledgeSourceMimeType;
   readonly intakeMethod?: SourceIntakeMethod;
   readonly byteCount?: number;
+  readonly supersedesRevisionId?: SourceRevisionId;
 }
 
 export interface SourceRecord {
@@ -94,12 +96,18 @@ export interface SourceRecord {
   readonly title: string;
   readonly category: SourceCategory;
   readonly description?: string;
+  readonly lifecycleState: SourceLifecycleState;
+  readonly activeRevisionId?: SourceRevisionId;
+  readonly archivedAt?: Instant;
+  readonly archivedBy?: ActorId;
+  readonly archiveRationale?: string;
   readonly createdAt?: Instant;
   readonly createdBy?: ActorId;
   readonly updatedAt?: Instant;
   readonly updatedBy?: ActorId;
   readonly revisionCount: number;
   readonly latestRevision?: SourceRevision;
+  readonly activeRevision?: SourceRevision;
 }
 
 export interface UpdateSourceMetadataInput {
@@ -112,10 +120,27 @@ export interface UpdateSourceMetadataInput {
   readonly updatedBy: ActorId;
 }
 
+export interface SetActiveSourceRevisionInput {
+  readonly sourceId: SourceId;
+  readonly productId: ProductId;
+  readonly revisionId: SourceRevisionId;
+  readonly updatedAt: Instant;
+  readonly updatedBy: ActorId;
+}
+
+export interface ArchiveSourceInput {
+  readonly sourceId: SourceId;
+  readonly productId: ProductId;
+  readonly rationale: string;
+  readonly archivedAt: Instant;
+  readonly archivedBy: ActorId;
+}
+
 export interface ListSourcesInProductFilter {
   readonly scopeKind?: 'product' | 'initiative';
   readonly initiativeId?: InitiativeId;
   readonly category?: SourceCategory;
+  readonly includeArchived?: boolean;
 }
 
 export interface FindingReconciliationRecord {
@@ -281,15 +306,18 @@ export interface IRequirementsRepository {
 
   captureSourceRevision(input: CaptureSourceRevisionInput): Promise<SourceRevisionRecord>;
   getSource(sourceId: SourceId, productId: ProductId): Promise<SourceRecord | undefined>;
+  getSourceForScope(sourceId: SourceId, scope: PlanningScope): Promise<SourceRecord | undefined>;
   listSourcesInProduct(
     productId: ProductId,
     filter?: ListSourcesInProductFilter
   ): Promise<readonly SourceRecord[]>;
   listSourcesForScope(
     scope: PlanningScope,
-    filter?: { readonly category?: SourceCategory }
+    filter?: { readonly category?: SourceCategory; readonly includeArchived?: boolean }
   ): Promise<readonly SourceRecord[]>;
   updateSourceMetadata(input: UpdateSourceMetadataInput): Promise<SourceRecord>;
+  setActiveSourceRevision(input: SetActiveSourceRevisionInput): Promise<SourceRecord>;
+  archiveSource(input: ArchiveSourceInput): Promise<SourceRecord>;
   countSourcesInProduct(productId: ProductId): Promise<number>;
   getSourceRevision(
     id: SourceRevisionId,
