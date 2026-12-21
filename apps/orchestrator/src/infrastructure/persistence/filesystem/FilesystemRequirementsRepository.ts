@@ -56,6 +56,9 @@ import {
   type GovernanceApprovalId,
   type GovernanceApprovalStatus,
   type SourceType,
+  type SourceCategory,
+  type ActorId,
+  type Instant,
   type BacklogExportMapping,
   type BacklogExportMappingId,
   type BacklogExportHistoryEntry,
@@ -90,8 +93,11 @@ import {
 import {
   ImmutableRecordConflictError,
   type IRequirementsRepository,
+  type SourceRecord,
   type SourceRevisionRecord,
   type CaptureSourceRevisionInput,
+  type UpdateSourceMetadataInput,
+  type ListSourcesInProductFilter,
   type LocatorIndexEntry,
   type ReconciliationRecord,
   type EvaluationRunRecord,
@@ -152,6 +158,15 @@ export interface FilesystemRequirementsRepositoryOptions {
 interface SourceIndexData {
   latestRevisionId?: string;
   revisionIds: string[];
+  scope?: PlanningScope;
+  sourceType?: SourceType;
+  title?: string;
+  category?: SourceCategory;
+  description?: string;
+  createdAt?: Instant;
+  createdBy?: ActorId;
+  updatedAt?: Instant;
+  updatedBy?: ActorId;
 }
 
 interface RequirementIndexData {
@@ -1408,9 +1423,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       'source-index',
       `${input.sourceId}.json`
     );
-    const sourceIndex = (await readJson<SourceIndexData & { scope?: PlanningScope }>(
-      sourceIndexPath
-    )) ?? {
+    const sourceIndex = (await readJson<SourceIndexData>(sourceIndexPath)) ?? {
       revisionIds: []
     };
 
@@ -1450,14 +1463,30 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
     const newRevisionId = createSourceRevisionId(`${input.sourceId}-R${nextRevisionNumber}`);
     assertSafeIdentifier(newRevisionId, 'sourceRevisionId');
+    const capturedAt = input.capturedAt ?? now();
     const sourceRevision = createSourceRevision({
       id: newRevisionId,
       sourceId: input.sourceId,
       revision: nextRevisionNumber,
       contentHash,
-      capturedAt: input.capturedAt ?? now(),
+      capturedAt,
       supersedes: supersedesRevisionId,
-      scope: effectiveScope
+      scope: effectiveScope,
+      ...(input.originalFilename !== undefined ? { originalFilename: input.originalFilename } : {}),
+      ...(input.mimeType !== undefined ? { mimeType: input.mimeType } : {}),
+      ...(input.byteCount !== undefined ? { byteCount: input.byteCount } : {}),
+      ...(input.intakeMethod !== undefined ? { intakeMethod: input.intakeMethod } : {}),
+      ...(input.actorId !== undefined ? { capturedBy: input.actorId } : {})
+    });
+
+    const ext = input.mimeType === 'text/plain' ? 'txt' : 'md';
+    const blobKey =
+      effectiveScope.kind === 'initiative'
+        ? `products/${effectiveScope.productId}/initiatives/${effectiveScope.initiativeId}/sources/${input.sourceId}/${newRevisionId}.${ext}`
+        : `products/${effectiveScope.productId}/sources/${input.sourceId}/${newRevisionId}.${ext}`;
+    await this.objectStore.putObject(blobKey, input.markdownText, {
+      contentType: input.mimeType ?? 'text/markdown',
+      contentHash
     });
 
     const locatorIndex = deriveLocatorIndex(input.markdownText);
@@ -1474,17 +1503,223 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       'source-revisions',
       `${newRevisionId}.json`
     );
-    await writeJsonExclusive(revisionFilePath, record);
+    await writeJsonExclusive(revisionFilePath, { ...record, payloadRef: blobKey });
 
-    // Update source index atomically
-    const updatedSourceIndex: SourceIndexData & { scope: PlanningScope } = {
+    // Update source index atomically (preserving existing mutable metadata on revision append)
+    const isInitial = sourceIndex.revisionIds.length === 0;
+    const updatedSourceIndex: SourceIndexData = {
       latestRevisionId: newRevisionId,
       revisionIds: [...sourceIndex.revisionIds, newRevisionId],
-      scope: effectiveScope
+      scope: effectiveScope,
+      sourceType: sourceIndex.sourceType ?? input.sourceType,
+      ...(isInitial
+        ? {
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(input.category !== undefined ? { category: input.category } : {}),
+            ...(input.description !== undefined ? { description: input.description } : {}),
+            createdAt: capturedAt,
+            ...(input.actorId !== undefined ? { createdBy: input.actorId } : {}),
+            updatedAt: capturedAt,
+            ...(input.actorId !== undefined ? { updatedBy: input.actorId } : {})
+          }
+        : {
+            ...(sourceIndex.title !== undefined ? { title: sourceIndex.title } : {}),
+            ...(sourceIndex.category !== undefined ? { category: sourceIndex.category } : {}),
+            ...(sourceIndex.description !== undefined
+              ? { description: sourceIndex.description }
+              : {}),
+            ...(sourceIndex.createdAt !== undefined ? { createdAt: sourceIndex.createdAt } : {}),
+            ...(sourceIndex.createdBy !== undefined ? { createdBy: sourceIndex.createdBy } : {}),
+            updatedAt: capturedAt,
+            ...(input.actorId !== undefined
+              ? { updatedBy: input.actorId }
+              : sourceIndex.updatedBy !== undefined
+                ? { updatedBy: sourceIndex.updatedBy }
+                : {})
+          })
     };
     await writeJsonAtomic(sourceIndexPath, updatedSourceIndex);
 
     return record;
+  }
+
+  private async hydrateSourceRecordFromIndex(
+    sourceId: SourceId,
+    index: SourceIndexData
+  ): Promise<SourceRecord> {
+    const scope = index.scope ?? LEGACY_PRODUCT_SCOPE;
+    let latestRevision: SourceRevision | undefined;
+    if (index.latestRevisionId) {
+      const latestRec = await this.getSourceRevision(
+        createSourceRevisionId(index.latestRevisionId),
+        scope
+      );
+      latestRevision = latestRec?.revision;
+    }
+
+    return Object.freeze({
+      id: sourceId,
+      sourceType: index.sourceType ?? 'knowledge-document',
+      scope,
+      title: index.title ?? sourceId,
+      category: index.category ?? 'other',
+      ...(index.description !== undefined ? { description: index.description } : {}),
+      ...(index.createdAt !== undefined ? { createdAt: index.createdAt } : {}),
+      ...(index.createdBy !== undefined ? { createdBy: index.createdBy } : {}),
+      ...(index.updatedAt !== undefined ? { updatedAt: index.updatedAt } : {}),
+      ...(index.updatedBy !== undefined ? { updatedBy: index.updatedBy } : {}),
+      revisionCount: index.revisionIds.length,
+      ...(latestRevision !== undefined ? { latestRevision } : {})
+    });
+  }
+
+  private async listAllSourceIndexes(): Promise<
+    readonly { readonly sourceId: SourceId; readonly index: SourceIndexData }[]
+  > {
+    const dirPath = path.resolve(this.baseDir, 'source-index');
+    let files: string[] = [];
+    try {
+      files = await fs.readdir(dirPath);
+    } catch {
+      return [];
+    }
+    const items: { readonly sourceId: SourceId; readonly index: SourceIndexData }[] = [];
+    for (const file of files) {
+      if (!file.endsWith('.json')) {
+        continue;
+      }
+      const sourceId = createSourceId(file.slice(0, -5));
+      const index = await readJson<SourceIndexData>(path.join(dirPath, file));
+      if (index) {
+        items.push({ sourceId, index });
+      }
+    }
+    return items;
+  }
+
+  async getSource(sourceId: SourceId, productId: ProductId): Promise<SourceRecord | undefined> {
+    assertSafeIdentifier(sourceId, 'sourceId');
+    assertSafeIdentifier(productId, 'productId');
+    const sourceIndexPath = resolveStorePath(this.baseDir, 'source-index', `${sourceId}.json`);
+    const index = await readJson<SourceIndexData>(sourceIndexPath);
+    if (!index) {
+      return undefined;
+    }
+    const scope = index.scope ?? LEGACY_PRODUCT_SCOPE;
+    if (scope.productId !== productId) {
+      return undefined;
+    }
+    return this.hydrateSourceRecordFromIndex(sourceId, index);
+  }
+
+  async listSourcesInProduct(
+    productId: ProductId,
+    filter?: ListSourcesInProductFilter
+  ): Promise<readonly SourceRecord[]> {
+    assertSafeIdentifier(productId, 'productId');
+    const all = await this.listAllSourceIndexes();
+    const matched: SourceRecord[] = [];
+    for (const { sourceId, index } of all) {
+      const scope = index.scope ?? LEGACY_PRODUCT_SCOPE;
+      if (scope.productId !== productId) {
+        continue;
+      }
+      if (filter?.scopeKind !== undefined && scope.kind !== filter.scopeKind) {
+        continue;
+      }
+      if (
+        filter?.initiativeId !== undefined &&
+        (scope.kind !== 'initiative' || scope.initiativeId !== filter.initiativeId)
+      ) {
+        continue;
+      }
+      const category = index.category ?? 'other';
+      if (filter?.category !== undefined && category !== filter.category) {
+        continue;
+      }
+      matched.push(await this.hydrateSourceRecordFromIndex(sourceId, index));
+    }
+    matched.sort((a, b) => {
+      const aTime = a.createdAt ?? '';
+      const bTime = b.createdAt ?? '';
+      if (aTime !== bTime) {
+        return bTime.localeCompare(aTime);
+      }
+      return a.id.localeCompare(b.id);
+    });
+    return Object.freeze(matched);
+  }
+
+  async listSourcesForScope(
+    scope: PlanningScope,
+    filter?: { readonly category?: SourceCategory }
+  ): Promise<readonly SourceRecord[]> {
+    const validatedScope = validatePlanningScope(scope);
+    const all = await this.listAllSourceIndexes();
+    const matched: SourceRecord[] = [];
+    for (const { sourceId, index } of all) {
+      const recordScope = index.scope ?? LEGACY_PRODUCT_SCOPE;
+      if (!isPlanningScopeVisible(recordScope, validatedScope)) {
+        continue;
+      }
+      const category = index.category ?? 'other';
+      if (filter?.category !== undefined && category !== filter.category) {
+        continue;
+      }
+      matched.push(await this.hydrateSourceRecordFromIndex(sourceId, index));
+    }
+    matched.sort((a, b) => {
+      const aTime = a.createdAt ?? '';
+      const bTime = b.createdAt ?? '';
+      if (aTime !== bTime) {
+        return bTime.localeCompare(aTime);
+      }
+      return a.id.localeCompare(b.id);
+    });
+    return Object.freeze(matched);
+  }
+
+  async updateSourceMetadata(input: UpdateSourceMetadataInput): Promise<SourceRecord> {
+    assertSafeIdentifier(input.sourceId, 'sourceId');
+    assertSafeIdentifier(input.productId, 'productId');
+    const sourceIndexPath = resolveStorePath(
+      this.baseDir,
+      'source-index',
+      `${input.sourceId}.json`
+    );
+    const index = await readJson<SourceIndexData>(sourceIndexPath);
+    if (!index || (index.scope ?? LEGACY_PRODUCT_SCOPE).productId !== input.productId) {
+      throw new Error(`Source '${input.sourceId}' not found in product '${input.productId}'`);
+    }
+
+    const nextDescription =
+      input.description === null
+        ? undefined
+        : input.description !== undefined
+          ? input.description
+          : index.description;
+
+    const updated: SourceIndexData = {
+      ...index,
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.category !== undefined ? { category: input.category } : {}),
+      ...(nextDescription !== undefined ? { description: nextDescription } : {}),
+      updatedAt: input.updatedAt,
+      updatedBy: input.updatedBy
+    };
+    if (input.description === null) {
+      delete updated.description;
+    }
+
+    await writeJsonAtomic(sourceIndexPath, updated);
+    return this.hydrateSourceRecordFromIndex(input.sourceId, updated);
+  }
+
+  async countSourcesInProduct(productId: ProductId): Promise<number> {
+    assertSafeIdentifier(productId, 'productId');
+    const all = await this.listAllSourceIndexes();
+    return all.filter(({ index }) => (index.scope ?? LEGACY_PRODUCT_SCOPE).productId === productId)
+      .length;
   }
 
   async getSourceRevision(
@@ -1494,7 +1729,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     assertSafeIdentifier(id, 'sourceRevisionId');
     const queryScope = resolveEffectivePlanningScope(scope, 'initiative');
     const filePath = resolveStorePath(this.baseDir, 'source-revisions', `${id}.json`);
-    const raw = await readJson<SourceRevisionRecord>(filePath);
+    const raw = await readJson<SourceRevisionRecord & { payloadRef?: string }>(filePath);
     if (!raw) {
       return undefined;
     }
@@ -1502,6 +1737,14 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     const recordScope = raw.revision.scope ?? LEGACY_PRODUCT_SCOPE;
     if (!isPlanningScopeVisible(recordScope, queryScope)) {
       return undefined;
+    }
+
+    let rawText = raw.rawText ?? '';
+    if (!rawText && raw.payloadRef) {
+      const blob = await this.objectStore.getObjectString(raw.payloadRef);
+      if (blob) {
+        rawText = blob;
+      }
     }
 
     return Object.freeze({
@@ -1516,9 +1759,18 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         supersedes: raw.revision.supersedes
           ? createSourceRevisionId(raw.revision.supersedes)
           : undefined,
-        scope: recordScope
+        scope: recordScope,
+        ...(raw.revision.originalFilename !== undefined
+          ? { originalFilename: raw.revision.originalFilename }
+          : {}),
+        ...(raw.revision.mimeType !== undefined ? { mimeType: raw.revision.mimeType } : {}),
+        ...(raw.revision.byteCount !== undefined ? { byteCount: raw.revision.byteCount } : {}),
+        ...(raw.revision.intakeMethod !== undefined
+          ? { intakeMethod: raw.revision.intakeMethod }
+          : {}),
+        ...(raw.revision.capturedBy !== undefined ? { capturedBy: raw.revision.capturedBy } : {})
       }),
-      rawText: raw.rawText,
+      rawText,
       locatorIndex: Object.freeze(
         raw.locatorIndex.map((entry) =>
           Object.freeze({

@@ -30,6 +30,14 @@ import {
   DuplicateInitiativeSlugError,
   UnknownScopedBinaryObjectError
 } from '../application/use-cases/product/ProductErrors.js';
+import {
+  EmptySourceContentError,
+  SourceContentTooLargeError,
+  SourceLimitExceededError,
+  UnknownSourceError,
+  UnsafeSourceFilenameError,
+  UnsupportedSourceFormatError
+} from '../application/use-cases/product/SourceErrors.js';
 import type { ApiErrorDto } from '@solutions-studio/contracts';
 import {
   AlreadyClearError,
@@ -914,6 +922,75 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
       body: {
         code: 'REPOSITORY_PRODUCT_MISMATCH',
         message: error.message
+      }
+    };
+  }
+
+  if (error instanceof UnknownSourceError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'SOURCE_NOT_FOUND',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof EmptySourceContentError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'EMPTY_SOURCE_CONTENT',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof UnsafeSourceFilenameError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'UNSAFE_SOURCE_FILENAME',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof UnsupportedSourceFormatError) {
+    return {
+      statusCode: 415,
+      body: {
+        code: 'UNSUPPORTED_SOURCE_FORMAT',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof SourceContentTooLargeError) {
+    return {
+      statusCode: 413,
+      body: {
+        code: 'SOURCE_CONTENT_TOO_LARGE',
+        message: error.message,
+        details: {
+          actualBytes: error.actualBytes,
+          maxBytes: error.maxBytes
+        }
+      }
+    };
+  }
+
+  if (error instanceof SourceLimitExceededError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'SOURCE_LIMIT_EXCEEDED',
+        message: error.message,
+        details: {
+          limitKind: error.limitKind,
+          currentCount: error.currentCount,
+          maxCount: error.maxCount
+        }
       }
     };
   }

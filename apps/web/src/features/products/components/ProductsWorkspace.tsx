@@ -347,6 +347,15 @@ export function ProductsWorkspace() {
                       <p className="text-sm text-gray-700 mt-2">{selectedProduct.description}</p>
                     )}
                   </div>
+                  <div>
+                    <Link
+                      href={`/knowledge?productId=${encodeURIComponent(selectedProduct.id)}`}
+                      data-testid="open-product-knowledge"
+                      className="px-3 py-1.5 bg-indigo-600 text-white text-xs font-semibold rounded-lg hover:bg-indigo-700 inline-block"
+                    >
+                      Open Knowledge
+                    </Link>
+                  </div>
                 </div>
 
                 {!isProductReadOnly ? (
@@ -433,6 +442,12 @@ export function ProductsWorkspace() {
                             </div>
                           </div>
                           <div className="flex items-center gap-2">
+                            <Link
+                              href={`/knowledge?${qs}`}
+                              className="px-3 py-1.5 bg-emerald-600 text-white text-xs font-semibold rounded-lg hover:bg-emerald-700"
+                            >
+                              Open Knowledge
+                            </Link>
                             <Link
                               href={`/review?${qs}`}
                               className="px-3 py-1.5 bg-indigo-600 text-white text-xs font-semibold rounded-lg hover:bg-indigo-700"

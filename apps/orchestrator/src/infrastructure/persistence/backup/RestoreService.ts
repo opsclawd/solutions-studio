@@ -292,14 +292,24 @@ export class RestoreService {
       // 2. sources
       for (const row of await loadRows('sources')) {
         await tx.query(
-          `INSERT INTO sources (id, source_type, product_id, initiative_id, scope_kind)
-           VALUES ($1, $2, $3, $4, $5);`,
+          `INSERT INTO sources (
+             id, source_type, product_id, initiative_id, scope_kind,
+             title, category, description, created_at, created_by, updated_at, updated_by
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, NOW()), $10, $11, $12);`,
           [
             row.id,
             row.source_type,
             row.product_id ?? LEGACY_PRODUCT_ID,
             row.initiative_id ?? null,
-            row.scope_kind ?? 'product'
+            row.scope_kind ?? 'product',
+            row.title ?? null,
+            row.category ?? null,
+            row.description ?? null,
+            row.created_at ?? null,
+            row.created_by ?? null,
+            row.updated_at ?? null,
+            row.updated_by ?? null
           ]
         );
       }
@@ -310,8 +320,9 @@ export class RestoreService {
           `INSERT INTO source_revisions (
              id, source_id, revision, content_hash, captured_at, verified_at,
              supersedes, source_type, raw_text, payload_ref, locator_index,
-             product_id, initiative_id, scope_kind
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);`,
+             product_id, initiative_id, scope_kind,
+             original_filename, mime_type, byte_count, intake_method, captured_by
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19);`,
           [
             row.id,
             row.source_id,
@@ -326,7 +337,12 @@ export class RestoreService {
             jsonCol(row.locator_index),
             row.product_id ?? LEGACY_PRODUCT_ID,
             row.initiative_id ?? null,
-            row.scope_kind ?? 'product'
+            row.scope_kind ?? 'product',
+            row.original_filename ?? null,
+            row.mime_type ?? null,
+            row.byte_count ?? null,
+            row.intake_method ?? null,
+            row.captured_by ?? null
           ]
         );
       }

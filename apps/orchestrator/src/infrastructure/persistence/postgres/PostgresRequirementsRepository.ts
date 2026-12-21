@@ -42,6 +42,9 @@ import {
   type EngineeringDecisionState,
   type EvidenceLocator,
   type SourceType,
+  type SourceCategory,
+  type SourceIntakeMethod,
+  type KnowledgeSourceMimeType,
   type FindingDisposition,
   type RequirementCategory,
   type RequirementOrigin,
@@ -98,8 +101,11 @@ import {
 import {
   ImmutableRecordConflictError,
   type IRequirementsRepository,
+  type SourceRecord,
   type SourceRevisionRecord,
   type CaptureSourceRevisionInput,
+  type UpdateSourceMetadataInput,
+  type ListSourcesInProductFilter,
   type LocatorIndexEntry,
   type ReconciliationRecord,
   type EvaluationRunRecord,
@@ -1437,6 +1443,7 @@ export class PostgresRequirementsRepository
       input.scope,
       'product'
     );
+    const capturedAt = input.capturedAt ?? now();
 
     return this.activeDb.transaction(async (tx) => {
       const existingSource = await tx.query<{
@@ -1463,10 +1470,26 @@ export class PostgresRequirementsRepository
         }
       } else {
         await tx.query(
-          `INSERT INTO sources (id, source_type, product_id, initiative_id, scope_kind)
-           VALUES ($1, $2, $3, $4, $5)
+          `INSERT INTO sources (
+             id, source_type, product_id, initiative_id, scope_kind,
+             title, category, description, created_at, created_by, updated_at, updated_by
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
            ON CONFLICT (id) DO NOTHING;`,
-          [input.sourceId, input.sourceType, productId, initiativeId, scopeKind]
+          [
+            input.sourceId,
+            input.sourceType,
+            productId,
+            initiativeId,
+            scopeKind,
+            input.title ?? null,
+            input.category ?? null,
+            input.description ?? null,
+            capturedAt,
+            input.actorId ?? null,
+            capturedAt,
+            input.actorId ?? null
+          ]
         );
       }
 
@@ -1501,12 +1524,14 @@ export class PostgresRequirementsRepository
       const supersedesRevisionId = latestQuery.rows.length > 0 ? latestQuery.rows[0].id : undefined;
 
       const newRevisionId = createSourceRevisionId(`${input.sourceId}-R${nextRevisionNumber}`);
-      const capturedAt = input.capturedAt ?? now();
       const locatorIndex = deriveLocatorIndex(input.markdownText);
 
-      const blobKey = `sources/${input.sourceId}/${newRevisionId}.md`;
+      const ext = input.mimeType === 'text/plain' ? 'txt' : 'md';
+      const blobKey = initiativeId
+        ? `products/${productId}/initiatives/${initiativeId}/sources/${input.sourceId}/${newRevisionId}.${ext}`
+        : `products/${productId}/sources/${input.sourceId}/${newRevisionId}.${ext}`;
       await this.objectStore.putObject(blobKey, input.markdownText, {
-        contentType: 'text/markdown',
+        contentType: input.mimeType ?? 'text/markdown',
         contentHash
       });
 
@@ -1515,8 +1540,9 @@ export class PostgresRequirementsRepository
           `INSERT INTO source_revisions (
              id, source_id, revision, content_hash, captured_at, supersedes,
              source_type, raw_text, payload_ref, locator_index,
-             product_id, initiative_id, scope_kind
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);`,
+             product_id, initiative_id, scope_kind,
+             original_filename, mime_type, byte_count, intake_method, captured_by
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);`,
           [
             newRevisionId,
             input.sourceId,
@@ -1530,7 +1556,12 @@ export class PostgresRequirementsRepository
             JSON.stringify(locatorIndex),
             productId,
             initiativeId,
-            scopeKind
+            scopeKind,
+            input.originalFilename ?? null,
+            input.mimeType ?? null,
+            input.byteCount ?? null,
+            input.intakeMethod ?? null,
+            input.actorId ?? null
           ]
         );
       } catch (err) {
@@ -1543,6 +1574,16 @@ export class PostgresRequirementsRepository
         throw err;
       }
 
+      if (existingSource.rows.length > 0) {
+        await tx.query(
+          `UPDATE sources
+           SET updated_at = $2,
+               updated_by = COALESCE($3, updated_by)
+           WHERE id = $1 AND product_id = $4;`,
+          [input.sourceId, capturedAt, input.actorId ?? null, productId]
+        );
+      }
+
       const sourceRevision = createSourceRevision({
         id: newRevisionId,
         sourceId: input.sourceId,
@@ -1550,7 +1591,14 @@ export class PostgresRequirementsRepository
         contentHash,
         capturedAt,
         supersedes: supersedesRevisionId ? createSourceRevisionId(supersedesRevisionId) : undefined,
-        scope: planningScope
+        scope: planningScope,
+        ...(input.originalFilename !== undefined
+          ? { originalFilename: input.originalFilename }
+          : {}),
+        ...(input.mimeType !== undefined ? { mimeType: input.mimeType } : {}),
+        ...(input.byteCount !== undefined ? { byteCount: input.byteCount } : {}),
+        ...(input.intakeMethod !== undefined ? { intakeMethod: input.intakeMethod } : {}),
+        ...(input.actorId !== undefined ? { capturedBy: input.actorId } : {})
       });
 
       return Object.freeze({
@@ -1560,6 +1608,289 @@ export class PostgresRequirementsRepository
         locatorIndex: Object.freeze(locatorIndex)
       });
     });
+  }
+
+  private mapSourceRevisionRow(row: {
+    id: string;
+    source_id: string;
+    revision: number;
+    content_hash: string;
+    captured_at: string | Date;
+    verified_at?: string | Date | null;
+    supersedes?: string | null;
+    product_id: string;
+    initiative_id: string | null;
+    scope_kind: string;
+    original_filename?: string | null;
+    mime_type?: string | null;
+    byte_count?: number | null;
+    intake_method?: string | null;
+    captured_by?: string | null;
+  }): SourceRevision {
+    return createSourceRevision({
+      id: createSourceRevisionId(row.id),
+      sourceId: createSourceId(row.source_id),
+      revision: row.revision,
+      contentHash: row.content_hash,
+      capturedAt: createInstant(
+        row.captured_at instanceof Date ? row.captured_at.toISOString() : row.captured_at
+      ),
+      verifiedAt: row.verified_at
+        ? createInstant(
+            row.verified_at instanceof Date
+              ? row.verified_at.toISOString()
+              : String(row.verified_at)
+          )
+        : undefined,
+      supersedes: row.supersedes ? createSourceRevisionId(row.supersedes) : undefined,
+      scope: columnsToPlanningScope(row.product_id, row.initiative_id, row.scope_kind),
+      ...(row.original_filename ? { originalFilename: row.original_filename } : {}),
+      ...(row.mime_type ? { mimeType: row.mime_type as KnowledgeSourceMimeType } : {}),
+      ...(row.byte_count != null ? { byteCount: row.byte_count } : {}),
+      ...(row.intake_method ? { intakeMethod: row.intake_method as SourceIntakeMethod } : {}),
+      ...(row.captured_by ? { capturedBy: createActorId(row.captured_by) } : {})
+    });
+  }
+
+  private async hydrateSourceRecords(
+    sourceRows: readonly {
+      id: string;
+      source_type: string | null;
+      product_id: string;
+      initiative_id: string | null;
+      scope_kind: string;
+      title: string | null;
+      category: string | null;
+      description: string | null;
+      created_at: string | Date | null;
+      created_by: string | null;
+      updated_at: string | Date | null;
+      updated_by: string | null;
+    }[],
+    executor: ISqlDatabaseClient = this.activeDb
+  ): Promise<readonly SourceRecord[]> {
+    if (sourceRows.length === 0) {
+      return Object.freeze([]);
+    }
+
+    const sourceIds = sourceRows.map((r) => r.id);
+    const revResult = await executor.query<{
+      id: string;
+      source_id: string;
+      revision: number;
+      content_hash: string;
+      captured_at: string | Date;
+      verified_at?: string | Date | null;
+      supersedes?: string | null;
+      product_id: string;
+      initiative_id: string | null;
+      scope_kind: string;
+      original_filename?: string | null;
+      mime_type?: string | null;
+      byte_count?: number | null;
+      intake_method?: string | null;
+      captured_by?: string | null;
+    }>(
+      `SELECT id, source_id, revision, content_hash, captured_at, verified_at, supersedes,
+              product_id, initiative_id, scope_kind, original_filename, mime_type, byte_count,
+              intake_method, captured_by
+       FROM source_revisions
+       WHERE source_id = ANY($1)
+       ORDER BY revision DESC;`,
+      [sourceIds]
+    );
+
+    const countsBySource = new Map<string, number>();
+    const latestBySource = new Map<string, SourceRevision>();
+    for (const revRow of revResult.rows) {
+      countsBySource.set(revRow.source_id, (countsBySource.get(revRow.source_id) ?? 0) + 1);
+      if (!latestBySource.has(revRow.source_id)) {
+        latestBySource.set(revRow.source_id, this.mapSourceRevisionRow(revRow));
+      }
+    }
+
+    return Object.freeze(
+      sourceRows.map((row) => {
+        const latestRevision = latestBySource.get(row.id);
+        return Object.freeze({
+          id: createSourceId(row.id),
+          sourceType: (row.source_type ?? 'knowledge-document') as SourceType,
+          scope: columnsToPlanningScope(row.product_id, row.initiative_id, row.scope_kind),
+          title: row.title ?? row.id,
+          category: (row.category ?? 'other') as SourceCategory,
+          ...(row.description != null ? { description: row.description } : {}),
+          ...(row.created_at
+            ? {
+                createdAt: createInstant(
+                  row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at
+                )
+              }
+            : {}),
+          ...(row.created_by ? { createdBy: createActorId(row.created_by) } : {}),
+          ...(row.updated_at
+            ? {
+                updatedAt: createInstant(
+                  row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at
+                )
+              }
+            : {}),
+          ...(row.updated_by ? { updatedBy: createActorId(row.updated_by) } : {}),
+          revisionCount: countsBySource.get(row.id) ?? 0,
+          ...(latestRevision !== undefined ? { latestRevision } : {})
+        });
+      })
+    );
+  }
+
+  async getSource(
+    sourceId: SourceId,
+    productId: ProductId,
+    executor: ISqlDatabaseClient = this.activeDb
+  ): Promise<SourceRecord | undefined> {
+    assertSafeIdentifier(sourceId, 'sourceId');
+    assertSafeIdentifier(productId, 'productId');
+    const result = await executor.query<{
+      id: string;
+      source_type: string | null;
+      product_id: string;
+      initiative_id: string | null;
+      scope_kind: string;
+      title: string | null;
+      category: string | null;
+      description: string | null;
+      created_at: string | Date | null;
+      created_by: string | null;
+      updated_at: string | Date | null;
+      updated_by: string | null;
+    }>(`SELECT * FROM sources WHERE id = $1 AND product_id = $2;`, [sourceId, productId]);
+    if (result.rows.length === 0) {
+      return undefined;
+    }
+    const hydrated = await this.hydrateSourceRecords(result.rows, executor);
+    return hydrated[0];
+  }
+
+  async listSourcesInProduct(
+    productId: ProductId,
+    filter?: ListSourcesInProductFilter,
+    executor: ISqlDatabaseClient = this.activeDb
+  ): Promise<readonly SourceRecord[]> {
+    assertSafeIdentifier(productId, 'productId');
+    const conditions: string[] = ['product_id = $1'];
+    const params: unknown[] = [productId];
+
+    if (filter?.scopeKind !== undefined) {
+      params.push(filter.scopeKind);
+      conditions.push(`scope_kind = $${params.length}`);
+    }
+    if (filter?.initiativeId !== undefined) {
+      assertSafeIdentifier(filter.initiativeId, 'initiativeId');
+      params.push(filter.initiativeId);
+      conditions.push(`initiative_id = $${params.length}`);
+    }
+    if (filter?.category !== undefined) {
+      params.push(filter.category);
+      conditions.push(`category = $${params.length}`);
+    }
+
+    const result = await executor.query<{
+      id: string;
+      source_type: string | null;
+      product_id: string;
+      initiative_id: string | null;
+      scope_kind: string;
+      title: string | null;
+      category: string | null;
+      description: string | null;
+      created_at: string | Date | null;
+      created_by: string | null;
+      updated_at: string | Date | null;
+      updated_by: string | null;
+    }>(
+      `SELECT * FROM sources WHERE ${conditions.join(' AND ')} ORDER BY created_at DESC, id ASC;`,
+      params
+    );
+    return this.hydrateSourceRecords(result.rows, executor);
+  }
+
+  async listSourcesForScope(
+    scope: PlanningScope,
+    filter?: { readonly category?: SourceCategory },
+    executor: ISqlDatabaseClient = this.activeDb
+  ): Promise<readonly SourceRecord[]> {
+    const validatedScope = validatePlanningScope(scope);
+    const cond = this.buildPlanningScopeCondition(validatedScope, 1);
+    const params: unknown[] = [...cond.params];
+    let whereClause = cond.clause;
+    if (filter?.category !== undefined) {
+      params.push(filter.category);
+      whereClause = `${whereClause} AND category = $${params.length}`;
+    }
+
+    const result = await executor.query<{
+      id: string;
+      source_type: string | null;
+      product_id: string;
+      initiative_id: string | null;
+      scope_kind: string;
+      title: string | null;
+      category: string | null;
+      description: string | null;
+      created_at: string | Date | null;
+      created_by: string | null;
+      updated_at: string | Date | null;
+      updated_by: string | null;
+    }>(`SELECT * FROM sources WHERE ${whereClause} ORDER BY created_at DESC, id ASC;`, params);
+    return this.hydrateSourceRecords(result.rows, executor);
+  }
+
+  async updateSourceMetadata(
+    input: UpdateSourceMetadataInput,
+    executor: ISqlDatabaseClient = this.activeDb
+  ): Promise<SourceRecord> {
+    assertSafeIdentifier(input.sourceId, 'sourceId');
+    assertSafeIdentifier(input.productId, 'productId');
+
+    const setClauses: string[] = ['updated_at = $3', 'updated_by = $4'];
+    const params: unknown[] = [input.sourceId, input.productId, input.updatedAt, input.updatedBy];
+
+    if (input.title !== undefined) {
+      params.push(input.title);
+      setClauses.push(`title = $${params.length}`);
+    }
+    if (input.category !== undefined) {
+      params.push(input.category);
+      setClauses.push(`category = $${params.length}`);
+    }
+    if (input.description !== undefined) {
+      params.push(input.description);
+      setClauses.push(`description = $${params.length}`);
+    }
+
+    const result = await executor.query<{ id: string }>(
+      `UPDATE sources SET ${setClauses.join(', ')} WHERE id = $1 AND product_id = $2 RETURNING id;`,
+      params
+    );
+    if (result.rows.length === 0) {
+      throw new Error(`Source '${input.sourceId}' not found in product '${input.productId}'`);
+    }
+    const updated = await this.getSource(input.sourceId, input.productId, executor);
+    if (!updated) {
+      throw new Error(`Source '${input.sourceId}' not found after metadata update`);
+    }
+    return updated;
+  }
+
+  async countSourcesInProduct(
+    productId: ProductId,
+    executor: ISqlDatabaseClient = this.activeDb
+  ): Promise<number> {
+    assertSafeIdentifier(productId, 'productId');
+    const result = await executor.query<{ count: string | number }>(
+      `SELECT COUNT(*)::int AS count FROM sources WHERE product_id = $1;`,
+      [productId]
+    );
+    return Number(result.rows[0]?.count ?? 0);
   }
 
   async getSourceRevision(
@@ -1585,6 +1916,11 @@ export class PostgresRequirementsRepository
       product_id: string;
       initiative_id: string | null;
       scope_kind: string;
+      original_filename?: string | null;
+      mime_type?: string | null;
+      byte_count?: number | null;
+      intake_method?: string | null;
+      captured_by?: string | null;
     }>(`SELECT * FROM source_revisions WHERE id = $1 AND ${cond.clause};`, [id, ...cond.params]);
 
     if (result.rows.length === 0) {
@@ -1607,24 +1943,7 @@ export class PostgresRequirementsRepository
 
     return Object.freeze({
       sourceType: row.source_type as SourceType | undefined,
-      revision: createSourceRevision({
-        id: createSourceRevisionId(row.id),
-        sourceId: createSourceId(row.source_id),
-        revision: row.revision,
-        contentHash: row.content_hash,
-        capturedAt: createInstant(
-          row.captured_at instanceof Date ? row.captured_at.toISOString() : row.captured_at
-        ),
-        verifiedAt: row.verified_at
-          ? createInstant(
-              row.verified_at instanceof Date
-                ? row.verified_at.toISOString()
-                : String(row.verified_at)
-            )
-          : undefined,
-        supersedes: row.supersedes ? createSourceRevisionId(row.supersedes) : undefined,
-        scope: columnsToPlanningScope(row.product_id, row.initiative_id, row.scope_kind)
-      }),
+      revision: this.mapSourceRevisionRow(row),
       rawText,
       locatorIndex: Object.freeze(
         rawLocators.map((entry) =>
@@ -1661,33 +1980,17 @@ export class PostgresRequirementsRepository
       product_id: string;
       initiative_id: string | null;
       scope_kind: string;
+      original_filename?: string | null;
+      mime_type?: string | null;
+      byte_count?: number | null;
+      intake_method?: string | null;
+      captured_by?: string | null;
     }>(
       `SELECT * FROM source_revisions WHERE source_id = $1 AND ${cond.clause} ORDER BY revision ASC;`,
       [sourceId, ...cond.params]
     );
 
-    return Object.freeze(
-      result.rows.map((row) =>
-        createSourceRevision({
-          id: createSourceRevisionId(row.id),
-          sourceId: createSourceId(row.source_id),
-          revision: row.revision,
-          contentHash: row.content_hash,
-          capturedAt: createInstant(
-            row.captured_at instanceof Date ? row.captured_at.toISOString() : row.captured_at
-          ),
-          verifiedAt: row.verified_at
-            ? createInstant(
-                row.verified_at instanceof Date
-                  ? row.verified_at.toISOString()
-                  : String(row.verified_at)
-              )
-            : undefined,
-          supersedes: row.supersedes ? createSourceRevisionId(row.supersedes) : undefined,
-          scope: columnsToPlanningScope(row.product_id, row.initiative_id, row.scope_kind)
-        })
-      )
-    );
+    return Object.freeze(result.rows.map((row) => this.mapSourceRevisionRow(row)));
   }
 
   async getLatestSourceRevision(
