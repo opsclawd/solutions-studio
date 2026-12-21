@@ -188,6 +188,17 @@ import {
 import {
   isBlockingCandidateFinding,
   isLegacyScope,
+  createClarificationProposal,
+  createNonDecisionRemediationPath,
+  createClarificationProposalId,
+  createDiscoverySessionId,
+  createRemediationPathId,
+  createContextManifestId,
+  rankClarificationProposals,
+  type ClarificationProposal,
+  type ClarificationProposalId,
+  type DiscoverySessionId,
+  type NonDecisionRemediationPath,
   type FindingDisposition
 } from '@solutions-studio/domain';
 import { computeContentHash, deriveLocatorIndex } from '../markdown/deriveLocatorIndex.js';
@@ -4912,6 +4923,191 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       items.push(rev);
     }
     items.sort((a, b) => a.revision - b.revision);
+    return Object.freeze(items);
+  }
+
+  private getClarificationProposalPath(id: ClarificationProposalId): string {
+    const safeId = assertSafeIdentifier(id, 'clarificationProposalId');
+    return resolveStorePath(this.baseDir, 'clarification-proposals', `${safeId}.json`);
+  }
+
+  private getClarificationRemediationPathFile(id: string): string {
+    const safeId = assertSafeIdentifier(id, 'remediationPathId');
+    return resolveStorePath(this.baseDir, 'clarification-remediation-paths', `${safeId}.json`);
+  }
+
+  private rehydrateClarificationProposal(raw: Record<string, unknown>): ClarificationProposal {
+    const scopeRaw = raw.scope as { productId: string; initiativeId: string };
+    return createClarificationProposal({
+      ...(raw as unknown as Parameters<typeof createClarificationProposal>[0]),
+      id: createClarificationProposalId(String(raw.id)),
+      scope: createInitiativeScope(scopeRaw.productId, scopeRaw.initiativeId),
+      ...(raw.sessionId !== undefined
+        ? { sessionId: createDiscoverySessionId(String(raw.sessionId)) }
+        : {}),
+      ...(raw.contextManifestId !== undefined
+        ? { contextManifestId: createContextManifestId(String(raw.contextManifestId)) }
+        : {})
+    });
+  }
+
+  private rehydrateRemediationPath(raw: Record<string, unknown>): NonDecisionRemediationPath {
+    const scopeRaw = raw.scope as { productId: string; initiativeId: string };
+    return createNonDecisionRemediationPath({
+      ...(raw as unknown as Parameters<typeof createNonDecisionRemediationPath>[0]),
+      id: createRemediationPathId(String(raw.id)),
+      scope: createInitiativeScope(scopeRaw.productId, scopeRaw.initiativeId),
+      ...(raw.sessionId !== undefined
+        ? { sessionId: createDiscoverySessionId(String(raw.sessionId)) }
+        : {}),
+      ...(raw.contextManifestId !== undefined
+        ? { contextManifestId: createContextManifestId(String(raw.contextManifestId)) }
+        : {})
+    });
+  }
+
+  async saveClarificationProposal(proposal: ClarificationProposal): Promise<void> {
+    const filePath = this.getClarificationProposalPath(proposal.id);
+    await this.acquireFileLock(filePath, async () => {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await writeJsonAtomic(filePath, proposal);
+    });
+  }
+
+  async updateClarificationProposal(
+    proposal: ClarificationProposal,
+    expectedVersion?: number
+  ): Promise<void> {
+    const filePath = this.getClarificationProposalPath(proposal.id);
+    await this.acquireFileLock(filePath, async () => {
+      let existing: ClarificationProposal;
+      try {
+        const content = await fs.readFile(filePath, 'utf8');
+        existing = this.rehydrateClarificationProposal(
+          JSON.parse(content) as Record<string, unknown>
+        );
+      } catch {
+        throw new Error(`ClarificationProposal '${proposal.id}' not found`);
+      }
+      if (!isInitiativeScopeMatch(existing.scope, proposal.scope)) {
+        throw new Error(`ClarificationProposal '${proposal.id}' not found in scope`);
+      }
+      if (expectedVersion !== undefined && existing.version !== expectedVersion) {
+        throw new OptimisticConcurrencyConflictError(
+          `ClarificationProposal '${proposal.id}' version conflict: expected ${expectedVersion}, actual ${existing.version}`
+        );
+      }
+      await writeJsonAtomic(filePath, proposal);
+    });
+  }
+
+  async getClarificationProposal(
+    id: ClarificationProposalId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<ClarificationProposal | undefined> {
+    const normalizedId = createClarificationProposalId(id);
+    const validatedScope = validatePlanningScope(scope);
+    const filePath = this.getClarificationProposalPath(normalizedId);
+    try {
+      const content = await fs.readFile(filePath, 'utf8');
+      const proposal = this.rehydrateClarificationProposal(
+        JSON.parse(content) as Record<string, unknown>
+      );
+      if (!isPlanningScopeVisible(proposal.scope, validatedScope)) {
+        return undefined;
+      }
+      return proposal;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async listClarificationProposals(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId; readonly includeHistory?: boolean }
+  ): Promise<readonly ClarificationProposal[]> {
+    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const files = await this.listJsonFilesInDir('clarification-proposals');
+    const items: ClarificationProposal[] = [];
+    for (const filePath of files) {
+      const content = await fs.readFile(filePath, 'utf8');
+      const proposal = this.rehydrateClarificationProposal(
+        JSON.parse(content) as Record<string, unknown>
+      );
+      if (!isInitiativeScopeMatch(proposal.scope, validatedScope)) {
+        continue;
+      }
+      if (options?.sessionId !== undefined && proposal.sessionId !== options.sessionId) {
+        continue;
+      }
+      if (
+        options?.includeHistory !== true &&
+        (proposal.status === 'SUPERSEDED' || proposal.status === 'STALE')
+      ) {
+        continue;
+      }
+      items.push(proposal);
+    }
+    return Object.freeze([...rankClarificationProposals(items)]);
+  }
+
+  async saveClarificationRemediationPath(pathRecord: NonDecisionRemediationPath): Promise<void> {
+    const filePath = this.getClarificationRemediationPathFile(pathRecord.id);
+    await this.acquireFileLock(filePath, async () => {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await writeJsonAtomic(filePath, pathRecord);
+    });
+  }
+
+  async updateClarificationRemediationPath(pathRecord: NonDecisionRemediationPath): Promise<void> {
+    const filePath = this.getClarificationRemediationPathFile(pathRecord.id);
+    await this.acquireFileLock(filePath, async () => {
+      let existing: NonDecisionRemediationPath;
+      try {
+        const content = await fs.readFile(filePath, 'utf8');
+        existing = this.rehydrateRemediationPath(JSON.parse(content) as Record<string, unknown>);
+      } catch {
+        throw new Error(`NonDecisionRemediationPath '${pathRecord.id}' not found`);
+      }
+      if (!isInitiativeScopeMatch(existing.scope, pathRecord.scope)) {
+        throw new Error(`NonDecisionRemediationPath '${pathRecord.id}' not found in scope`);
+      }
+      await writeJsonAtomic(filePath, pathRecord);
+    });
+  }
+
+  async listClarificationRemediationPaths(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId; readonly includeResolved?: boolean }
+  ): Promise<readonly NonDecisionRemediationPath[]> {
+    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const files = await this.listJsonFilesInDir('clarification-remediation-paths');
+    const items: NonDecisionRemediationPath[] = [];
+    for (const filePath of files) {
+      const content = await fs.readFile(filePath, 'utf8');
+      const record = this.rehydrateRemediationPath(JSON.parse(content) as Record<string, unknown>);
+      if (!isInitiativeScopeMatch(record.scope, validatedScope)) {
+        continue;
+      }
+      if (options?.sessionId !== undefined && record.sessionId !== options.sessionId) {
+        continue;
+      }
+      if (options?.includeResolved !== true && record.status !== 'OPEN') {
+        continue;
+      }
+      items.push(record);
+    }
+    items.sort((a, b) =>
+      a.createdAt !== b.createdAt
+        ? a.createdAt < b.createdAt
+          ? -1
+          : 1
+        : a.id < b.id
+          ? -1
+          : a.id > b.id
+            ? 1
+            : 0
+    );
     return Object.freeze(items);
   }
 }

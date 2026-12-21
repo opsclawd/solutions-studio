@@ -152,9 +152,13 @@ import {
   GetBackgroundJobUseCase,
   CancelBackgroundJobUseCase,
   ResumeBackgroundJobUseCase,
-  AnalyzeDiscoverySessionUseCase
+  AnalyzeDiscoverySessionUseCase,
+  GenerateDiscoveryProposalsUseCase,
+  GetDiscoveryProposalUseCase,
+  ListDiscoveryProposalsUseCase
 } from '../application/use-cases/discovery/DiscoverySessionUseCases.js';
 import { AnalyzeDiscoveryGapsUseCase } from '../application/use-cases/AnalyzeDiscoveryGapsUseCase.js';
+import { GenerateClarificationProposalsUseCase } from '../application/use-cases/GenerateClarificationProposalsUseCase.js';
 import { buildServer } from './server.js';
 
 export interface ComposeHttpServerOptions {
@@ -281,6 +285,9 @@ export interface ComposedHttpServer {
   readonly listDiscoverySessionsUseCase: ListDiscoverySessionsUseCase;
   readonly getDiscoverySessionUseCase: GetDiscoverySessionUseCase;
   readonly analyzeDiscoverySessionUseCase: AnalyzeDiscoverySessionUseCase;
+  readonly generateDiscoveryProposalsUseCase: GenerateDiscoveryProposalsUseCase;
+  readonly listDiscoveryProposalsUseCase: ListDiscoveryProposalsUseCase;
+  readonly getDiscoveryProposalUseCase: GetDiscoveryProposalUseCase;
   readonly listBackgroundJobsUseCase: ListBackgroundJobsUseCase;
   readonly getBackgroundJobUseCase: GetBackgroundJobUseCase;
   readonly cancelBackgroundJobUseCase: CancelBackgroundJobUseCase;
@@ -715,13 +722,18 @@ export function composeOrchestratorHttpServer(
     repository,
     generationGateway
   );
+  const generateClarificationProposalsUseCase = new GenerateClarificationProposalsUseCase(
+    repository,
+    generationGateway
+  );
 
   const discoveryPipeline = new DiscoveryCompilationStagePipeline(
     repository,
     assembleProductContextUseCase,
     getContextManifestUseCase,
     compileUseCase,
-    analyzeDiscoveryGapsUseCase
+    analyzeDiscoveryGapsUseCase,
+    generateClarificationProposalsUseCase
   );
   const backgroundJobWorker = new BackgroundJobWorker({
     jobRepository,
@@ -749,6 +761,12 @@ export function composeOrchestratorHttpServer(
     analyzeDiscoveryGapsUseCase,
     getContextManifestUseCase
   });
+  const generateDiscoveryProposalsUseCase = new GenerateDiscoveryProposalsUseCase({
+    ...discoveryUseCaseDeps,
+    generateClarificationProposalsUseCase
+  });
+  const listDiscoveryProposalsUseCase = new ListDiscoveryProposalsUseCase(discoveryUseCaseDeps);
+  const getDiscoveryProposalUseCase = new GetDiscoveryProposalUseCase(discoveryUseCaseDeps);
   const listBackgroundJobsUseCase = new ListBackgroundJobsUseCase(discoveryUseCaseDeps);
   const getBackgroundJobUseCase = new GetBackgroundJobUseCase(discoveryUseCaseDeps);
   const cancelBackgroundJobUseCase = new CancelBackgroundJobUseCase(discoveryUseCaseDeps);
@@ -845,6 +863,9 @@ export function composeOrchestratorHttpServer(
       listDiscoverySessionsUseCase,
       getDiscoverySessionUseCase,
       analyzeDiscoverySessionUseCase,
+      generateDiscoveryProposalsUseCase,
+      listDiscoveryProposalsUseCase,
+      getDiscoveryProposalUseCase,
       listBackgroundJobsUseCase,
       getBackgroundJobUseCase,
       cancelBackgroundJobUseCase,
@@ -930,6 +951,9 @@ export function composeOrchestratorHttpServer(
     listDiscoverySessionsUseCase,
     getDiscoverySessionUseCase,
     analyzeDiscoverySessionUseCase,
+    generateDiscoveryProposalsUseCase,
+    listDiscoveryProposalsUseCase,
+    getDiscoveryProposalUseCase,
     listBackgroundJobsUseCase,
     getBackgroundJobUseCase,
     cancelBackgroundJobUseCase,

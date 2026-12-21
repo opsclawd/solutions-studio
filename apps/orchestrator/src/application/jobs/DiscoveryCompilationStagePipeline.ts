@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import {
   ArchivedScopeMutationError,
   createContextManifestId,
+  createDiscoverySessionId,
   createSourceRevisionId,
   CrossScopeOwnershipError,
   DomainError,
@@ -17,6 +18,7 @@ import type {
 } from '../use-cases/product/ContextAssemblyUseCases.js';
 import type { CompileRequirementsUseCase } from '../use-cases/CompileRequirementsUseCase.js';
 import type { AnalyzeDiscoveryGapsUseCase } from '../use-cases/AnalyzeDiscoveryGapsUseCase.js';
+import type { GenerateClarificationProposalsUseCase } from '../use-cases/GenerateClarificationProposalsUseCase.js';
 import { IncompleteCompilationContextError } from '../use-cases/CompileRequirementsErrors.js';
 import type {
   IJobStagePipeline,
@@ -80,9 +82,14 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
       stageOrder: 2
     },
     {
+      stageKey: 'generate-clarification-proposals',
+      stageLabel: 'Generate contextual clarification proposals',
+      stageOrder: 3
+    },
+    {
       stageKey: 'finalize-session-snapshot',
       stageLabel: 'Finalize discovery session snapshot',
-      stageOrder: 3
+      stageOrder: 4
     }
   ]);
 
@@ -91,7 +98,8 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
     private readonly assembleContextUseCase: AssembleProductContextUseCase,
     private readonly getContextManifestUseCase: GetContextManifestUseCase,
     private readonly compileRequirementsUseCase: CompileRequirementsUseCase,
-    private readonly analyzeDiscoveryGapsUseCase?: AnalyzeDiscoveryGapsUseCase
+    private readonly analyzeDiscoveryGapsUseCase?: AnalyzeDiscoveryGapsUseCase,
+    private readonly generateClarificationProposalsUseCase?: GenerateClarificationProposalsUseCase
   ) {}
 
   async executeStage(
@@ -427,6 +435,62 @@ export class DiscoveryCompilationStagePipeline implements IJobStagePipeline {
         }),
         resultRefs,
         summary: `Analyzed cross-source gaps: ${analysis.blockerCount} blocker(s), ${analysis.advisoryCount} advisory (${analysis.createdCount} created, ${analysis.supersededCount} superseded)`
+      };
+    }
+
+    if (stage.stageKey === 'generate-clarification-proposals') {
+      if (job.scope.kind === 'product' || !this.generateClarificationProposalsUseCase) {
+        return {
+          kind: 'completed',
+          outputDigest: sha256Json({
+            stage: stage.stageKey,
+            skipped: true,
+            scopeKind: job.scope.kind
+          }),
+          resultRefs: [],
+          summary: 'Clarification proposal generation skipped for product-scoped discovery'
+        };
+      }
+
+      await context.reportProgress(
+        'Generating grouped contextual clarification proposals and remediation paths'
+      );
+
+      const manifestRef =
+        job.checkpoints.flatMap((c) => c.resultRefs).find((r) => r.kind === 'context-manifest') ??
+        (job.inputManifest.contextManifestId
+          ? { kind: 'context-manifest' as const, id: job.inputManifest.contextManifestId }
+          : undefined);
+
+      const cfg = job.inputManifest.compilationConfig;
+      const generated = await this.generateClarificationProposalsUseCase.execute({
+        scope: job.scope,
+        ...(job.sessionId ? { sessionId: createDiscoverySessionId(job.sessionId) } : {}),
+        ...(manifestRef ? { contextManifestId: createContextManifestId(manifestRef.id) } : {}),
+        ...(cfg?.confirmedDesignObservations
+          ? { confirmedDesignObservations: cfg.confirmedDesignObservations }
+          : {}),
+        actorId: job.createdBy
+      });
+
+      const resultRefs: JobResultReference[] = [
+        ...generated.proposals.map((p) => ({
+          kind: 'decision-batch' as const,
+          id: p.id,
+          digest: p.inputDigest,
+          label: `Clarification proposal (${p.status})`
+        }))
+      ];
+
+      return {
+        kind: 'completed',
+        outputDigest: sha256Json({
+          stage: stage.stageKey,
+          proposalIds: generated.proposals.map((p) => p.id),
+          remediationPathIds: generated.remediationPaths.map((r) => r.id)
+        }),
+        resultRefs,
+        summary: `Generated ${generated.createdCount} clarification proposal(s) (${generated.reusedCount} reused, ${generated.supersededCount} superseded, ${generated.remediationPaths.length} remediation path(s))`
       };
     }
 

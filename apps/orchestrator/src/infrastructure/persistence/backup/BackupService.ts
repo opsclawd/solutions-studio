@@ -48,6 +48,8 @@ export const BACKUP_TABLES = [
   'requirements',
   'requirement_revisions',
   'candidate_findings',
+  'clarification_proposals',
+  'clarification_remediation_paths',
   'reconciliation_records',
   'baselines',
   'policy_constraints',

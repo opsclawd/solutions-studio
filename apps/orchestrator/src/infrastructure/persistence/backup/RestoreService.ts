@@ -167,6 +167,8 @@ export class RestoreService {
         DELETE FROM policy_constraints;
         DELETE FROM baselines;
         DELETE FROM reconciliation_records;
+        DELETE FROM clarification_remediation_paths;
+        DELETE FROM clarification_proposals;
         DELETE FROM candidate_findings;
         DELETE FROM requirement_revisions;
         DELETE FROM requirements;
@@ -731,6 +733,132 @@ export class RestoreService {
             row.version ?? 1,
             row.product_id ?? LEGACY_PRODUCT_ID,
             row.initiative_id ?? LEGACY_INITIATIVE_ID
+          ]
+        );
+      }
+
+      // 6b. clarification_proposals
+      for (const row of await loadRows('clarification_proposals')) {
+        await tx.query(
+          `INSERT INTO clarification_proposals (
+             id, version, product_id, initiative_id, session_id,
+             context_manifest_id, context_manifest_hash, input_digest, group_key,
+             status, authority_class, requires_founder_decision,
+             finding_ids, finding_stable_keys, affected_requirement_revision_ids,
+             affected_scope_summary, question, why_material, alternatives,
+             recommended_alternative_id, recommendation_rationale, recommendation_tradeoffs,
+             recommendation_status, evidence, established_facts, explicit_assumptions,
+             is_design_related, design_resolution_impact, design_references,
+             generation_provenance, priority_rank, supersedes_proposal_id,
+             superseded_by_proposal_id, stale_reason, selected_alternative_id,
+             modified_decision_content, decision_rationale, answered_by, answered_at,
+             created_by, created_at, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12,
+             $13, $14, $15,
+             $16, $17, $18, $19,
+             $20, $21, $22,
+             $23, $24, $25, $26,
+             $27, $28, $29,
+             $30, $31, $32,
+             $33, $34, $35,
+             $36, $37, $38, $39,
+             $40, $41, $42
+           );`,
+          [
+            row.id,
+            row.version ?? 1,
+            row.product_id,
+            row.initiative_id,
+            row.session_id ?? null,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            row.input_digest,
+            row.group_key,
+            row.status,
+            row.authority_class,
+            row.requires_founder_decision,
+            jsonCol(row.finding_ids),
+            row.finding_stable_keys !== null && row.finding_stable_keys !== undefined
+              ? jsonCol(row.finding_stable_keys)
+              : null,
+            jsonCol(row.affected_requirement_revision_ids),
+            row.affected_scope_summary,
+            row.question,
+            row.why_material,
+            jsonCol(row.alternatives),
+            row.recommended_alternative_id,
+            row.recommendation_rationale,
+            jsonCol(row.recommendation_tradeoffs),
+            row.recommendation_status,
+            jsonCol(row.evidence),
+            jsonCol(row.established_facts),
+            jsonCol(row.explicit_assumptions),
+            row.is_design_related,
+            row.design_resolution_impact ?? null,
+            jsonCol(row.design_references),
+            row.generation_provenance !== null && row.generation_provenance !== undefined
+              ? jsonCol(row.generation_provenance)
+              : null,
+            row.priority_rank ?? null,
+            row.supersedes_proposal_id ?? null,
+            row.superseded_by_proposal_id ?? null,
+            row.stale_reason ?? null,
+            row.selected_alternative_id ?? null,
+            row.modified_decision_content ?? null,
+            row.decision_rationale ?? null,
+            row.answered_by ?? null,
+            row.answered_at ?? null,
+            row.created_by,
+            row.created_at,
+            row.updated_at
+          ]
+        );
+      }
+
+      // 6c. clarification_remediation_paths
+      for (const row of await loadRows('clarification_remediation_paths')) {
+        await tx.query(
+          `INSERT INTO clarification_remediation_paths (
+             id, product_id, initiative_id, session_id,
+             context_manifest_id, context_manifest_hash, input_digest,
+             finding_id, finding_stable_key, remediation_kind, status,
+             action_required, rationale, missing_evidence, evidence, design_references,
+             superseded_by_remediation_path_id, resolved_at, resolution_reason,
+             created_by, created_at, updated_at
+           ) VALUES (
+             $1, $2, $3, $4,
+             $5, $6, $7,
+             $8, $9, $10, $11,
+             $12, $13, $14, $15, $16,
+             $17, $18, $19,
+             $20, $21, $22
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.session_id ?? null,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            row.input_digest,
+            row.finding_id,
+            row.finding_stable_key ?? null,
+            row.remediation_kind,
+            row.status,
+            row.action_required,
+            row.rationale,
+            jsonCol(row.missing_evidence),
+            jsonCol(row.evidence),
+            jsonCol(row.design_references),
+            row.superseded_by_remediation_path_id ?? null,
+            row.resolved_at ?? null,
+            row.resolution_reason ?? null,
+            row.created_by,
+            row.created_at,
+            row.updated_at
           ]
         );
       }

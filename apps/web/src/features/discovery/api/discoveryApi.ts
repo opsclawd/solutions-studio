@@ -4,13 +4,16 @@ import type {
   BackgroundJobDetailResponseDto,
   BackgroundJobDto,
   CancelBackgroundJobRequestDto,
+  ClarificationProposalDto,
   CompileDiscoverySessionRequestDto,
   CompileDiscoverySessionResponseDto,
   DiscoverySessionDetailResponseDto,
   DiscoverySessionStatusDto,
+  GenerateClarificationProposalsResponseDto,
   JobKindDto,
   JobStatusDto,
   ListBackgroundJobsResponseDto,
+  ListClarificationProposalsResponseDto,
   ListDiscoverySessionsResponseDto,
   ResumeBackgroundJobRequestDto,
   StartDiscoverySessionRequestDto,
@@ -103,6 +106,34 @@ export async function analyzeDiscoverySession(
     }
   );
 }
+
+export async function generateDiscoveryProposals(
+  productId: string,
+  sessionId: string,
+  initiativeId?: string
+): Promise<GenerateClarificationProposalsResponseDto> {
+  return apiClient<GenerateClarificationProposalsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/proposals/generate`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
+    }
+  );
+}
+
+export async function listDiscoveryProposals(
+  productId: string,
+  sessionId: string,
+  initiativeId?: string
+): Promise<ListClarificationProposalsResponseDto> {
+  return apiClient<ListClarificationProposalsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/proposals`,
+    { scope: { productId, ...(initiativeId ? { initiativeId } : {}) } }
+  );
+}
+
+export type { ClarificationProposalDto };
 
 export async function listBackgroundJobs(
   productId: string,

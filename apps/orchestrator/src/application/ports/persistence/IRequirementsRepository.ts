@@ -58,6 +58,10 @@ import type {
   DesignArtifactId,
   DesignArtifactRevision,
   DesignArtifactRevisionId,
+  ClarificationProposal,
+  ClarificationProposalId,
+  DiscoverySessionId,
+  NonDecisionRemediationPath,
   LegacyScopeMigrationPlan
 } from '@solutions-studio/domain';
 import type {
@@ -581,6 +585,25 @@ export interface IRequirementsRepository {
     productId: ProductId | string,
     filter?: ListContextManifestsFilter
   ): Promise<readonly ContextManifest[]>;
+  saveClarificationProposal(proposal: ClarificationProposal): Promise<void>;
+  updateClarificationProposal(
+    proposal: ClarificationProposal,
+    expectedVersion?: number
+  ): Promise<void>;
+  getClarificationProposal(
+    id: ClarificationProposalId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<ClarificationProposal | undefined>;
+  listClarificationProposals(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId; readonly includeHistory?: boolean }
+  ): Promise<readonly ClarificationProposal[]>;
+  saveClarificationRemediationPath(path: NonDecisionRemediationPath): Promise<void>;
+  updateClarificationRemediationPath(path: NonDecisionRemediationPath): Promise<void>;
+  listClarificationRemediationPaths(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId; readonly includeResolved?: boolean }
+  ): Promise<readonly NonDecisionRemediationPath[]>;
   withBacklogExportLock?<T>(
     key: {
       provider: string;

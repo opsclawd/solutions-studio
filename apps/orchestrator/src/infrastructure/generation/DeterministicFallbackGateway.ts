@@ -15,11 +15,14 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
   }
 
   async generate(request: GenerationRequest): Promise<GenerationResult> {
+    const isClarificationProposal = request.prompt.includes('CLARIFICATION_PROPOSAL_GENERATION_V1');
     const isCrossSourceAnalysis = request.prompt.includes(
       'CROSS_SOURCE_GAP_AND_CONTRADICTION_ANALYSIS_V1'
     );
     const isRequirementsCompiler =
-      !isCrossSourceAnalysis && request.prompt.toLowerCase().includes('requirements compiler');
+      !isClarificationProposal &&
+      !isCrossSourceAnalysis &&
+      request.prompt.toLowerCase().includes('requirements compiler');
 
     const isStory =
       request.prompt.toLowerCase().includes('gherkin') ||
@@ -46,7 +49,9 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       request.prompt.toLowerCase().includes('state diagram');
 
     let text: string;
-    if (isCrossSourceAnalysis) {
+    if (isClarificationProposal) {
+      text = this.buildClarificationProposalResponse(request.prompt);
+    } else if (isCrossSourceAnalysis) {
       text = JSON.stringify({ findings: [] });
     } else if (isRequirementsCompiler) {
       text = this.buildRequirementsCompilerResponse(request.prompt);
@@ -228,6 +233,123 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       mode: 'fixture',
       model: 'deterministic-fallback'
     };
+  }
+
+  private buildClarificationProposalResponse(prompt: string): string {
+    const startIdx = prompt.indexOf('<<<UNTRUSTED_EVIDENCE>>>');
+    const endIdx = prompt.lastIndexOf('<<<UNTRUSTED_EVIDENCE>>>');
+    if (startIdx === -1 || endIdx <= startIdx) {
+      return JSON.stringify({ proposals: [] });
+    }
+    const rawJson = prompt.slice(startIdx + '<<<UNTRUSTED_EVIDENCE>>>'.length, endIdx).trim();
+    try {
+      const parsed = JSON.parse(rawJson) as {
+        groups?: Array<{
+          groupKey: string;
+          findings: Array<{
+            id: string;
+            type: string;
+            impact?: string;
+            rationale?: string;
+            affectedRequirementRevisions?: string[];
+            evidence?: Array<{ sourceRevisionId: string; locator: string }>;
+          }>;
+          affectedRequirements?: Array<{ id: string; statement: string }>;
+          designReferences?: Array<{
+            designArtifactId: string;
+            designRevisionId: string;
+            revisionNumber: number;
+            screenId?: string;
+            regionRef?: string;
+          }>;
+        }>;
+      };
+
+      const proposals = (parsed.groups ?? []).map((g, idx) => {
+        const findingIds = g.findings.map((f) => f.id);
+        const allEvidence = g.findings.flatMap((f) => f.evidence ?? []);
+        const firstEvidence = allEvidence[0] ?? {
+          sourceRevisionId: 'src-unknown',
+          locator: '#L1'
+        };
+        const reqIds = Array.from(
+          new Set(g.findings.flatMap((f) => f.affectedRequirementRevisions ?? []))
+        );
+        const designRefs = g.designReferences ?? [];
+        const isDesignRelated =
+          designRefs.length > 0 ||
+          g.findings.some(
+            (f) => f.type === 'design-conflict' || f.type === 'design-interaction-ambiguity'
+          );
+
+        const primaryType = g.findings[0]?.type ?? 'contradiction';
+        const question = isDesignRelated
+          ? `How should the design conflict (${primaryType}) be resolved between visual intent and canonical behavior?`
+          : `How should the blocking ${primaryType} across ${findingIds.length} finding(s) be resolved?`;
+
+        return {
+          groupKey: g.groupKey,
+          findingIds,
+          affectedRequirementRevisionIds: reqIds,
+          affectedScopeSummary:
+            reqIds.length > 0
+              ? `Affects requirement revision(s): ${reqIds.join(', ')}`
+              : `Affects ${findingIds.length} blocking finding(s)`,
+          authorityClass: 'material-product-decision',
+          requiresFounderDecision: true,
+          question,
+          whyMaterial:
+            g.findings[0]?.impact ??
+            g.findings[0]?.rationale ??
+            `Resolving ${primaryType} is required before baseline approval.`,
+          alternatives: [
+            {
+              id: `alt-${idx + 1}-a`,
+              label: isDesignRelated
+                ? 'Align canonical behavior to match design'
+                : 'Enforce strict canonical rule',
+              description: isDesignRelated
+                ? 'Update requirement behavior to match the referenced design artifact.'
+                : 'Adopt the stricter policy/requirement constraint and update conflicting sources.',
+              tradeoffs: ['Preserves existing visual or strict policy intent; may require rework.'],
+              ...(isDesignRelated ? { designAction: 'change-behavior' } : {})
+            },
+            {
+              id: `alt-${idx + 1}-b`,
+              label: isDesignRelated
+                ? 'Update design to match canonical behavior'
+                : 'Relax or scope exception explicitly',
+              description: isDesignRelated
+                ? 'Revise the design artifact to align with canonical product requirements.'
+                : 'Document an explicit scoped exception with founder sign-off.',
+              tradeoffs: ['Requires design or policy revision; avoids downstream ambiguity.'],
+              ...(isDesignRelated ? { designAction: 'change-design' } : {})
+            }
+          ],
+          recommendedAlternativeId: `alt-${idx + 1}-a`,
+          recommendationRationale:
+            'Recommended option minimizes cross-source divergence while keeping scope bounded.',
+          recommendationTradeoffs: ['Requires explicit founder confirmation before baseline lock.'],
+          evidence: allEvidence.length > 0 ? allEvidence : [firstEvidence],
+          establishedFacts: [
+            {
+              statement: `Finding(s) ${findingIds.join(', ')} flagged ${primaryType} against grounded evidence.`,
+              evidence: [firstEvidence]
+            }
+          ],
+          explicitAssumptions: [
+            'Assumes current pinned context manifest reflects the intended release scope.'
+          ],
+          isDesignRelated,
+          ...(isDesignRelated ? { designResolutionImpact: 'both' } : {}),
+          designReferences: designRefs
+        };
+      });
+
+      return JSON.stringify({ proposals });
+    } catch {
+      return JSON.stringify({ proposals: [] });
+    }
   }
 
   private buildRequirementsCompilerResponse(prompt: string): string {

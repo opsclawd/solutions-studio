@@ -11,7 +11,10 @@ import type { IAuthorizationPolicy } from '../../application/ports/identity/IAut
 import type {
   AnalyzeDiscoverySessionUseCase,
   CompileDiscoverySessionUseCase,
+  GenerateDiscoveryProposalsUseCase,
+  GetDiscoveryProposalUseCase,
   GetDiscoverySessionUseCase,
+  ListDiscoveryProposalsUseCase,
   ListDiscoverySessionsUseCase,
   StartDiscoverySessionUseCase
 } from '../../application/use-cases/discovery/DiscoverySessionUseCases.js';
@@ -23,6 +26,9 @@ export interface DiscoverySessionsRoutesOptions {
   readonly listDiscoverySessionsUseCase: ListDiscoverySessionsUseCase;
   readonly getDiscoverySessionUseCase: GetDiscoverySessionUseCase;
   readonly analyzeDiscoverySessionUseCase?: AnalyzeDiscoverySessionUseCase;
+  readonly generateDiscoveryProposalsUseCase?: GenerateDiscoveryProposalsUseCase;
+  readonly listDiscoveryProposalsUseCase?: ListDiscoveryProposalsUseCase;
+  readonly getDiscoveryProposalUseCase?: GetDiscoveryProposalUseCase;
   readonly authorizer?: IAuthorizationPolicy;
 }
 
@@ -33,6 +39,12 @@ const ProductParamsSchema = z.object({
 const SessionParamsSchema = z.object({
   productId: z.string().min(1),
   sessionId: z.string().min(1)
+});
+
+const ProposalParamsSchema = z.object({
+  productId: z.string().min(1),
+  sessionId: z.string().min(1),
+  proposalId: z.string().min(1)
 });
 
 const ListQuerySchema = z.object({
@@ -241,6 +253,59 @@ export async function discoverySessionsRoutes(
           blockerCount: result.blockerCount,
           advisoryCount: result.advisoryCount
         });
+      }
+    );
+  }
+
+  if (options.generateDiscoveryProposalsUseCase) {
+    const generateProposalsUseCase = options.generateDiscoveryProposalsUseCase;
+    app.post(
+      '/api/products/:productId/discovery-sessions/:sessionId/proposals/generate',
+      async (request, reply) => {
+        if (options.authorizer) {
+          options.authorizer.authorize(request.actor!, 'product:manage');
+        }
+        const params = SessionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const result = await generateProposalsUseCase.execute({
+          productId: params.productId,
+          sessionId: params.sessionId,
+          actor: request.actor!
+        });
+        return reply.status(200).send(result);
+      }
+    );
+  }
+
+  if (options.listDiscoveryProposalsUseCase) {
+    const listProposalsUseCase = options.listDiscoveryProposalsUseCase;
+    app.get(
+      '/api/products/:productId/discovery-sessions/:sessionId/proposals',
+      async (request, reply) => {
+        const params = SessionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const result = await listProposalsUseCase.execute({
+          productId: params.productId,
+          sessionId: params.sessionId
+        });
+        return reply.status(200).send(result);
+      }
+    );
+  }
+
+  if (options.getDiscoveryProposalUseCase) {
+    const getProposalUseCase = options.getDiscoveryProposalUseCase;
+    app.get(
+      '/api/products/:productId/discovery-sessions/:sessionId/proposals/:proposalId',
+      async (request, reply) => {
+        const params = ProposalParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, params.productId);
+        const result = await getProposalUseCase.execute({
+          productId: params.productId,
+          sessionId: params.sessionId,
+          proposalId: params.proposalId
+        });
+        return reply.status(200).send(result);
       }
     );
   }
