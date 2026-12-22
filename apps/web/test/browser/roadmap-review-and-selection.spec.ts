@@ -1,10 +1,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
+
+const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 function seedActiveRepository(productId: string, repoId: string, repositorySlug: string): void {
   const repoDir = path.resolve(
-    __dirname,
+    CURRENT_DIR,
     '../../../orchestrator/.review-fixture-store/registered-repositories'
   );
   mkdirSync(repoDir, { recursive: true });
