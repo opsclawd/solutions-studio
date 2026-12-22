@@ -28,7 +28,7 @@ test.describe('Product Architecture Policy Panel', () => {
     await panel.getByLabel('Founder approval rationale').fill('Approved greenfield baseline');
     await panel.getByRole('button', { name: 'Approve Revision' }).click();
     await expect(panel.getByTestId('policy-revision-1')).toContainText('Founder Approved');
-    await expect(panel.getByTestId('effective-policy-status')).toContainText('resolved');
+    await expect(panel.getByTestId('effective-policy-status')).toContainText('Effective: r1');
 
     // Create v2 draft and approve to supersede v1
     await panel.getByRole('button', { name: 'New Draft Revision' }).click();
