@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   computeCandidateDigest,
+  createAuthenticatedActor,
   EPIC_COMPILATION_STAGES,
   evaluateEpicCompilationReadiness,
   isBlockingCandidateFinding,
@@ -14,8 +15,14 @@ import {
   type JobResultReference,
   type TypedJobFailure
 } from '@solutions-studio/domain';
+import type { IBackgroundJobRepository } from '../ports/persistence/IBackgroundJobRepository.js';
 import type { IEpicCompilationRepository } from '../ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
+import type { CompileEpicBehavioralSpecUseCase } from '../use-cases/epic-compilation/CompileEpicBehavioralSpecUseCase.js';
+import {
+  evaluateBehavioralSpecLiveReports,
+  loadBehavioralSpecLiveInputs
+} from '../use-cases/epic-compilation/resolveBehavioralSpecLiveState.js';
 import type { GetAuthorityBundleUseCase } from '../use-cases/GetAuthorityBundleUseCase.js';
 import type { GetEngineeringHandoffBundleUseCase } from '../use-cases/GetEngineeringHandoffBundleUseCase.js';
 import type { GetStoriesUseCase } from '../use-cases/GetStoriesUseCase.js';
@@ -34,6 +41,8 @@ function sha256(value: unknown): string {
 export interface EpicCompilationStagePipelineDeps {
   readonly epicCompilationRepo: IEpicCompilationRepository;
   readonly requirementsRepo: IRequirementsRepository;
+  readonly jobRepo?: IBackgroundJobRepository;
+  readonly compileEpicBehavioralSpecUseCase?: CompileEpicBehavioralSpecUseCase;
   readonly getAuthorityBundleUseCase: GetAuthorityBundleUseCase;
   readonly getEngineeringHandoffBundleUseCase: GetEngineeringHandoffBundleUseCase;
   readonly getStoriesUseCase: GetStoriesUseCase;
@@ -318,10 +327,141 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       });
     }
 
+    let specSummary = candidate.inputManifest.approvedBaselineId
+      ? `Bound approved baseline '${candidate.inputManifest.approvedBaselineId}' and authority bundle`
+      : 'Compiled unapproved scope spec (baseline approval pending)';
+    let specDigest = 'no-spec';
+
+    const target = candidate.inputManifest.target;
+    const isUnverifiedBrownfieldTarget =
+      target.mode === 'registered-execution' &&
+      (!target.repositorySnapshotId ||
+        !target.commitSha ||
+        !target.repositorySnapshotManifestDigest);
+
+    if (isUnverifiedBrownfieldTarget) {
+      specSummary =
+        'Deferred behavioral spec compilation (brownfield target missing verified repository snapshot)';
+    } else if (this.deps.compileEpicBehavioralSpecUseCase) {
+      const existingLatestSpec =
+        await this.deps.epicCompilationRepo.getLatestBehavioralSpecRevision(
+          candidate.id,
+          candidate.productId
+        );
+      let canReuseApprovedSpec = false;
+      if (existingLatestSpec && existingLatestSpec.status === 'APPROVED') {
+        const liveSpecInputs = await loadBehavioralSpecLiveInputs({
+          candidate,
+          requirementsRepo: this.deps.requirementsRepo,
+          jobRepo: this.deps.jobRepo,
+          epicCompilationRepo: this.deps.epicCompilationRepo
+        });
+        const reports = evaluateBehavioralSpecLiveReports({
+          spec: existingLatestSpec,
+          live: liveSpecInputs
+        });
+        canReuseApprovedSpec = !reports.staleness.isStale;
+      }
+
+      if (canReuseApprovedSpec && existingLatestSpec) {
+        specDigest = existingLatestSpec.specContentDigest;
+        refs.push({
+          kind: 'epic-behavioral-spec',
+          id: existingLatestSpec.id,
+          digest: existingLatestSpec.specContentDigest,
+          revision: existingLatestSpec.revisionNumber
+        });
+        specSummary = `Reused founder-approved behavioral spec rev ${existingLatestSpec.revisionNumber}`;
+      } else {
+        const pipelineActor = createAuthenticatedActor({
+          id: candidate.createdBy,
+          name: 'Epic Compilation Pipeline',
+          actorType: 'system',
+          capabilities: ['product:manage']
+        });
+        const specResult = await this.deps.compileEpicBehavioralSpecUseCase.execute({
+          productId: candidate.productId,
+          initiativeId: candidate.initiativeId,
+          candidateId: candidate.id,
+          actor: pipelineActor
+        });
+        specDigest = specResult.specRevision.specContentDigest;
+        refs.push({
+          kind: 'epic-behavioral-spec',
+          id: specResult.specRevision.id,
+          digest: specResult.specRevision.specContentDigest,
+          revision: specResult.specRevision.revisionNumber
+        });
+        specSummary = `Compiled behavioral spec rev ${specResult.specRevision.revisionNumber} (${specResult.specRevision.status})`;
+
+        if (specResult.specRevision.status === 'PENDING_DECISIONS') {
+          const now = nowInstant();
+          const waitingReason = `Behavioral specification '${specResult.specRevision.id}' has unresolved material findings or decisions requiring founder resolution`;
+          const outputDigest = sha256({
+            stageKey: stage.stageKey,
+            stageInputDigest,
+            authorityDigest,
+            specDigest,
+            waiting: 'waiting-for-decision'
+          });
+
+          await this.deps.epicCompilationRepo.commitStageOutputFenced({
+            stageOutputId: `ecso-${randomUUID()}` as never,
+            candidateId: candidate.id,
+            productId: candidate.productId,
+            initiativeId: candidate.initiativeId,
+            attemptId: context.attemptId,
+            stageKey: stage.stageKey as EpicCompilationStageKey,
+            stageOrder: stage.stageOrder,
+            stageInputDigest,
+            outputDigest,
+            status: 'waiting-for-decision',
+            resultRefs: refs,
+            summary: waitingReason,
+            now
+          });
+
+          const readiness = evaluateEpicCompilationReadiness({
+            inputManifest: candidate.inputManifest,
+            behavioralSpecState: {
+              exists: true,
+              isApproved: false,
+              isStale: specResult.staleness.isStale,
+              staleReasons: specResult.staleness.reasons.map((r) => r.message),
+              openFindingsCount: specResult.specRevision.linkedFindingIds.length,
+              unacceptedAssumptionsCount: specResult.specRevision.assumptions.filter(
+                (a) => a.status !== 'accepted-by-founder'
+              ).length,
+              readinessBlockerMessages: specResult.readiness.blockers.map((b) => b.message)
+            },
+            evaluatedAt: now
+          });
+
+          await this.deps.epicCompilationRepo.transitionCandidateWaitingFenced({
+            candidateId: candidate.id,
+            productId: candidate.productId,
+            attemptId: context.attemptId,
+            lifecycleStatus: 'waiting-for-decision',
+            readiness,
+            now
+          });
+
+          return {
+            kind: 'waiting-for-decision',
+            outputDigest,
+            waitingReason,
+            resultRefs: refs,
+            summary: waitingReason
+          };
+        }
+      }
+    }
+
     const outputDigest = sha256({
       stageKey: stage.stageKey,
       stageInputDigest,
       authorityDigest,
+      specDigest,
       pinnedSources: candidate.inputManifest.pinnedSourceRevisions.length,
       pinnedDecisions: candidate.inputManifest.pinnedDecisionRevisions.length
     });
@@ -332,9 +472,7 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       stageInputDigest,
       outputDigest,
       resultRefs: refs,
-      summary: candidate.inputManifest.approvedBaselineId
-        ? `Bound approved baseline '${candidate.inputManifest.approvedBaselineId}' and authority bundle`
-        : 'Compiled unapproved scope spec (baseline approval pending)',
+      summary: specSummary,
       context
     });
   }
@@ -774,6 +912,46 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       }
     }
 
+    const latestSpec = await this.deps.epicCompilationRepo.getLatestBehavioralSpecRevision(
+      updatedCandidate.id,
+      updatedCandidate.productId
+    );
+    let behavioralSpecState:
+      | {
+          readonly exists: boolean;
+          readonly isApproved: boolean;
+          readonly isStale: boolean;
+          readonly staleReasons?: readonly string[];
+          readonly openFindingsCount?: number;
+          readonly unacceptedAssumptionsCount?: number;
+          readonly readinessBlockerMessages?: readonly string[];
+        }
+      | undefined;
+
+    if (latestSpec) {
+      const liveSpecInputs = await loadBehavioralSpecLiveInputs({
+        candidate: updatedCandidate,
+        requirementsRepo: this.deps.requirementsRepo,
+        ...(this.deps.jobRepo ? { jobRepo: this.deps.jobRepo } : {}),
+        epicCompilationRepo: this.deps.epicCompilationRepo
+      });
+      const reports = evaluateBehavioralSpecLiveReports({
+        spec: latestSpec,
+        live: liveSpecInputs
+      });
+      behavioralSpecState = {
+        exists: true,
+        isApproved: latestSpec.status === 'APPROVED' && !reports.staleness.isStale,
+        isStale: reports.staleness.isStale,
+        staleReasons: reports.staleness.reasons.map((r) => r.message),
+        openFindingsCount: liveSpecInputs.findings.filter(isBlockingCandidateFinding).length,
+        unacceptedAssumptionsCount: latestSpec.assumptions.filter(
+          (a) => a.status !== 'accepted-by-founder'
+        ).length,
+        readinessBlockerMessages: reports.readiness.blockers.map((b) => b.message)
+      };
+    }
+
     const readiness = evaluateEpicCompilationReadiness({
       inputManifest: updatedCandidate.inputManifest,
       stages: updatedCandidate.stages,
@@ -787,6 +965,7 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
         : {}),
       ...(liveRepositoryState ? { liveRepositoryState } : {}),
       ...(handoffBundleCheck ? { handoffBundleCheck } : {}),
+      ...(behavioralSpecState ? { behavioralSpecState } : {}),
       evaluatedAt: now
     });
 

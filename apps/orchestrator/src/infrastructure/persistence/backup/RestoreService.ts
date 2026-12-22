@@ -157,6 +157,8 @@ export class RestoreService {
       await tx.exec(`
         DELETE FROM backlog_export_history;
         DELETE FROM backlog_export_mappings;
+        DELETE FROM epic_candidate_confirmed_observations;
+        DELETE FROM epic_behavioral_spec_revisions;
         DELETE FROM epic_compilation_stage_outputs;
         DELETE FROM epic_compilation_candidates;
         DELETE FROM initiative_roadmap_selections;
@@ -2397,6 +2399,61 @@ export class RestoreService {
             row.status,
             row.attempt_id,
             row.committed_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 45. epic_behavioral_spec_revisions (sort by revision_number ASC so supersedes_revision_id FK is satisfied)
+      const behavioralSpecRevisions = [...(await loadRows('epic_behavioral_spec_revisions'))].sort(
+        (a, b) => Number(a.revision_number) - Number(b.revision_number)
+      );
+      for (const row of behavioralSpecRevisions) {
+        await tx.query(
+          `INSERT INTO epic_behavioral_spec_revisions (
+             id, spec_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, authority_classification, planning_mode,
+             ui_applicability, spec_input_digest, spec_content_digest,
+             created_by, created_at, updated_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13,
+             $14, $15, $16, $17::jsonb
+           );`,
+          [
+            row.id,
+            row.spec_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.authority_classification,
+            row.planning_mode,
+            row.ui_applicability,
+            row.spec_input_digest,
+            row.spec_content_digest,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 46. epic_candidate_confirmed_observations
+      for (const row of await loadRows('epic_candidate_confirmed_observations')) {
+        await tx.query(
+          `INSERT INTO epic_candidate_confirmed_observations (
+             candidate_id, observation_id, product_id, confirmed_at, payload_json
+           ) VALUES ($1, $2, $3, $4, $5::jsonb);`,
+          [
+            row.candidate_id,
+            row.observation_id,
+            row.product_id,
+            row.confirmed_at,
             jsonCol(row.payload_json)
           ]
         );

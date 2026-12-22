@@ -91,7 +91,9 @@ export const BACKUP_TABLES = [
   'roadmap_approval_audit_records',
   'initiative_roadmap_selections',
   'epic_compilation_candidates',
-  'epic_compilation_stage_outputs'
+  'epic_compilation_stage_outputs',
+  'epic_behavioral_spec_revisions',
+  'epic_candidate_confirmed_observations'
 ] as const;
 
 export function resolveSafeBlobPath(baseDir: string, key: string): string {

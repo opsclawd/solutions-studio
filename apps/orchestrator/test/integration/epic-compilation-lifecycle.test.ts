@@ -16,6 +16,9 @@ import {
   createProductId,
   createRegisteredRepository,
   createRepositoryContextSnapshot,
+  createRequirementId,
+  createRequirementRevision,
+  createRequirementRevisionId,
   createRequirementsBaseline,
   createRequirementsBaselineId,
   createReviewerId,
@@ -308,12 +311,34 @@ describe('Epic compilation durable lifecycle integration (#139)', () => {
       productId: createProductId('prod-1'),
       initiativeId: createInitiativeId('init-1')
     };
+    const capturedBaselineSrc = await repository.captureSourceRevision({
+      sourceId: createSourceId('src-retry-1'),
+      sourceType: 'knowledge-document',
+      markdownText: '# Retry Scope\n\nRetryable compilation must not duplicate outputs.\n',
+      actorId: createActorId('founder-1'),
+      scope,
+      title: 'Retry Scope'
+    });
+    const baselineReqRev = createRequirementRevision({
+      id: createRequirementRevisionId('reqrev-retry-1'),
+      requirementId: createRequirementId('REQ-RETRY-1'),
+      revision: 1,
+      statement: 'Retryable epic compilation must remain idempotent across lease expiry.',
+      category: 'business-rule',
+      origin: 'EXPLICIT',
+      reviewState: 'ACCEPTED',
+      resolutionState: 'CLEAR',
+      evidence: [{ sourceRevisionId: capturedBaselineSrc.revision.id, locator: 'line:1' as never }],
+      actorId: createActorId('founder-1'),
+      scope
+    });
+    await repository.saveRequirementRevision(baselineReqRev);
     const baselineId = createRequirementsBaselineId('base-epic-1');
     await repository.saveRequirementsBaseline(
       createRequirementsBaseline({
         id: baselineId,
         scope,
-        requirements: [],
+        requirements: [baselineReqRev],
         policyConstraints: [],
         createdBy: createReviewerId('founder-1'),
         createdAt: NOW
@@ -362,7 +387,10 @@ describe('Epic compilation durable lifecycle integration (#139)', () => {
     expect(detailRes.statusCode).toBe(200);
     const detail = detailRes.json<EpicCompilationCandidateDetailResponseDto>();
     expect(detail.job.status).toBe('succeeded');
-    expect(detail.candidate.lifecycleStatus).toBe('compiled-planning-only');
+    expect(detail.candidate.lifecycleStatus).toBe('compiled-blocked');
+    expect(detail.candidate.readiness.blockers.map((b) => b.code)).toContain(
+      'BEHAVIORAL_SPEC_NOT_APPROVED'
+    );
 
     // Verify no duplicate stage outputs or stories
     const storiesAfterFirst = await repository.listStories(baselineId, scope);
@@ -544,7 +572,17 @@ describe('Epic compilation durable lifecycle integration (#139)', () => {
       companionSourceRevisionId: capturedSrc.revision.id,
       manifestDigest: SHA256_A,
       sourceAttribution: { sourceTool: 'figma-export', externalRef: 'figma://file/1' },
-      assets: [],
+      assets: [
+        {
+          assetId: 'asset-darev-1',
+          relativePath: 'screens/checkout-v1.png',
+          mimeType: 'image/png',
+          assetRole: 'screenshot',
+          byteCount: 1024,
+          contentHash: SHA256_A,
+          objectKey: 'design/darev-1/screens/checkout-v1.png'
+        }
+      ],
       screens: [],
       createdAt: NOW,
       createdBy: 'founder-1'
@@ -600,7 +638,17 @@ describe('Epic compilation durable lifecycle integration (#139)', () => {
       companionSourceRevisionId: capturedSrc.revision.id,
       manifestDigest: digestV2,
       sourceAttribution: { sourceTool: 'figma-export', externalRef: 'figma://file/1' },
-      assets: [],
+      assets: [
+        {
+          assetId: 'asset-darev-2',
+          relativePath: 'screens/checkout-v2.png',
+          mimeType: 'image/png',
+          assetRole: 'screenshot',
+          byteCount: 1024,
+          contentHash: digestV2,
+          objectKey: 'design/darev-2/screens/checkout-v2.png'
+        }
+      ],
       screens: [],
       createdAt: createInstant('2026-12-22T12:05:00.000Z'),
       createdBy: 'founder-1'

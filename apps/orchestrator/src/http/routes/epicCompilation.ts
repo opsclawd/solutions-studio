@@ -2,13 +2,18 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { InvalidScopeError } from '@solutions-studio/domain';
 import {
+  ApproveEpicBehavioralSpecRequestDtoSchema,
   CancelEpicCompilationRequestDtoSchema,
+  CompileEpicBehavioralSpecRequestDtoSchema,
   RefreshAndResumeEpicCompilationRequestDtoSchema,
   RetryEpicCompilationRequestDtoSchema,
   StartEpicCompilationRequestDtoSchema
 } from '@solutions-studio/contracts';
 import type {
+  ApproveEpicBehavioralSpecUseCase,
   CancelEpicCompilationUseCase,
+  CompileEpicBehavioralSpecUseCase,
+  GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
   RefreshAndResumeEpicCompilationUseCase,
   RetryEpicCompilationUseCase,
@@ -21,6 +26,9 @@ export interface EpicCompilationRoutesOptions {
   readonly refreshAndResumeEpicCompilationUseCase: RefreshAndResumeEpicCompilationUseCase;
   readonly cancelEpicCompilationUseCase: CancelEpicCompilationUseCase;
   readonly retryEpicCompilationUseCase: RetryEpicCompilationUseCase;
+  readonly compileEpicBehavioralSpecUseCase?: CompileEpicBehavioralSpecUseCase;
+  readonly getEpicBehavioralSpecUseCase?: GetEpicBehavioralSpecUseCase;
+  readonly approveEpicBehavioralSpecUseCase?: ApproveEpicBehavioralSpecUseCase;
 }
 
 const InitiativeParamsSchema = z.object({
@@ -32,6 +40,13 @@ const CandidateParamsSchema = z.object({
   productId: z.string().min(1),
   initiativeId: z.string().min(1),
   candidateId: z.string().min(1)
+});
+
+const BehavioralSpecRevisionParamsSchema = z.object({
+  productId: z.string().min(1),
+  initiativeId: z.string().min(1),
+  candidateId: z.string().min(1),
+  revisionId: z.string().min(1)
 });
 
 function assertHeaderProductMatchesPath(request: FastifyRequest, productId: string): void {
@@ -196,4 +211,86 @@ export async function epicCompilationRoutes(
       });
     }
   );
+
+  if (
+    options.compileEpicBehavioralSpecUseCase &&
+    options.getEpicBehavioralSpecUseCase &&
+    options.approveEpicBehavioralSpecUseCase
+  ) {
+    const compileUseCase = options.compileEpicBehavioralSpecUseCase;
+    const getSpecUseCase = options.getEpicBehavioralSpecUseCase;
+    const approveSpecUseCase = options.approveEpicBehavioralSpecUseCase;
+
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/behavioral-spec/compile',
+      async (request, reply) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = CompileEpicBehavioralSpecRequestDtoSchema.parse(request.body ?? {});
+        const result = await compileUseCase.execute({
+          productId,
+          initiativeId,
+          candidateId,
+          actor: request.actor!,
+          ...(body.forceRecompile !== undefined ? { forceRecompile: body.forceRecompile } : {}),
+          ...(body.confirmedDesignObservations
+            ? { confirmedDesignObservations: body.confirmedDesignObservations }
+            : {})
+        });
+        return reply.code(result.reusedExisting ? 200 : 201).send(result);
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/behavioral-spec',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        return getSpecUseCase.getForCandidate({
+          productId,
+          initiativeId,
+          candidateId,
+          actor: request.actor!
+        });
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/behavioral-spec/revisions/:revisionId',
+      async (request) => {
+        const { productId, initiativeId, candidateId, revisionId } =
+          BehavioralSpecRevisionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, productId);
+        return getSpecUseCase.getRevision({
+          productId,
+          initiativeId,
+          candidateId,
+          revisionId,
+          actor: request.actor!
+        });
+      }
+    );
+
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/behavioral-spec/revisions/:revisionId/approve',
+      async (request) => {
+        const { productId, initiativeId, candidateId, revisionId } =
+          BehavioralSpecRevisionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, productId);
+        const body = ApproveEpicBehavioralSpecRequestDtoSchema.parse(request.body ?? {});
+        return approveSpecUseCase.execute({
+          productId,
+          initiativeId,
+          candidateId,
+          revisionId,
+          rationale: body.rationale,
+          actor: request.actor!
+        });
+      }
+    );
+  }
 }

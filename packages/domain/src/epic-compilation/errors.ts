@@ -36,3 +36,38 @@ export class EpicCompilationInvalidStateError extends DomainError {
     super(message);
   }
 }
+
+export class EpicBehavioralSpecNotFoundError extends DomainError {
+  constructor(
+    public readonly identifier: string,
+    public readonly productId?: string
+  ) {
+    super(
+      `Epic behavioral specification '${identifier}' not found` +
+        (productId ? ` in product '${productId}'` : '')
+    );
+  }
+}
+
+export class EpicBehavioralSpecValidationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class EpicBehavioralSpecApprovalBlockedError extends DomainError {
+  constructor(
+    public readonly specRevisionId: string,
+    public readonly reasons: readonly string[]
+  ) {
+    super(
+      `Epic behavioral specification '${specRevisionId}' cannot be approved: ${reasons.join('; ')}`
+    );
+  }
+}
+
+export class EpicBehavioralSpecAuthorityViolationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}

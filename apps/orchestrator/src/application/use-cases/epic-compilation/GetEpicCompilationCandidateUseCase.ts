@@ -7,6 +7,9 @@ import {
   type AuthenticatedActor,
   type BackgroundJob,
   type BackgroundJobAttempt,
+  type EpicBehavioralSpecReadinessReport,
+  type EpicBehavioralSpecRevision,
+  type EpicBehavioralSpecStalenessReport,
   type EpicCompilationCandidate,
   type EpicCompilationStageKey
 } from '@solutions-studio/domain';
@@ -18,6 +21,10 @@ import {
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
 import type { GetEngineeringHandoffBundleUseCase } from '../GetEngineeringHandoffBundleUseCase.js';
+import {
+  evaluateBehavioralSpecLiveReports,
+  loadBehavioralSpecLiveInputs
+} from './resolveBehavioralSpecLiveState.js';
 import { evaluateLiveCandidateReadiness } from './resolveEpicCompilationInputs.js';
 
 export interface EpicCompilationCandidateDetail {
@@ -25,6 +32,9 @@ export interface EpicCompilationCandidateDetail {
   readonly job: BackgroundJob;
   readonly attempts: readonly BackgroundJobAttempt[];
   readonly invalidatedStages: readonly EpicCompilationStageKey[];
+  readonly latestBehavioralSpec?: EpicBehavioralSpecRevision;
+  readonly behavioralSpecReadiness?: EpicBehavioralSpecReadinessReport;
+  readonly behavioralSpecStaleness?: EpicBehavioralSpecStalenessReport;
 }
 
 export class GetEpicCompilationCandidateUseCase {
@@ -72,9 +82,36 @@ export class GetEpicCompilationCandidateUseCase {
     const liveReadiness = await evaluateLiveCandidateReadiness({
       candidate,
       requirementsRepo: this.requirementsRepo,
+      epicCompilationRepo: this.epicCompilationRepo,
+      jobRepo: this.jobRepo,
       getEngineeringHandoffBundleUseCase: this.getEngineeringHandoffBundleUseCase,
       now: nowInstant()
     });
+
+    const latestSpec = await this.epicCompilationRepo.getLatestBehavioralSpecRevision(
+      candidate.id,
+      productId
+    );
+    let behavioralSpecReadiness: EpicBehavioralSpecReadinessReport | undefined;
+    let behavioralSpecStaleness: EpicBehavioralSpecStalenessReport | undefined;
+    let displayedLatestSpec: EpicBehavioralSpecRevision | undefined = latestSpec;
+    if (latestSpec) {
+      const liveSpecInputs = await loadBehavioralSpecLiveInputs({
+        candidate,
+        requirementsRepo: this.requirementsRepo,
+        jobRepo: this.jobRepo,
+        epicCompilationRepo: this.epicCompilationRepo
+      });
+      const reports = evaluateBehavioralSpecLiveReports({
+        spec: latestSpec,
+        live: liveSpecInputs
+      });
+      behavioralSpecReadiness = reports.readiness;
+      behavioralSpecStaleness = reports.staleness;
+      if (reports.staleness.isStale && latestSpec.status !== 'SUPERSEDED') {
+        displayedLatestSpec = Object.freeze({ ...latestSpec, status: 'STALE' as const });
+      }
+    }
 
     const invalidatedStages = candidate.stages
       .filter((s) => s.status === 'invalidated')
@@ -87,7 +124,10 @@ export class GetEpicCompilationCandidateUseCase {
       }),
       job,
       attempts,
-      invalidatedStages
+      invalidatedStages,
+      ...(displayedLatestSpec ? { latestBehavioralSpec: displayedLatestSpec } : {}),
+      ...(behavioralSpecReadiness ? { behavioralSpecReadiness } : {}),
+      ...(behavioralSpecStaleness ? { behavioralSpecStaleness } : {})
     };
   }
 }

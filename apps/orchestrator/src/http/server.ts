@@ -57,7 +57,10 @@ import { roadmapGenerationRoutes } from './routes/roadmapGeneration.js';
 import { roadmapReviewRoutes } from './routes/roadmapReview.js';
 import { epicCompilationRoutes } from './routes/epicCompilation.js';
 import type {
+  ApproveEpicBehavioralSpecUseCase,
   CancelEpicCompilationUseCase,
+  CompileEpicBehavioralSpecUseCase,
+  GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
   RefreshAndResumeEpicCompilationUseCase,
   RetryEpicCompilationUseCase,
@@ -406,6 +409,9 @@ export interface OrchestratorServerDependencies {
   readonly refreshAndResumeEpicCompilationUseCase?: RefreshAndResumeEpicCompilationUseCase;
   readonly cancelEpicCompilationUseCase?: CancelEpicCompilationUseCase;
   readonly retryEpicCompilationUseCase?: RetryEpicCompilationUseCase;
+  readonly compileEpicBehavioralSpecUseCase?: CompileEpicBehavioralSpecUseCase;
+  readonly getEpicBehavioralSpecUseCase?: GetEpicBehavioralSpecUseCase;
+  readonly approveEpicBehavioralSpecUseCase?: ApproveEpicBehavioralSpecUseCase;
 }
 
 export function buildServer(
@@ -1219,7 +1225,16 @@ export function buildServer(
       getEpicCompilationCandidateUseCase: deps.getEpicCompilationCandidateUseCase,
       refreshAndResumeEpicCompilationUseCase: deps.refreshAndResumeEpicCompilationUseCase,
       cancelEpicCompilationUseCase: deps.cancelEpicCompilationUseCase,
-      retryEpicCompilationUseCase: deps.retryEpicCompilationUseCase
+      retryEpicCompilationUseCase: deps.retryEpicCompilationUseCase,
+      ...(deps.compileEpicBehavioralSpecUseCase
+        ? { compileEpicBehavioralSpecUseCase: deps.compileEpicBehavioralSpecUseCase }
+        : {}),
+      ...(deps.getEpicBehavioralSpecUseCase
+        ? { getEpicBehavioralSpecUseCase: deps.getEpicBehavioralSpecUseCase }
+        : {}),
+      ...(deps.approveEpicBehavioralSpecUseCase
+        ? { approveEpicBehavioralSpecUseCase: deps.approveEpicBehavioralSpecUseCase }
+        : {})
     });
   }
 

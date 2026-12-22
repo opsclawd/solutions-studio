@@ -73,6 +73,10 @@ import {
   RoadmapEpicNotFoundError,
   RoadmapEpicNotExecutableError,
   ActiveEpicCompilationJobExistsError,
+  EpicBehavioralSpecApprovalBlockedError,
+  EpicBehavioralSpecAuthorityViolationError,
+  EpicBehavioralSpecNotFoundError,
+  EpicBehavioralSpecValidationError,
   EpicCompilationCandidateNotFoundError,
   EpicCompilationInvalidStateError,
   InitiativeSelectionConflictError,
@@ -2184,6 +2188,38 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 409,
       body: { code: 'EPIC_COMPILATION_INVALID_STATE', message: error.message }
+    };
+  }
+  if (error instanceof EpicBehavioralSpecNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_BEHAVIORAL_SPEC_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicBehavioralSpecValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_BEHAVIORAL_SPEC_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicBehavioralSpecApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_BEHAVIORAL_SPEC_APPROVAL_BLOCKED',
+        message: error.message,
+        details: { specRevisionId: error.specRevisionId, reasons: error.reasons }
+      }
+    };
+  }
+  if (error instanceof EpicBehavioralSpecAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_BEHAVIORAL_SPEC_AUTHORITY_VIOLATION', message: error.message }
     };
   }
   if (error instanceof MalformedRoadmapGenerationOutputError) {

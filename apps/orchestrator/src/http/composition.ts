@@ -143,7 +143,10 @@ import { PostgresEpicCompilationRepository } from '../infrastructure/persistence
 import { FilesystemEpicCompilationRepository } from '../infrastructure/persistence/filesystem/FilesystemEpicCompilationRepository.js';
 import { EpicCompilationStagePipeline } from '../application/jobs/EpicCompilationStagePipeline.js';
 import {
+  ApproveEpicBehavioralSpecUseCase,
   CancelEpicCompilationUseCase,
+  CompileEpicBehavioralSpecUseCase,
+  GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
   RefreshAndResumeEpicCompilationUseCase,
   RetryEpicCompilationUseCase,
@@ -436,6 +439,9 @@ export interface ComposedHttpServer {
   readonly refreshAndResumeEpicCompilationUseCase: RefreshAndResumeEpicCompilationUseCase;
   readonly cancelEpicCompilationUseCase: CancelEpicCompilationUseCase;
   readonly retryEpicCompilationUseCase: RetryEpicCompilationUseCase;
+  readonly compileEpicBehavioralSpecUseCase: CompileEpicBehavioralSpecUseCase;
+  readonly getEpicBehavioralSpecUseCase: GetEpicBehavioralSpecUseCase;
+  readonly approveEpicBehavioralSpecUseCase: ApproveEpicBehavioralSpecUseCase;
 }
 
 export function composeOrchestratorHttpServer(
@@ -951,9 +957,33 @@ export function composeOrchestratorHttpServer(
     featurePrioritizationPipeline,
     roadmapGenerationPipeline
   );
+  const compileEpicBehavioralSpecUseCase = new CompileEpicBehavioralSpecUseCase(
+    epicCompilationRepository,
+    repository,
+    jobRepository,
+    generationGateway,
+    getAuthorityBundleUseCase,
+    authorizer,
+    generateClarificationProposalsUseCase
+  );
+  const getEpicBehavioralSpecUseCase = new GetEpicBehavioralSpecUseCase(
+    epicCompilationRepository,
+    repository,
+    jobRepository,
+    authorizer
+  );
+  const approveEpicBehavioralSpecUseCase = new ApproveEpicBehavioralSpecUseCase(
+    epicCompilationRepository,
+    repository,
+    jobRepository,
+    baselineUseCase,
+    authorizer
+  );
   const epicCompilationPipeline = new EpicCompilationStagePipeline({
     epicCompilationRepo: epicCompilationRepository,
     requirementsRepo: repository,
+    jobRepo: jobRepository,
+    compileEpicBehavioralSpecUseCase,
     getAuthorityBundleUseCase,
     getEngineeringHandoffBundleUseCase,
     getStoriesUseCase,
@@ -1534,7 +1564,10 @@ export function composeOrchestratorHttpServer(
       getEpicCompilationCandidateUseCase,
       refreshAndResumeEpicCompilationUseCase,
       cancelEpicCompilationUseCase,
-      retryEpicCompilationUseCase
+      retryEpicCompilationUseCase,
+      compileEpicBehavioralSpecUseCase,
+      getEpicBehavioralSpecUseCase,
+      approveEpicBehavioralSpecUseCase
     },
     options.fastifyOptions
   );
@@ -1653,7 +1686,10 @@ export function composeOrchestratorHttpServer(
     getEpicCompilationCandidateUseCase,
     refreshAndResumeEpicCompilationUseCase,
     cancelEpicCompilationUseCase,
-    retryEpicCompilationUseCase
+    retryEpicCompilationUseCase,
+    compileEpicBehavioralSpecUseCase,
+    getEpicBehavioralSpecUseCase,
+    approveEpicBehavioralSpecUseCase
   };
 }
 

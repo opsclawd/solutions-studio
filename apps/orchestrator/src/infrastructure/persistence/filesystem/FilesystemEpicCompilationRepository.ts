@@ -5,12 +5,18 @@ import {
   ActiveEpicCompilationJobExistsError,
   applySelectiveInvalidationToCandidate,
   computeCandidateDigest,
+  createEpicCompilationInputManifest,
   createEpicCompilationStageOutputId,
+  EpicBehavioralSpecApprovalBlockedError,
+  EpicBehavioralSpecNotFoundError,
   EpicCompilationCandidateNotFoundError,
   IdempotencyConflictError,
   isActiveEpicCompilationLifecycleStatus,
   StaleJobAttemptError,
   type BackgroundJobId,
+  type ConfirmedDesignObservation,
+  type EpicBehavioralSpecRevision,
+  type EpicBehavioralSpecRevisionId,
   type EpicCompilationCandidate,
   type EpicCompilationCandidateId,
   type EpicCompilationLifecycleStatus,
@@ -20,7 +26,8 @@ import {
   type InitiativeId,
   type Instant,
   type JobAttemptId,
-  type ProductId
+  type ProductId,
+  type RequirementsBaselineId
 } from '@solutions-studio/domain';
 import {
   BackgroundJobNotFoundError,
@@ -64,6 +71,7 @@ async function writeJsonAtomic(filePath: string, value: unknown): Promise<void> 
 export class FilesystemEpicCompilationRepository implements IEpicCompilationRepository {
   private readonly candidatesDir: string;
   private readonly outputsDir: string;
+  private readonly behavioralSpecsDir: string;
   private mutex: Promise<void> = Promise.resolve();
 
   constructor(
@@ -72,6 +80,36 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
   ) {
     this.candidatesDir = path.join(baseDir, 'epic-compilation', 'candidates');
     this.outputsDir = path.join(baseDir, 'epic-compilation', 'stage-outputs');
+    this.behavioralSpecsDir = path.join(baseDir, 'epic-compilation', 'behavioral-specs');
+  }
+
+  private behavioralSpecFilePath(candidateId: string): string {
+    return path.join(this.behavioralSpecsDir, `${encodeURIComponent(candidateId)}.json`);
+  }
+
+  private confirmedObservationsFilePath(candidateId: string): string {
+    return path.join(
+      this.behavioralSpecsDir,
+      `${encodeURIComponent(candidateId)}.confirmed-observations.json`
+    );
+  }
+
+  private async readAllBehavioralSpecs(): Promise<EpicBehavioralSpecRevision[]> {
+    try {
+      const entries = await fs.readdir(this.behavioralSpecsDir);
+      const out: EpicBehavioralSpecRevision[] = [];
+      for (const entry of entries) {
+        if (!entry.endsWith('.json')) continue;
+        const list = await readJson<EpicBehavioralSpecRevision[]>(
+          path.join(this.behavioralSpecsDir, entry)
+        );
+        if (list) out.push(...list);
+      }
+      return out;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw err;
+    }
   }
 
   private withMutex<T>(fn: () => Promise<T>): Promise<T> {
@@ -477,5 +515,161 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       await writeJsonAtomic(this.candidatePath(next.id), next);
       return next;
     });
+  }
+
+  async updateCandidateBaselinePin(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly approvedBaselineId: RequirementsBaselineId;
+    readonly approvedBaselineDigest: string;
+    readonly now: Instant;
+  }): Promise<EpicCompilationCandidate> {
+    return this.withMutex(async () => {
+      const current = await this.getCandidate(input.candidateId, input.productId);
+      if (!current) {
+        throw new EpicCompilationCandidateNotFoundError(input.candidateId, input.productId);
+      }
+      const nextManifest = createEpicCompilationInputManifest({
+        ...current.inputManifest,
+        approvedBaselineId: input.approvedBaselineId,
+        approvedBaselineDigest: input.approvedBaselineDigest
+      });
+      const candidateDigest = computeCandidateDigest({
+        inputManifest: nextManifest,
+        stages: current.stages,
+        readiness: current.readiness
+      });
+      const next: EpicCompilationCandidate = Object.freeze({
+        ...current,
+        inputManifest: nextManifest,
+        candidateDigest,
+        updatedAt: input.now,
+        version: current.version + 1
+      });
+      await writeJsonAtomic(this.candidatePath(next.id), next);
+      return next;
+    });
+  }
+
+  async createBehavioralSpecRevision(
+    revision: EpicBehavioralSpecRevision
+  ): Promise<EpicBehavioralSpecRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.behavioralSpecFilePath(revision.candidateId);
+      const existing = (await readJson<EpicBehavioralSpecRevision[]>(filePath)) ?? [];
+      const updated = existing.map((item) => {
+        if (
+          revision.supersedesRevisionId &&
+          item.id === revision.supersedesRevisionId &&
+          item.productId === revision.productId
+        ) {
+          return Object.freeze({
+            ...item,
+            status: 'SUPERSEDED' as const,
+            authorityClassification: 'superseded-specification' as const,
+            updatedAt: revision.createdAt
+          });
+        }
+        return item;
+      });
+      updated.push(revision);
+      await writeJsonAtomic(filePath, updated);
+      return revision;
+    });
+  }
+
+  async getLatestBehavioralSpecRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicBehavioralSpecRevision | undefined> {
+    const items = await this.listBehavioralSpecRevisions(candidateId, productId);
+    return items[0];
+  }
+
+  async getBehavioralSpecRevision(
+    revisionId: EpicBehavioralSpecRevisionId,
+    productId: ProductId
+  ): Promise<EpicBehavioralSpecRevision | undefined> {
+    const all = await this.readAllBehavioralSpecs();
+    return all.find((item) => item.id === revisionId && item.productId === productId);
+  }
+
+  async listBehavioralSpecRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicBehavioralSpecRevision[]> {
+    const existing =
+      (await readJson<EpicBehavioralSpecRevision[]>(this.behavioralSpecFilePath(candidateId))) ??
+      [];
+    return existing
+      .filter((item) => item.productId === productId && item.candidateId === candidateId)
+      .sort((a, b) => b.revisionNumber - a.revisionNumber);
+  }
+
+  async approveBehavioralSpecRevision(input: {
+    readonly revisionId: EpicBehavioralSpecRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicBehavioralSpecRevision;
+  }): Promise<EpicBehavioralSpecRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.behavioralSpecFilePath(input.updatedRevision.candidateId);
+      const existing = (await readJson<EpicBehavioralSpecRevision[]>(filePath)) ?? [];
+      const idx = existing.findIndex(
+        (item) => item.id === input.revisionId && item.productId === input.productId
+      );
+      if (idx === -1) {
+        throw new EpicBehavioralSpecNotFoundError(input.revisionId, input.productId);
+      }
+      const current = existing[idx];
+      if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
+        throw new EpicBehavioralSpecApprovalBlockedError(input.revisionId, [
+          `Specification revision in status '${current.status}' cannot be approved`
+        ]);
+      }
+      const next = [...existing];
+      next[idx] = input.updatedRevision;
+      await writeJsonAtomic(filePath, next);
+      return input.updatedRevision;
+    });
+  }
+
+  async upsertCandidateConfirmedDesignObservations(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly observations: readonly ConfirmedDesignObservation[];
+  }): Promise<void> {
+    if (input.observations.length === 0) return;
+    await this.withMutex(async () => {
+      const filePath = this.confirmedObservationsFilePath(input.candidateId);
+      const existing =
+        (await readJson<
+          { readonly productId: ProductId; readonly observation: ConfirmedDesignObservation }[]
+        >(filePath)) ?? [];
+      const map = new Map<
+        string,
+        { readonly productId: ProductId; readonly observation: ConfirmedDesignObservation }
+      >();
+      for (const entry of existing) {
+        map.set(entry.observation.observationId, entry);
+      }
+      for (const obs of input.observations) {
+        map.set(obs.observationId, { productId: input.productId, observation: obs });
+      }
+      await writeJsonAtomic(filePath, Array.from(map.values()));
+    });
+  }
+
+  async listCandidateConfirmedDesignObservations(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly ConfirmedDesignObservation[]> {
+    const filePath = this.confirmedObservationsFilePath(candidateId);
+    const existing =
+      (await readJson<
+        { readonly productId: ProductId; readonly observation: ConfirmedDesignObservation }[]
+      >(filePath)) ?? [];
+    return existing
+      .filter((entry) => entry.productId === productId)
+      .map((entry) => entry.observation);
   }
 }
