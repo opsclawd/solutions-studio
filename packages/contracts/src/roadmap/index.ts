@@ -6,3 +6,5 @@ export * from './prioritizationSchemas.js';
 export * from './prioritizationDto.js';
 export * from './roadmapGenerationSchemas.js';
 export * from './roadmapGenerationDto.js';
+export * from './roadmapReviewSchemas.js';
+export * from './roadmapReviewDto.js';

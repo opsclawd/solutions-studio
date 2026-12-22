@@ -246,3 +246,66 @@ export class RoadmapRevisionImmutabilityError extends DomainError {
     super(message);
   }
 }
+
+export const ROADMAP_STALENESS_REASON_KINDS = [
+  'superseded-revision',
+  'digest-mismatch',
+  'feature-inventory-drift',
+  'priority-drift',
+  'dependency-edge-drift',
+  'alignment-drift',
+  'target-repository-drift'
+] as const;
+export type RoadmapStalenessReasonKind = (typeof ROADMAP_STALENESS_REASON_KINDS)[number];
+
+export interface RoadmapStalenessReason {
+  readonly kind: RoadmapStalenessReasonKind;
+  readonly entityId: string;
+  readonly message: string;
+  readonly expectedRevisionId?: string;
+  readonly actualRevisionId?: string;
+}
+
+export class StaleRoadmapRevisionError extends DomainError {
+  constructor(
+    message: string,
+    public readonly reasons: readonly RoadmapStalenessReason[] = []
+  ) {
+    super(message);
+  }
+}
+
+export class RoadmapRevisionNotApprovedError extends DomainError {
+  constructor(
+    message: string,
+    public readonly revisionId: string
+  ) {
+    super(message);
+  }
+}
+
+export class RoadmapEpicNotFoundError extends DomainError {
+  constructor(
+    message: string,
+    public readonly revisionId: string,
+    public readonly epicId: string
+  ) {
+    super(message);
+  }
+}
+
+export class RoadmapEpicNotExecutableError extends DomainError {
+  constructor(
+    message: string,
+    public readonly epicId: string,
+    public readonly executability: string
+  ) {
+    super(message);
+  }
+}
+
+export class InitiativeSelectionConflictError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}

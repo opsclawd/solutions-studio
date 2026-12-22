@@ -28,6 +28,8 @@ export type RoadmapEpicId = string & { readonly __brand: 'RoadmapEpicId' };
 export type RoadmapEpicDependencyId = string & { readonly __brand: 'RoadmapEpicDependencyId' };
 export type RoadmapConflictId = string & { readonly __brand: 'RoadmapConflictId' };
 export type CrossRepoFlagId = string & { readonly __brand: 'CrossRepoFlagId' };
+export type RoadmapApprovalAuditId = string & { readonly __brand: 'RoadmapApprovalAuditId' };
+export type InitiativeSelectionId = string & { readonly __brand: 'InitiativeSelectionId' };
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -146,4 +148,12 @@ export function createRoadmapConflictId(value: string): RoadmapConflictId {
 
 export function createCrossRepoFlagId(value: string): CrossRepoFlagId {
   return assertValidRoadmapIdentifier(value, 'CrossRepoFlagId') as CrossRepoFlagId;
+}
+
+export function createRoadmapApprovalAuditId(value: string): RoadmapApprovalAuditId {
+  return assertValidRoadmapIdentifier(value, 'RoadmapApprovalAuditId') as RoadmapApprovalAuditId;
+}
+
+export function createInitiativeSelectionId(value: string): InitiativeSelectionId {
+  return assertValidRoadmapIdentifier(value, 'InitiativeSelectionId') as InitiativeSelectionId;
 }

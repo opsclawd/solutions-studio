@@ -67,7 +67,12 @@ import {
   RoadmapApprovalBlockedError,
   RoadmapDependencyCycleError,
   RoadmapRevisionImmutabilityError,
-  RoadmapSequenceInversionError
+  RoadmapSequenceInversionError,
+  StaleRoadmapRevisionError,
+  RoadmapRevisionNotApprovedError,
+  RoadmapEpicNotFoundError,
+  RoadmapEpicNotExecutableError,
+  InitiativeSelectionConflictError
 } from '@solutions-studio/domain';
 import {
   BusinessGoalNotFoundError,
@@ -2064,6 +2069,52 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
           nonExecutableEpicIds: error.nonExecutableEpicIds
         }
       }
+    };
+  }
+  if (error instanceof StaleRoadmapRevisionError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'STALE_ROADMAP_REVISION',
+        message: error.message,
+        details: { reasons: error.reasons }
+      }
+    };
+  }
+  if (error instanceof RoadmapRevisionNotApprovedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ROADMAP_REVISION_NOT_APPROVED',
+        message: error.message,
+        details: { revisionId: error.revisionId }
+      }
+    };
+  }
+  if (error instanceof RoadmapEpicNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'ROADMAP_EPIC_NOT_FOUND',
+        message: error.message,
+        details: { revisionId: error.revisionId, epicId: error.epicId }
+      }
+    };
+  }
+  if (error instanceof RoadmapEpicNotExecutableError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ROADMAP_EPIC_NOT_EXECUTABLE',
+        message: error.message,
+        details: { epicId: error.epicId, executability: error.executability }
+      }
+    };
+  }
+  if (error instanceof InitiativeSelectionConflictError) {
+    return {
+      statusCode: 409,
+      body: { code: 'INITIATIVE_SELECTION_CONFLICT', message: error.message }
     };
   }
   if (error instanceof RoadmapConcurrencyError) {

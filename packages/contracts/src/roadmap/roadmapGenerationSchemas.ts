@@ -60,7 +60,10 @@ export const StartRoadmapGenerationResponseSchema = z.object({
 });
 
 export const ApproveRoadmapRevisionRequestSchema = z.object({
-  changeSummary: z.string().trim().min(1).max(MAX_ROADMAP_CHANGE_SUMMARY_LENGTH).optional()
+  changeSummary: z.string().trim().min(1).max(MAX_ROADMAP_CHANGE_SUMMARY_LENGTH).optional(),
+  rationale: z.string().trim().min(1).max(MAX_ROADMAP_CHANGE_SUMMARY_LENGTH).optional(),
+  expectedContentDigest: Sha256DtoSchema.optional(),
+  expectedGraphDigest: Sha256DtoSchema.optional()
 });
 
 export const RoadmapEpicFeatureMappingDtoSchema = z.object({
@@ -261,5 +264,25 @@ export const GetRoadmapGenerationRunResponseSchema = z.object({
 
 export const ApproveRoadmapRevisionResponseSchema = z.object({
   roadmap: ProductRoadmapDtoSchema,
-  approvedRevision: RoadmapRevisionDtoSchema
+  approvedRevision: RoadmapRevisionDtoSchema,
+  approvalAudit: z.object({
+    id: NonEmptyIdSchema,
+    productId: NonEmptyIdSchema,
+    roadmapId: NonEmptyIdSchema,
+    sourceRevisionId: NonEmptyIdSchema,
+    approvedRevisionId: NonEmptyIdSchema,
+    revisionNumber: z.number().int().min(1),
+    inputDigest: Sha256DtoSchema,
+    contentDigest: Sha256DtoSchema,
+    graphDigest: Sha256DtoSchema,
+    approvedBy: NonEmptyIdSchema,
+    approvedByName: z.string().trim().min(1).optional(),
+    actorType: z.enum(['human', 'system', 'agent']),
+    approvedAt: InstantDtoSchema,
+    rationale: z.string().trim().min(1).max(MAX_ROADMAP_CHANGE_SUMMARY_LENGTH).optional(),
+    stalenessCheckedAt: InstantDtoSchema,
+    blockingConflictCount: z.number().int().min(0),
+    executableEpicCount: z.number().int().min(0),
+    deferredFeatureCount: z.number().int().min(0)
+  })
 });

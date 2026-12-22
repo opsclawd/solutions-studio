@@ -11,4 +11,7 @@ export * from './FeatureDependencyGraph.js';
 export * from './FeaturePrioritization.js';
 export * from './Roadmap.js';
 export * from './RoadmapGraph.js';
+export * from './RoadmapEditing.js';
+export * from './RoadmapStaleness.js';
+export * from './InitiativeSelection.js';
 export * from './sha256.js';

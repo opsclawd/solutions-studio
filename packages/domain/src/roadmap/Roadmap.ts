@@ -37,6 +37,7 @@ import type {
   FeatureId,
   FeaturePriorityRevisionId,
   FeatureRevisionId,
+  RoadmapApprovalAuditId,
   RoadmapConflictId,
   RoadmapEpicDependencyId,
   RoadmapEpicId,
@@ -54,6 +55,7 @@ import {
   createFeatureId,
   createFeaturePriorityRevisionId,
   createFeatureRevisionId,
+  createRoadmapApprovalAuditId,
   createRoadmapConflictId,
   createRoadmapEpicDependencyId,
   createRoadmapEpicId,
@@ -1275,5 +1277,102 @@ export function createRoadmapGenerationRun(params: {
     createdAt,
     updatedAt,
     ...(params.completedAt !== undefined ? { completedAt: params.completedAt } : {})
+  });
+}
+
+export interface RoadmapApprovalAuditRecord {
+  readonly id: RoadmapApprovalAuditId;
+  readonly productId: ProductId;
+  readonly roadmapId: RoadmapId;
+  readonly sourceRevisionId: RoadmapRevisionId;
+  readonly approvedRevisionId: RoadmapRevisionId;
+  readonly revisionNumber: number;
+  readonly inputDigest: string;
+  readonly contentDigest: string;
+  readonly graphDigest: string;
+  readonly approvedBy: ActorId;
+  readonly approvedByName?: string;
+  readonly actorType: ActorType;
+  readonly approvedAt: Instant;
+  readonly rationale?: string;
+  readonly stalenessCheckedAt: Instant;
+  readonly blockingConflictCount: number;
+  readonly executableEpicCount: number;
+  readonly deferredFeatureCount: number;
+}
+
+export function createRoadmapApprovalAuditRecord(params: {
+  readonly id: RoadmapApprovalAuditId | string;
+  readonly productId: ProductId | string;
+  readonly roadmapId: RoadmapId | string;
+  readonly sourceRevisionId: RoadmapRevisionId | string;
+  readonly approvedRevisionId: RoadmapRevisionId | string;
+  readonly revisionNumber: number;
+  readonly inputDigest: string;
+  readonly contentDigest: string;
+  readonly graphDigest: string;
+  readonly approvedBy: ActorId | string;
+  readonly approvedByName?: string;
+  readonly actorType: ActorType;
+  readonly approvedAt?: Instant;
+  readonly rationale?: string;
+  readonly stalenessCheckedAt?: Instant;
+  readonly blockingConflictCount: number;
+  readonly executableEpicCount: number;
+  readonly deferredFeatureCount: number;
+}): RoadmapApprovalAuditRecord {
+  if (params.actorType !== 'human') {
+    throw new HumanActorRequiredForApprovalError(params.actorType);
+  }
+  const productId = createProductId(params.productId);
+  assertNonLegacyProductScope({ kind: 'product', productId });
+
+  if (!Number.isInteger(params.revisionNumber) || params.revisionNumber < 1) {
+    throw new InvalidRevisionNumberError(params.revisionNumber);
+  }
+  if (params.blockingConflictCount !== 0) {
+    throw new RoadmapApprovalBlockedError(
+      `RoadmapApprovalAuditRecord requires blockingConflictCount === 0, got ${params.blockingConflictCount}`
+    );
+  }
+  if (!Number.isInteger(params.executableEpicCount) || params.executableEpicCount < 0) {
+    throw new InvalidRoadmapError('executableEpicCount must be a non-negative integer');
+  }
+  if (!Number.isInteger(params.deferredFeatureCount) || params.deferredFeatureCount < 0) {
+    throw new InvalidRoadmapError('deferredFeatureCount must be a non-negative integer');
+  }
+
+  const approvedAt = params.approvedAt ?? now();
+  const stalenessCheckedAt = params.stalenessCheckedAt ?? approvedAt;
+  if (!isValidInstant(approvedAt) || !isValidInstant(stalenessCheckedAt)) {
+    throw new InvalidRoadmapError('approvedAt and stalenessCheckedAt must be valid instants');
+  }
+
+  const rationale =
+    params.rationale !== undefined && params.rationale.trim().length > 0
+      ? assertNonEmptyText(params.rationale, 'rationale', MAX_ROADMAP_CHANGE_SUMMARY_LENGTH)
+      : undefined;
+
+  return Object.freeze({
+    id: createRoadmapApprovalAuditId(params.id),
+    productId,
+    roadmapId: createRoadmapId(params.roadmapId),
+    sourceRevisionId: createRoadmapRevisionId(params.sourceRevisionId),
+    approvedRevisionId: createRoadmapRevisionId(params.approvedRevisionId),
+    revisionNumber: params.revisionNumber,
+    inputDigest: assertSha256(params.inputDigest, 'inputDigest'),
+    contentDigest: assertSha256(params.contentDigest, 'contentDigest'),
+    graphDigest: assertSha256(params.graphDigest, 'graphDigest'),
+    approvedBy: createActorId(params.approvedBy),
+    ...(params.approvedByName !== undefined && params.approvedByName.trim().length > 0
+      ? { approvedByName: params.approvedByName.trim() }
+      : {}),
+    actorType: params.actorType,
+    approvedAt,
+    ...(rationale !== undefined ? { rationale } : {}),
+    stalenessCheckedAt,
+    blockingConflictCount: 0,
+    executableEpicCount: params.executableEpicCount,
+    deferredFeatureCount: params.deferredFeatureCount
   });
 }
