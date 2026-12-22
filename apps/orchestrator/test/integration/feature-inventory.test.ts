@@ -114,31 +114,31 @@ describe('Integration: Feature Inventory & Deduplication HTTP API (#134)', () =>
     expect(mismatch.statusCode).toBe(400);
 
     // 4. Ingest two wish list sources in Product 1
-    await app.inject({
+    const srcARes = await app.inject({
       method: 'POST',
       url: `/api/products/${prod1.id}/sources`,
       headers: FOUNDER_HEADERS,
       payload: {
-        sourceId: 'SRC-WISH-A',
-        sourceType: 'knowledge-document',
         category: 'feature-intent',
+        intakeMethod: 'paste',
         title: 'wish-a.md',
-        markdownText:
+        content:
           '# Auth\n- Allow enterprise teams to sign in using OIDC single sign-on. Priority: P1\n'
       }
     });
-    await app.inject({
+    expect(srcARes.statusCode, srcARes.body).toBe(201);
+    const srcBRes = await app.inject({
       method: 'POST',
       url: `/api/products/${prod1.id}/sources`,
       headers: FOUNDER_HEADERS,
       payload: {
-        sourceId: 'SRC-WISH-B',
-        sourceType: 'knowledge-document',
         category: 'feature-intent',
+        intakeMethod: 'paste',
         title: 'wish-b.md',
-        markdownText: '# Security\n- Enterprise teams sign in using OIDC single sign-on\n'
+        content: '# Security\n- Enterprise teams sign in using OIDC single sign-on\n'
       }
     });
+    expect(srcBRes.statusCode, srcBRes.body).toBe(201);
 
     // 5. Enqueue extraction job
     const extractRes = await app.inject({
@@ -147,7 +147,7 @@ describe('Integration: Feature Inventory & Deduplication HTTP API (#134)', () =>
       headers: FOUNDER_HEADERS,
       payload: { idempotencyKey: 'api-extract-1' }
     });
-    expect(extractRes.statusCode).toBe(202);
+    expect(extractRes.statusCode, extractRes.body).toBe(202);
     const { job } = extractRes.json() as { job: { id: string } };
 
     // Wait for job completion
@@ -159,7 +159,10 @@ describe('Integration: Feature Inventory & Deduplication HTTP API (#134)', () =>
         url: `/api/products/${prod1.id}/jobs/${job.id}`,
         headers: FOUNDER_HEADERS
       });
-      status = (jobRes.json() as { status: string }).status;
+      status =
+        (jobRes.json() as { job?: { status?: string }; status?: string }).job?.status ??
+        (jobRes.json() as { status?: string }).status ??
+        'unknown';
       if (status !== 'succeeded' && status !== 'failed') {
         await new Promise((r) => setTimeout(r, 25));
       }
