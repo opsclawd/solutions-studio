@@ -274,12 +274,21 @@ export function ReviewWorkspace({
 
   const handleAcceptGroup = async (revisionIds: readonly string[], rationale: string) => {
     for (const revId of revisionIds) {
+      const existing = data?.requirementRevisions.find((r) => r.id === revId);
       await handleRequirementMutation(() =>
         acceptRequirement(revId, {
           rationale,
           actorId: actorId || undefined
         })
       );
+      if (existing?.resolutionState !== 'CLEAR') {
+        await handleRequirementMutation(() =>
+          resolveRequirement(revId, {
+            rationale,
+            actorId: actorId || undefined
+          })
+        );
+      }
     }
     if (isIntegratedMode) {
       await loadDiscoveryState(activeSessionId);

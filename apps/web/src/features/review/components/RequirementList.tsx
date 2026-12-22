@@ -57,13 +57,18 @@ export function RequirementList({
 
   const handleAcceptGroup = async (groupKey: string, items: readonly RequirementRevisionDto[]) => {
     if (!onAcceptGroup || !groupRationale.trim()) return;
-    const pendingClearIds = items
-      .filter((r) => r.reviewState !== 'ACCEPTED' && r.resolutionState === 'CLEAR')
+    const pendingEligibleIds = items
+      .filter(
+        (r) =>
+          r.reviewState === 'PENDING' &&
+          r.resolutionState !== 'CONFLICTED' &&
+          r.resolutionState !== 'SUPERSEDED'
+      )
       .map((r) => r.id);
-    if (pendingClearIds.length === 0) return;
+    if (pendingEligibleIds.length === 0) return;
     setAcceptingGroupKey(groupKey);
     try {
-      await onAcceptGroup(pendingClearIds, groupRationale.trim());
+      await onAcceptGroup(pendingEligibleIds, groupRationale.trim());
     } finally {
       setAcceptingGroupKey(null);
     }
@@ -113,8 +118,11 @@ export function RequirementList({
       )}
 
       {grouped.map(([groupKey, items]) => {
-        const pendingClearCount = items.filter(
-          (r) => r.reviewState !== 'ACCEPTED' && r.resolutionState === 'CLEAR'
+        const pendingEligibleCount = items.filter(
+          (r) =>
+            r.reviewState === 'PENDING' &&
+            r.resolutionState !== 'CONFLICTED' &&
+            r.resolutionState !== 'SUPERSEDED'
         ).length;
 
         return (
@@ -127,7 +135,7 @@ export function RequirementList({
                 <span className="text-xs font-bold text-gray-700">
                   {groupKey} ({items.length})
                 </span>
-                {onAcceptGroup && pendingClearCount > 0 && (
+                {onAcceptGroup && pendingEligibleCount > 0 && (
                   <button
                     type="button"
                     data-testid={`accept-group-${groupKey}`}
@@ -137,7 +145,7 @@ export function RequirementList({
                   >
                     {acceptingGroupKey === groupKey
                       ? 'Accepting...'
-                      : `Accept ${pendingClearCount} Clear`}
+                      : `Accept ${pendingEligibleCount} Clear`}
                   </button>
                 )}
               </div>
