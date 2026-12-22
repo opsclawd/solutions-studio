@@ -10,14 +10,19 @@ import {
   createJobInputManifest,
   createProductId,
   createProductScope,
+  createRoadmapApprovalAuditId,
+  createRoadmapApprovalAuditRecord,
   createRoadmapGenerationRunId,
   createRoadmapRevisionId,
+  evaluateRoadmapStaleness,
+  StaleRoadmapRevisionError,
   validateAndBuildRoadmapEpicGraph,
   type AuthenticatedActor,
   type BackgroundJob,
   type Instant,
   type ProductId,
   type ProductRoadmap,
+  type RoadmapApprovalAuditRecord,
   type RoadmapEpicGraph,
   type RoadmapGenerationRun,
   type RoadmapRevision
@@ -28,7 +33,9 @@ import type {
 } from '@solutions-studio/contracts';
 import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
 import type { IBackgroundJobRepository } from '../../ports/persistence/IBackgroundJobRepository.js';
+import type { ICapabilityAlignmentRepository } from '../../ports/persistence/ICapabilityAlignmentRepository.js';
 import type { IFeatureInventoryRepository } from '../../ports/persistence/IFeatureInventoryRepository.js';
+import type { IFeaturePrioritizationRepository } from '../../ports/persistence/IFeaturePrioritizationRepository.js';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
 import type { IRoadmapRepository } from '../../ports/persistence/IRoadmapRepository.js';
 import { UnknownProductError } from '../product/ProductErrors.js';
@@ -38,6 +45,7 @@ import {
   RoadmapNotFoundError,
   RoadmapRevisionNotFoundError
 } from './RoadmapGenerationErrors.js';
+import { loadProductRoadmapInputs } from './RoadmapReviewUseCases.js';
 
 function sha256(input: string): string {
   return createHash('sha256').update(input, 'utf8').digest('hex');
@@ -312,7 +320,10 @@ export class ApproveRoadmapRevisionUseCase {
   constructor(
     private readonly requirementsRepo: IRequirementsRepository,
     private readonly roadmapRepo: IRoadmapRepository,
-    private readonly authz: IAuthorizationPolicy
+    private readonly authz: IAuthorizationPolicy,
+    private readonly featureInventoryRepo?: IFeatureInventoryRepository,
+    private readonly prioritizationRepo?: IFeaturePrioritizationRepository,
+    private readonly alignmentRepo?: ICapabilityAlignmentRepository
   ) {}
 
   async execute(
@@ -320,7 +331,11 @@ export class ApproveRoadmapRevisionUseCase {
     productIdRaw: string,
     revisionIdRaw: string,
     input: ApproveRoadmapRevisionRequest
-  ): Promise<{ readonly roadmap: ProductRoadmap; readonly approvedRevision: RoadmapRevision }> {
+  ): Promise<{
+    readonly roadmap: ProductRoadmap;
+    readonly approvedRevision: RoadmapRevision;
+    readonly approvalAudit: RoadmapApprovalAuditRecord;
+  }> {
     this.authz.authorize(actor, 'candidate:approve');
     const productId = createProductId(productIdRaw);
     assertNonLegacyProductScope(createProductScope(productId));
@@ -336,21 +351,83 @@ export class ApproveRoadmapRevisionUseCase {
       throw new RoadmapRevisionNotFoundError(productId, revisionId);
     }
 
+    const stalenessCheckedAt = now();
+    if (this.featureInventoryRepo && this.prioritizationRepo) {
+      const inputs = await loadProductRoadmapInputs({
+        productId,
+        requirementsRepo: this.requirementsRepo,
+        featureInventoryRepo: this.featureInventoryRepo,
+        prioritizationRepo: this.prioritizationRepo,
+        alignmentRepo: this.alignmentRepo
+      });
+      const staleness = evaluateRoadmapStaleness({
+        roadmap,
+        revision: sourceRevision,
+        mode: 'draft-approval',
+        ...(input.expectedContentDigest !== undefined
+          ? { expectedContentDigest: input.expectedContentDigest }
+          : {}),
+        ...(input.expectedGraphDigest !== undefined
+          ? { expectedGraphDigest: input.expectedGraphDigest }
+          : {}),
+        currentFeatures: inputs.currentFeatures,
+        currentPriorities: inputs.currentPriorities,
+        currentDependencyEdges: inputs.currentDependencyEdges,
+        ...(sourceRevision.pinnedAlignmentRevisionMap !== undefined
+          ? { currentAlignments: inputs.currentAlignments }
+          : {}),
+        currentRepositories: inputs.currentRepositories,
+        evaluatedAt: stalenessCheckedAt
+      });
+      if (staleness.isStale) {
+        throw new StaleRoadmapRevisionError(
+          `Cannot approve stale roadmap revision '${sourceRevision.id}': ${staleness.reasons.map((r) => r.message).join('; ')}`,
+          staleness.reasons
+        );
+      }
+    }
+
+    const approvedAt = now();
     const result = approveRoadmapRevision(roadmap, sourceRevision, {
       approvedRevisionId: createRoadmapRevisionId(`rrev-${randomUUID()}`),
       approvedBy: actor.id,
       ...(actor.name ? { approvedByName: actor.name } : {}),
       actorType: actor.actorType,
-      approvedAt: now(),
+      approvedAt,
       ...(input.changeSummary ? { changeSummary: input.changeSummary } : {})
+    });
+
+    const approvalAudit = createRoadmapApprovalAuditRecord({
+      id: createRoadmapApprovalAuditId(`raudit-${randomUUID()}`),
+      productId,
+      roadmapId: roadmap.id,
+      sourceRevisionId: sourceRevision.id,
+      approvedRevisionId: result.approvedRevision.id,
+      revisionNumber: result.approvedRevision.revisionNumber,
+      inputDigest: result.approvedRevision.inputDigest,
+      contentDigest: result.approvedRevision.contentDigest,
+      graphDigest: result.approvedRevision.graphDigest,
+      approvedBy: actor.id,
+      ...(actor.name ? { approvedByName: actor.name } : {}),
+      actorType: actor.actorType,
+      approvedAt,
+      ...(input.rationale ? { rationale: input.rationale } : {}),
+      stalenessCheckedAt,
+      blockingConflictCount: 0,
+      executableEpicCount: result.approvedRevision.coverageSummary.executableEpicCount,
+      deferredFeatureCount: result.approvedRevision.coverageSummary.deferredFeatureCount
     });
 
     await this.roadmapRepo.appendRoadmapRevision({
       roadmap: result.roadmap,
       newRevision: result.approvedRevision,
-      expectedVersion: roadmap.version
+      expectedVersion: roadmap.version,
+      approvalAudit
     });
 
-    return result;
+    return {
+      ...result,
+      approvalAudit
+    };
   }
 }

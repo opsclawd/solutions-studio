@@ -1,6 +1,10 @@
 import type {
+  InitiativeId,
+  InitiativeSelectionRecord,
   ProductId,
   ProductRoadmap,
+  RoadmapApprovalAuditRecord,
+  RoadmapEpicId,
   RoadmapGenerationRun,
   RoadmapGenerationRunId,
   RoadmapRevision,
@@ -30,6 +34,7 @@ export interface IRoadmapRepository {
     readonly roadmap: ProductRoadmap;
     readonly newRevision: RoadmapRevision;
     readonly expectedVersion?: number;
+    readonly approvalAudit?: RoadmapApprovalAuditRecord;
   }): Promise<void>;
   getProductRoadmap(productId: ProductId): Promise<ProductRoadmap | undefined>;
   getRoadmapRevision(
@@ -38,4 +43,27 @@ export interface IRoadmapRepository {
   ): Promise<RoadmapRevision | undefined>;
   getLatestRoadmapRevision(productId: ProductId): Promise<RoadmapRevision | undefined>;
   listRoadmapRevisions(productId: ProductId): Promise<readonly RoadmapRevision[]>;
+
+  // Approval Audit Trail (append-only)
+  saveApprovalAuditRecord(record: RoadmapApprovalAuditRecord): Promise<void>;
+  listApprovalAuditRecords(productId: ProductId): Promise<readonly RoadmapApprovalAuditRecord[]>;
+
+  // Initiative Selections (append-only provenance)
+  saveInitiativeSelection(record: InitiativeSelectionRecord): Promise<void>;
+  getLatestInitiativeSelection(
+    productId: ProductId,
+    initiativeId: InitiativeId
+  ): Promise<InitiativeSelectionRecord | undefined>;
+  listInitiativeSelectionsByProduct(
+    productId: ProductId
+  ): Promise<readonly InitiativeSelectionRecord[]>;
+  listInitiativeSelectionsByInitiative(
+    productId: ProductId,
+    initiativeId: InitiativeId
+  ): Promise<readonly InitiativeSelectionRecord[]>;
+  findInitiativeSelectionByRoadmapEpic(
+    productId: ProductId,
+    roadmapRevisionId: RoadmapRevisionId,
+    roadmapEpicId: RoadmapEpicId
+  ): Promise<InitiativeSelectionRecord | undefined>;
 }

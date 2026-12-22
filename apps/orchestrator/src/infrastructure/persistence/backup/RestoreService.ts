@@ -157,6 +157,8 @@ export class RestoreService {
       await tx.exec(`
         DELETE FROM backlog_export_history;
         DELETE FROM backlog_export_mappings;
+        DELETE FROM initiative_roadmap_selections;
+        DELETE FROM roadmap_approval_audit_records;
         DELETE FROM roadmap_conflicts;
         DELETE FROM roadmap_cross_repo_flags;
         DELETE FROM roadmap_unassigned_features;
@@ -2247,6 +2249,84 @@ export class RestoreService {
               : null,
             jsonCol(row.remediation_options_json ?? []),
             row.clarification_proposal_id ?? null
+          ]
+        );
+      }
+
+      // 41. roadmap_approval_audit_records
+      for (const row of await loadRows('roadmap_approval_audit_records')) {
+        await tx.query(
+          `INSERT INTO roadmap_approval_audit_records (
+             id, product_id, roadmap_id, source_revision_id, approved_revision_id,
+             revision_number, input_digest, content_digest, graph_digest,
+             approved_by, approved_by_name, actor_type, approved_at, rationale,
+             staleness_checked_at, blocking_conflict_count, executable_epic_count, deferred_feature_count
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);`,
+          [
+            row.id,
+            row.product_id,
+            row.roadmap_id,
+            row.source_revision_id,
+            row.approved_revision_id,
+            row.revision_number,
+            row.input_digest,
+            row.content_digest,
+            row.graph_digest,
+            row.approved_by,
+            row.approved_by_name ?? null,
+            row.actor_type,
+            row.approved_at,
+            row.rationale ?? null,
+            row.staleness_checked_at,
+            row.blocking_conflict_count,
+            row.executable_epic_count,
+            row.deferred_feature_count
+          ]
+        );
+      }
+
+      // 42. initiative_roadmap_selections
+      for (const row of await loadRows('initiative_roadmap_selections')) {
+        await tx.query(
+          `INSERT INTO initiative_roadmap_selections (
+             id, product_id, initiative_id, origin_kind, target_repository_id, target_repository_slug,
+             roadmap_id, roadmap_revision_id, roadmap_revision_number, roadmap_content_digest,
+             roadmap_graph_digest, roadmap_approval_audit_id, roadmap_epic_id, roadmap_epic_key,
+             roadmap_epic_title, roadmap_epic_outcome, founder_intent_summary,
+             pinned_feature_refs_json, selected_by, selected_by_name, selected_by_actor_type,
+             selected_at, rationale
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13, $14,
+             $15, $16, $17,
+             $18, $19, $20, $21,
+             $22, $23
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.origin_kind,
+            row.target_repository_id,
+            row.target_repository_slug,
+            row.roadmap_id ?? null,
+            row.roadmap_revision_id ?? null,
+            row.roadmap_revision_number ?? null,
+            row.roadmap_content_digest ?? null,
+            row.roadmap_graph_digest ?? null,
+            row.roadmap_approval_audit_id ?? null,
+            row.roadmap_epic_id ?? null,
+            row.roadmap_epic_key ?? null,
+            row.roadmap_epic_title ?? null,
+            row.roadmap_epic_outcome ?? null,
+            row.founder_intent_summary ?? null,
+            jsonCol(row.pinned_feature_refs_json ?? []),
+            row.selected_by,
+            row.selected_by_name ?? null,
+            row.selected_by_actor_type,
+            row.selected_at,
+            row.rationale ?? null
           ]
         );
       }

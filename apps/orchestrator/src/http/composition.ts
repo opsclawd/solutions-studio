@@ -159,6 +159,15 @@ import {
   ListRoadmapRevisionsUseCase,
   StartRoadmapGenerationUseCase
 } from '../application/use-cases/roadmap/RoadmapGenerationUseCases.js';
+import {
+  CreateDirectEpicInitiativeUseCase,
+  EditRoadmapRevisionUseCase,
+  EvaluateRoadmapStalenessUseCase,
+  GetInitiativeSelectionUseCase,
+  ListRoadmapApprovalAuditsUseCase,
+  ListRoadmapInitiativeSelectionsUseCase,
+  SelectRoadmapEpicInitiativeUseCase
+} from '../application/use-cases/roadmap/RoadmapReviewUseCases.js';
 import type { IFeaturePrioritizationRepository } from '../application/ports/persistence/IFeaturePrioritizationRepository.js';
 import { PostgresFeaturePrioritizationRepository } from '../infrastructure/persistence/postgres/PostgresFeaturePrioritizationRepository.js';
 import { FilesystemFeaturePrioritizationRepository } from '../infrastructure/persistence/filesystem/FilesystemFeaturePrioritizationRepository.js';
@@ -339,6 +348,13 @@ export interface ComposedHttpServer {
   readonly getRoadmapRevisionUseCase: GetRoadmapRevisionUseCase;
   readonly getRoadmapEpicGraphUseCase: GetRoadmapEpicGraphUseCase;
   readonly approveRoadmapRevisionUseCase: ApproveRoadmapRevisionUseCase;
+  readonly evaluateRoadmapStalenessUseCase: EvaluateRoadmapStalenessUseCase;
+  readonly editRoadmapRevisionUseCase: EditRoadmapRevisionUseCase;
+  readonly listRoadmapApprovalAuditsUseCase: ListRoadmapApprovalAuditsUseCase;
+  readonly selectRoadmapEpicInitiativeUseCase: SelectRoadmapEpicInitiativeUseCase;
+  readonly listRoadmapInitiativeSelectionsUseCase: ListRoadmapInitiativeSelectionsUseCase;
+  readonly getInitiativeSelectionUseCase: GetInitiativeSelectionUseCase;
+  readonly createDirectEpicInitiativeUseCase: CreateDirectEpicInitiativeUseCase;
   readonly generationGateway: IGenerationGateway;
   readonly linterGateway: IMermaidLinterGateway;
   readonly prototypeValidatorGateway: IPrototypeValidatorGateway;
@@ -1169,6 +1185,55 @@ export function composeOrchestratorHttpServer(
   const approveRoadmapRevisionUseCase = new ApproveRoadmapRevisionUseCase(
     repository,
     roadmapRepository,
+    authorizer,
+    featureInventoryRepository,
+    featurePrioritizationRepository,
+    capabilityAlignmentRepository
+  );
+  const evaluateRoadmapStalenessUseCase = new EvaluateRoadmapStalenessUseCase(
+    repository,
+    featureInventoryRepository,
+    featurePrioritizationRepository,
+    capabilityAlignmentRepository,
+    roadmapRepository,
+    authorizer
+  );
+  const editRoadmapRevisionUseCase = new EditRoadmapRevisionUseCase(
+    repository,
+    featureInventoryRepository,
+    featurePrioritizationRepository,
+    capabilityAlignmentRepository,
+    roadmapRepository,
+    authorizer
+  );
+  const listRoadmapApprovalAuditsUseCase = new ListRoadmapApprovalAuditsUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const selectRoadmapEpicInitiativeUseCase = new SelectRoadmapEpicInitiativeUseCase(
+    repository,
+    featureInventoryRepository,
+    featurePrioritizationRepository,
+    capabilityAlignmentRepository,
+    roadmapRepository,
+    authorizer
+  );
+  const listRoadmapInitiativeSelectionsUseCase = new ListRoadmapInitiativeSelectionsUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const getInitiativeSelectionUseCase = new GetInitiativeSelectionUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const createDirectEpicInitiativeUseCase = new CreateDirectEpicInitiativeUseCase(
+    repository,
+    featureInventoryRepository,
+    roadmapRepository,
+    createSourceUseCase,
     authorizer
   );
 
@@ -1393,6 +1458,13 @@ export function composeOrchestratorHttpServer(
       getRoadmapRevisionUseCase,
       getRoadmapEpicGraphUseCase,
       approveRoadmapRevisionUseCase,
+      evaluateRoadmapStalenessUseCase,
+      editRoadmapRevisionUseCase,
+      listRoadmapApprovalAuditsUseCase,
+      selectRoadmapEpicInitiativeUseCase,
+      listRoadmapInitiativeSelectionsUseCase,
+      getInitiativeSelectionUseCase,
+      createDirectEpicInitiativeUseCase,
       listBackgroundJobsUseCase,
       getBackgroundJobUseCase,
       cancelBackgroundJobUseCase,
@@ -1503,7 +1575,14 @@ export function composeOrchestratorHttpServer(
     listRoadmapRevisionsUseCase,
     getRoadmapRevisionUseCase,
     getRoadmapEpicGraphUseCase,
-    approveRoadmapRevisionUseCase
+    approveRoadmapRevisionUseCase,
+    evaluateRoadmapStalenessUseCase,
+    editRoadmapRevisionUseCase,
+    listRoadmapApprovalAuditsUseCase,
+    selectRoadmapEpicInitiativeUseCase,
+    listRoadmapInitiativeSelectionsUseCase,
+    getInitiativeSelectionUseCase,
+    createDirectEpicInitiativeUseCase
   };
 }
 

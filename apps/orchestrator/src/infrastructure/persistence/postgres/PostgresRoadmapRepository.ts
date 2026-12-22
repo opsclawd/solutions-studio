@@ -5,6 +5,7 @@ import {
   createInstant,
   createProductId,
   createProductScope,
+  createRoadmapApprovalAuditRecord,
   createRoadmapConflict,
   createRoadmapEpic,
   createRoadmapEpicDependency,
@@ -13,13 +14,19 @@ import {
   createRoadmapRevision,
   createRoadmapRevisionId,
   createRoadmapUnassignedFeature,
+  reconstructInitiativeSelectionRecord,
+  type InitiativeId,
+  type InitiativeSelectionRecord,
   type Instant,
+  type PinnedInitiativeFeatureReference,
   type ProductId,
   type ProductRoadmap,
+  type RoadmapApprovalAuditRecord,
   type RoadmapConflict,
   type RoadmapCoverageSummary,
   type RoadmapEpic,
   type RoadmapEpicDependency,
+  type RoadmapEpicId,
   type RoadmapGenerationRun,
   type RoadmapGenerationRunId,
   type RoadmapRevision,
@@ -309,8 +316,9 @@ export class PostgresRoadmapRepository implements IRoadmapRepository {
     readonly roadmap: ProductRoadmap;
     readonly newRevision: RoadmapRevision;
     readonly expectedVersion?: number;
+    readonly approvalAudit?: RoadmapApprovalAuditRecord;
   }): Promise<void> {
-    const { roadmap, newRevision, expectedVersion } = params;
+    const { roadmap, newRevision, expectedVersion, approvalAudit } = params;
     await this.db.transaction(async (tx) => {
       await this.insertRevisionTree(tx, newRevision);
       const res = await tx.query(
@@ -380,6 +388,9 @@ export class PostgresRoadmapRepository implements IRoadmapRepository {
       );
       if (expectedVersion !== undefined && res.rowCount === 0) {
         throw new RoadmapConcurrencyError(roadmap.productId);
+      }
+      if (approvalAudit) {
+        await this.insertApprovalAuditRecord(tx, approvalAudit);
       }
     });
   }
@@ -868,5 +879,263 @@ export class PostgresRoadmapRepository implements IRoadmapRepository {
       createdAt: toInstant(row.created_at),
       ...(row.change_summary ? { changeSummary: row.change_summary } : {})
     });
+  }
+
+  private async insertApprovalAuditRecord(
+    client: ISqlDatabaseClient,
+    record: RoadmapApprovalAuditRecord
+  ): Promise<void> {
+    assertNonLegacyProductScope({ kind: 'product', productId: record.productId });
+    await client.query(
+      `INSERT INTO roadmap_approval_audit_records (
+        id, product_id, roadmap_id, source_revision_id, approved_revision_id,
+        revision_number, input_digest, content_digest, graph_digest,
+        approved_by, approved_by_name, actor_type, approved_at, rationale,
+        staleness_checked_at, blocking_conflict_count, executable_epic_count, deferred_feature_count
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);`,
+      [
+        record.id,
+        record.productId,
+        record.roadmapId,
+        record.sourceRevisionId,
+        record.approvedRevisionId,
+        record.revisionNumber,
+        record.inputDigest,
+        record.contentDigest,
+        record.graphDigest,
+        record.approvedBy,
+        record.approvedByName ?? null,
+        record.actorType,
+        record.approvedAt,
+        record.rationale ?? null,
+        record.stalenessCheckedAt,
+        record.blockingConflictCount,
+        record.executableEpicCount,
+        record.deferredFeatureCount
+      ]
+    );
+  }
+
+  async saveApprovalAuditRecord(record: RoadmapApprovalAuditRecord): Promise<void> {
+    await this.insertApprovalAuditRecord(this.db, record);
+  }
+
+  async listApprovalAuditRecords(
+    productId: ProductId
+  ): Promise<readonly RoadmapApprovalAuditRecord[]> {
+    assertNonLegacyProductScope({ kind: 'product', productId });
+    const res = await this.db.query<{
+      id: string;
+      product_id: string;
+      roadmap_id: string;
+      source_revision_id: string;
+      approved_revision_id: string;
+      revision_number: number;
+      input_digest: string;
+      content_digest: string;
+      graph_digest: string;
+      approved_by: string;
+      approved_by_name: string | null;
+      actor_type: RoadmapApprovalAuditRecord['actorType'];
+      approved_at: unknown;
+      rationale: string | null;
+      staleness_checked_at: unknown;
+      blocking_conflict_count: number;
+      executable_epic_count: number;
+      deferred_feature_count: number;
+    }>(
+      `SELECT * FROM roadmap_approval_audit_records
+       WHERE product_id = $1
+       ORDER BY approved_at DESC, id ASC;`,
+      [productId]
+    );
+
+    return res.rows.map((row) =>
+      createRoadmapApprovalAuditRecord({
+        id: row.id,
+        productId: row.product_id,
+        roadmapId: row.roadmap_id,
+        sourceRevisionId: row.source_revision_id,
+        approvedRevisionId: row.approved_revision_id,
+        revisionNumber: row.revision_number,
+        inputDigest: row.input_digest,
+        contentDigest: row.content_digest,
+        graphDigest: row.graph_digest,
+        approvedBy: row.approved_by,
+        ...(row.approved_by_name ? { approvedByName: row.approved_by_name } : {}),
+        actorType: row.actor_type,
+        approvedAt: toInstant(row.approved_at),
+        ...(row.rationale ? { rationale: row.rationale } : {}),
+        stalenessCheckedAt: toInstant(row.staleness_checked_at),
+        blockingConflictCount: row.blocking_conflict_count,
+        executableEpicCount: row.executable_epic_count,
+        deferredFeatureCount: row.deferred_feature_count
+      })
+    );
+  }
+
+  private rowToSelection(row: {
+    id: string;
+    product_id: string;
+    initiative_id: string;
+    origin_kind: InitiativeSelectionRecord['originKind'];
+    target_repository_id: string;
+    target_repository_slug: string;
+    roadmap_id: string | null;
+    roadmap_revision_id: string | null;
+    roadmap_revision_number: number | null;
+    roadmap_content_digest: string | null;
+    roadmap_graph_digest: string | null;
+    roadmap_approval_audit_id: string | null;
+    roadmap_epic_id: string | null;
+    roadmap_epic_key: string | null;
+    roadmap_epic_title: string | null;
+    roadmap_epic_outcome: string | null;
+    founder_intent_summary: string | null;
+    pinned_feature_refs_json: unknown;
+    selected_by: string;
+    selected_by_name: string | null;
+    selected_by_actor_type: InitiativeSelectionRecord['selectedByActorType'];
+    selected_at: unknown;
+    rationale: string | null;
+  }): InitiativeSelectionRecord {
+    return reconstructInitiativeSelectionRecord({
+      id: row.id,
+      productId: row.product_id,
+      initiativeId: row.initiative_id,
+      originKind: row.origin_kind,
+      targetRepositoryId: row.target_repository_id,
+      targetRepositorySlug: row.target_repository_slug,
+      ...(row.roadmap_id ? { roadmapId: row.roadmap_id } : {}),
+      ...(row.roadmap_revision_id ? { roadmapRevisionId: row.roadmap_revision_id } : {}),
+      ...(row.roadmap_revision_number !== null
+        ? { roadmapRevisionNumber: row.roadmap_revision_number }
+        : {}),
+      ...(row.roadmap_content_digest ? { roadmapContentDigest: row.roadmap_content_digest } : {}),
+      ...(row.roadmap_graph_digest ? { roadmapGraphDigest: row.roadmap_graph_digest } : {}),
+      ...(row.roadmap_approval_audit_id
+        ? { roadmapApprovalAuditId: row.roadmap_approval_audit_id }
+        : {}),
+      ...(row.roadmap_epic_id ? { roadmapEpicId: row.roadmap_epic_id } : {}),
+      ...(row.roadmap_epic_key ? { roadmapEpicKey: row.roadmap_epic_key } : {}),
+      ...(row.roadmap_epic_title ? { roadmapEpicTitle: row.roadmap_epic_title } : {}),
+      ...(row.roadmap_epic_outcome ? { roadmapEpicOutcome: row.roadmap_epic_outcome } : {}),
+      ...(row.founder_intent_summary ? { founderIntentSummary: row.founder_intent_summary } : {}),
+      pinnedFeatureRefs: parseJson<PinnedInitiativeFeatureReference[]>(
+        row.pinned_feature_refs_json,
+        []
+      ),
+      selectedBy: row.selected_by,
+      ...(row.selected_by_name ? { selectedByName: row.selected_by_name } : {}),
+      selectedByActorType: row.selected_by_actor_type,
+      selectedAt: toInstant(row.selected_at),
+      ...(row.rationale ? { rationale: row.rationale } : {})
+    });
+  }
+
+  async saveInitiativeSelection(record: InitiativeSelectionRecord): Promise<void> {
+    assertNonLegacyProductScope({ kind: 'product', productId: record.productId });
+    await this.db.query(
+      `INSERT INTO initiative_roadmap_selections (
+        id, product_id, initiative_id, origin_kind, target_repository_id, target_repository_slug,
+        roadmap_id, roadmap_revision_id, roadmap_revision_number, roadmap_content_digest,
+        roadmap_graph_digest, roadmap_approval_audit_id, roadmap_epic_id, roadmap_epic_key,
+        roadmap_epic_title, roadmap_epic_outcome, founder_intent_summary,
+        pinned_feature_refs_json, selected_by, selected_by_name, selected_by_actor_type,
+        selected_at, rationale
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6,
+        $7, $8, $9, $10,
+        $11, $12, $13, $14,
+        $15, $16, $17,
+        $18::jsonb, $19, $20, $21,
+        $22, $23
+      );`,
+      [
+        record.id,
+        record.productId,
+        record.initiativeId,
+        record.originKind,
+        record.targetRepositoryId,
+        record.targetRepositorySlug,
+        record.roadmapId ?? null,
+        record.roadmapRevisionId ?? null,
+        record.roadmapRevisionNumber ?? null,
+        record.roadmapContentDigest ?? null,
+        record.roadmapGraphDigest ?? null,
+        record.roadmapApprovalAuditId ?? null,
+        record.roadmapEpicId ?? null,
+        record.roadmapEpicKey ?? null,
+        record.roadmapEpicTitle ?? null,
+        record.roadmapEpicOutcome ?? null,
+        record.founderIntentSummary ?? null,
+        JSON.stringify(record.pinnedFeatureRefs),
+        record.selectedBy,
+        record.selectedByName ?? null,
+        record.selectedByActorType,
+        record.selectedAt,
+        record.rationale ?? null
+      ]
+    );
+  }
+
+  async getLatestInitiativeSelection(
+    productId: ProductId,
+    initiativeId: InitiativeId
+  ): Promise<InitiativeSelectionRecord | undefined> {
+    assertNonLegacyProductScope({ kind: 'product', productId });
+    const res = await this.db.query<Parameters<PostgresRoadmapRepository['rowToSelection']>[0]>(
+      `SELECT * FROM initiative_roadmap_selections
+       WHERE product_id = $1 AND initiative_id = $2
+       ORDER BY selected_at DESC, id ASC
+       LIMIT 1;`,
+      [productId, initiativeId]
+    );
+    const row = res.rows[0];
+    return row ? this.rowToSelection(row) : undefined;
+  }
+
+  async listInitiativeSelectionsByProduct(
+    productId: ProductId
+  ): Promise<readonly InitiativeSelectionRecord[]> {
+    assertNonLegacyProductScope({ kind: 'product', productId });
+    const res = await this.db.query<Parameters<PostgresRoadmapRepository['rowToSelection']>[0]>(
+      `SELECT * FROM initiative_roadmap_selections
+       WHERE product_id = $1
+       ORDER BY selected_at DESC, id ASC;`,
+      [productId]
+    );
+    return res.rows.map((r) => this.rowToSelection(r));
+  }
+
+  async listInitiativeSelectionsByInitiative(
+    productId: ProductId,
+    initiativeId: InitiativeId
+  ): Promise<readonly InitiativeSelectionRecord[]> {
+    assertNonLegacyProductScope({ kind: 'product', productId });
+    const res = await this.db.query<Parameters<PostgresRoadmapRepository['rowToSelection']>[0]>(
+      `SELECT * FROM initiative_roadmap_selections
+       WHERE product_id = $1 AND initiative_id = $2
+       ORDER BY selected_at DESC, id ASC;`,
+      [productId, initiativeId]
+    );
+    return res.rows.map((r) => this.rowToSelection(r));
+  }
+
+  async findInitiativeSelectionByRoadmapEpic(
+    productId: ProductId,
+    roadmapRevisionId: RoadmapRevisionId,
+    roadmapEpicId: RoadmapEpicId
+  ): Promise<InitiativeSelectionRecord | undefined> {
+    assertNonLegacyProductScope({ kind: 'product', productId });
+    const res = await this.db.query<Parameters<PostgresRoadmapRepository['rowToSelection']>[0]>(
+      `SELECT * FROM initiative_roadmap_selections
+       WHERE product_id = $1 AND roadmap_revision_id = $2 AND roadmap_epic_id = $3
+       ORDER BY selected_at DESC, id ASC
+       LIMIT 1;`,
+      [productId, roadmapRevisionId, roadmapEpicId]
+    );
+    const row = res.rows[0];
+    return row ? this.rowToSelection(row) : undefined;
   }
 }
