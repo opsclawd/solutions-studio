@@ -155,6 +155,10 @@ export class RestoreService {
     // Truncate / delete all tables in reverse order
     await this.db.transaction(async (tx) => {
       await tx.exec(`
+        DELETE FROM architecture_policy_idempotency;
+        DELETE FROM architecture_policy_exceptions;
+        DELETE FROM architecture_policy_revisions;
+        DELETE FROM product_architecture_policies;
         DELETE FROM backlog_export_history;
         DELETE FROM backlog_export_mappings;
         DELETE FROM epic_candidate_confirmed_observations;
@@ -785,6 +789,7 @@ export class RestoreService {
              superseded_by_proposal_id, stale_reason, selected_alternative_id,
              modified_decision_content, decision_rationale, answered_by, answered_at,
              latest_decision_id, founder_evidence_source_revision_id,
+             affected_architecture_policy_ids, architecture_policy_context, architecture_policy_evidence,
              created_by, created_at, updated_at
            ) VALUES (
              $1, $2, $3, $4, $5,
@@ -799,7 +804,8 @@ export class RestoreService {
              $34, $35, $36,
              $37, $38, $39, $40,
              $41, $42,
-             $43, $44, $45
+             $43, $44, $45,
+             $46, $47, $48
            );`,
           [
             row.id,
@@ -848,6 +854,12 @@ export class RestoreService {
             row.answered_at ?? null,
             row.latest_decision_id ?? null,
             row.founder_evidence_source_revision_id ?? null,
+            jsonCol(row.affected_architecture_policy_ids ?? []),
+            row.architecture_policy_context !== null &&
+            row.architecture_policy_context !== undefined
+              ? jsonCol(row.architecture_policy_context)
+              : null,
+            jsonCol(row.architecture_policy_evidence ?? []),
             row.created_by,
             row.created_at,
             row.updated_at
@@ -2455,6 +2467,129 @@ export class RestoreService {
             row.product_id,
             row.confirmed_at,
             jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 47. product_architecture_policies
+      for (const row of await loadRows('product_architecture_policies')) {
+        await tx.query(
+          `INSERT INTO product_architecture_policies (
+             id, product_id, slug, name, lifecycle_state,
+             active_approved_revision_id, latest_revision_number,
+             created_by, created_at, updated_at,
+             archived_at, archived_by, archive_rationale, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7,
+             $8, $9, $10,
+             $11, $12, $13, $14::jsonb
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.slug,
+            row.name,
+            row.lifecycle_state,
+            row.active_approved_revision_id ?? null,
+            row.latest_revision_number,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.archived_at ?? null,
+            row.archived_by ?? null,
+            row.archive_rationale ?? null,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 48. architecture_policy_revisions (sort by revision_number ASC for supersedes_revision_id FK)
+      const archPolicyRevisions = [...(await loadRows('architecture_policy_revisions'))].sort(
+        (a, b) => Number(a.revision_number) - Number(b.revision_number)
+      );
+      for (const row of archPolicyRevisions) {
+        await tx.query(
+          `INSERT INTO architecture_policy_revisions (
+             id, policy_id, product_id, revision_number, supersedes_revision_id,
+             profile_kind, status, authority_classification, policy_digest,
+             created_by, created_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12::jsonb
+           );`,
+          [
+            row.id,
+            row.policy_id,
+            row.product_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.profile_kind,
+            row.status,
+            row.authority_classification,
+            row.policy_digest,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 49. architecture_policy_exceptions
+      for (const row of await loadRows('architecture_policy_exceptions')) {
+        await tx.query(
+          `INSERT INTO architecture_policy_exceptions (
+             id, policy_id, product_id, base_policy_revision_id, base_policy_digest,
+             scope_kind, repository_id, initiative_id,
+             compatible_with_repository_exception_ids, supersedes_repository_rule_keys,
+             status, exception_digest, expires_at, created_by, created_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8,
+             $9::jsonb, $10::jsonb,
+             $11, $12, $13, $14, $15, $16::jsonb
+           );`,
+          [
+            row.id,
+            row.policy_id,
+            row.product_id,
+            row.base_policy_revision_id,
+            row.base_policy_digest,
+            row.scope_kind,
+            row.repository_id ?? null,
+            row.initiative_id ?? null,
+            row.compatible_with_repository_exception_ids !== null &&
+            row.compatible_with_repository_exception_ids !== undefined
+              ? jsonCol(row.compatible_with_repository_exception_ids)
+              : null,
+            row.supersedes_repository_rule_keys !== null &&
+            row.supersedes_repository_rule_keys !== undefined
+              ? jsonCol(row.supersedes_repository_rule_keys)
+              : null,
+            row.status,
+            row.exception_digest,
+            row.expires_at ?? null,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 50. architecture_policy_idempotency
+      for (const row of await loadRows('architecture_policy_idempotency')) {
+        await tx.query(
+          `INSERT INTO architecture_policy_idempotency (
+             product_id, operation, idempotency_key, request_digest, response_json, created_at
+           ) VALUES ($1, $2, $3, $4, $5::jsonb, $6);`,
+          [
+            row.product_id,
+            row.operation,
+            row.idempotency_key,
+            row.request_digest,
+            jsonCol(row.response_json),
+            row.created_at
           ]
         );
       }

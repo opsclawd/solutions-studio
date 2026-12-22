@@ -24,6 +24,12 @@ import { sha256Hex } from '../roadmap/sha256.js';
 import type { EpicCompilationTarget } from './EpicCompilationTarget.js';
 import { createEpicCompilationTarget } from './EpicCompilationTarget.js';
 import { EpicCompilationInvalidStateError } from './errors.js';
+import type {
+  ArchitecturePolicyExceptionId,
+  ArchitecturePolicyId,
+  ArchitecturePolicyProfileKind,
+  ArchitecturePolicyRevisionId
+} from '../architecture-policy/index.js';
 
 const SHA256_64_REGEX = /^[0-9a-f]{64}$/;
 
@@ -59,9 +65,19 @@ export interface PinnedDecisionRevisionRef {
   readonly digest: string;
 }
 
+export interface ArchitecturePolicyExceptionRef {
+  readonly exceptionId: ArchitecturePolicyExceptionId | string;
+  readonly exceptionDigest: string;
+}
+
 export interface ArchitecturePolicyRef {
-  readonly policyRevisionId: string;
+  readonly policyId?: ArchitecturePolicyId | string;
+  readonly policyRevisionId: ArchitecturePolicyRevisionId | string;
+  readonly revisionNumber?: number;
   readonly policyDigest: string;
+  readonly effectivePolicyDigest?: string;
+  readonly profileKind?: ArchitecturePolicyProfileKind;
+  readonly approvedExceptionRefs?: readonly ArchitecturePolicyExceptionRef[];
 }
 
 export const EPIC_COMPILATION_STAGE_KEYS = [
@@ -374,6 +390,68 @@ export function computeStageInputDigests(input: {
   });
 }
 
+function normalizeArchitecturePolicyRef(
+  ref: ArchitecturePolicyRef | undefined
+): ArchitecturePolicyRef | undefined {
+  if (!ref) {
+    return undefined;
+  }
+  if (!ref.policyRevisionId || ref.policyRevisionId.trim().length === 0) {
+    throw new EpicCompilationInvalidStateError(
+      'architecturePolicyRef.policyRevisionId must be a non-empty string'
+    );
+  }
+  if (!SHA256_64_REGEX.test(ref.policyDigest)) {
+    throw new EpicCompilationInvalidStateError(
+      'architecturePolicyRef.policyDigest must be a 64-char lowercase SHA-256 hex digest'
+    );
+  }
+  if (ref.effectivePolicyDigest !== undefined && !SHA256_64_REGEX.test(ref.effectivePolicyDigest)) {
+    throw new EpicCompilationInvalidStateError(
+      'architecturePolicyRef.effectivePolicyDigest must be a 64-char lowercase SHA-256 hex digest'
+    );
+  }
+  let approvedExceptionRefs: readonly ArchitecturePolicyExceptionRef[] | undefined;
+  if (ref.approvedExceptionRefs !== undefined) {
+    approvedExceptionRefs = Object.freeze(
+      [...ref.approvedExceptionRefs]
+        .map((exc) => {
+          if (!exc.exceptionId || exc.exceptionId.trim().length === 0) {
+            throw new EpicCompilationInvalidStateError(
+              'architecturePolicyRef.approvedExceptionRefs[].exceptionId must be non-empty'
+            );
+          }
+          if (!SHA256_64_REGEX.test(exc.exceptionDigest)) {
+            throw new EpicCompilationInvalidStateError(
+              'architecturePolicyRef.approvedExceptionRefs[].exceptionDigest must be a 64-char lowercase SHA-256 hex digest'
+            );
+          }
+          return Object.freeze({
+            exceptionId: exc.exceptionId.trim(),
+            exceptionDigest: exc.exceptionDigest
+          });
+        })
+        .sort((a, b) => a.exceptionId.localeCompare(b.exceptionId))
+    );
+    if (approvedExceptionRefs.length > 0 && !ref.effectivePolicyDigest) {
+      throw new EpicCompilationInvalidStateError(
+        'architecturePolicyRef.effectivePolicyDigest is required when approvedExceptionRefs are present'
+      );
+    }
+  }
+  return Object.freeze({
+    ...(ref.policyId !== undefined ? { policyId: ref.policyId } : {}),
+    policyRevisionId: ref.policyRevisionId.trim(),
+    ...(ref.revisionNumber !== undefined ? { revisionNumber: ref.revisionNumber } : {}),
+    policyDigest: ref.policyDigest,
+    ...(ref.effectivePolicyDigest !== undefined
+      ? { effectivePolicyDigest: ref.effectivePolicyDigest }
+      : {}),
+    ...(ref.profileKind !== undefined ? { profileKind: ref.profileKind } : {}),
+    ...(approvedExceptionRefs !== undefined ? { approvedExceptionRefs } : {})
+  });
+}
+
 export function createEpicCompilationInputManifest(
   params: CreateEpicCompilationInputManifestParams
 ): EpicCompilationInputManifest {
@@ -385,6 +463,7 @@ export function createEpicCompilationInputManifest(
   const pinnedDecisionRevisions = canonicalizeDecisionRevisions(
     params.pinnedDecisionRevisions ?? []
   );
+  const architecturePolicyRef = normalizeArchitecturePolicyRef(params.architecturePolicyRef);
 
   if (params.approvedBaselineDigest && !SHA256_64_REGEX.test(params.approvedBaselineDigest)) {
     throw new EpicCompilationInvalidStateError(
@@ -411,9 +490,7 @@ export function createEpicCompilationInputManifest(
     pinnedDecisionRevisions,
     target,
     designBranch,
-    ...(params.architecturePolicyRef
-      ? { architecturePolicyRef: params.architecturePolicyRef }
-      : {}),
+    ...(architecturePolicyRef ? { architecturePolicyRef } : {}),
     ...(params.pauseForBootstrapEvidence !== undefined
       ? { pauseForBootstrapEvidence: params.pauseForBootstrapEvidence }
       : {})
@@ -437,7 +514,7 @@ export function createEpicCompilationInputManifest(
       pinnedSourceRevisions,
       pinnedDecisionRevisions,
       designBranch,
-      architecturePolicyRef: params.architecturePolicyRef ?? null,
+      architecturePolicyRef: architecturePolicyRef ?? null,
       pauseForBootstrapEvidence: Boolean(params.pauseForBootstrapEvidence),
       stageInputDigests
     })
@@ -462,9 +539,7 @@ export function createEpicCompilationInputManifest(
     pinnedSourceRevisions,
     pinnedDecisionRevisions,
     designBranch,
-    ...(params.architecturePolicyRef
-      ? { architecturePolicyRef: params.architecturePolicyRef }
-      : {}),
+    ...(architecturePolicyRef ? { architecturePolicyRef } : {}),
     ...(params.pauseForBootstrapEvidence !== undefined
       ? { pauseForBootstrapEvidence: params.pauseForBootstrapEvidence }
       : {}),

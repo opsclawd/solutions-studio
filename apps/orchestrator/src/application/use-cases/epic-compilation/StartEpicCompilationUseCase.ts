@@ -26,11 +26,14 @@ import {
 } from '@solutions-studio/domain';
 import type { BackgroundJobWorker } from '../../jobs/BackgroundJobWorker.js';
 import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
+import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
 import type { IRoadmapRepository } from '../../ports/persistence/IRoadmapRepository.js';
 import { UnknownInitiativeError, UnknownProductError } from '../product/ProductErrors.js';
 import {
+  computeArchitecturePolicyReadinessState,
+  resolveArchitecturePolicyRefForCompilation,
   resolveBaselineAndPinnedRefs,
   resolveDesignBranchConfig,
   resolveExecutionTarget
@@ -68,7 +71,8 @@ export class StartEpicCompilationUseCase {
     private readonly epicCompilationRepo: IEpicCompilationRepository,
     private readonly roadmapRepo: IRoadmapRepository | undefined,
     private readonly authz: IAuthorizationPolicy,
-    private readonly worker?: BackgroundJobWorker
+    private readonly worker?: BackgroundJobWorker,
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
   ) {}
 
   async execute(input: StartEpicCompilationInput): Promise<StartEpicCompilationResult> {
@@ -145,6 +149,15 @@ export class StartEpicCompilationUseCase {
       now
     });
 
+    const resolvedPolicyRef = await resolveArchitecturePolicyRefForCompilation({
+      architecturePolicyRepo: this.architecturePolicyRepo,
+      productId,
+      initiativeId,
+      target,
+      explicitRef: input.architecturePolicyRef,
+      now
+    });
+
     const inputManifest = createEpicCompilationInputManifest({
       productId,
       initiativeId,
@@ -164,9 +177,7 @@ export class StartEpicCompilationUseCase {
       pinnedSourceRevisions: baselineData.pinnedSourceRevisions,
       pinnedDecisionRevisions: baselineData.pinnedDecisionRevisions,
       designBranch,
-      ...(input.architecturePolicyRef
-        ? { architecturePolicyRef: input.architecturePolicyRef }
-        : {}),
+      ...(resolvedPolicyRef ? { architecturePolicyRef: resolvedPolicyRef } : {}),
       ...(input.pauseForBootstrapEvidence !== undefined
         ? { pauseForBootstrapEvidence: input.pauseForBootstrapEvidence }
         : {})
@@ -185,8 +196,20 @@ export class StartEpicCompilationUseCase {
     const candidateId = createEpicCompilationCandidateId(`epcand-${randomUUID()}`);
     const jobId = createBackgroundJobId(`job-${randomUUID()}`);
 
+    const architecturePolicyState = this.architecturePolicyRepo
+      ? await computeArchitecturePolicyReadinessState({
+          architecturePolicyRepo: this.architecturePolicyRepo,
+          productId,
+          initiativeId,
+          target,
+          pinnedRef: resolvedPolicyRef,
+          now
+        })
+      : undefined;
+
     const initialReadiness = evaluateEpicCompilationReadiness({
       inputManifest,
+      ...(architecturePolicyState ? { architecturePolicyState } : {}),
       evaluatedAt: now
     });
 

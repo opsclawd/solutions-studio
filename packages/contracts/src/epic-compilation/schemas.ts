@@ -109,10 +109,38 @@ export const PinnedDecisionRevisionRefDtoSchema = z.object({
   digest: Sha256DtoSchema
 });
 
-export const ArchitecturePolicyRefDtoSchema = z.object({
-  policyRevisionId: NonEmptyIdSchema,
-  policyDigest: Sha256DtoSchema
+export const ArchitecturePolicyExceptionRefDtoSchema = z.object({
+  exceptionId: NonEmptyIdSchema,
+  exceptionDigest: Sha256DtoSchema
 });
+
+export const ArchitecturePolicyRefDtoSchema = z
+  .object({
+    policyId: NonEmptyIdSchema.optional(),
+    policyRevisionId: NonEmptyIdSchema,
+    revisionNumber: z.number().int().positive().optional(),
+    policyDigest: Sha256DtoSchema,
+    effectivePolicyDigest: Sha256DtoSchema.optional(),
+    profileKind: z
+      .enum([
+        'clean-architecture-pragmatic-ddd-modular-monolith',
+        'lightweight-layered',
+        'preserve-existing',
+        'custom'
+      ])
+      .optional(),
+    approvedExceptionRefs: z.array(ArchitecturePolicyExceptionRefDtoSchema).optional()
+  })
+  .refine(
+    (v) =>
+      v.approvedExceptionRefs === undefined ||
+      v.approvedExceptionRefs.length === 0 ||
+      v.effectivePolicyDigest !== undefined,
+    {
+      message: 'effectivePolicyDigest is required when approvedExceptionRefs is non-empty',
+      path: ['effectivePolicyDigest']
+    }
+  );
 
 export const EpicCompilationInputManifestDtoSchema = z.object({
   productId: NonEmptyIdSchema,

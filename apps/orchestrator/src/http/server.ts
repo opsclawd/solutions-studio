@@ -56,6 +56,23 @@ import { featurePrioritizationRoutes } from './routes/featurePrioritization.js';
 import { roadmapGenerationRoutes } from './routes/roadmapGeneration.js';
 import { roadmapReviewRoutes } from './routes/roadmapReview.js';
 import { epicCompilationRoutes } from './routes/epicCompilation.js';
+import { architecturePoliciesRoutes } from './routes/architecturePolicies.js';
+import type {
+  ApproveArchitecturePolicyExceptionUseCase,
+  ApproveArchitecturePolicyRevisionUseCase,
+  ArchiveArchitecturePolicyUseCase,
+  CreateArchitecturePolicyExceptionUseCase,
+  CreateArchitecturePolicyRevisionUseCase,
+  CreateArchitecturePolicyUseCase,
+  GetArchitecturePolicyUseCase,
+  ListArchitecturePoliciesUseCase,
+  ListArchitecturePolicyProfilesUseCase,
+  ProposePreserveExistingArchitecturePolicyUseCase,
+  RaiseArchitecturePolicyDecisionProposalUseCase,
+  ResolveArchitecturePolicyDecisionUseCase,
+  ResolveEffectiveArchitecturePolicyUseCase,
+  RevokeArchitecturePolicyExceptionUseCase
+} from '../application/use-cases/architecture-policy/index.js';
 import type {
   ApproveEpicBehavioralSpecUseCase,
   CancelEpicCompilationUseCase,
@@ -412,6 +429,20 @@ export interface OrchestratorServerDependencies {
   readonly compileEpicBehavioralSpecUseCase?: CompileEpicBehavioralSpecUseCase;
   readonly getEpicBehavioralSpecUseCase?: GetEpicBehavioralSpecUseCase;
   readonly approveEpicBehavioralSpecUseCase?: ApproveEpicBehavioralSpecUseCase;
+  readonly listArchitecturePolicyProfilesUseCase?: ListArchitecturePolicyProfilesUseCase;
+  readonly listArchitecturePoliciesUseCase?: ListArchitecturePoliciesUseCase;
+  readonly getArchitecturePolicyUseCase?: GetArchitecturePolicyUseCase;
+  readonly createArchitecturePolicyUseCase?: CreateArchitecturePolicyUseCase;
+  readonly proposePreserveExistingArchitecturePolicyUseCase?: ProposePreserveExistingArchitecturePolicyUseCase;
+  readonly createArchitecturePolicyRevisionUseCase?: CreateArchitecturePolicyRevisionUseCase;
+  readonly approveArchitecturePolicyRevisionUseCase?: ApproveArchitecturePolicyRevisionUseCase;
+  readonly archiveArchitecturePolicyUseCase?: ArchiveArchitecturePolicyUseCase;
+  readonly createArchitecturePolicyExceptionUseCase?: CreateArchitecturePolicyExceptionUseCase;
+  readonly approveArchitecturePolicyExceptionUseCase?: ApproveArchitecturePolicyExceptionUseCase;
+  readonly revokeArchitecturePolicyExceptionUseCase?: RevokeArchitecturePolicyExceptionUseCase;
+  readonly resolveEffectiveArchitecturePolicyUseCase?: ResolveEffectiveArchitecturePolicyUseCase;
+  readonly raiseArchitecturePolicyDecisionProposalUseCase?: RaiseArchitecturePolicyDecisionProposalUseCase;
+  readonly resolveArchitecturePolicyDecisionUseCase?: ResolveArchitecturePolicyDecisionUseCase;
 }
 
 export function buildServer(
@@ -1235,6 +1266,41 @@ export function buildServer(
       ...(deps.approveEpicBehavioralSpecUseCase
         ? { approveEpicBehavioralSpecUseCase: deps.approveEpicBehavioralSpecUseCase }
         : {})
+    });
+  }
+
+  if (
+    deps.listArchitecturePolicyProfilesUseCase &&
+    deps.listArchitecturePoliciesUseCase &&
+    deps.getArchitecturePolicyUseCase &&
+    deps.createArchitecturePolicyUseCase &&
+    deps.proposePreserveExistingArchitecturePolicyUseCase &&
+    deps.createArchitecturePolicyRevisionUseCase &&
+    deps.approveArchitecturePolicyRevisionUseCase &&
+    deps.archiveArchitecturePolicyUseCase &&
+    deps.createArchitecturePolicyExceptionUseCase &&
+    deps.approveArchitecturePolicyExceptionUseCase &&
+    deps.revokeArchitecturePolicyExceptionUseCase &&
+    deps.resolveEffectiveArchitecturePolicyUseCase &&
+    deps.resolveArchitecturePolicyDecisionUseCase
+  ) {
+    app.register(architecturePoliciesRoutes, {
+      listProfilesUseCase: deps.listArchitecturePolicyProfilesUseCase,
+      listPoliciesUseCase: deps.listArchitecturePoliciesUseCase,
+      getPolicyUseCase: deps.getArchitecturePolicyUseCase,
+      createPolicyUseCase: deps.createArchitecturePolicyUseCase,
+      proposePreserveExistingUseCase: deps.proposePreserveExistingArchitecturePolicyUseCase,
+      createRevisionUseCase: deps.createArchitecturePolicyRevisionUseCase,
+      approveRevisionUseCase: deps.approveArchitecturePolicyRevisionUseCase,
+      archivePolicyUseCase: deps.archiveArchitecturePolicyUseCase,
+      createExceptionUseCase: deps.createArchitecturePolicyExceptionUseCase,
+      approveExceptionUseCase: deps.approveArchitecturePolicyExceptionUseCase,
+      revokeExceptionUseCase: deps.revokeArchitecturePolicyExceptionUseCase,
+      resolveEffectiveUseCase: deps.resolveEffectiveArchitecturePolicyUseCase,
+      ...(deps.raiseArchitecturePolicyDecisionProposalUseCase
+        ? { raiseDecisionProposalUseCase: deps.raiseArchitecturePolicyDecisionProposalUseCase }
+        : {}),
+      resolveDecisionProposalUseCase: deps.resolveArchitecturePolicyDecisionUseCase
     });
   }
 

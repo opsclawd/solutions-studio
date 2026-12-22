@@ -20,13 +20,27 @@ import { LegacyScopeAssignmentError } from '../product/errors.js';
 import type {
   ContextManifestId,
   DesignArtifactId,
-  DesignArtifactRevisionId
+  DesignArtifactRevisionId,
+  RegisteredRepositoryId,
+  RepositorySnapshotId
 } from '../product/ids.js';
 import {
   createContextManifestId,
   createDesignArtifactId,
-  createDesignArtifactRevisionId
+  createDesignArtifactRevisionId,
+  createRegisteredRepositoryId,
+  createRepositorySnapshotId
 } from '../product/ids.js';
+import type {
+  ArchitecturePolicyExceptionId,
+  ArchitecturePolicyId,
+  ArchitecturePolicyRevisionId
+} from '../architecture-policy/ids.js';
+import {
+  createArchitecturePolicyExceptionId,
+  createArchitecturePolicyId,
+  createArchitecturePolicyRevisionId
+} from '../architecture-policy/ids.js';
 import type {
   ClarificationProposalId,
   DiscoverySessionId,
@@ -99,9 +113,28 @@ export interface DesignProposalReference {
   readonly regionRef?: string;
 }
 
+export interface ArchitecturePolicyEvidenceRef {
+  readonly kind:
+    'architecture-policy-revision' | 'architecture-policy-exception' | 'repository-snapshot';
+  readonly refId: string;
+  readonly digest: string;
+  readonly summary: string;
+  readonly citations?: readonly string[];
+}
+
+export interface ArchitecturePolicyProposalContext {
+  readonly policyId: ArchitecturePolicyId;
+  readonly policyRevisionId?: ArchitecturePolicyRevisionId;
+  readonly policyDigest?: string;
+  readonly exceptionIds?: readonly ArchitecturePolicyExceptionId[];
+  readonly repositoryId?: RegisteredRepositoryId;
+  readonly repositorySnapshotId?: RepositorySnapshotId;
+}
+
 export interface EstablishedFact {
   readonly statement: string;
   readonly evidence: readonly EvidenceReference[];
+  readonly architecturePolicyEvidence?: readonly ArchitecturePolicyEvidenceRef[];
 }
 
 export interface ProposalAlternative {
@@ -134,6 +167,9 @@ export interface ClarificationProposal {
   readonly requiresFounderDecision: boolean;
   readonly findingIds: readonly FindingId[];
   readonly affectedFeatureIds?: readonly FeatureId[];
+  readonly affectedArchitecturePolicyIds?: readonly ArchitecturePolicyId[];
+  readonly architecturePolicyContext?: ArchitecturePolicyProposalContext;
+  readonly architecturePolicyEvidence?: readonly ArchitecturePolicyEvidenceRef[];
   readonly findingStableKeys?: readonly string[];
   readonly affectedRequirementRevisionIds: readonly RequirementRevisionId[];
   readonly affectedScopeSummary: string;
@@ -337,6 +373,9 @@ export interface CreateClarificationProposalParams {
   readonly requiresFounderDecision: boolean;
   readonly findingIds: readonly FindingId[];
   readonly affectedFeatureIds?: readonly FeatureId[];
+  readonly affectedArchitecturePolicyIds?: readonly ArchitecturePolicyId[];
+  readonly architecturePolicyContext?: ArchitecturePolicyProposalContext;
+  readonly architecturePolicyEvidence?: readonly ArchitecturePolicyEvidenceRef[];
   readonly findingStableKeys?: readonly string[];
   readonly affectedRequirementRevisionIds?: readonly RequirementRevisionId[];
   readonly affectedScopeSummary: string;
@@ -411,15 +450,24 @@ export function createClarificationProposal(
   const affectedFeatureIds = deduplicateStrings(
     params.affectedFeatureIds?.map((fId) => createFeatureId(fId))
   ) as readonly FeatureId[];
+  const affectedArchitecturePolicyIds = deduplicateStrings(
+    params.affectedArchitecturePolicyIds?.map((pId) => createArchitecturePolicyId(pId))
+  ) as readonly ArchitecturePolicyId[];
 
   if (scope.kind === 'product') {
-    if (affectedFeatureIds.length === 0) {
+    if (affectedFeatureIds.length === 0 && affectedArchitecturePolicyIds.length === 0) {
       throw new DomainError(
-        'Product-scoped ClarificationProposal must reference at least one affectedFeatureId'
+        'Product-scoped ClarificationProposal must reference at least one affectedFeatureId or affectedArchitecturePolicyId'
       );
     }
-  } else if (findingIds.length === 0 && affectedFeatureIds.length === 0) {
-    throw new DomainError('ClarificationProposal must reference at least one findingId');
+  } else if (
+    findingIds.length === 0 &&
+    affectedFeatureIds.length === 0 &&
+    affectedArchitecturePolicyIds.length === 0
+  ) {
+    throw new DomainError(
+      'ClarificationProposal must reference at least one findingId, affectedFeatureId, or affectedArchitecturePolicyId'
+    );
   }
 
   const findingStableKeys =
@@ -544,7 +592,87 @@ export function createClarificationProposal(
     throw new DomainError("ClarificationProposal.recommendationStatus must be 'proposed'");
   }
 
-  if (!params.evidence || params.evidence.length === 0) {
+  const architecturePolicyEvidence: readonly ArchitecturePolicyEvidenceRef[] =
+    params.architecturePolicyEvidence !== undefined
+      ? Object.freeze(
+          params.architecturePolicyEvidence.map((item, idx) =>
+            Object.freeze({
+              kind: item.kind,
+              refId: requireNonEmptyString(
+                item.refId,
+                `architecturePolicyEvidence[${idx}].refId`,
+                256
+              ),
+              digest: requireNonEmptyString(
+                item.digest,
+                `architecturePolicyEvidence[${idx}].digest`,
+                256
+              ),
+              summary: requireNonEmptyString(
+                item.summary,
+                `architecturePolicyEvidence[${idx}].summary`,
+                MAX_PROPOSAL_TEXT_FIELD_LENGTH
+              ),
+              ...(item.citations && item.citations.length > 0
+                ? { citations: Object.freeze([...item.citations]) }
+                : {})
+            })
+          )
+        )
+      : Object.freeze([]);
+
+  const architecturePolicyContext: ArchitecturePolicyProposalContext | undefined =
+    params.architecturePolicyContext !== undefined
+      ? Object.freeze({
+          policyId: createArchitecturePolicyId(params.architecturePolicyContext.policyId),
+          ...(params.architecturePolicyContext.policyRevisionId !== undefined
+            ? {
+                policyRevisionId: createArchitecturePolicyRevisionId(
+                  params.architecturePolicyContext.policyRevisionId
+                )
+              }
+            : {}),
+          ...(params.architecturePolicyContext.policyDigest !== undefined
+            ? {
+                policyDigest: requireSha256(
+                  params.architecturePolicyContext.policyDigest,
+                  'architecturePolicyContext.policyDigest'
+                )
+              }
+            : {}),
+          ...(params.architecturePolicyContext.exceptionIds !== undefined &&
+          params.architecturePolicyContext.exceptionIds.length > 0
+            ? {
+                exceptionIds: Object.freeze(
+                  params.architecturePolicyContext.exceptionIds.map((eid) =>
+                    createArchitecturePolicyExceptionId(eid)
+                  )
+                )
+              }
+            : {}),
+          ...(params.architecturePolicyContext.repositoryId !== undefined
+            ? {
+                repositoryId: createRegisteredRepositoryId(
+                  params.architecturePolicyContext.repositoryId
+                )
+              }
+            : {}),
+          ...(params.architecturePolicyContext.repositorySnapshotId !== undefined
+            ? {
+                repositorySnapshotId: createRepositorySnapshotId(
+                  params.architecturePolicyContext.repositorySnapshotId
+                )
+              }
+            : {})
+        })
+      : undefined;
+
+  const isArchitecturePolicyProposal = affectedArchitecturePolicyIds.length > 0;
+
+  if (
+    (!params.evidence || params.evidence.length === 0) &&
+    !(isArchitecturePolicyProposal && architecturePolicyEvidence.length > 0)
+  ) {
     throw new DomainError('ClarificationProposal must include at least one EvidenceReference');
   }
 
@@ -557,12 +685,25 @@ export function createClarificationProposal(
       `establishedFacts[${idx}].statement`,
       MAX_PROPOSAL_TEXT_FIELD_LENGTH
     );
-    if (!fact.evidence || fact.evidence.length === 0) {
+    const hasEvidence = fact.evidence && fact.evidence.length > 0;
+    const hasPolicyEvidence =
+      isArchitecturePolicyProposal &&
+      fact.architecturePolicyEvidence !== undefined &&
+      fact.architecturePolicyEvidence.length > 0;
+    if (!hasEvidence && !hasPolicyEvidence) {
       throw new DomainError(`establishedFacts[${idx}] must cite at least one EvidenceReference`);
     }
     return Object.freeze({
       statement,
-      evidence: Object.freeze([...fact.evidence])
+      evidence: Object.freeze([...(fact.evidence ?? [])]),
+      ...(fact.architecturePolicyEvidence !== undefined &&
+      fact.architecturePolicyEvidence.length > 0
+        ? {
+            architecturePolicyEvidence: Object.freeze(
+              fact.architecturePolicyEvidence.map((pe) => Object.freeze({ ...pe }))
+            )
+          }
+        : {})
     });
   });
 
@@ -688,6 +829,9 @@ export function createClarificationProposal(
     requiresFounderDecision: params.requiresFounderDecision,
     findingIds,
     ...(affectedFeatureIds.length > 0 ? { affectedFeatureIds } : {}),
+    ...(affectedArchitecturePolicyIds.length > 0 ? { affectedArchitecturePolicyIds } : {}),
+    ...(architecturePolicyContext !== undefined ? { architecturePolicyContext } : {}),
+    ...(architecturePolicyEvidence.length > 0 ? { architecturePolicyEvidence } : {}),
     ...(findingStableKeys !== undefined && findingStableKeys.length > 0
       ? { findingStableKeys }
       : {}),

@@ -28,7 +28,12 @@ export const EPIC_COMPILATION_BLOCKER_CODES = [
   'BEHAVIORAL_SPEC_UNRESOLVED_FINDINGS',
   'BEHAVIORAL_SPEC_UNACCEPTED_ASSUMPTIONS',
   'BEHAVIORAL_SPEC_STALE',
-  'BEHAVIORAL_SPEC_NOT_APPROVED'
+  'BEHAVIORAL_SPEC_NOT_APPROVED',
+  'MISSING_APPROVED_ARCHITECTURE_POLICY',
+  'STALE_ARCHITECTURE_POLICY',
+  'ARCHITECTURE_POLICY_CONFLICT',
+  'INVALID_OR_STALE_POLICY_EXCEPTION',
+  'INAPPLICABLE_ARCHITECTURE_POLICY'
 ] as const;
 export type EpicCompilationBlockerCode = (typeof EPIC_COMPILATION_BLOCKER_CODES)[number];
 
@@ -76,6 +81,17 @@ export interface EvaluateEpicCompilationReadinessInput {
     readonly openFindingsCount?: number;
     readonly unacceptedAssumptionsCount?: number;
     readonly readinessBlockerMessages?: readonly string[];
+  };
+  readonly architecturePolicyState?: {
+    readonly hasApprovedPolicy: boolean;
+    readonly isApplicable?: boolean;
+    readonly isStale?: boolean;
+    readonly staleReasons?: readonly string[];
+    readonly hasConflict?: boolean;
+    readonly conflictMessages?: readonly string[];
+    readonly hasInvalidOrStaleException?: boolean;
+    readonly exceptionMessages?: readonly string[];
+    readonly inapplicableMessages?: readonly string[];
   };
   readonly evaluatedAt: Instant;
 }
@@ -318,6 +334,64 @@ export function evaluateEpicCompilationReadiness(
           message: !specState.exists
             ? 'Epic behavioral specification has not been compiled'
             : `Epic behavioral specification is not approved${detail}`
+        })
+      );
+    }
+  }
+
+  // 8. Architecture policy readiness, applicability, staleness, and conflicts
+  if (input.architecturePolicyState) {
+    const policyState = input.architecturePolicyState;
+    if (!policyState.hasApprovedPolicy) {
+      blockers.push(
+        Object.freeze({
+          code: 'MISSING_APPROVED_ARCHITECTURE_POLICY',
+          message:
+            'An approved product architecture policy is required before epic compilation is execution-ready'
+        })
+      );
+    }
+    if (policyState.isApplicable === false) {
+      blockers.push(
+        Object.freeze({
+          code: 'INAPPLICABLE_ARCHITECTURE_POLICY',
+          message:
+            policyState.inapplicableMessages && policyState.inapplicableMessages.length > 0
+              ? policyState.inapplicableMessages.join('; ')
+              : 'Active product architecture policy is not applicable to this compilation target'
+        })
+      );
+    }
+    if (policyState.isStale) {
+      blockers.push(
+        Object.freeze({
+          code: 'STALE_ARCHITECTURE_POLICY',
+          message:
+            policyState.staleReasons && policyState.staleReasons.length > 0
+              ? `Pinned architecture policy is stale: ${policyState.staleReasons.join('; ')}`
+              : 'Pinned architecture policy is stale and requires recompilation'
+        })
+      );
+    }
+    if (policyState.hasInvalidOrStaleException) {
+      blockers.push(
+        Object.freeze({
+          code: 'INVALID_OR_STALE_POLICY_EXCEPTION',
+          message:
+            policyState.exceptionMessages && policyState.exceptionMessages.length > 0
+              ? policyState.exceptionMessages.join('; ')
+              : 'One or more scoped architecture policy exceptions are stale, expired, or invalid'
+        })
+      );
+    }
+    if (policyState.hasConflict) {
+      blockers.push(
+        Object.freeze({
+          code: 'ARCHITECTURE_POLICY_CONFLICT',
+          message:
+            policyState.conflictMessages && policyState.conflictMessages.length > 0
+              ? policyState.conflictMessages.join('; ')
+              : 'Conflicting architecture policy exceptions block compilation'
         })
       );
     }

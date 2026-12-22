@@ -336,11 +336,37 @@ export function EpicCompilationWorkspace({
                   >
                     {detail.candidate.readiness.status}
                   </span>
+                  {detail.candidate.approvalStatus === 'stale' && (
+                    <span
+                      data-testid="candidate-approval-stale-badge"
+                      className="px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-900"
+                    >
+                      approval stale
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
                   ID: {detail.candidate.id} | Job: {detail.job.id} ({detail.job.status}) | Target:{' '}
                   {detail.candidate.inputManifest.target.mode} (
                   {detail.candidate.inputManifest.target.targetStatus})
+                  {detail.candidate.inputManifest.architecturePolicyRef && (
+                    <>
+                      {' '}
+                      | Policy:{' '}
+                      <span data-testid="candidate-architecture-policy-ref" className="font-mono">
+                        {detail.candidate.inputManifest.architecturePolicyRef.policyRevisionId} (
+                        {detail.candidate.inputManifest.architecturePolicyRef.policyDigest.slice(
+                          0,
+                          8
+                        )}
+                        {detail.candidate.inputManifest.architecturePolicyRef.approvedExceptionRefs
+                          ?.length
+                          ? `, ${detail.candidate.inputManifest.architecturePolicyRef.approvedExceptionRefs.length} exc`
+                          : ''}
+                        )
+                      </span>
+                    </>
+                  )}
                 </p>
               </div>
 
