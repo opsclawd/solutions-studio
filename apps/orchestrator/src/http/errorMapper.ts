@@ -44,7 +44,11 @@ import {
   FeatureArchivedMutationError,
   UngroundedSourcePriorityError,
   InvalidFeatureOverlapError,
-  FeatureEvidenceScopeError
+  FeatureEvidenceScopeError,
+  InvalidFeatureAlignmentError,
+  UngroundedAlignmentClassificationError,
+  FabricatedAbsenceClassificationError,
+  InvalidTrackerOverlapError
 } from '@solutions-studio/domain';
 import {
   FeatureNotFoundError,
@@ -56,6 +60,16 @@ import {
   EmptyFeatureExtractionSourcesError,
   FeatureExtractionLimitExceededError
 } from '../application/use-cases/roadmap/FeatureInventoryErrors.js';
+import {
+  AmbiguousAlignmentRepositorySelectionError,
+  AmbiguousFeatureAlignmentSelectorError,
+  CapabilityAlignmentConcurrencyError,
+  CapabilityAlignmentRunNotFoundError,
+  FeatureAlignmentNotFoundError,
+  InvalidCapabilityAlignmentRequestError,
+  MalformedAlignmentOutputError,
+  TrackerOverlapNotFoundError
+} from '../application/use-cases/roadmap/CapabilityAlignmentErrors.js';
 import {
   DiscoverySessionNotFoundError,
   BackgroundJobNotFoundError
@@ -1293,6 +1307,69 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
       statusCode: 502,
       body: {
         code: 'MALFORMED_FEATURE_EXTRACTION_OUTPUT',
+        message: error.message
+      }
+    };
+  }
+
+  if (
+    error instanceof CapabilityAlignmentRunNotFoundError ||
+    error instanceof FeatureAlignmentNotFoundError ||
+    error instanceof TrackerOverlapNotFoundError
+  ) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'CAPABILITY_ALIGNMENT_NOT_FOUND',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof CapabilityAlignmentConcurrencyError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'CAPABILITY_ALIGNMENT_CONFLICT',
+        message: error.message
+      }
+    };
+  }
+
+  if (
+    error instanceof InvalidFeatureAlignmentError ||
+    error instanceof InvalidTrackerOverlapError ||
+    error instanceof AmbiguousFeatureAlignmentSelectorError ||
+    error instanceof AmbiguousAlignmentRepositorySelectionError ||
+    error instanceof InvalidCapabilityAlignmentRequestError
+  ) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'INVALID_CAPABILITY_ALIGNMENT',
+        message: error.message
+      }
+    };
+  }
+
+  if (
+    error instanceof UngroundedAlignmentClassificationError ||
+    error instanceof FabricatedAbsenceClassificationError
+  ) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'ALIGNMENT_UNPROCESSABLE',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof MalformedAlignmentOutputError) {
+    return {
+      statusCode: 502,
+      body: {
+        code: 'MALFORMED_ALIGNMENT_OUTPUT',
         message: error.message
       }
     };

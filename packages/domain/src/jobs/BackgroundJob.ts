@@ -58,7 +58,9 @@ export const JOB_RESULT_REFERENCE_KINDS = [
   'story-set',
   'decision-batch',
   'feature-extraction-run',
-  'feature-candidate'
+  'feature-candidate',
+  'capability-alignment-run',
+  'feature-alignment'
 ] as const;
 export type JobResultReferenceKind = (typeof JOB_RESULT_REFERENCE_KINDS)[number];
 
@@ -108,14 +110,22 @@ export interface JobCompilationConfig {
   readonly decisionIds?: readonly FounderDecisionId[];
 }
 
-export interface JobRoadmapConfig {
-  readonly operation: 'feature-inventory-extraction';
-  readonly sourceIds?: readonly SourceId[];
-  readonly excludedSourceIds?: readonly SourceId[];
-  readonly selectedSourceRevisionIds?: Readonly<Record<string, SourceRevisionId>>;
-  readonly maxChunkBytes?: number;
-  readonly forceReextract?: boolean;
-}
+export type JobRoadmapConfig =
+  | {
+      readonly operation: 'feature-inventory-extraction';
+      readonly sourceIds?: readonly SourceId[];
+      readonly excludedSourceIds?: readonly SourceId[];
+      readonly selectedSourceRevisionIds?: Readonly<Record<string, SourceRevisionId>>;
+      readonly maxChunkBytes?: number;
+      readonly forceReextract?: boolean;
+    }
+  | {
+      readonly operation: 'capability-backlog-alignment';
+      readonly repositoryId?: RegisteredRepositoryId;
+      readonly repositorySnapshotId?: RepositorySnapshotId;
+      readonly featureIds?: readonly string[];
+      readonly forceRealign?: boolean;
+    };
 
 export interface JobInputManifest {
   readonly operationType: JobKind;
@@ -405,28 +415,47 @@ export function createJobInputManifest(input: {
       : {}),
     ...(input.roadmapConfig
       ? {
-          roadmapConfig: Object.freeze({
-            operation: input.roadmapConfig.operation,
-            ...(input.roadmapConfig.sourceIds
-              ? { sourceIds: Object.freeze([...input.roadmapConfig.sourceIds]) }
-              : {}),
-            ...(input.roadmapConfig.excludedSourceIds
-              ? { excludedSourceIds: Object.freeze([...input.roadmapConfig.excludedSourceIds]) }
-              : {}),
-            ...(input.roadmapConfig.selectedSourceRevisionIds
-              ? {
-                  selectedSourceRevisionIds: Object.freeze({
-                    ...input.roadmapConfig.selectedSourceRevisionIds
-                  })
-                }
-              : {}),
-            ...(input.roadmapConfig.maxChunkBytes !== undefined
-              ? { maxChunkBytes: input.roadmapConfig.maxChunkBytes }
-              : {}),
-            ...(input.roadmapConfig.forceReextract !== undefined
-              ? { forceReextract: input.roadmapConfig.forceReextract }
-              : {})
-          })
+          roadmapConfig:
+            input.roadmapConfig.operation === 'feature-inventory-extraction'
+              ? Object.freeze({
+                  operation: 'feature-inventory-extraction' as const,
+                  ...(input.roadmapConfig.sourceIds
+                    ? { sourceIds: Object.freeze([...input.roadmapConfig.sourceIds]) }
+                    : {}),
+                  ...(input.roadmapConfig.excludedSourceIds
+                    ? {
+                        excludedSourceIds: Object.freeze([...input.roadmapConfig.excludedSourceIds])
+                      }
+                    : {}),
+                  ...(input.roadmapConfig.selectedSourceRevisionIds
+                    ? {
+                        selectedSourceRevisionIds: Object.freeze({
+                          ...input.roadmapConfig.selectedSourceRevisionIds
+                        })
+                      }
+                    : {}),
+                  ...(input.roadmapConfig.maxChunkBytes !== undefined
+                    ? { maxChunkBytes: input.roadmapConfig.maxChunkBytes }
+                    : {}),
+                  ...(input.roadmapConfig.forceReextract !== undefined
+                    ? { forceReextract: input.roadmapConfig.forceReextract }
+                    : {})
+                })
+              : Object.freeze({
+                  operation: 'capability-backlog-alignment' as const,
+                  ...(input.roadmapConfig.repositoryId !== undefined
+                    ? { repositoryId: input.roadmapConfig.repositoryId }
+                    : {}),
+                  ...(input.roadmapConfig.repositorySnapshotId !== undefined
+                    ? { repositorySnapshotId: input.roadmapConfig.repositorySnapshotId }
+                    : {}),
+                  ...(input.roadmapConfig.featureIds
+                    ? { featureIds: Object.freeze([...input.roadmapConfig.featureIds]) }
+                    : {}),
+                  ...(input.roadmapConfig.forceRealign !== undefined
+                    ? { forceRealign: input.roadmapConfig.forceRealign }
+                    : {})
+                })
         }
       : {})
   });

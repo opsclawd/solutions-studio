@@ -345,14 +345,15 @@ export class BackgroundJobWorker {
           )
         : undefined;
 
-      const totalStages = pipeline.stages.length;
+      const stages = pipeline.getStages ? pipeline.getStages(job) : pipeline.stages;
+      const totalStages = stages.length;
       const completedStageKeys = new Set(
         job.checkpoints.filter((c) => c.status === 'completed').map((c) => c.stageKey)
       );
       let completedCount = completedStageKeys.size;
       const accumulatedRefs: JobResultReference[] = [...job.resultRefs];
 
-      for (const stage of pipeline.stages) {
+      for (const stage of stages) {
         if (abortController.signal.aborted) {
           throw (
             abortController.signal.reason ?? new JobCancelledError(job.id, cancelReasonRef.reason)
@@ -506,8 +507,8 @@ export class BackgroundJobWorker {
       }
 
       const finalProgress: JobProgress = Object.freeze({
-        currentStageKey: pipeline.stages[pipeline.stages.length - 1]?.stageKey ?? 'done',
-        currentStageLabel: pipeline.stages[pipeline.stages.length - 1]?.stageLabel ?? 'Completed',
+        currentStageKey: stages[stages.length - 1]?.stageKey ?? 'done',
+        currentStageLabel: stages[stages.length - 1]?.stageLabel ?? 'Completed',
         completedStages: totalStages,
         totalStages,
         percent: 100,

@@ -16,12 +16,14 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
 
   async generate(request: GenerationRequest): Promise<GenerationResult> {
     const isFeatureInventoryExtraction = request.prompt.includes('FEATURE_INVENTORY_EXTRACTION_V1');
+    const isCapabilityBacklogAlignment = request.prompt.includes('CAPABILITY_BACKLOG_ALIGNMENT_V1');
     const isClarificationProposal = request.prompt.includes('CLARIFICATION_PROPOSAL_GENERATION_V1');
     const isCrossSourceAnalysis = request.prompt.includes(
       'CROSS_SOURCE_GAP_AND_CONTRADICTION_ANALYSIS_V1'
     );
     const isRequirementsCompiler =
       !isFeatureInventoryExtraction &&
+      !isCapabilityBacklogAlignment &&
       !isClarificationProposal &&
       !isCrossSourceAnalysis &&
       request.prompt.toLowerCase().includes('requirements compiler');
@@ -53,6 +55,8 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
     let text: string;
     if (isFeatureInventoryExtraction) {
       text = this.buildFeatureInventoryExtractionResponse(request.prompt);
+    } else if (isCapabilityBacklogAlignment) {
+      text = this.buildCapabilityBacklogAlignmentResponse(request.prompt);
     } else if (isClarificationProposal) {
       text = this.buildClarificationProposalResponse(request.prompt);
     } else if (isCrossSourceAnalysis) {
@@ -499,5 +503,177 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
     }
 
     return JSON.stringify({ features, overlaps: [], warnings: [] }, null, 2);
+  }
+
+  private buildCapabilityBacklogAlignmentResponse(prompt: string): string {
+    const availabilityMatch = /SNAPSHOT_AVAILABILITY:\s*(\S+)/.exec(prompt);
+    const snapshotAvailability = availabilityMatch?.[1] ?? 'partial';
+
+    const capRegex =
+      /^- \[([^\]]+)\]\s+\(([^)]+)\)\s+([^:]+):\s*([^\n]+)\s+\[citations:\s*([^\]]*)\]/gm;
+    const capabilities: Array<{
+      id: string;
+      classification: string;
+      name: string;
+      summary: string;
+      citationsRaw: string;
+    }> = [];
+    for (const m of prompt.matchAll(capRegex)) {
+      capabilities.push({
+        id: m[1]!,
+        classification: m[2]!,
+        name: m[3]!,
+        summary: m[4]!,
+        citationsRaw: m[5]!
+      });
+    }
+
+    const fileRegex = /^- (\S+)\s+\[([^\]]+)\]/gm;
+    const files: Array<{ path: string; category: string }> = [];
+    for (const m of prompt.matchAll(fileRegex)) {
+      files.push({ path: m[1]!, category: m[2]! });
+    }
+    const implCategories = new Set([
+      'schema',
+      'api',
+      'test',
+      'source',
+      'design_tokens',
+      'design_theme',
+      'ui_component',
+      'ui_route',
+      'ui_test',
+      'package_manifest'
+    ]);
+
+    const featureRegex = /\[FEATURE id="([^"]+)"\]\r?\n([\s\S]*?)\r?\n\[\/FEATURE\]/g;
+    const alignments: Array<Record<string, unknown>> = [];
+
+    for (const m of prompt.matchAll(featureRegex)) {
+      const featureId = m[1]!;
+      const body = m[2]!;
+      const title = /^title:\s*(.+)$/m.exec(body)?.[1]?.trim() ?? '';
+      const outcome = /^outcome:\s*(.+)$/m.exec(body)?.[1]?.trim() ?? '';
+      const tokens = `${title} ${outcome}`
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length > 3);
+
+      const matchedCap = capabilities.find((c) => {
+        const capText = `${c.name} ${c.summary}`.toLowerCase();
+        return tokens.filter((t) => capText.includes(t)).length >= 2;
+      });
+
+      const matchedImplFiles = files.filter(
+        (f) =>
+          implCategories.has(f.category) && tokens.some((t) => f.path.toLowerCase().includes(t))
+      );
+
+      const openIssueMatch = /\* issue#(\d+)\s+\[open\]/i.exec(body);
+      const closedIssueMatch = /\* issue#(\d+)\s+\[closed\]/i.exec(body);
+
+      if (matchedCap && matchedCap.classification === 'observed_implementation') {
+        const citations: Array<Record<string, unknown>> = [
+          { kind: 'capability-entry', entryId: matchedCap.id }
+        ];
+        if (matchedImplFiles[0]) {
+          citations.push({ kind: 'file', path: matchedImplFiles[0].path });
+        }
+        const isPartial =
+          matchedCap.summary.toLowerCase().includes('partial') ||
+          outcome.toLowerCase().includes('audit') ||
+          outcome.toLowerCase().includes('export');
+        if (isPartial) {
+          alignments.push({
+            featureId,
+            classification: 'partial',
+            confidence: 'medium',
+            rationale: `Observed capability '${matchedCap.name}' partially implements '${title}'.`,
+            gaps: [`Remaining scope from '${title}' not yet covered by '${matchedCap.name}'.`],
+            suggestedDelta: `Extend '${matchedCap.name}' to cover remaining gaps for '${title}'.`,
+            uncertaintyReasons: [],
+            citations,
+            disagreements: [],
+            trackerOverlaps: []
+          });
+        } else {
+          alignments.push({
+            featureId,
+            classification: 'implemented',
+            confidence: 'high',
+            rationale: `Observed capability '${matchedCap.name}' matches '${title}' with implementation evidence.`,
+            gaps: [],
+            uncertaintyReasons: [],
+            citations,
+            disagreements: [],
+            trackerOverlaps: []
+          });
+        }
+      } else if (openIssueMatch) {
+        const issueNum = Number(openIssueMatch[1]);
+        alignments.push({
+          featureId,
+          classification: 'planned',
+          confidence: 'medium',
+          rationale: `Open tracker issue #${issueNum} plans work matching '${title}'.`,
+          gaps: [],
+          uncertaintyReasons: [],
+          citations: [{ kind: 'issue', number: issueNum }],
+          disagreements: [],
+          trackerOverlaps: []
+        });
+      } else if (closedIssueMatch) {
+        const issueNum = Number(closedIssueMatch[1]);
+        alignments.push({
+          featureId,
+          classification: 'unknown',
+          confidence: 'low',
+          rationale: `Closed issue #${issueNum} mentions '${title}', but no observed implementation evidence was found.`,
+          gaps: [],
+          uncertaintyReasons: [
+            `Closed issue #${issueNum} without observed code/test evidence cannot prove implementation.`
+          ],
+          citations: [{ kind: 'issue', number: issueNum }],
+          disagreements: [
+            {
+              kind: 'closed-issue-vs-code',
+              summary: `Issue #${issueNum} is closed, but no implementation file evidence was observed.`,
+              severity: 'medium'
+            }
+          ],
+          trackerOverlaps: []
+        });
+      } else if (snapshotAvailability === 'complete') {
+        alignments.push({
+          featureId,
+          classification: 'new',
+          confidence: 'medium',
+          rationale: `No existing capability or open tracker item matched '${title}' in the complete snapshot.`,
+          gaps: [],
+          suggestedDelta: `Implement '${title}': ${outcome}`,
+          uncertaintyReasons: [],
+          citations: [],
+          disagreements: [],
+          trackerOverlaps: []
+        });
+      } else {
+        alignments.push({
+          featureId,
+          classification: 'unknown',
+          confidence: 'low',
+          rationale: `Snapshot availability is '${snapshotAvailability}'; cannot rule out existing implementation.`,
+          gaps: [],
+          uncertaintyReasons: [
+            `Snapshot availability is '${snapshotAvailability}'; missing coverage prevents classifying as new.`
+          ],
+          citations: [],
+          disagreements: [],
+          trackerOverlaps: []
+        });
+      }
+    }
+
+    return JSON.stringify({ alignments }, null, 2);
   }
 }

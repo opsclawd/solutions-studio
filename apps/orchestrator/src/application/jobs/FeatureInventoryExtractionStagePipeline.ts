@@ -280,10 +280,13 @@ export class FeatureInventoryExtractionStagePipeline implements IJobStagePipelin
       );
     }
 
+    const rawRoadmapConfig = context.job.inputManifest.roadmapConfig;
+    const roadmapConfig =
+      rawRoadmapConfig?.operation === 'feature-inventory-extraction' ? rawRoadmapConfig : undefined;
     const loaded = await this.loadPinnedContextAndInventory(
       productId,
       manifest,
-      context.job.inputManifest.roadmapConfig?.maxChunkBytes
+      roadmapConfig?.maxChunkBytes
     );
 
     const reconstructed: ExtractionPipelineState = {
@@ -310,7 +313,8 @@ export class FeatureInventoryExtractionStagePipeline implements IJobStagePipelin
     context: JobStageExecutionContext
   ): Promise<JobStageOutcome> {
     const productId = context.job.scope.productId;
-    const config = context.job.inputManifest.roadmapConfig;
+    const rawConfig = context.job.inputManifest.roadmapConfig;
+    const config = rawConfig?.operation === 'feature-inventory-extraction' ? rawConfig : undefined;
 
     await context.reportProgress('Assembling pinned wish list context');
 

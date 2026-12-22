@@ -51,6 +51,18 @@ import { contextManifestsRoutes } from './routes/contextManifests.js';
 import { discoverySessionsRoutes } from './routes/discoverySessions.js';
 import { backgroundJobsRoutes } from './routes/backgroundJobs.js';
 import { featureInventoryRoutes } from './routes/featureInventory.js';
+import { capabilityAlignmentRoutes } from './routes/capabilityAlignment.js';
+import type {
+  GetCapabilityAlignmentRunUseCase,
+  GetFeatureAlignmentUseCase,
+  ListCapabilityAlignmentRunsUseCase,
+  ListFeatureAlignmentRevisionsUseCase,
+  ListFeatureAlignmentsUseCase,
+  ListTrackerOverlapsUseCase,
+  ResolveTrackerOverlapUseCase,
+  ReviewFeatureAlignmentUseCase,
+  StartCapabilityAlignmentUseCase
+} from '../application/use-cases/roadmap/CapabilityAlignmentUseCases.js';
 import type {
   GetFeatureExtractionRunUseCase,
   ListFeatureExtractionRunsUseCase,
@@ -293,6 +305,15 @@ export interface OrchestratorServerDependencies {
   readonly resolveFeatureEvidenceUseCase?: ResolveFeatureEvidenceUseCase;
   readonly listFeatureOverlapsUseCase?: ListFeatureOverlapsUseCase;
   readonly resolveFeatureOverlapUseCase?: ResolveFeatureOverlapUseCase;
+  readonly startCapabilityAlignmentUseCase?: StartCapabilityAlignmentUseCase;
+  readonly listCapabilityAlignmentRunsUseCase?: ListCapabilityAlignmentRunsUseCase;
+  readonly getCapabilityAlignmentRunUseCase?: GetCapabilityAlignmentRunUseCase;
+  readonly listFeatureAlignmentsUseCase?: ListFeatureAlignmentsUseCase;
+  readonly getFeatureAlignmentUseCase?: GetFeatureAlignmentUseCase;
+  readonly listFeatureAlignmentRevisionsUseCase?: ListFeatureAlignmentRevisionsUseCase;
+  readonly reviewFeatureAlignmentUseCase?: ReviewFeatureAlignmentUseCase;
+  readonly listTrackerOverlapsUseCase?: ListTrackerOverlapsUseCase;
+  readonly resolveTrackerOverlapUseCase?: ResolveTrackerOverlapUseCase;
 }
 
 export function buildServer(
@@ -979,6 +1000,30 @@ export function buildServer(
       resolveFeatureEvidenceUseCase: deps.resolveFeatureEvidenceUseCase,
       listFeatureOverlapsUseCase: deps.listFeatureOverlapsUseCase,
       resolveFeatureOverlapUseCase: deps.resolveFeatureOverlapUseCase
+    });
+  }
+
+  if (
+    deps.startCapabilityAlignmentUseCase &&
+    deps.listCapabilityAlignmentRunsUseCase &&
+    deps.getCapabilityAlignmentRunUseCase &&
+    deps.listFeatureAlignmentsUseCase &&
+    deps.getFeatureAlignmentUseCase &&
+    deps.listFeatureAlignmentRevisionsUseCase &&
+    deps.reviewFeatureAlignmentUseCase &&
+    deps.listTrackerOverlapsUseCase &&
+    deps.resolveTrackerOverlapUseCase
+  ) {
+    app.register(capabilityAlignmentRoutes, {
+      startCapabilityAlignmentUseCase: deps.startCapabilityAlignmentUseCase,
+      listCapabilityAlignmentRunsUseCase: deps.listCapabilityAlignmentRunsUseCase,
+      getCapabilityAlignmentRunUseCase: deps.getCapabilityAlignmentRunUseCase,
+      listFeatureAlignmentsUseCase: deps.listFeatureAlignmentsUseCase,
+      getFeatureAlignmentUseCase: deps.getFeatureAlignmentUseCase,
+      listFeatureAlignmentRevisionsUseCase: deps.listFeatureAlignmentRevisionsUseCase,
+      reviewFeatureAlignmentUseCase: deps.reviewFeatureAlignmentUseCase,
+      listTrackerOverlapsUseCase: deps.listTrackerOverlapsUseCase,
+      resolveTrackerOverlapUseCase: deps.resolveTrackerOverlapUseCase
     });
   }
 

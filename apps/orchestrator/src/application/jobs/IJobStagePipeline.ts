@@ -39,6 +39,7 @@ export interface JobStageExecutionContext {
 
 export interface IJobStagePipeline {
   readonly stages: readonly JobStageDescriptor[];
+  getStages?(job: BackgroundJob): readonly JobStageDescriptor[];
   executeStage(
     stage: JobStageDescriptor,
     context: JobStageExecutionContext
