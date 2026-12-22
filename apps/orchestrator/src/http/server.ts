@@ -48,6 +48,39 @@ import { repositorySnapshotsRoutes } from './routes/repositorySnapshots.js';
 import { sourcesRoutes } from './routes/sources.js';
 import { designArtifactsRoutes } from './routes/designArtifacts.js';
 import { contextManifestsRoutes } from './routes/contextManifests.js';
+import { discoverySessionsRoutes } from './routes/discoverySessions.js';
+import { backgroundJobsRoutes } from './routes/backgroundJobs.js';
+import type {
+  CompileDiscoverySessionUseCase,
+  StartDiscoverySessionUseCase,
+  ListDiscoverySessionsUseCase,
+  GetDiscoverySessionUseCase,
+  ListBackgroundJobsUseCase,
+  GetBackgroundJobUseCase,
+  CancelBackgroundJobUseCase,
+  ResumeBackgroundJobUseCase,
+  AnalyzeDiscoverySessionUseCase,
+  GenerateDiscoveryProposalsUseCase,
+  GetDiscoveryProposalUseCase,
+  ListDiscoveryProposalsUseCase
+} from '../application/use-cases/discovery/DiscoverySessionUseCases.js';
+import type {
+  BulkApproveFounderDecisionsUseCase,
+  ListFounderDecisionsUseCase,
+  PreviewBulkFounderDecisionsUseCase,
+  RecordFounderDecisionUseCase,
+  ReverseFounderDecisionUseCase
+} from '../application/use-cases/discovery/FounderDecisionUseCases.js';
+import type {
+  EvaluateDiscoveryStalenessUseCase,
+  FreezeSuccessorBaselineUseCase,
+  ReconcileDiscoveryDecisionsUseCase
+} from '../application/use-cases/discovery/IterativeReconciliationUseCases.js';
+import type {
+  EvaluateDiscoveryReadinessUseCase,
+  FreezeDiscoveryBaselineUseCase,
+  ReopenDiscoveryScopeUseCase
+} from '../application/use-cases/discovery/DiscoveryReadinessUseCases.js';
 import type {
   CreateProductUseCase,
   ListProductsUseCase,
@@ -206,6 +239,29 @@ export interface OrchestratorServerDependencies {
   readonly assembleProductContextUseCase?: AssembleProductContextUseCase;
   readonly listContextManifestsUseCase?: ListContextManifestsUseCase;
   readonly getContextManifestUseCase?: GetContextManifestUseCase;
+  readonly startDiscoverySessionUseCase?: StartDiscoverySessionUseCase;
+  readonly compileDiscoverySessionUseCase?: CompileDiscoverySessionUseCase;
+  readonly listDiscoverySessionsUseCase?: ListDiscoverySessionsUseCase;
+  readonly getDiscoverySessionUseCase?: GetDiscoverySessionUseCase;
+  readonly analyzeDiscoverySessionUseCase?: AnalyzeDiscoverySessionUseCase;
+  readonly generateDiscoveryProposalsUseCase?: GenerateDiscoveryProposalsUseCase;
+  readonly listDiscoveryProposalsUseCase?: ListDiscoveryProposalsUseCase;
+  readonly getDiscoveryProposalUseCase?: GetDiscoveryProposalUseCase;
+  readonly recordFounderDecisionUseCase?: RecordFounderDecisionUseCase;
+  readonly previewBulkFounderDecisionsUseCase?: PreviewBulkFounderDecisionsUseCase;
+  readonly bulkApproveFounderDecisionsUseCase?: BulkApproveFounderDecisionsUseCase;
+  readonly listFounderDecisionsUseCase?: ListFounderDecisionsUseCase;
+  readonly reverseFounderDecisionUseCase?: ReverseFounderDecisionUseCase;
+  readonly reconcileDiscoveryDecisionsUseCase?: ReconcileDiscoveryDecisionsUseCase;
+  readonly evaluateDiscoveryStalenessUseCase?: EvaluateDiscoveryStalenessUseCase;
+  readonly freezeSuccessorBaselineUseCase?: FreezeSuccessorBaselineUseCase;
+  readonly evaluateDiscoveryReadinessUseCase?: EvaluateDiscoveryReadinessUseCase;
+  readonly freezeDiscoveryBaselineUseCase?: FreezeDiscoveryBaselineUseCase;
+  readonly reopenDiscoveryScopeUseCase?: ReopenDiscoveryScopeUseCase;
+  readonly listBackgroundJobsUseCase?: ListBackgroundJobsUseCase;
+  readonly getBackgroundJobUseCase?: GetBackgroundJobUseCase;
+  readonly cancelBackgroundJobUseCase?: CancelBackgroundJobUseCase;
+  readonly resumeBackgroundJobUseCase?: ResumeBackgroundJobUseCase;
 }
 
 export function buildServer(
@@ -814,6 +870,51 @@ export function buildServer(
       assembleProductContextUseCase: deps.assembleProductContextUseCase,
       listContextManifestsUseCase: deps.listContextManifestsUseCase,
       getContextManifestUseCase: deps.getContextManifestUseCase,
+      authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.startDiscoverySessionUseCase &&
+    deps.compileDiscoverySessionUseCase &&
+    deps.listDiscoverySessionsUseCase &&
+    deps.getDiscoverySessionUseCase
+  ) {
+    app.register(discoverySessionsRoutes, {
+      startDiscoverySessionUseCase: deps.startDiscoverySessionUseCase,
+      compileDiscoverySessionUseCase: deps.compileDiscoverySessionUseCase,
+      listDiscoverySessionsUseCase: deps.listDiscoverySessionsUseCase,
+      getDiscoverySessionUseCase: deps.getDiscoverySessionUseCase,
+      analyzeDiscoverySessionUseCase: deps.analyzeDiscoverySessionUseCase,
+      generateDiscoveryProposalsUseCase: deps.generateDiscoveryProposalsUseCase,
+      listDiscoveryProposalsUseCase: deps.listDiscoveryProposalsUseCase,
+      getDiscoveryProposalUseCase: deps.getDiscoveryProposalUseCase,
+      recordFounderDecisionUseCase: deps.recordFounderDecisionUseCase,
+      previewBulkFounderDecisionsUseCase: deps.previewBulkFounderDecisionsUseCase,
+      bulkApproveFounderDecisionsUseCase: deps.bulkApproveFounderDecisionsUseCase,
+      listFounderDecisionsUseCase: deps.listFounderDecisionsUseCase,
+      reverseFounderDecisionUseCase: deps.reverseFounderDecisionUseCase,
+      reconcileDiscoveryDecisionsUseCase: deps.reconcileDiscoveryDecisionsUseCase,
+      evaluateDiscoveryStalenessUseCase: deps.evaluateDiscoveryStalenessUseCase,
+      freezeSuccessorBaselineUseCase: deps.freezeSuccessorBaselineUseCase,
+      evaluateDiscoveryReadinessUseCase: deps.evaluateDiscoveryReadinessUseCase,
+      freezeDiscoveryBaselineUseCase: deps.freezeDiscoveryBaselineUseCase,
+      reopenDiscoveryScopeUseCase: deps.reopenDiscoveryScopeUseCase,
+      authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.listBackgroundJobsUseCase &&
+    deps.getBackgroundJobUseCase &&
+    deps.cancelBackgroundJobUseCase &&
+    deps.resumeBackgroundJobUseCase
+  ) {
+    app.register(backgroundJobsRoutes, {
+      listBackgroundJobsUseCase: deps.listBackgroundJobsUseCase,
+      getBackgroundJobUseCase: deps.getBackgroundJobUseCase,
+      cancelBackgroundJobUseCase: deps.cancelBackgroundJobUseCase,
+      resumeBackgroundJobUseCase: deps.resumeBackgroundJobUseCase,
       authorizer: deps.authorizer
     });
   }

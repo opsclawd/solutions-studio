@@ -10,7 +10,12 @@ import type { Story } from './Story.js';
 import type { RequirementsBaseline } from './RequirementsBaseline.js';
 import type { RequirementRevision } from './RequirementRevision.js';
 import type { PolicyConstraintRevision } from './PolicyConstraintRevision.js';
-import { FINDING_TYPES, type CandidateFinding, type FindingType } from './CandidateFinding.js';
+import {
+  FINDING_TYPES,
+  isBlockingCandidateFinding,
+  type CandidateFinding,
+  type FindingType
+} from './CandidateFinding.js';
 import type { EngineeringDecision } from './EngineeringDecision.js';
 import { detectCycles, findCyclicStoryIds, findCycleForStory } from './StoryDependencyGraph.js';
 
@@ -242,7 +247,7 @@ export function evaluateStoryReadiness(
   const blockingFindingIds: string[] = [];
 
   for (const finding of candidateFindings) {
-    if (finding.disposition !== 'OPEN') {
+    if (!isBlockingCandidateFinding(finding)) {
       continue;
     }
     if (!blockingTypes.has(finding.type)) {

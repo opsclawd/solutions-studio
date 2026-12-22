@@ -184,7 +184,7 @@ export async function seedReviewFixture(targetDir: string) {
   });
   await repo.saveCandidateFinding(finding1);
 
-  // 5. Unattached open finding (empty affectedRequirementRevisions: [])
+  // 5. Unattached open advisory finding (empty affectedRequirementRevisions: [])
   const finding2 = createCandidateFinding({
     id: createFindingId('FIND-UNATTACHED-001'),
     type: 'missing-authorization',
@@ -192,6 +192,7 @@ export async function seedReviewFixture(targetDir: string) {
     evidence: [],
     discoveredBy: 'model',
     disposition: 'OPEN',
+    severity: 'advisory',
     rationale:
       'Repository-wide security discovery: Emergency break-glass access procedure is unspecified.',
     scope: fixtureScope

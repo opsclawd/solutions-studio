@@ -6,6 +6,8 @@ interface ReviewPageProps {
     baselineId?: string;
     productId?: string;
     initiativeId?: string;
+    sessionId?: string;
+    tab?: string;
   }>;
 }
 
@@ -17,6 +19,8 @@ export default async function ReviewPage({ searchParams }: ReviewPageProps) {
         baselineId={resolvedSearchParams?.baselineId}
         productId={resolvedSearchParams?.productId}
         initiativeId={resolvedSearchParams?.initiativeId}
+        sessionId={resolvedSearchParams?.sessionId}
+        initialTab={resolvedSearchParams?.tab}
       />
     </Suspense>
   );

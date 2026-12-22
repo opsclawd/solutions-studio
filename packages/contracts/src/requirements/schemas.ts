@@ -12,12 +12,15 @@ import {
   REQUIREMENT_CATEGORIES,
   REQUIREMENT_ORIGINS,
   CANDIDATE_REQUIREMENT_ORIGINS,
+  REQUIREMENT_EVIDENCE_BASES,
   REQUIREMENT_REVIEW_STATES,
   REQUIREMENT_RESOLUTION_STATES,
   REQUIREMENT_RECONCILIATION_ACTIONS,
   SOURCE_TYPES,
   FINDING_TYPES,
   FINDING_DISPOSITIONS,
+  FINDING_SEVERITIES,
+  FINDING_ANALYSIS_SOURCES,
   DISCOVERED_BY,
   POLICY_CONSTRAINT_STATES,
   ENGINEERING_DECISION_STATES,
@@ -57,6 +60,7 @@ export const SourceTypeSchema = z.enum(SOURCE_TYPES);
 export const RequirementCategorySchema = z.enum(REQUIREMENT_CATEGORIES);
 export const RequirementOriginSchema = z.enum(REQUIREMENT_ORIGINS);
 export const CandidateRequirementOriginSchema = z.enum(CANDIDATE_REQUIREMENT_ORIGINS);
+export const RequirementEvidenceBasisSchema = z.enum(REQUIREMENT_EVIDENCE_BASES);
 
 export const EvidenceLocatorDtoSchema = z.string().min(1);
 
@@ -95,6 +99,7 @@ export const RequirementRevisionDtoSchema = z.object({
   statement: z.string().min(1),
   category: z.enum(REQUIREMENT_CATEGORIES),
   origin: z.enum(REQUIREMENT_ORIGINS),
+  evidenceBasis: RequirementEvidenceBasisSchema.optional(),
   reviewState: z.enum(REQUIREMENT_REVIEW_STATES),
   resolutionState: z.enum(REQUIREMENT_RESOLUTION_STATES),
   evidence: z.array(EvidenceReferenceDtoSchema),
@@ -108,16 +113,36 @@ export const RequirementRevisionDtoSchema = z.object({
   scope: InitiativeScopeDtoSchema.optional()
 });
 
+export const BaselinePinnedDesignRevisionDtoSchema = z.object({
+  designArtifactId: z.string().min(1),
+  designRevisionId: z.string().min(1),
+  revisionNumber: z.number().int().min(1),
+  manifestDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  visualIntentStatus: z.enum(['PROPOSED_REFERENCE', 'APPROVED_VISUAL_INTENT', 'SUPERSEDED'])
+});
+
 export const RequirementsBaselineDtoSchema = z.object({
   id: z.string().min(1),
   requirementRevisions: z.array(z.string().min(1)),
   policyConstraintRevisions: z.array(z.string().min(1)).optional(),
   createdAt: InstantDtoSchema,
   createdBy: z.string().min(1),
-  scope: InitiativeScopeDtoSchema.optional()
+  scope: InitiativeScopeDtoSchema.optional(),
+  supersedesBaselineId: z.string().min(1).optional(),
+  supersessionRationale: z.string().min(1).optional(),
+  contextManifestId: z.string().min(1).optional(),
+  contextManifestHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  pinnedDesignRevisions: z.array(BaselinePinnedDesignRevisionDtoSchema).optional(),
+  sessionId: z.string().min(1).optional()
 });
 
 export const ListRequirementsBaselinesResponseDtoSchema = z.array(RequirementsBaselineDtoSchema);
+
+export const FindingSeveritySchema = z.enum(FINDING_SEVERITIES);
+export const FindingAnalysisSourceSchema = z.enum(FINDING_ANALYSIS_SOURCES);
 
 export const CandidateFindingDtoSchema = z.object({
   id: z.string().min(1),
@@ -130,16 +155,33 @@ export const CandidateFindingDtoSchema = z.object({
   actorId: z.string().min(1).optional(),
   baselineId: z.string().min(1).optional(),
   originatingProjectionId: z.string().min(1).optional(),
-  scope: InitiativeScopeDtoSchema.optional()
+  scope: InitiativeScopeDtoSchema.optional(),
+  severity: FindingSeveritySchema.optional(),
+  impact: z.string().optional(),
+  missingEvidence: z.array(z.string().min(1)).optional(),
+  stableKey: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  inputDigest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  priorityRank: z.number().int().positive().optional(),
+  analysisSource: FindingAnalysisSourceSchema.optional(),
+  supersedesFindingId: z.string().min(1).optional(),
+  supersededByFindingId: z.string().min(1).optional()
 });
 
 export const CandidateEvidenceRefDtoSchema = EvidenceReferenceDtoSchema;
 
 export const CandidateRequirementDtoSchema = z.object({
   requirementKey: z.string().min(1),
+  targetRequirementId: z.string().min(1).optional(),
   statement: z.string().min(1),
   category: RequirementCategorySchema,
   origin: CandidateRequirementOriginSchema,
+  evidenceBasis: RequirementEvidenceBasisSchema.optional(),
   evidence: z.array(CandidateEvidenceRefDtoSchema),
   rationale: z.string().optional()
 });
@@ -149,7 +191,27 @@ export const CandidateFindingResponseDtoSchema = z.object({
   type: z.enum(FINDING_TYPES),
   relatedRequirementKeys: z.array(z.string().min(1)),
   evidence: z.array(CandidateEvidenceRefDtoSchema),
-  rationale: z.string().min(1)
+  rationale: z.string().min(1),
+  severity: FindingSeveritySchema.optional(),
+  impact: z.string().optional(),
+  missingEvidence: z.array(z.string().min(1)).optional(),
+  subjectKey: z.string().min(1).optional()
+});
+
+export const CrossSourceAnalysisFindingDtoSchema = z.object({
+  findingKey: z.string().min(1),
+  type: z.enum(FINDING_TYPES),
+  severity: FindingSeveritySchema.optional(),
+  affectedRequirementIds: z.array(z.string().min(1)).optional(),
+  evidence: z.array(CandidateEvidenceRefDtoSchema),
+  rationale: z.string().min(1),
+  impact: z.string().optional(),
+  missingEvidence: z.array(z.string().min(1)).optional(),
+  subjectKey: z.string().min(1).optional()
+});
+
+export const CrossSourceAnalysisResponseDtoSchema = z.object({
+  findings: z.array(CrossSourceAnalysisFindingDtoSchema)
 });
 
 export const CompiledRequirementsResponseDtoSchema = z
@@ -269,13 +331,43 @@ export const ReconciliationRecordDtoSchema = z.union([
   FindingReconciliationRecordDtoSchema
 ]);
 
-export const CreateRequirementsBaselineRequestDtoSchema = z.object({
-  id: z.string().min(1).optional(),
-  requirementRevisions: z.array(z.string().min(1)).min(1),
-  policyConstraintRevisions: z.array(z.string().min(1)).optional(),
-  createdBy: z.string().min(1).optional(),
-  createdAt: InstantDtoSchema.optional()
-});
+export const CreateRequirementsBaselineRequestDtoSchema = z
+  .object({
+    id: z.string().min(1).optional(),
+    requirementRevisions: z.array(z.string().min(1)).min(1),
+    policyConstraintRevisions: z.array(z.string().min(1)).optional(),
+    createdBy: z.string().min(1).optional(),
+    createdAt: InstantDtoSchema.optional(),
+    supersedesBaselineId: z.string().min(1).optional(),
+    supersessionRationale: z.string().trim().min(1).optional(),
+    contextManifestId: z.string().min(1).optional(),
+    contextManifestHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    pinnedDesignRevisions: z.array(BaselinePinnedDesignRevisionDtoSchema).optional(),
+    sessionId: z.string().min(1).optional()
+  })
+  .superRefine((data, ctx) => {
+    const hasSupersedesId = data.supersedesBaselineId !== undefined;
+    const hasRationale = data.supersessionRationale !== undefined;
+    if (hasSupersedesId !== hasRationale) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'supersedesBaselineId and supersessionRationale must both be provided or omitted',
+        path: [hasSupersedesId ? 'supersessionRationale' : 'supersedesBaselineId']
+      });
+    }
+    const hasManifestId = data.contextManifestId !== undefined;
+    const hasManifestHash = data.contextManifestHash !== undefined;
+    if (hasManifestId !== hasManifestHash) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'contextManifestId and contextManifestHash must both be provided or omitted',
+        path: [hasManifestId ? 'contextManifestHash' : 'contextManifestId']
+      });
+    }
+  });
 
 export const ProjectionMetadataDtoSchema = z.object({
   baselineId: z.string().min(1),

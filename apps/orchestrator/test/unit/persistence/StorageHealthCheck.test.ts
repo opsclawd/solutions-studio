@@ -168,7 +168,7 @@ describe('Storage Health Checks and Health API Surface', () => {
       expect(['healthy', 'degraded']).toContain(readyBody.status);
       expect(readyBody.database?.status).toBe('healthy');
       expect(readyBody.database?.details?.dialect).toBe('postgresql');
-      expect(readyBody.database?.details?.currentMigration).toBe(12);
+      expect(readyBody.database?.details?.currentMigration).toBe(18);
       expect(readyBody.objectStore?.status).toBe('healthy');
     });
 
@@ -260,6 +260,7 @@ describe('Storage Health Checks and Health API Surface', () => {
       const unmigratedComposed = composeOrchestratorHttpServer({
         repository: unmigratedRepo,
         autoMigrate: false,
+        startBackgroundWorker: false,
         generationGateway: new FakeGenerationGateway(),
         linterGateway: new FakeMermaidLinterGateway()
       });
@@ -314,6 +315,7 @@ describe('Storage Health Checks and Health API Surface', () => {
       const pendingComposed = composeOrchestratorHttpServer({
         repository: pendingRepo,
         autoMigrate: false,
+        startBackgroundWorker: false,
         generationGateway: new FakeGenerationGateway(),
         linterGateway: new FakeMermaidLinterGateway()
       });

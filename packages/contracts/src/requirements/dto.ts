@@ -6,14 +6,20 @@ import type {
   RequirementDtoSchema,
   SourceRevisionDtoSchema,
   RequirementRevisionDtoSchema,
+  BaselinePinnedDesignRevisionDtoSchema,
   RequirementsBaselineDtoSchema,
   ListRequirementsBaselinesResponseDtoSchema,
   CandidateFindingDtoSchema,
+  FindingSeveritySchema,
+  FindingAnalysisSourceSchema,
+  CrossSourceAnalysisFindingDtoSchema,
+  CrossSourceAnalysisResponseDtoSchema,
   InstantDtoSchema,
   SourceTypeSchema,
   RequirementCategorySchema,
   RequirementOriginSchema,
   CandidateRequirementOriginSchema,
+  RequirementEvidenceBasisSchema,
   CandidateEvidenceRefDtoSchema,
   CandidateRequirementDtoSchema,
   CandidateFindingResponseDtoSchema,
@@ -91,6 +97,8 @@ export type SourceTypeDto = z.infer<typeof SourceTypeSchema>;
 export type RequirementCategoryDto = z.infer<typeof RequirementCategorySchema>;
 export type RequirementOriginDto = z.infer<typeof RequirementOriginSchema>;
 export type CandidateRequirementOriginDto = z.infer<typeof CandidateRequirementOriginSchema>;
+export type RequirementEvidenceBasisDto = z.infer<typeof RequirementEvidenceBasisSchema>;
+export type BaselinePinnedDesignRevisionDto = z.infer<typeof BaselinePinnedDesignRevisionDtoSchema>;
 
 export type EvidenceLocatorDto = z.infer<typeof EvidenceLocatorDtoSchema>;
 export type EvidenceReferenceDto = z.infer<typeof EvidenceReferenceDtoSchema>;
@@ -103,7 +111,11 @@ export type RequirementsBaselineDto = z.infer<typeof RequirementsBaselineDtoSche
 export type ListRequirementsBaselinesResponseDto = z.infer<
   typeof ListRequirementsBaselinesResponseDtoSchema
 >;
+export type FindingSeverityDto = z.infer<typeof FindingSeveritySchema>;
+export type FindingAnalysisSourceDto = z.infer<typeof FindingAnalysisSourceSchema>;
 export type CandidateFindingDto = z.infer<typeof CandidateFindingDtoSchema>;
+export type CrossSourceAnalysisFindingDto = z.infer<typeof CrossSourceAnalysisFindingDtoSchema>;
+export type CrossSourceAnalysisResponseDto = z.infer<typeof CrossSourceAnalysisResponseDtoSchema>;
 export type CandidateRequirementDto = z.infer<typeof CandidateRequirementDtoSchema>;
 export type CandidateFindingResponseDto = z.infer<typeof CandidateFindingResponseDtoSchema>;
 export type CompiledRequirementsResponseDto = z.infer<typeof CompiledRequirementsResponseDtoSchema>;

@@ -92,9 +92,9 @@ export interface BlockingFindingMatch {
   readonly evidence: CandidateFinding['evidence'];
   readonly discoveredBy: CandidateFinding['discoveredBy'];
   readonly rationale?: string;
-  readonly affectedRevisionId: RequirementRevisionId;
-  readonly matchedRevisionId: RequirementRevisionId;
-  readonly proposedRevisionId: RequirementRevisionId;
+  readonly affectedRevisionId?: RequirementRevisionId;
+  readonly matchedRevisionId?: RequirementRevisionId;
+  readonly proposedRevisionId?: RequirementRevisionId;
 }
 
 export class BlockedByOpenFindingsError extends ReconciliationError {
@@ -103,9 +103,10 @@ export class BlockedByOpenFindingsError extends ReconciliationError {
     message?: string
   ) {
     const summary = blockingFindings
-      .map(
-        (b) =>
-          `Finding '${b.id}' (affecting '${b.matchedRevisionId}') blocks proposed revision '${b.proposedRevisionId}'`
+      .map((b) =>
+        b.matchedRevisionId !== undefined && b.proposedRevisionId !== undefined
+          ? `Finding '${b.id}' (affecting '${b.matchedRevisionId}') blocks proposed revision '${b.proposedRevisionId}'`
+          : `Scope-wide finding '${b.id}' (${b.type}) blocks baseline creation`
       )
       .join('; ');
     super(

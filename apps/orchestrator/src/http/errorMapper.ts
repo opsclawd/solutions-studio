@@ -31,12 +31,44 @@ import {
   UngroundedCapabilityClaimError,
   RequiredContextUnavailableError,
   RequiredContextBudgetExceededError,
-  InvalidContextBudgetError
+  InvalidContextBudgetError,
+  IdempotencyConflictError,
+  InvalidJobStateTransitionError,
+  StaleJobAttemptError,
+  JobCancelledError,
+  JobRetryBudgetExhaustedError,
+  InvalidJobCheckpointError,
+  InvalidJobInputManifestError
 } from '@solutions-studio/domain';
+import {
+  DiscoverySessionNotFoundError,
+  BackgroundJobNotFoundError
+} from '../application/ports/persistence/IBackgroundJobRepository.js';
 import {
   UnknownContextManifestError,
   ContextEvidenceIntegrityError
 } from '../application/use-cases/product/ContextAssemblyErrors.js';
+import {
+  CompilationError,
+  FabricatedVisualObservationError,
+  IncompleteCompilationContextError,
+  InvalidCandidateReferenceError
+} from '../application/use-cases/CompileRequirementsErrors.js';
+import {
+  BlockedByUnresolvedDecisionsError,
+  ClarificationProposalNotFoundError,
+  ConflictingClarificationProposalError,
+  ConflictingFounderDecisionError,
+  DiscoveryReadinessBlockedError,
+  DuplicateClarificationProposalError,
+  InvalidProposalReferenceError,
+  MalformedClarificationProposalError,
+  StaleClarificationProposalError,
+  StaleDiscoveryReadinessError,
+  StaleReconciliationInputError,
+  UncoveredBlockingFindingsError,
+  UnsupportedProposalChoiceError
+} from '../application/use-cases/ClarificationProposalErrors.js';
 import {
   UnknownProductError,
   UnknownInitiativeError,
@@ -1161,6 +1193,107 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     };
   }
 
+  if (error instanceof DiscoverySessionNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'DISCOVERY_SESSION_NOT_FOUND',
+        message: error.message,
+        details: { sessionId: error.sessionId }
+      }
+    };
+  }
+
+  if (error instanceof BackgroundJobNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'BACKGROUND_JOB_NOT_FOUND',
+        message: error.message,
+        details: { jobId: error.jobId }
+      }
+    };
+  }
+
+  if (error instanceof IdempotencyConflictError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'IDEMPOTENCY_CONFLICT',
+        message: error.message,
+        details: {
+          idempotencyKey: error.idempotencyKey,
+          existingJobId: error.existingJobId
+        }
+      }
+    };
+  }
+
+  if (error instanceof InvalidJobStateTransitionError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'INVALID_JOB_STATE_TRANSITION',
+        message: error.message,
+        details: {
+          jobId: error.jobId,
+          fromStatus: error.fromStatus,
+          toStatus: error.toStatus
+        }
+      }
+    };
+  }
+
+  if (error instanceof StaleJobAttemptError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'STALE_JOB_ATTEMPT',
+        message: error.message,
+        details: {
+          jobId: error.jobId,
+          expectedAttemptId: error.expectedAttemptId
+        }
+      }
+    };
+  }
+
+  if (error instanceof JobCancelledError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'JOB_CANCELLED',
+        message: error.message,
+        details: { jobId: error.jobId }
+      }
+    };
+  }
+
+  if (error instanceof JobRetryBudgetExhaustedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'JOB_RETRY_BUDGET_EXHAUSTED',
+        message: error.message,
+        details: {
+          jobId: error.jobId,
+          attemptCount: error.attemptCount,
+          maxAttempts: error.maxAttempts
+        }
+      }
+    };
+  }
+
+  if (error instanceof InvalidJobCheckpointError || error instanceof InvalidJobInputManifestError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'VALIDATION_ERROR',
+        message: error.message
+      }
+    };
+  }
+
   if (error instanceof UnknownSourceError) {
     return {
       statusCode: 404,
@@ -1269,6 +1402,138 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 409,
       body: { code: 'CONTEXT_EVIDENCE_INTEGRITY_ERROR', message: error.message }
+    };
+  }
+
+  if (error instanceof FabricatedVisualObservationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'FABRICATED_VISUAL_OBSERVATION', message: error.message }
+    };
+  }
+
+  if (error instanceof InvalidCandidateReferenceError) {
+    return {
+      statusCode: 422,
+      body: { code: 'INVALID_CANDIDATE_REFERENCE', message: error.message }
+    };
+  }
+
+  if (error instanceof IncompleteCompilationContextError) {
+    return {
+      statusCode: 422,
+      body: { code: 'INCOMPLETE_COMPILATION_CONTEXT', message: error.message }
+    };
+  }
+
+  if (error instanceof ClarificationProposalNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'CLARIFICATION_PROPOSAL_NOT_FOUND', message: error.message }
+    };
+  }
+
+  if (error instanceof StaleClarificationProposalError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'STALE_CLARIFICATION_PROPOSAL',
+        message: error.message,
+        details: {
+          proposalId: error.proposalId,
+          reason: error.reason,
+          ...(error.staleDetails !== undefined ? { staleDetails: error.staleDetails } : {})
+        }
+      }
+    };
+  }
+
+  if (error instanceof BlockedByUnresolvedDecisionsError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'BLOCKED_BY_UNRESOLVED_DECISIONS',
+        message: error.message,
+        details: {
+          blockingProposalIds: error.blockingProposalIds,
+          blockingReasons: error.blockingReasons
+        }
+      }
+    };
+  }
+
+  if (error instanceof ConflictingFounderDecisionError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'CONFLICTING_FOUNDER_DECISION',
+        message: error.message,
+        details: {
+          conflicts: error.conflicts
+        }
+      }
+    };
+  }
+
+  if (error instanceof StaleReconciliationInputError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'STALE_RECONCILIATION_INPUT',
+        message: error.message,
+        details: {
+          staleDetails: error.staleDetails
+        }
+      }
+    };
+  }
+
+  if (error instanceof DiscoveryReadinessBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'DISCOVERY_READINESS_BLOCKED',
+        message: error.message,
+        details: {
+          readinessInputDigest: error.readinessInputDigest,
+          blockers: error.blockers
+        }
+      }
+    };
+  }
+
+  if (error instanceof StaleDiscoveryReadinessError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'STALE_DISCOVERY_READINESS',
+        message: error.message,
+        details: {
+          expectedDigest: error.expectedDigest,
+          actualDigest: error.actualDigest
+        }
+      }
+    };
+  }
+
+  if (
+    error instanceof MalformedClarificationProposalError ||
+    error instanceof InvalidProposalReferenceError ||
+    error instanceof UnsupportedProposalChoiceError ||
+    error instanceof DuplicateClarificationProposalError ||
+    error instanceof ConflictingClarificationProposalError ||
+    error instanceof UncoveredBlockingFindingsError
+  ) {
+    return {
+      statusCode: 422,
+      body: { code: 'INVALID_CLARIFICATION_PROPOSAL', message: error.message }
+    };
+  }
+
+  if (error instanceof CompilationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'COMPILATION_ERROR', message: error.message }
     };
   }
 

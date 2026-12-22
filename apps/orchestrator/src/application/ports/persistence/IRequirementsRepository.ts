@@ -58,6 +58,15 @@ import type {
   DesignArtifactId,
   DesignArtifactRevision,
   DesignArtifactRevisionId,
+  ClarificationProposal,
+  ClarificationProposalId,
+  DecisionBulkBatchId,
+  DiscoveryReconciliationRun,
+  DiscoveryReconciliationRunId,
+  DiscoverySessionId,
+  FounderDecisionId,
+  FounderDecisionRecord,
+  NonDecisionRemediationPath,
   LegacyScopeMigrationPlan
 } from '@solutions-studio/domain';
 import type {
@@ -66,6 +75,19 @@ import type {
   EvaluationReportDto
 } from '@solutions-studio/contracts';
 import type { StorageHealthReport } from './IStorageHealthCheck.js';
+
+export interface FindingResolutionPersistenceItem {
+  readonly finding: CandidateFinding;
+  readonly expectedPreviousDisposition: FindingDisposition;
+  readonly reconciliationRecord: FindingReconciliationRecord;
+}
+
+export interface RecordFounderDecisionPersistenceParams {
+  readonly proposal: ClarificationProposal;
+  readonly expectedProposalVersion: number;
+  readonly decision: FounderDecisionRecord;
+  readonly findingTransitions: readonly FindingResolutionPersistenceItem[];
+}
 
 export interface LocatorIndexEntry {
   readonly locator: EvidenceLocator;
@@ -581,6 +603,57 @@ export interface IRequirementsRepository {
     productId: ProductId | string,
     filter?: ListContextManifestsFilter
   ): Promise<readonly ContextManifest[]>;
+  saveClarificationProposal(proposal: ClarificationProposal): Promise<void>;
+  updateClarificationProposal(
+    proposal: ClarificationProposal,
+    expectedVersion?: number
+  ): Promise<void>;
+  getClarificationProposal(
+    id: ClarificationProposalId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<ClarificationProposal | undefined>;
+  listClarificationProposals(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId; readonly includeHistory?: boolean }
+  ): Promise<readonly ClarificationProposal[]>;
+  saveClarificationRemediationPath(path: NonDecisionRemediationPath): Promise<void>;
+  updateClarificationRemediationPath(path: NonDecisionRemediationPath): Promise<void>;
+  listClarificationRemediationPaths(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId; readonly includeResolved?: boolean }
+  ): Promise<readonly NonDecisionRemediationPath[]>;
+  recordFounderDecision(params: RecordFounderDecisionPersistenceParams): Promise<void>;
+  recordBulkFounderDecisions(params: {
+    readonly items: readonly RecordFounderDecisionPersistenceParams[];
+    readonly deduplicatedFindingTransitions: readonly FindingResolutionPersistenceItem[];
+  }): Promise<void>;
+  listFounderDecisionRecords(
+    scope: InitiativeScope,
+    options?: {
+      readonly sessionId?: DiscoverySessionId;
+      readonly proposalId?: ClarificationProposalId;
+      readonly bulkBatchId?: DecisionBulkBatchId;
+    }
+  ): Promise<readonly FounderDecisionRecord[]>;
+  getFounderDecisionRecord(
+    id: FounderDecisionId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<FounderDecisionRecord | undefined>;
+  saveDiscoveryReconciliationRun(run: DiscoveryReconciliationRun): Promise<void>;
+  updateDiscoveryReconciliationRun(run: DiscoveryReconciliationRun): Promise<void>;
+  getDiscoveryReconciliationRun(
+    id: DiscoveryReconciliationRunId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<DiscoveryReconciliationRun | undefined>;
+  findDiscoveryReconciliationRunByIdempotencyKey(
+    scope: InitiativeScope,
+    sessionId: DiscoverySessionId,
+    idempotencyKey: string
+  ): Promise<DiscoveryReconciliationRun | undefined>;
+  listDiscoveryReconciliationRuns(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId }
+  ): Promise<readonly DiscoveryReconciliationRun[]>;
   withBacklogExportLock?<T>(
     key: {
       provider: string;

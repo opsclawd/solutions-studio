@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import {
   createRequirementsBaselineId,
+  isBlockingCandidateFinding,
+  isLegacyScope,
   type InitiativeScope,
   type RequirementsBaseline,
   type AuthorityBundle,
@@ -129,14 +131,18 @@ export class GetEngineeringHandoffBundleUseCase {
           scope: input.scope
         });
 
-        // 8. Blocking Open Findings affecting baseline requirements
+        // 8. Blocking Open Findings affecting baseline requirements (or scope-wide in non-legacy scopes)
         const baselineReqSet = new Set<string>(baseline.requirementRevisions);
+        const isNonLegacy = input.scope !== undefined && !isLegacyScope(input.scope);
         const allFindings = await this.repository.listCandidateFindings(input.scope);
         const blockingFindings = allFindings.filter((finding) => {
-          if (finding.disposition !== 'OPEN') {
+          if (!isBlockingCandidateFinding(finding)) {
             return false;
           }
           if (finding.baselineId === baseline.id) {
+            return true;
+          }
+          if (isNonLegacy && finding.affectedRequirementRevisions.length === 0) {
             return true;
           }
           return finding.affectedRequirementRevisions.some((r) => baselineReqSet.has(r));

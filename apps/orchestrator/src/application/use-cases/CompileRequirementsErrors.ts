@@ -85,3 +85,31 @@ export class UnresolvedRequirementKeyError extends CompilationError {
     );
   }
 }
+
+export class FabricatedVisualObservationError extends CompilationError {
+  constructor(
+    public readonly sourceRevisionId: string,
+    public readonly locator: string,
+    message?: string
+  ) {
+    super(
+      message ??
+        `Text-only compilation cannot cite uninspected binary visual asset or unconfirmed observation '${locator}' on '${sourceRevisionId}'`
+    );
+  }
+}
+
+export class InvalidCandidateReferenceError extends CompilationError {
+  constructor(
+    public readonly candidateKey: string,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+export class IncompleteCompilationContextError extends CompilationError {
+  constructor(message: string) {
+    super(message);
+  }
+}

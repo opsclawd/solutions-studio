@@ -12,6 +12,7 @@ export * from './RequirementResolutionState.js';
 export * from './Requirement.js';
 export * from './RequirementRevision.js';
 export * from './CandidateFinding.js';
+export * from './FindingAnalysis.js';
 export * from './RequirementsBaseline.js';
 export * from './PolicyConstraint.js';
 export * from './PolicyConstraintRevision.js';

@@ -136,6 +136,46 @@ import {
   GetContextManifestUseCase
 } from '../application/use-cases/product/index.js';
 import { GenerationContextRelevanceAdvisor } from '../infrastructure/context/GenerationContextRelevanceAdvisor.js';
+import type { IBackgroundJobRepository } from '../application/ports/persistence/IBackgroundJobRepository.js';
+import { PostgresBackgroundJobRepository } from '../infrastructure/persistence/postgres/PostgresBackgroundJobRepository.js';
+import { FilesystemBackgroundJobRepository } from '../infrastructure/persistence/filesystem/FilesystemBackgroundJobRepository.js';
+import { DiscoveryCompilationStagePipeline } from '../application/jobs/DiscoveryCompilationStagePipeline.js';
+import { BackgroundJobWorker } from '../application/jobs/BackgroundJobWorker.js';
+import type { IJobStagePipeline } from '../application/jobs/IJobStagePipeline.js';
+import type { JobKind } from '@solutions-studio/domain';
+import {
+  CompileDiscoverySessionUseCase,
+  StartDiscoverySessionUseCase,
+  ListDiscoverySessionsUseCase,
+  GetDiscoverySessionUseCase,
+  ListBackgroundJobsUseCase,
+  GetBackgroundJobUseCase,
+  CancelBackgroundJobUseCase,
+  ResumeBackgroundJobUseCase,
+  AnalyzeDiscoverySessionUseCase,
+  GenerateDiscoveryProposalsUseCase,
+  GetDiscoveryProposalUseCase,
+  ListDiscoveryProposalsUseCase
+} from '../application/use-cases/discovery/DiscoverySessionUseCases.js';
+import {
+  BulkApproveFounderDecisionsUseCase,
+  ListFounderDecisionsUseCase,
+  PreviewBulkFounderDecisionsUseCase,
+  RecordFounderDecisionUseCase,
+  ReverseFounderDecisionUseCase
+} from '../application/use-cases/discovery/FounderDecisionUseCases.js';
+import {
+  EvaluateDiscoveryStalenessUseCase,
+  FreezeSuccessorBaselineUseCase,
+  ReconcileDiscoveryDecisionsUseCase
+} from '../application/use-cases/discovery/IterativeReconciliationUseCases.js';
+import {
+  EvaluateDiscoveryReadinessUseCase,
+  FreezeDiscoveryBaselineUseCase,
+  ReopenDiscoveryScopeUseCase
+} from '../application/use-cases/discovery/DiscoveryReadinessUseCases.js';
+import { AnalyzeDiscoveryGapsUseCase } from '../application/use-cases/AnalyzeDiscoveryGapsUseCase.js';
+import { GenerateClarificationProposalsUseCase } from '../application/use-cases/GenerateClarificationProposalsUseCase.js';
 import { buildServer } from './server.js';
 
 export interface ComposeHttpServerOptions {
@@ -160,6 +200,8 @@ export interface ComposeHttpServerOptions {
   readonly modelName?: string;
   readonly allowFixtureProvider?: boolean;
   readonly repository?: IRequirementsRepository;
+  readonly jobRepository?: IBackgroundJobRepository;
+  readonly startBackgroundWorker?: boolean;
   readonly generationGateway?: IGenerationGateway;
   readonly linterGateway?: IMermaidLinterGateway;
   readonly prototypeValidatorGateway?: IPrototypeValidatorGateway;
@@ -253,6 +295,31 @@ export interface ComposedHttpServer {
   readonly telemetryRegistry: ITelemetryRegistry;
   readonly operationalLogger: IOperationalLogger;
   readonly pruneRetentionUseCase?: PruneRetentionUseCase;
+  readonly jobRepository: IBackgroundJobRepository;
+  readonly backgroundJobWorker: BackgroundJobWorker;
+  readonly startDiscoverySessionUseCase: StartDiscoverySessionUseCase;
+  readonly compileDiscoverySessionUseCase: CompileDiscoverySessionUseCase;
+  readonly listDiscoverySessionsUseCase: ListDiscoverySessionsUseCase;
+  readonly getDiscoverySessionUseCase: GetDiscoverySessionUseCase;
+  readonly analyzeDiscoverySessionUseCase: AnalyzeDiscoverySessionUseCase;
+  readonly generateDiscoveryProposalsUseCase: GenerateDiscoveryProposalsUseCase;
+  readonly listDiscoveryProposalsUseCase: ListDiscoveryProposalsUseCase;
+  readonly getDiscoveryProposalUseCase: GetDiscoveryProposalUseCase;
+  readonly recordFounderDecisionUseCase: RecordFounderDecisionUseCase;
+  readonly previewBulkFounderDecisionsUseCase: PreviewBulkFounderDecisionsUseCase;
+  readonly bulkApproveFounderDecisionsUseCase: BulkApproveFounderDecisionsUseCase;
+  readonly listFounderDecisionsUseCase: ListFounderDecisionsUseCase;
+  readonly reverseFounderDecisionUseCase: ReverseFounderDecisionUseCase;
+  readonly reconcileDiscoveryDecisionsUseCase: ReconcileDiscoveryDecisionsUseCase;
+  readonly evaluateDiscoveryStalenessUseCase: EvaluateDiscoveryStalenessUseCase;
+  readonly freezeSuccessorBaselineUseCase: FreezeSuccessorBaselineUseCase;
+  readonly evaluateDiscoveryReadinessUseCase: EvaluateDiscoveryReadinessUseCase;
+  readonly freezeDiscoveryBaselineUseCase: FreezeDiscoveryBaselineUseCase;
+  readonly reopenDiscoveryScopeUseCase: ReopenDiscoveryScopeUseCase;
+  readonly listBackgroundJobsUseCase: ListBackgroundJobsUseCase;
+  readonly getBackgroundJobUseCase: GetBackgroundJobUseCase;
+  readonly cancelBackgroundJobUseCase: CancelBackgroundJobUseCase;
+  readonly resumeBackgroundJobUseCase: ResumeBackgroundJobUseCase;
 }
 
 export function composeOrchestratorHttpServer(
@@ -673,6 +740,124 @@ export function composeOrchestratorHttpServer(
 
   const defaultBacklogGateway = backlogGatewayFactory.getGateway('github-issues');
 
+  const jobRepository: IBackgroundJobRepository =
+    options.jobRepository ??
+    (dbClient
+      ? new PostgresBackgroundJobRepository(dbClient)
+      : new FilesystemBackgroundJobRepository(storeDir));
+
+  const analyzeDiscoveryGapsUseCase = new AnalyzeDiscoveryGapsUseCase(
+    repository,
+    generationGateway
+  );
+  const generateClarificationProposalsUseCase = new GenerateClarificationProposalsUseCase(
+    repository,
+    generationGateway
+  );
+
+  const evaluateDiscoveryStalenessUseCase = new EvaluateDiscoveryStalenessUseCase({
+    requirementsRepository: repository,
+    jobRepository
+  });
+
+  const reconcileDiscoveryDecisionsUseCase = new ReconcileDiscoveryDecisionsUseCase({
+    requirementsRepository: repository,
+    jobRepository,
+    authorizationPolicy: authorizer,
+    assembleProductContextUseCase,
+    compileRequirementsUseCase: compileUseCase,
+    reconcileRequirementsUseCase: reconcileUseCase,
+    recordRequirementsDiscoveryUseCase: recordDiscoveryUseCase,
+    analyzeDiscoveryGapsUseCase,
+    generateClarificationProposalsUseCase,
+    evaluateDiscoveryStalenessUseCase
+  });
+
+  const discoveryPipeline = new DiscoveryCompilationStagePipeline(
+    repository,
+    assembleProductContextUseCase,
+    getContextManifestUseCase,
+    compileUseCase,
+    analyzeDiscoveryGapsUseCase,
+    generateClarificationProposalsUseCase,
+    reconcileDiscoveryDecisionsUseCase
+  );
+  const backgroundJobWorker = new BackgroundJobWorker({
+    jobRepository,
+    pipelines: new Map<JobKind, IJobStagePipeline>([
+      ['discovery', discoveryPipeline],
+      ['requirements-compile', discoveryPipeline]
+    ]),
+    operationalLogger,
+    telemetryRegistry
+  });
+
+  const discoveryUseCaseDeps = {
+    jobRepository,
+    requirementsRepository: repository,
+    worker: backgroundJobWorker,
+    operationalLogger
+  };
+
+  const startDiscoverySessionUseCase = new StartDiscoverySessionUseCase(discoveryUseCaseDeps);
+  const compileDiscoverySessionUseCase = new CompileDiscoverySessionUseCase(discoveryUseCaseDeps);
+  const listDiscoverySessionsUseCase = new ListDiscoverySessionsUseCase(discoveryUseCaseDeps);
+  const getDiscoverySessionUseCase = new GetDiscoverySessionUseCase({
+    ...discoveryUseCaseDeps,
+    evaluateDiscoveryStalenessUseCase
+  });
+  const analyzeDiscoverySessionUseCase = new AnalyzeDiscoverySessionUseCase({
+    ...discoveryUseCaseDeps,
+    analyzeDiscoveryGapsUseCase,
+    getContextManifestUseCase
+  });
+  const generateDiscoveryProposalsUseCase = new GenerateDiscoveryProposalsUseCase({
+    ...discoveryUseCaseDeps,
+    generateClarificationProposalsUseCase
+  });
+  const listDiscoveryProposalsUseCase = new ListDiscoveryProposalsUseCase(discoveryUseCaseDeps);
+  const getDiscoveryProposalUseCase = new GetDiscoveryProposalUseCase(discoveryUseCaseDeps);
+  const founderDecisionDeps = { ...discoveryUseCaseDeps, authorizer };
+  const recordFounderDecisionUseCase = new RecordFounderDecisionUseCase(founderDecisionDeps);
+  const previewBulkFounderDecisionsUseCase = new PreviewBulkFounderDecisionsUseCase(
+    founderDecisionDeps
+  );
+  const bulkApproveFounderDecisionsUseCase = new BulkApproveFounderDecisionsUseCase(
+    founderDecisionDeps
+  );
+  const listFounderDecisionsUseCase = new ListFounderDecisionsUseCase(founderDecisionDeps);
+  const reverseFounderDecisionUseCase = new ReverseFounderDecisionUseCase(founderDecisionDeps);
+  const freezeSuccessorBaselineUseCase = new FreezeSuccessorBaselineUseCase({
+    requirementsRepository: repository,
+    jobRepository,
+    authorizationPolicy: authorizer,
+    createRequirementsBaselineUseCase: baselineUseCase,
+    evaluateDiscoveryStalenessUseCase
+  });
+  const evaluateDiscoveryReadinessUseCase = new EvaluateDiscoveryReadinessUseCase({
+    requirementsRepository: repository,
+    jobRepository,
+    authorizationPolicy: authorizer
+  });
+  const freezeDiscoveryBaselineUseCase = new FreezeDiscoveryBaselineUseCase({
+    requirementsRepository: repository,
+    jobRepository,
+    evaluateDiscoveryReadinessUseCase,
+    createRequirementsBaselineUseCase: baselineUseCase,
+    evaluateDiscoveryStalenessUseCase,
+    authorizationPolicy: authorizer
+  });
+  const reopenDiscoveryScopeUseCase = new ReopenDiscoveryScopeUseCase({
+    requirementsRepository: repository,
+    jobRepository,
+    compileDiscoverySessionUseCase,
+    authorizationPolicy: authorizer
+  });
+  const listBackgroundJobsUseCase = new ListBackgroundJobsUseCase(discoveryUseCaseDeps);
+  const getBackgroundJobUseCase = new GetBackgroundJobUseCase(discoveryUseCaseDeps);
+  const cancelBackgroundJobUseCase = new CancelBackgroundJobUseCase(discoveryUseCaseDeps);
+  const resumeBackgroundJobUseCase = new ResumeBackgroundJobUseCase(discoveryUseCaseDeps);
+
   const app = buildServer(
     {
       repository,
@@ -758,7 +943,30 @@ export function composeOrchestratorHttpServer(
       designIntakeLimits,
       assembleProductContextUseCase,
       listContextManifestsUseCase,
-      getContextManifestUseCase
+      getContextManifestUseCase,
+      startDiscoverySessionUseCase,
+      compileDiscoverySessionUseCase,
+      listDiscoverySessionsUseCase,
+      getDiscoverySessionUseCase,
+      analyzeDiscoverySessionUseCase,
+      generateDiscoveryProposalsUseCase,
+      listDiscoveryProposalsUseCase,
+      getDiscoveryProposalUseCase,
+      recordFounderDecisionUseCase,
+      previewBulkFounderDecisionsUseCase,
+      bulkApproveFounderDecisionsUseCase,
+      listFounderDecisionsUseCase,
+      reverseFounderDecisionUseCase,
+      reconcileDiscoveryDecisionsUseCase,
+      evaluateDiscoveryStalenessUseCase,
+      freezeSuccessorBaselineUseCase,
+      evaluateDiscoveryReadinessUseCase,
+      freezeDiscoveryBaselineUseCase,
+      reopenDiscoveryScopeUseCase,
+      listBackgroundJobsUseCase,
+      getBackgroundJobUseCase,
+      cancelBackgroundJobUseCase,
+      resumeBackgroundJobUseCase
     },
     options.fastifyOptions
   );
@@ -775,6 +983,16 @@ export function composeOrchestratorHttpServer(
       await runner.migrate();
     });
   }
+
+  if (options.startBackgroundWorker !== false) {
+    app.addHook('onReady', async () => {
+      await backgroundJobWorker.start();
+    });
+  }
+
+  app.addHook('onClose', async () => {
+    await backgroundJobWorker.stop();
+  });
 
   return {
     app,
@@ -822,7 +1040,32 @@ export function composeOrchestratorHttpServer(
     authorizer,
     telemetryRegistry,
     operationalLogger,
-    pruneRetentionUseCase
+    pruneRetentionUseCase,
+    jobRepository,
+    backgroundJobWorker,
+    startDiscoverySessionUseCase,
+    compileDiscoverySessionUseCase,
+    listDiscoverySessionsUseCase,
+    getDiscoverySessionUseCase,
+    analyzeDiscoverySessionUseCase,
+    generateDiscoveryProposalsUseCase,
+    listDiscoveryProposalsUseCase,
+    getDiscoveryProposalUseCase,
+    recordFounderDecisionUseCase,
+    previewBulkFounderDecisionsUseCase,
+    bulkApproveFounderDecisionsUseCase,
+    listFounderDecisionsUseCase,
+    reverseFounderDecisionUseCase,
+    reconcileDiscoveryDecisionsUseCase,
+    evaluateDiscoveryStalenessUseCase,
+    freezeSuccessorBaselineUseCase,
+    evaluateDiscoveryReadinessUseCase,
+    freezeDiscoveryBaselineUseCase,
+    reopenDiscoveryScopeUseCase,
+    listBackgroundJobsUseCase,
+    getBackgroundJobUseCase,
+    cancelBackgroundJobUseCase,
+    resumeBackgroundJobUseCase
   };
 }
 

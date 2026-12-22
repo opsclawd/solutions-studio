@@ -166,10 +166,17 @@ export class RestoreService {
         DELETE FROM policy_constraint_revisions;
         DELETE FROM policy_constraints;
         DELETE FROM baselines;
+        DELETE FROM discovery_reconciliation_runs;
         DELETE FROM reconciliation_records;
+        DELETE FROM founder_decision_records;
+        DELETE FROM clarification_remediation_paths;
+        DELETE FROM clarification_proposals;
         DELETE FROM candidate_findings;
         DELETE FROM requirement_revisions;
         DELETE FROM requirements;
+        DELETE FROM background_job_attempts;
+        DELETE FROM background_jobs;
+        DELETE FROM discovery_sessions;
         DELETE FROM context_manifests;
         DELETE FROM design_artifact_revisions;
         DELETE FROM design_artifacts;
@@ -562,6 +569,96 @@ export class RestoreService {
         );
       }
 
+      // 3f. discovery_sessions
+      for (const row of await loadRows('discovery_sessions')) {
+        await tx.query(
+          `INSERT INTO discovery_sessions (
+             id, product_id, initiative_id, scope_kind, title, feature_intent_digest,
+             context_manifest_id, context_manifest_hash, status, latest_job_id,
+             created_by, created_at, updated_at, version, payload_json
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id ?? null,
+            row.scope_kind,
+            row.title,
+            row.feature_intent_digest,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            row.status,
+            row.latest_job_id ?? null,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.version,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 3g. background_jobs
+      for (const row of await loadRows('background_jobs')) {
+        await tx.query(
+          `INSERT INTO background_jobs (
+             id, product_id, initiative_id, scope_kind, session_id, kind, status,
+             idempotency_key, idempotency_scope_key, input_digest, attempt_count, max_attempts,
+             current_attempt_id, claimed_by_worker_id, lease_expires_at, next_eligible_at,
+             cancel_requested_at, created_by, created_at, updated_at, started_at, completed_at,
+             version, payload_json
+           ) VALUES (
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24::jsonb
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id ?? null,
+            row.scope_kind,
+            row.session_id ?? null,
+            row.kind,
+            row.status,
+            row.idempotency_key ?? null,
+            row.idempotency_scope_key ?? null,
+            row.input_digest,
+            row.attempt_count,
+            row.max_attempts,
+            row.current_attempt_id ?? null,
+            row.claimed_by_worker_id ?? null,
+            row.lease_expires_at ?? null,
+            row.next_eligible_at ?? null,
+            row.cancel_requested_at ?? null,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.started_at ?? null,
+            row.completed_at ?? null,
+            row.version,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 3h. background_job_attempts
+      for (const row of await loadRows('background_job_attempts')) {
+        await tx.query(
+          `INSERT INTO background_job_attempts (
+             attempt_id, job_id, product_id, attempt_number, worker_id,
+             started_at, ended_at, outcome, payload_json
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb);`,
+          [
+            row.attempt_id,
+            row.job_id,
+            row.product_id,
+            row.attempt_number,
+            row.worker_id,
+            row.started_at,
+            row.ended_at ?? null,
+            row.outcome,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
       // 4. requirements
       for (const row of await loadRows('requirements')) {
         await tx.query(
@@ -574,11 +671,11 @@ export class RestoreService {
       for (const row of await loadRows('requirement_revisions')) {
         await tx.query(
           `INSERT INTO requirement_revisions (
-             id, requirement_id, revision, statement, category, origin,
+             id, requirement_id, revision, statement, category, origin, evidence_basis,
              review_state, resolution_state, evidence, rationale, actor_id,
              baseline_id, originating_projection_id, affected_actors, dependencies, supersedes,
              product_id, initiative_id
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19);`,
           [
             row.id,
             row.requirement_id,
@@ -586,6 +683,7 @@ export class RestoreService {
             row.statement,
             row.category,
             row.origin,
+            row.evidence_basis ?? null,
             row.review_state,
             row.resolution_state,
             jsonCol(row.evidence),
@@ -608,8 +706,10 @@ export class RestoreService {
           `INSERT INTO candidate_findings (
              id, type, affected_requirement_revisions, evidence, discovered_by,
              disposition, rationale, actor_id, baseline_id, originating_projection_id,
+             severity, impact, missing_evidence, stable_key, input_digest,
+             priority_rank, analysis_source, supersedes_finding_id, superseded_by_finding_id,
              version, product_id, initiative_id
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22);`,
           [
             row.id,
             row.type,
@@ -621,9 +721,249 @@ export class RestoreService {
             row.actor_id ?? null,
             row.baseline_id ?? null,
             row.originating_projection_id ?? null,
+            row.severity ?? null,
+            row.impact ?? null,
+            row.missing_evidence !== null && row.missing_evidence !== undefined
+              ? jsonCol(row.missing_evidence)
+              : null,
+            row.stable_key ?? null,
+            row.input_digest ?? null,
+            row.priority_rank ?? null,
+            row.analysis_source ?? null,
+            row.supersedes_finding_id ?? null,
+            row.superseded_by_finding_id ?? null,
             row.version ?? 1,
             row.product_id ?? LEGACY_PRODUCT_ID,
             row.initiative_id ?? LEGACY_INITIATIVE_ID
+          ]
+        );
+      }
+
+      // 6b. clarification_proposals
+      for (const row of await loadRows('clarification_proposals')) {
+        await tx.query(
+          `INSERT INTO clarification_proposals (
+             id, version, product_id, initiative_id, session_id,
+             context_manifest_id, context_manifest_hash, input_digest, group_key,
+             status, authority_class, requires_founder_decision,
+             finding_ids, finding_stable_keys, affected_requirement_revision_ids,
+             affected_scope_summary, question, why_material, alternatives,
+             recommended_alternative_id, recommendation_rationale, recommendation_tradeoffs,
+             recommendation_status, evidence, established_facts, explicit_assumptions,
+             is_design_related, design_resolution_impact, design_references,
+             generation_provenance, priority_rank, supersedes_proposal_id,
+             superseded_by_proposal_id, stale_reason, selected_alternative_id,
+             modified_decision_content, decision_rationale, answered_by, answered_at,
+             latest_decision_id, founder_evidence_source_revision_id,
+             created_by, created_at, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12,
+             $13, $14, $15,
+             $16, $17, $18, $19,
+             $20, $21, $22,
+             $23, $24, $25, $26,
+             $27, $28, $29,
+             $30, $31, $32,
+             $33, $34, $35,
+             $36, $37, $38, $39,
+             $40, $41,
+             $42, $43, $44
+           );`,
+          [
+            row.id,
+            row.version ?? 1,
+            row.product_id,
+            row.initiative_id,
+            row.session_id ?? null,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            row.input_digest,
+            row.group_key,
+            row.status,
+            row.authority_class,
+            row.requires_founder_decision,
+            jsonCol(row.finding_ids),
+            row.finding_stable_keys !== null && row.finding_stable_keys !== undefined
+              ? jsonCol(row.finding_stable_keys)
+              : null,
+            jsonCol(row.affected_requirement_revision_ids),
+            row.affected_scope_summary,
+            row.question,
+            row.why_material,
+            jsonCol(row.alternatives),
+            row.recommended_alternative_id,
+            row.recommendation_rationale,
+            jsonCol(row.recommendation_tradeoffs),
+            row.recommendation_status,
+            jsonCol(row.evidence),
+            jsonCol(row.established_facts),
+            jsonCol(row.explicit_assumptions),
+            row.is_design_related,
+            row.design_resolution_impact ?? null,
+            jsonCol(row.design_references),
+            row.generation_provenance !== null && row.generation_provenance !== undefined
+              ? jsonCol(row.generation_provenance)
+              : null,
+            row.priority_rank ?? null,
+            row.supersedes_proposal_id ?? null,
+            row.superseded_by_proposal_id ?? null,
+            row.stale_reason ?? null,
+            row.selected_alternative_id ?? null,
+            row.modified_decision_content ?? null,
+            row.decision_rationale ?? null,
+            row.answered_by ?? null,
+            row.answered_at ?? null,
+            row.latest_decision_id ?? null,
+            row.founder_evidence_source_revision_id ?? null,
+            row.created_by,
+            row.created_at,
+            row.updated_at
+          ]
+        );
+      }
+
+      // 6b2. founder_decision_records
+      for (const row of await loadRows('founder_decision_records')) {
+        await tx.query(
+          `INSERT INTO founder_decision_records (
+             id, decision_revision, supersedes_decision_id, proposal_id,
+             proposal_version_before, proposal_version_after, proposal_input_digest,
+             product_id, initiative_id, session_id,
+             context_manifest_id, context_manifest_hash,
+             action, authority_class, selected_alternative_id,
+             decision_content, rationale,
+             actor_id, actor_name, actor_type, decided_at,
+             finding_ids, affected_requirement_revision_ids,
+             evidence, design_references, recorded_assumptions, is_accepted_assumption,
+             bulk_batch_id, founder_evidence_source_id, founder_evidence_source_revision_id,
+             founder_evidence_ref
+           ) VALUES (
+             $1, $2, $3, $4,
+             $5, $6, $7,
+             $8, $9, $10,
+             $11, $12,
+             $13, $14, $15,
+             $16, $17,
+             $18, $19, $20, $21,
+             $22, $23,
+             $24, $25, $26, $27,
+             $28, $29, $30,
+             $31
+           );`,
+          [
+            row.id,
+            row.decision_revision,
+            row.supersedes_decision_id ?? null,
+            row.proposal_id,
+            row.proposal_version_before,
+            row.proposal_version_after,
+            row.proposal_input_digest,
+            row.product_id,
+            row.initiative_id,
+            row.session_id ?? null,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            row.action,
+            row.authority_class,
+            row.selected_alternative_id ?? null,
+            row.decision_content,
+            row.rationale,
+            row.actor_id,
+            row.actor_name,
+            row.actor_type,
+            row.decided_at,
+            jsonCol(row.finding_ids),
+            jsonCol(row.affected_requirement_revision_ids),
+            jsonCol(row.evidence),
+            jsonCol(row.design_references),
+            jsonCol(row.recorded_assumptions),
+            row.is_accepted_assumption,
+            row.bulk_batch_id ?? null,
+            row.founder_evidence_source_id ?? null,
+            row.founder_evidence_source_revision_id ?? null,
+            row.founder_evidence_ref !== null && row.founder_evidence_ref !== undefined
+              ? jsonCol(row.founder_evidence_ref)
+              : null
+          ]
+        );
+      }
+
+      // 6c. clarification_remediation_paths
+      for (const row of await loadRows('clarification_remediation_paths')) {
+        await tx.query(
+          `INSERT INTO clarification_remediation_paths (
+             id, product_id, initiative_id, session_id,
+             context_manifest_id, context_manifest_hash, input_digest,
+             finding_id, finding_stable_key, remediation_kind, status,
+             action_required, rationale, missing_evidence, evidence, design_references,
+             superseded_by_remediation_path_id, resolved_at, resolution_reason,
+             created_by, created_at, updated_at
+           ) VALUES (
+             $1, $2, $3, $4,
+             $5, $6, $7,
+             $8, $9, $10, $11,
+             $12, $13, $14, $15, $16,
+             $17, $18, $19,
+             $20, $21, $22
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.session_id ?? null,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            row.input_digest,
+            row.finding_id,
+            row.finding_stable_key ?? null,
+            row.remediation_kind,
+            row.status,
+            row.action_required,
+            row.rationale,
+            jsonCol(row.missing_evidence),
+            jsonCol(row.evidence),
+            jsonCol(row.design_references),
+            row.superseded_by_remediation_path_id ?? null,
+            row.resolved_at ?? null,
+            row.resolution_reason ?? null,
+            row.created_by,
+            row.created_at,
+            row.updated_at
+          ]
+        );
+      }
+
+      // 6d. discovery_reconciliation_runs
+      for (const row of await loadRows('discovery_reconciliation_runs')) {
+        await tx.query(
+          `INSERT INTO discovery_reconciliation_runs (
+             id, product_id, initiative_id, session_id, idempotency_key, input_digest,
+             context_manifest_id, context_manifest_hash, decision_ids, changed_requirements,
+             stale_artifacts, status, job_id, actor_id, created_at, completed_at
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13, $14, $15, $16
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.session_id,
+            row.idempotency_key ?? null,
+            row.input_digest,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            jsonCol(row.decision_ids),
+            jsonCol(row.changed_requirements),
+            jsonCol(row.stale_artifacts),
+            row.status,
+            row.job_id ?? null,
+            row.actor_id,
+            row.created_at,
+            row.completed_at ?? null
           ]
         );
       }
@@ -663,8 +1003,9 @@ export class RestoreService {
         await tx.query(
           `INSERT INTO baselines (
              id, requirement_revisions, policy_constraint_revisions, created_at, created_by,
-             product_id, initiative_id
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7);`,
+             product_id, initiative_id, supersedes_baseline_id, supersession_rationale,
+             context_manifest_id, context_manifest_hash, pinned_design_revisions, session_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);`,
           [
             row.id,
             jsonCol(row.requirement_revisions),
@@ -672,7 +1013,15 @@ export class RestoreService {
             row.created_at,
             row.created_by,
             row.product_id ?? LEGACY_PRODUCT_ID,
-            row.initiative_id ?? LEGACY_INITIATIVE_ID
+            row.initiative_id ?? LEGACY_INITIATIVE_ID,
+            row.supersedes_baseline_id ?? null,
+            row.supersession_rationale ?? null,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            row.pinned_design_revisions !== null && row.pinned_design_revisions !== undefined
+              ? jsonCol(row.pinned_design_revisions)
+              : null,
+            row.session_id ?? null
           ]
         );
       }

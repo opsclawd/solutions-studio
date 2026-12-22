@@ -80,7 +80,23 @@ export function mapCandidateFindingToDto(finding: CandidateFinding): CandidateFi
     rationale: finding.rationale,
     actorId: finding.actorId,
     baselineId: finding.baselineId,
-    originatingProjectionId: finding.originatingProjectionId
+    originatingProjectionId: finding.originatingProjectionId,
+    ...(finding.scope !== undefined ? { scope: finding.scope } : {}),
+    ...(finding.severity !== undefined ? { severity: finding.severity } : {}),
+    ...(finding.impact !== undefined ? { impact: finding.impact } : {}),
+    ...(finding.missingEvidence !== undefined
+      ? { missingEvidence: [...finding.missingEvidence] }
+      : {}),
+    ...(finding.stableKey !== undefined ? { stableKey: finding.stableKey } : {}),
+    ...(finding.inputDigest !== undefined ? { inputDigest: finding.inputDigest } : {}),
+    ...(finding.priorityRank !== undefined ? { priorityRank: finding.priorityRank } : {}),
+    ...(finding.analysisSource !== undefined ? { analysisSource: finding.analysisSource } : {}),
+    ...(finding.supersedesFindingId !== undefined
+      ? { supersedesFindingId: finding.supersedesFindingId }
+      : {}),
+    ...(finding.supersededByFindingId !== undefined
+      ? { supersededByFindingId: finding.supersededByFindingId }
+      : {})
   };
 }
 
@@ -94,7 +110,24 @@ export function mapRequirementsBaselineToDto(
       ? { policyConstraintRevisions: [...baseline.policyConstraintRevisions] }
       : {}),
     createdAt: baseline.createdAt,
-    createdBy: baseline.createdBy
+    createdBy: baseline.createdBy,
+    ...(baseline.scope !== undefined ? { scope: baseline.scope } : {}),
+    ...(baseline.supersedesBaselineId !== undefined
+      ? { supersedesBaselineId: baseline.supersedesBaselineId }
+      : {}),
+    ...(baseline.supersessionRationale !== undefined
+      ? { supersessionRationale: baseline.supersessionRationale }
+      : {}),
+    ...(baseline.contextManifestId !== undefined
+      ? { contextManifestId: baseline.contextManifestId }
+      : {}),
+    ...(baseline.contextManifestHash !== undefined
+      ? { contextManifestHash: baseline.contextManifestHash }
+      : {}),
+    ...(baseline.pinnedDesignRevisions !== undefined
+      ? { pinnedDesignRevisions: baseline.pinnedDesignRevisions.map((p) => ({ ...p })) }
+      : {}),
+    ...(baseline.sessionId !== undefined ? { sessionId: baseline.sessionId } : {})
   };
 }
 

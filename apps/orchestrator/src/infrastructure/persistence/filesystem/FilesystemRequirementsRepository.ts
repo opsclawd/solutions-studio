@@ -129,11 +129,24 @@ import {
   type DesignVisualIntentApproval,
   type PinnedProductDesignSystemRef,
   type VisualIntentStatus,
-  type LegacyScopeMigrationPlan
+  type LegacyScopeMigrationPlan,
+  createFounderDecisionId,
+  createDecisionBulkBatchId,
+  createFounderDecisionRecord,
+  createDiscoveryReconciliationRun,
+  createDiscoveryReconciliationRunId,
+  type BaselinePinnedDesignRevision,
+  type DiscoveryReconciliationRun,
+  type DiscoveryReconciliationRunId,
+  type FounderDecisionId,
+  type DecisionBulkBatchId,
+  type FounderDecisionRecord
 } from '@solutions-studio/domain';
 import {
   ImmutableRecordConflictError,
   type IRequirementsRepository,
+  type FindingResolutionPersistenceItem,
+  type RecordFounderDecisionPersistenceParams,
   type SourceRecord,
   type SourceRevisionRecord,
   type CaptureSourceRevisionInput,
@@ -169,6 +182,7 @@ import type { StorageHealthReport } from '../../../application/ports/persistence
 import {
   StaleRevisionTargetError,
   UnknownRequirementRevisionError,
+  UnknownRequirementsBaselineError,
   UnknownPolicyConstraintRevisionError,
   UnknownEngineeringDecisionError,
   InvalidEngineeringDecisionStateError,
@@ -185,7 +199,22 @@ import {
   CandidateApprovalRecordDtoSchema,
   type BacklogExportMappingDto
 } from '@solutions-studio/contracts';
-import type { FindingDisposition } from '@solutions-studio/domain';
+import {
+  isBlockingCandidateFinding,
+  isLegacyScope,
+  createClarificationProposal,
+  createNonDecisionRemediationPath,
+  createClarificationProposalId,
+  createDiscoverySessionId,
+  createRemediationPathId,
+  createContextManifestId,
+  rankClarificationProposals,
+  type ClarificationProposal,
+  type ClarificationProposalId,
+  type DiscoverySessionId,
+  type NonDecisionRemediationPath,
+  type FindingDisposition
+} from '@solutions-studio/domain';
 import { computeContentHash, deriveLocatorIndex } from '../markdown/deriveLocatorIndex.js';
 import {
   writeJsonExclusive,
@@ -2440,6 +2469,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       statement: raw.statement,
       category: raw.category,
       origin: raw.origin,
+      ...(raw.evidenceBasis !== undefined ? { evidenceBasis: raw.evidenceBasis } : {}),
       reviewState: raw.reviewState,
       resolutionState: raw.resolutionState,
       evidence: (raw.evidence ?? []).map((e) => ({
@@ -2551,6 +2581,19 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       actorId: raw.actorId ? createActorId(raw.actorId) : undefined,
       baselineId: raw.baselineId ? createRequirementsBaselineId(raw.baselineId) : undefined,
       originatingProjectionId: raw.originatingProjectionId,
+      severity: raw.severity,
+      impact: raw.impact,
+      missingEvidence: raw.missingEvidence,
+      stableKey: raw.stableKey,
+      inputDigest: raw.inputDigest,
+      priorityRank: raw.priorityRank,
+      analysisSource: raw.analysisSource,
+      supersedesFindingId: raw.supersedesFindingId
+        ? createFindingId(raw.supersedesFindingId)
+        : undefined,
+      supersededByFindingId: raw.supersededByFindingId
+        ? createFindingId(raw.supersededByFindingId)
+        : undefined,
       scope: recordScope
     });
   }
@@ -2854,6 +2897,31 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         })
       ) {
         throw new Error(`Cannot mutate immutable finding evidence during transition`);
+      }
+
+      if (current.severity !== finding.severity) {
+        throw new Error(`Cannot mutate immutable finding severity during transition`);
+      }
+      if (current.stableKey !== finding.stableKey) {
+        throw new Error(`Cannot mutate immutable finding stableKey during transition`);
+      }
+      if (current.inputDigest !== finding.inputDigest) {
+        throw new Error(`Cannot mutate immutable finding inputDigest during transition`);
+      }
+      if (current.analysisSource !== finding.analysisSource) {
+        throw new Error(`Cannot mutate immutable finding analysisSource during transition`);
+      }
+      if (current.impact !== finding.impact) {
+        throw new Error(`Cannot mutate immutable finding impact during transition`);
+      }
+      if (
+        (current.missingEvidence?.length ?? 0) !== (finding.missingEvidence?.length ?? 0) ||
+        !(current.missingEvidence ?? []).every((val, idx) => val === finding.missingEvidence?.[idx])
+      ) {
+        throw new Error(`Cannot mutate immutable finding missingEvidence during transition`);
+      }
+      if (current.supersedesFindingId !== finding.supersedesFindingId) {
+        throw new Error(`Cannot mutate immutable finding supersedesFindingId during transition`);
       }
 
       if (record.entityType !== 'finding') {
@@ -3239,7 +3307,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
       // Check open blocking findings against revision lineage closure
       const allFindings = await this.listCandidateFindings(effectiveScope);
-      const openFindings = allFindings.filter((f) => f.disposition === 'OPEN');
+      const openFindings = allFindings.filter((f) => isBlockingCandidateFinding(f));
       if (openFindings.length > 0) {
         const closure = new Set<string>();
         for (const revId of expectedLatestRevisionIds) {
@@ -3258,8 +3326,16 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
           }
         }
 
+        const includeScopeWideBlockers = !isLegacyScope(effectiveScope);
         const blockingMatches: BlockingFindingMatch[] = [];
         for (const f of openFindings) {
+          if (includeScopeWideBlockers && f.affectedRequirementRevisions.length === 0) {
+            blockingMatches.push({
+              ...f,
+              finding: f
+            });
+            continue;
+          }
           for (const aff of f.affectedRequirementRevisions) {
             if (closure.has(aff)) {
               blockingMatches.push({
@@ -3276,6 +3352,16 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
         if (blockingMatches.length > 0) {
           throw new BlockedByOpenFindingsError(blockingMatches);
+        }
+      }
+
+      if (baseline.supersedesBaselineId !== undefined) {
+        const pred = await this.getRequirementsBaseline(
+          baseline.supersedesBaselineId,
+          effectiveScope
+        );
+        if (!pred) {
+          throw new UnknownRequirementsBaselineError(baseline.supersedesBaselineId);
         }
       }
 
@@ -3301,6 +3387,15 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     }
     assertSafeIdentifier(baseline.id, 'baselineId');
     const effectiveScope = resolveEffectiveInitiativeScope(baseline.scope);
+    if (baseline.supersedesBaselineId !== undefined) {
+      const pred = await this.getRequirementsBaseline(
+        baseline.supersedesBaselineId,
+        effectiveScope
+      );
+      if (!pred) {
+        throw new UnknownRequirementsBaselineError(baseline.supersedesBaselineId);
+      }
+    }
     const filePath = resolveStorePath(this.baseDir, 'baselines', `${baseline.id}.json`);
     await writeJsonExclusive(filePath, { ...baseline, scope: effectiveScope });
   }
@@ -3319,6 +3414,12 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       readonly createdAt: string;
       readonly createdBy: string;
       readonly scope?: InitiativeScope;
+      readonly supersedesBaselineId?: string;
+      readonly supersessionRationale?: string;
+      readonly contextManifestId?: string;
+      readonly contextManifestHash?: string;
+      readonly pinnedDesignRevisions?: readonly BaselinePinnedDesignRevision[];
+      readonly sessionId?: string;
     }
     const raw = await readJson<RawBaseline>(filePath);
     if (!raw) {
@@ -3341,7 +3442,23 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       ),
       createdAt: createInstant(raw.createdAt),
       createdBy: createReviewerId(raw.createdBy),
-      scope: recordScope
+      scope: recordScope,
+      ...(raw.supersedesBaselineId
+        ? { supersedesBaselineId: createRequirementsBaselineId(raw.supersedesBaselineId) }
+        : {}),
+      ...(raw.supersessionRationale ? { supersessionRationale: raw.supersessionRationale } : {}),
+      ...(raw.contextManifestId
+        ? { contextManifestId: createContextManifestId(raw.contextManifestId) }
+        : {}),
+      ...(raw.contextManifestHash ? { contextManifestHash: raw.contextManifestHash } : {}),
+      ...(raw.pinnedDesignRevisions !== undefined
+        ? {
+            pinnedDesignRevisions: Object.freeze(
+              raw.pinnedDesignRevisions.map((d) => Object.freeze(d))
+            )
+          }
+        : {}),
+      ...(raw.sessionId ? { sessionId: createDiscoverySessionId(raw.sessionId) } : {})
     });
   }
 
@@ -4861,6 +4978,446 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       items.push(rev);
     }
     items.sort((a, b) => a.revision - b.revision);
+    return Object.freeze(items);
+  }
+
+  private getClarificationProposalPath(id: ClarificationProposalId): string {
+    const safeId = assertSafeIdentifier(id, 'clarificationProposalId');
+    return resolveStorePath(this.baseDir, 'clarification-proposals', `${safeId}.json`);
+  }
+
+  private getClarificationRemediationPathFile(id: string): string {
+    const safeId = assertSafeIdentifier(id, 'remediationPathId');
+    return resolveStorePath(this.baseDir, 'clarification-remediation-paths', `${safeId}.json`);
+  }
+
+  private rehydrateClarificationProposal(raw: Record<string, unknown>): ClarificationProposal {
+    const scopeRaw = raw.scope as { productId: string; initiativeId: string };
+    return createClarificationProposal({
+      ...(raw as unknown as Parameters<typeof createClarificationProposal>[0]),
+      id: createClarificationProposalId(String(raw.id)),
+      scope: createInitiativeScope(scopeRaw.productId, scopeRaw.initiativeId),
+      ...(raw.sessionId !== undefined
+        ? { sessionId: createDiscoverySessionId(String(raw.sessionId)) }
+        : {}),
+      ...(raw.contextManifestId !== undefined
+        ? { contextManifestId: createContextManifestId(String(raw.contextManifestId)) }
+        : {})
+    });
+  }
+
+  private rehydrateRemediationPath(raw: Record<string, unknown>): NonDecisionRemediationPath {
+    const scopeRaw = raw.scope as { productId: string; initiativeId: string };
+    return createNonDecisionRemediationPath({
+      ...(raw as unknown as Parameters<typeof createNonDecisionRemediationPath>[0]),
+      id: createRemediationPathId(String(raw.id)),
+      scope: createInitiativeScope(scopeRaw.productId, scopeRaw.initiativeId),
+      ...(raw.sessionId !== undefined
+        ? { sessionId: createDiscoverySessionId(String(raw.sessionId)) }
+        : {}),
+      ...(raw.contextManifestId !== undefined
+        ? { contextManifestId: createContextManifestId(String(raw.contextManifestId)) }
+        : {})
+    });
+  }
+
+  async saveClarificationProposal(proposal: ClarificationProposal): Promise<void> {
+    const filePath = this.getClarificationProposalPath(proposal.id);
+    await this.acquireFileLock(filePath, async () => {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await writeJsonAtomic(filePath, proposal);
+    });
+  }
+
+  async updateClarificationProposal(
+    proposal: ClarificationProposal,
+    expectedVersion?: number
+  ): Promise<void> {
+    const filePath = this.getClarificationProposalPath(proposal.id);
+    await this.acquireFileLock(filePath, async () => {
+      let existing: ClarificationProposal;
+      try {
+        const content = await fs.readFile(filePath, 'utf8');
+        existing = this.rehydrateClarificationProposal(
+          JSON.parse(content) as Record<string, unknown>
+        );
+      } catch {
+        throw new Error(`ClarificationProposal '${proposal.id}' not found`);
+      }
+      if (!isInitiativeScopeMatch(existing.scope, proposal.scope)) {
+        throw new Error(`ClarificationProposal '${proposal.id}' not found in scope`);
+      }
+      if (expectedVersion !== undefined && existing.version !== expectedVersion) {
+        throw new OptimisticConcurrencyConflictError(
+          `ClarificationProposal '${proposal.id}' version conflict: expected ${expectedVersion}, actual ${existing.version}`
+        );
+      }
+      await writeJsonAtomic(filePath, proposal);
+    });
+  }
+
+  async getClarificationProposal(
+    id: ClarificationProposalId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<ClarificationProposal | undefined> {
+    const normalizedId = createClarificationProposalId(id);
+    const validatedScope = validatePlanningScope(scope);
+    const filePath = this.getClarificationProposalPath(normalizedId);
+    try {
+      const content = await fs.readFile(filePath, 'utf8');
+      const proposal = this.rehydrateClarificationProposal(
+        JSON.parse(content) as Record<string, unknown>
+      );
+      if (!isPlanningScopeVisible(proposal.scope, validatedScope)) {
+        return undefined;
+      }
+      return proposal;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async listClarificationProposals(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId; readonly includeHistory?: boolean }
+  ): Promise<readonly ClarificationProposal[]> {
+    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const files = await this.listJsonFilesInDir('clarification-proposals');
+    const items: ClarificationProposal[] = [];
+    for (const filePath of files) {
+      const content = await fs.readFile(filePath, 'utf8');
+      const proposal = this.rehydrateClarificationProposal(
+        JSON.parse(content) as Record<string, unknown>
+      );
+      if (!isInitiativeScopeMatch(proposal.scope, validatedScope)) {
+        continue;
+      }
+      if (options?.sessionId !== undefined && proposal.sessionId !== options.sessionId) {
+        continue;
+      }
+      if (
+        options?.includeHistory !== true &&
+        (proposal.status === 'SUPERSEDED' || proposal.status === 'STALE')
+      ) {
+        continue;
+      }
+      items.push(proposal);
+    }
+    return Object.freeze([...rankClarificationProposals(items)]);
+  }
+
+  async saveClarificationRemediationPath(pathRecord: NonDecisionRemediationPath): Promise<void> {
+    const filePath = this.getClarificationRemediationPathFile(pathRecord.id);
+    await this.acquireFileLock(filePath, async () => {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await writeJsonAtomic(filePath, pathRecord);
+    });
+  }
+
+  async updateClarificationRemediationPath(pathRecord: NonDecisionRemediationPath): Promise<void> {
+    const filePath = this.getClarificationRemediationPathFile(pathRecord.id);
+    await this.acquireFileLock(filePath, async () => {
+      let existing: NonDecisionRemediationPath;
+      try {
+        const content = await fs.readFile(filePath, 'utf8');
+        existing = this.rehydrateRemediationPath(JSON.parse(content) as Record<string, unknown>);
+      } catch {
+        throw new Error(`NonDecisionRemediationPath '${pathRecord.id}' not found`);
+      }
+      if (!isInitiativeScopeMatch(existing.scope, pathRecord.scope)) {
+        throw new Error(`NonDecisionRemediationPath '${pathRecord.id}' not found in scope`);
+      }
+      await writeJsonAtomic(filePath, pathRecord);
+    });
+  }
+
+  async listClarificationRemediationPaths(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId; readonly includeResolved?: boolean }
+  ): Promise<readonly NonDecisionRemediationPath[]> {
+    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const files = await this.listJsonFilesInDir('clarification-remediation-paths');
+    const items: NonDecisionRemediationPath[] = [];
+    for (const filePath of files) {
+      const content = await fs.readFile(filePath, 'utf8');
+      const record = this.rehydrateRemediationPath(JSON.parse(content) as Record<string, unknown>);
+      if (!isInitiativeScopeMatch(record.scope, validatedScope)) {
+        continue;
+      }
+      if (options?.sessionId !== undefined && record.sessionId !== options.sessionId) {
+        continue;
+      }
+      if (options?.includeResolved !== true && record.status !== 'OPEN') {
+        continue;
+      }
+      items.push(record);
+    }
+    items.sort((a, b) =>
+      a.createdAt !== b.createdAt
+        ? a.createdAt < b.createdAt
+          ? -1
+          : 1
+        : a.id < b.id
+          ? -1
+          : a.id > b.id
+            ? 1
+            : 0
+    );
+    return Object.freeze(items);
+  }
+
+  private getFounderDecisionPath(id: FounderDecisionId): string {
+    const safeId = assertSafeIdentifier(id, 'founderDecisionId');
+    return resolveStorePath(this.baseDir, 'founder-decision-records', `${safeId}.json`);
+  }
+
+  private rehydrateFounderDecisionRecord(raw: Record<string, unknown>): FounderDecisionRecord {
+    const scopeRaw = raw.scope as { productId: string; initiativeId: string };
+    return createFounderDecisionRecord({
+      ...(raw as unknown as Parameters<typeof createFounderDecisionRecord>[0]),
+      id: createFounderDecisionId(String(raw.id)),
+      proposalId: createClarificationProposalId(String(raw.proposalId)),
+      scope: createInitiativeScope(scopeRaw.productId, scopeRaw.initiativeId),
+      ...(raw.supersedesDecisionId !== undefined
+        ? { supersedesDecisionId: createFounderDecisionId(String(raw.supersedesDecisionId)) }
+        : {}),
+      ...(raw.sessionId !== undefined
+        ? { sessionId: createDiscoverySessionId(String(raw.sessionId)) }
+        : {}),
+      ...(raw.contextManifestId !== undefined
+        ? { contextManifestId: createContextManifestId(String(raw.contextManifestId)) }
+        : {}),
+      ...(raw.bulkBatchId !== undefined
+        ? { bulkBatchId: createDecisionBulkBatchId(String(raw.bulkBatchId)) }
+        : {})
+    });
+  }
+
+  async recordFounderDecision(params: RecordFounderDecisionPersistenceParams): Promise<void> {
+    await this.recordBulkFounderDecisions({
+      items: [params],
+      deduplicatedFindingTransitions: params.findingTransitions
+    });
+  }
+
+  async recordBulkFounderDecisions(params: {
+    readonly items: readonly RecordFounderDecisionPersistenceParams[];
+    readonly deduplicatedFindingTransitions: readonly FindingResolutionPersistenceItem[];
+  }): Promise<void> {
+    // Phase 1: Validate all proposal versions and finding dispositions before any write
+    for (const item of params.items) {
+      const proposalPath = this.getClarificationProposalPath(item.proposal.id);
+      let existing: ClarificationProposal;
+      try {
+        const content = await fs.readFile(proposalPath, 'utf8');
+        existing = this.rehydrateClarificationProposal(
+          JSON.parse(content) as Record<string, unknown>
+        );
+      } catch {
+        throw new Error(`ClarificationProposal '${item.proposal.id}' not found`);
+      }
+      if (!isInitiativeScopeMatch(existing.scope, item.proposal.scope)) {
+        throw new Error(`ClarificationProposal '${item.proposal.id}' not found in scope`);
+      }
+      if (existing.version !== item.expectedProposalVersion) {
+        throw new OptimisticConcurrencyConflictError(
+          `ClarificationProposal '${item.proposal.id}' version conflict: expected ${item.expectedProposalVersion}, actual ${existing.version}`
+        );
+      }
+    }
+
+    const simulatedFindingDispositions = new Map<FindingId, CandidateFinding['disposition']>();
+    for (const transition of params.deduplicatedFindingTransitions) {
+      const effectiveScope = resolveEffectiveInitiativeScope(
+        transition.finding.scope ?? transition.reconciliationRecord.scope
+      );
+      let currentDisposition = simulatedFindingDispositions.get(transition.finding.id);
+      if (currentDisposition === undefined) {
+        const current = await this.getCandidateFinding(transition.finding.id, effectiveScope);
+        if (!current) {
+          throw new Error(`Referenced finding '${transition.finding.id}' does not exist`);
+        }
+        currentDisposition = current.disposition;
+      }
+      if (currentDisposition !== transition.expectedPreviousDisposition) {
+        throw new FindingDispositionConflictError(
+          transition.finding.id,
+          transition.expectedPreviousDisposition,
+          currentDisposition,
+          `Concurrency conflict for finding '${transition.finding.id}': current disposition '${currentDisposition}' does not match expected '${transition.expectedPreviousDisposition}'`
+        );
+      }
+      simulatedFindingDispositions.set(transition.finding.id, transition.finding.disposition);
+    }
+
+    // Phase 2: Persist proposal updates and immutable decision records
+    for (const item of params.items) {
+      await this.updateClarificationProposal(item.proposal, item.expectedProposalVersion);
+      const decisionPath = this.getFounderDecisionPath(item.decision.id);
+      await this.acquireFileLock(decisionPath, async () => {
+        await fs.mkdir(path.dirname(decisionPath), { recursive: true });
+        await writeJsonAtomic(decisionPath, item.decision);
+      });
+    }
+
+    // Phase 3: Apply deduplicated finding transitions
+    for (const transition of params.deduplicatedFindingTransitions) {
+      await this.transitionCandidateFinding(
+        transition.finding,
+        transition.reconciliationRecord,
+        transition.expectedPreviousDisposition
+      );
+    }
+  }
+
+  async listFounderDecisionRecords(
+    scope: InitiativeScope,
+    options?: {
+      readonly sessionId?: DiscoverySessionId;
+      readonly proposalId?: ClarificationProposalId;
+      readonly bulkBatchId?: DecisionBulkBatchId;
+    }
+  ): Promise<readonly FounderDecisionRecord[]> {
+    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const files = await this.listJsonFilesInDir('founder-decision-records');
+    const items: FounderDecisionRecord[] = [];
+    for (const filePath of files) {
+      const content = await fs.readFile(filePath, 'utf8');
+      const record = this.rehydrateFounderDecisionRecord(
+        JSON.parse(content) as Record<string, unknown>
+      );
+      if (!isInitiativeScopeMatch(record.scope, validatedScope)) {
+        continue;
+      }
+      if (options?.sessionId !== undefined && record.sessionId !== options.sessionId) {
+        continue;
+      }
+      if (options?.proposalId !== undefined && record.proposalId !== options.proposalId) {
+        continue;
+      }
+      if (options?.bulkBatchId !== undefined && record.bulkBatchId !== options.bulkBatchId) {
+        continue;
+      }
+      items.push(record);
+    }
+    items.sort((a, b) => {
+      if (a.decidedAt !== b.decidedAt) {
+        return a.decidedAt > b.decidedAt ? -1 : 1;
+      }
+      if (a.decisionRevision !== b.decisionRevision) {
+        return b.decisionRevision - a.decisionRevision;
+      }
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+    return Object.freeze(items);
+  }
+
+  async getFounderDecisionRecord(
+    id: FounderDecisionId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<FounderDecisionRecord | undefined> {
+    const normalizedId = createFounderDecisionId(id);
+    const validatedScope = validatePlanningScope(scope);
+    const filePath = this.getFounderDecisionPath(normalizedId);
+    try {
+      const content = await fs.readFile(filePath, 'utf8');
+      const record = this.rehydrateFounderDecisionRecord(
+        JSON.parse(content) as Record<string, unknown>
+      );
+      if (!isPlanningScopeVisible(record.scope, validatedScope)) {
+        return undefined;
+      }
+      return record;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private getDiscoveryReconciliationRunPath(id: DiscoveryReconciliationRunId): string {
+    assertSafeIdentifier(id, 'discoveryReconciliationRunId');
+    return resolveStorePath(this.baseDir, 'discovery-reconciliation-runs', `${id}.json`);
+  }
+
+  private rehydrateDiscoveryReconciliationRun(
+    raw: Record<string, unknown>
+  ): DiscoveryReconciliationRun {
+    return createDiscoveryReconciliationRun(
+      raw as unknown as Parameters<typeof createDiscoveryReconciliationRun>[0]
+    );
+  }
+
+  async saveDiscoveryReconciliationRun(run: DiscoveryReconciliationRun): Promise<void> {
+    const filePath = this.getDiscoveryReconciliationRunPath(run.id);
+    await this.acquireFileLock(filePath, async () => {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await writeJsonExclusive(filePath, run);
+    });
+  }
+
+  async updateDiscoveryReconciliationRun(run: DiscoveryReconciliationRun): Promise<void> {
+    const filePath = this.getDiscoveryReconciliationRunPath(run.id);
+    await this.acquireFileLock(filePath, async () => {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await writeJsonAtomic(filePath, run);
+    });
+  }
+
+  async getDiscoveryReconciliationRun(
+    id: DiscoveryReconciliationRunId,
+    scope: InitiativeScope | PlanningScope
+  ): Promise<DiscoveryReconciliationRun | undefined> {
+    const normalizedId = createDiscoveryReconciliationRunId(id);
+    const validatedScope = validatePlanningScope(scope);
+    const filePath = this.getDiscoveryReconciliationRunPath(normalizedId);
+    try {
+      const content = await fs.readFile(filePath, 'utf8');
+      const run = this.rehydrateDiscoveryReconciliationRun(
+        JSON.parse(content) as Record<string, unknown>
+      );
+      if (!isPlanningScopeVisible(run.scope, validatedScope)) {
+        return undefined;
+      }
+      return run;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async findDiscoveryReconciliationRunByIdempotencyKey(
+    scope: InitiativeScope,
+    sessionId: DiscoverySessionId,
+    idempotencyKey: string
+  ): Promise<DiscoveryReconciliationRun | undefined> {
+    const runs = await this.listDiscoveryReconciliationRuns(scope, { sessionId });
+    return runs.find((r) => r.idempotencyKey === idempotencyKey);
+  }
+
+  async listDiscoveryReconciliationRuns(
+    scope: InitiativeScope,
+    options?: { readonly sessionId?: DiscoverySessionId }
+  ): Promise<readonly DiscoveryReconciliationRun[]> {
+    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const files = await this.listJsonFilesInDir('discovery-reconciliation-runs');
+    const items: DiscoveryReconciliationRun[] = [];
+    for (const filePath of files) {
+      const content = await fs.readFile(filePath, 'utf8');
+      const run = this.rehydrateDiscoveryReconciliationRun(
+        JSON.parse(content) as Record<string, unknown>
+      );
+      if (!isInitiativeScopeMatch(run.scope, validatedScope)) {
+        continue;
+      }
+      if (options?.sessionId !== undefined && run.sessionId !== options.sessionId) {
+        continue;
+      }
+      items.push(run);
+    }
+    items.sort((a, b) => {
+      if (a.createdAt !== b.createdAt) {
+        return a.createdAt > b.createdAt ? -1 : 1;
+      }
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
     return Object.freeze(items);
   }
 }

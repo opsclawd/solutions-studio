@@ -33,11 +33,18 @@ export function normalizeExpectedGroundTruth(
   fixture: EvaluationFixtureDto,
   lineageMap: SourceLineageMap
 ): NormalizedGroundTruth {
+  const nonSourceIds = new Set<string>([
+    ...(fixture.repositorySnapshot ? [fixture.repositorySnapshot.id] : []),
+    ...(fixture.policyConstraints?.map((p) => p.policyConstraintRevisionId) ?? [])
+  ]);
+  const resolveRefId = (id: string): string =>
+    nonSourceIds.has(id) ? id : lineageMap.resolveDeclared(id);
+
   const expectedRequirements: NormalizedExpectedRequirement[] = fixture.expectedRequirements.map(
     (req) => {
       const normalizedEvidence = normalizeEvidence(
         req.evidence.map((e) => ({
-          sourceRevisionId: lineageMap.resolveDeclared(e.sourceRevisionId),
+          sourceRevisionId: resolveRefId(e.sourceRevisionId),
           locator: e.locator
         }))
       );
@@ -53,7 +60,7 @@ export function normalizeExpectedGroundTruth(
   const expectedFindings: NormalizedExpectedFinding[] = fixture.expectedFindings.map((finding) => {
     const normalizedEvidence = normalizeEvidence(
       finding.evidence.map((e) => ({
-        sourceRevisionId: lineageMap.resolveDeclared(e.sourceRevisionId),
+        sourceRevisionId: resolveRefId(e.sourceRevisionId),
         locator: e.locator
       }))
     );
