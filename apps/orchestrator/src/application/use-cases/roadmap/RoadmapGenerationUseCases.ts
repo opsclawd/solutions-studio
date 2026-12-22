@@ -15,6 +15,7 @@ import {
   createRoadmapGenerationRunId,
   createRoadmapRevisionId,
   evaluateRoadmapStaleness,
+  HumanActorRequiredForApprovalError,
   StaleRoadmapRevisionError,
   validateAndBuildRoadmapEpicGraph,
   type AuthenticatedActor,
@@ -337,6 +338,11 @@ export class ApproveRoadmapRevisionUseCase {
     readonly approvalAudit: RoadmapApprovalAuditRecord;
   }> {
     this.authz.authorize(actor, 'candidate:approve');
+    if (actor.actorType !== 'human') {
+      throw new HumanActorRequiredForApprovalError(
+        `Approving a roadmap revision requires a human actor, received '${actor.actorType}'`
+      );
+    }
     const productId = createProductId(productIdRaw);
     assertNonLegacyProductScope(createProductScope(productId));
     await assertProductExists(this.requirementsRepo, productId);

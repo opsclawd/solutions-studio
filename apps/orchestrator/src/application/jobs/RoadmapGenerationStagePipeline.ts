@@ -260,7 +260,7 @@ export class RoadmapGenerationStagePipeline implements IJobStagePipeline {
       if (rev.alignmentRunId) {
         pinnedAlignmentRunIdSet.add(rev.alignmentRunId);
       }
-      pinnedAlignmentRevisionMap[record.id] = rev.id;
+      pinnedAlignmentRevisionMap[record.featureId] = rev.id;
       const list = alignmentByFeature.get(record.featureId) ?? [];
       list.push({
         alignmentId: record.id,
