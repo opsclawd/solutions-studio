@@ -2,6 +2,7 @@ import {
   assertValidJobTransition,
   canCancelJob,
   canResumeJob,
+  isWaitingJobStatus,
   MAX_JOB_ATTEMPTS_HARD_CAP,
   MAX_JOB_FAILURE_MESSAGE_LENGTH,
   syncDiscoverySessionWithJob,
@@ -19,6 +20,7 @@ import {
   type PlanningScope,
   type ProductId,
   type TypedJobFailure,
+  type WaitingJobStatus,
   IdempotencyConflictError,
   InvalidJobStateTransitionError,
   JobCancelledError,
@@ -656,14 +658,23 @@ export class PostgresBackgroundJobRepository implements IBackgroundJobRepository
   async transitionJobToWaitingForDecision(
     input: TransitionJobToWaitingInput
   ): Promise<BackgroundJob> {
+    return this.transitionJobToWaiting({
+      ...input,
+      waitingStatus: input.waitingStatus ?? 'waiting-for-decision'
+    });
+  }
+
+  async transitionJobToWaiting(
+    input: TransitionJobToWaitingInput & { readonly waitingStatus: WaitingJobStatus }
+  ): Promise<BackgroundJob> {
     return this.executeFencedWrite(
       input,
       { requireNotCancelled: true, requireActiveLease: true },
       (current) => {
-        assertValidJobTransition(current.id, current.status, 'waiting-for-decision');
+        assertValidJobTransition(current.id, current.status, input.waitingStatus);
         return Object.freeze({
           ...omitKeys(current, ['currentAttemptId', 'claimedByWorkerId', 'leaseExpiresAt']),
-          status: 'waiting-for-decision',
+          status: input.waitingStatus,
           checkpoints: input.checkpoint
             ? appendOrUpdateCheckpoint(current.checkpoints, input.checkpoint)
             : current.checkpoints,
@@ -674,7 +685,7 @@ export class PostgresBackgroundJobRepository implements IBackgroundJobRepository
           version: current.version + 1
         });
       },
-      { syncSession: true, attemptOutcome: 'waiting-for-decision' }
+      { syncSession: true, attemptOutcome: input.waitingStatus }
     );
   }
 
@@ -776,7 +787,7 @@ export class PostgresBackgroundJobRepository implements IBackgroundJobRepository
         throw new InvalidJobStateTransitionError(current.id, current.status, 'cancelled');
       }
 
-      if (current.status === 'queued' || current.status === 'waiting-for-decision') {
+      if (current.status === 'queued' || isWaitingJobStatus(current.status)) {
         const cancelledJob: BackgroundJob = Object.freeze({
           ...omitKeys(current, [
             'currentAttemptId',
@@ -888,7 +899,9 @@ export class PostgresBackgroundJobRepository implements IBackgroundJobRepository
       }
       const current = parseJsonPayload<BackgroundJob>(existingRes.rows[0].payload_json);
 
-      if (!canResumeJob(current.status)) {
+      const allowSelectiveRequeueFromSucceeded =
+        current.status === 'succeeded' && (input.invalidateStageKeys?.length ?? 0) > 0;
+      if (!canResumeJob(current.status) && !allowSelectiveRequeueFromSucceeded) {
         throw new InvalidJobStateTransitionError(current.id, current.status, 'queued');
       }
       if (current.status === 'failed' && current.attemptCount >= MAX_JOB_ATTEMPTS_HARD_CAP) {
@@ -914,6 +927,13 @@ export class PostgresBackgroundJobRepository implements IBackgroundJobRepository
           ]
         : [];
 
+      const invalidateSet = new Set(input.invalidateStageKeys ?? []);
+      const nextCheckpoints =
+        invalidateSet.size > 0
+          ? Object.freeze(current.checkpoints.filter((c) => !invalidateSet.has(c.stageKey)))
+          : current.checkpoints;
+      const nextInputManifest = input.updatedInputManifest ?? current.inputManifest;
+
       const resumedJob: BackgroundJob = Object.freeze({
         ...omitKeys(current, [
           'waitingReason',
@@ -925,10 +945,15 @@ export class PostgresBackgroundJobRepository implements IBackgroundJobRepository
           'leaseExpiresAt'
         ]),
         status: 'queued',
+        inputManifest: nextInputManifest,
+        checkpoints: nextCheckpoints,
         maxAttempts: nextMaxAttempts,
         resultRefs: mergeResultRefs(current.resultRefs, decisionRefs),
         progress: Object.freeze({
           ...current.progress,
+          completedStages: nextCheckpoints.filter(
+            (c) => c.status === 'completed' || c.status === 'skipped'
+          ).length,
           message: `Resumed by ${input.actorId}: ${input.rationale.slice(0, 120)}`,
           updatedAt: input.now
         }),
@@ -939,17 +964,19 @@ export class PostgresBackgroundJobRepository implements IBackgroundJobRepository
       await client.query(
         `UPDATE background_jobs
          SET status = 'queued',
-             max_attempts = $1,
+             input_digest = $1,
+             max_attempts = $2,
              current_attempt_id = NULL,
              claimed_by_worker_id = NULL,
              lease_expires_at = NULL,
              next_eligible_at = NULL,
              completed_at = NULL,
-             updated_at = $2::timestamptz,
-             version = $3,
-             payload_json = $4::jsonb
-         WHERE id = $5 AND product_id = $6`,
+             updated_at = $3::timestamptz,
+             version = $4,
+             payload_json = $5::jsonb
+         WHERE id = $6 AND product_id = $7`,
         [
+          resumedJob.inputManifest.inputDigest,
           resumedJob.maxAttempts,
           input.now,
           resumedJob.version,

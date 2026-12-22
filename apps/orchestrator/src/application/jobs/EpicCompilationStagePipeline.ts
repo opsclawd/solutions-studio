@@ -1,0 +1,830 @@
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  computeCandidateDigest,
+  EPIC_COMPILATION_STAGES,
+  evaluateEpicCompilationReadiness,
+  isBlockingCandidateFinding,
+  now as nowInstant,
+  type BackgroundJob,
+  type EpicCompilationCandidate,
+  type EpicCompilationStageKey,
+  type InitiativeScope,
+  type Instant,
+  type JobAttemptId,
+  type JobResultReference,
+  type TypedJobFailure
+} from '@solutions-studio/domain';
+import type { IEpicCompilationRepository } from '../ports/persistence/IEpicCompilationRepository.js';
+import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
+import type { GetAuthorityBundleUseCase } from '../use-cases/GetAuthorityBundleUseCase.js';
+import type { GetEngineeringHandoffBundleUseCase } from '../use-cases/GetEngineeringHandoffBundleUseCase.js';
+import type { GetStoriesUseCase } from '../use-cases/GetStoriesUseCase.js';
+import type { ProjectBaselineUseCase } from '../use-cases/ProjectBaselineUseCase.js';
+import type {
+  IJobStagePipeline,
+  JobStageDescriptor,
+  JobStageExecutionContext,
+  JobStageOutcome
+} from './IJobStagePipeline.js';
+
+function sha256(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+export interface EpicCompilationStagePipelineDeps {
+  readonly epicCompilationRepo: IEpicCompilationRepository;
+  readonly requirementsRepo: IRequirementsRepository;
+  readonly getAuthorityBundleUseCase: GetAuthorityBundleUseCase;
+  readonly getEngineeringHandoffBundleUseCase: GetEngineeringHandoffBundleUseCase;
+  readonly getStoriesUseCase: GetStoriesUseCase;
+  readonly projectBaselineUseCase?: ProjectBaselineUseCase;
+}
+
+export class EpicCompilationStagePipeline implements IJobStagePipeline {
+  readonly stages: readonly JobStageDescriptor[] = Object.freeze(
+    EPIC_COMPILATION_STAGES.map((s) =>
+      Object.freeze({
+        stageKey: s.stageKey,
+        stageLabel: s.stageLabel,
+        stageOrder: s.stageOrder
+      })
+    )
+  );
+
+  constructor(private readonly deps: EpicCompilationStagePipelineDeps) {}
+
+  async executeStage(
+    stage: JobStageDescriptor,
+    context: JobStageExecutionContext
+  ): Promise<JobStageOutcome> {
+    context.assertActive();
+    const productId = context.job.scope.productId;
+    const candidate = await this.deps.epicCompilationRepo.getCandidateByJobId(
+      context.job.id,
+      productId
+    );
+    if (!candidate) {
+      throw new Error(
+        `EpicCompilationCandidate not found for job '${context.job.id}' in product '${productId}'`
+      );
+    }
+
+    const stageKey = stage.stageKey as EpicCompilationStageKey;
+    const stageInputDigest = candidate.inputManifest.stageInputDigests[stageKey];
+    const now = nowInstant();
+
+    const initiativeScope: InitiativeScope = {
+      kind: 'initiative',
+      productId,
+      initiativeId: candidate.initiativeId
+    };
+
+    // Idempotent reuse of committed stage output for exact same (candidateId, stageKey, stageInputDigest)
+    // Check BEFORE markStageRunningFenced so a reused stage is never left stuck in 'running'.
+    const existingOutput = await this.deps.epicCompilationRepo.findCommittedStageOutput(
+      candidate.id,
+      productId,
+      stageKey,
+      stageInputDigest
+    );
+    if (
+      existingOutput &&
+      (existingOutput.status === 'completed' || existingOutput.status === 'skipped')
+    ) {
+      const syncedCandidate = await this.deps.epicCompilationRepo.commitStageOutputFenced({
+        stageOutputId: existingOutput.id,
+        candidateId: candidate.id,
+        productId,
+        initiativeId: candidate.initiativeId,
+        attemptId: context.attemptId,
+        stageKey,
+        stageOrder: stage.stageOrder,
+        stageInputDigest,
+        outputDigest: existingOutput.outputDigest,
+        status: existingOutput.status,
+        resultRefs: existingOutput.resultRefs,
+        summary: existingOutput.summary,
+        now
+      });
+
+      if (
+        stageKey === 'assemble-handoff-candidate' &&
+        syncedCandidate.lifecycleStatus !== 'compiled-ready' &&
+        syncedCandidate.lifecycleStatus !== 'compiled-planning-only' &&
+        syncedCandidate.lifecycleStatus !== 'compiled-blocked'
+      ) {
+        return this.finalizeHandoffCandidate(
+          syncedCandidate,
+          existingOutput.outputDigest,
+          initiativeScope,
+          context,
+          now
+        );
+      }
+
+      return {
+        kind: existingOutput.status === 'skipped' ? 'skipped' : 'completed',
+        outputDigest: existingOutput.outputDigest,
+        resultRefs: existingOutput.resultRefs,
+        summary: `${existingOutput.summary} (reused)`
+      };
+    }
+
+    // Attempt-fenced mark running
+    const runningCandidate = await this.deps.epicCompilationRepo.markStageRunningFenced({
+      candidateId: candidate.id,
+      productId,
+      attemptId: context.attemptId,
+      stageKey,
+      now
+    });
+
+    switch (stageKey) {
+      case 'validate-scope-and-inputs':
+        return this.runValidateScopeAndInputs(runningCandidate, stage, stageInputDigest, context);
+
+      case 'compile-epic-scope-spec':
+        return this.runCompileEpicScopeSpec(
+          runningCandidate,
+          stage,
+          stageInputDigest,
+          initiativeScope,
+          context
+        );
+
+      case 'resolve-architecture-and-foundation':
+        return this.runResolveArchitectureAndFoundation(
+          runningCandidate,
+          stage,
+          stageInputDigest,
+          context
+        );
+
+      case 'resolve-design-branch':
+        return this.runResolveDesignBranch(runningCandidate, stage, stageInputDigest, context);
+
+      case 'compile-shared-design-and-artifacts':
+        return this.runCompileSharedDesignAndArtifacts(
+          runningCandidate,
+          stage,
+          stageInputDigest,
+          initiativeScope,
+          context
+        );
+
+      case 'decompose-and-verify-story-set':
+        return this.runDecomposeAndVerifyStorySet(
+          runningCandidate,
+          stage,
+          stageInputDigest,
+          initiativeScope,
+          context
+        );
+
+      case 'assemble-handoff-candidate':
+        return this.runAssembleHandoffCandidate(
+          runningCandidate,
+          stage,
+          stageInputDigest,
+          initiativeScope,
+          context
+        );
+    }
+  }
+
+  private async commitCompletedStage(input: {
+    readonly candidate: EpicCompilationCandidate;
+    readonly stage: JobStageDescriptor;
+    readonly stageInputDigest: string;
+    readonly outputDigest: string;
+    readonly resultRefs: readonly JobResultReference[];
+    readonly summary: string;
+    readonly status?: 'completed' | 'skipped';
+    readonly context: JobStageExecutionContext;
+  }): Promise<JobStageOutcome> {
+    const status = input.status ?? 'completed';
+    await this.deps.epicCompilationRepo.commitStageOutputFenced({
+      stageOutputId: `ecso-${randomUUID()}` as never,
+      candidateId: input.candidate.id,
+      productId: input.candidate.productId,
+      initiativeId: input.candidate.initiativeId,
+      attemptId: input.context.attemptId,
+      stageKey: input.stage.stageKey as EpicCompilationStageKey,
+      stageOrder: input.stage.stageOrder,
+      stageInputDigest: input.stageInputDigest,
+      outputDigest: input.outputDigest,
+      status,
+      resultRefs: input.resultRefs,
+      summary: input.summary,
+      now: nowInstant()
+    });
+
+    return {
+      kind: status,
+      outputDigest: input.outputDigest,
+      resultRefs: input.resultRefs,
+      summary: input.summary
+    };
+  }
+
+  private async runValidateScopeAndInputs(
+    candidate: EpicCompilationCandidate,
+    stage: JobStageDescriptor,
+    stageInputDigest: string,
+    context: JobStageExecutionContext
+  ): Promise<JobStageOutcome> {
+    const product = await this.deps.requirementsRepo.getProduct(candidate.productId);
+    if (!product || product.lifecycleState === 'ARCHIVED') {
+      throw new Error(`Product '${candidate.productId}' is missing or archived`);
+    }
+    const initiative = await this.deps.requirementsRepo.getInitiative(
+      candidate.initiativeId,
+      candidate.productId
+    );
+    if (!initiative || initiative.lifecycleState === 'ARCHIVED') {
+      throw new Error(`Initiative '${candidate.initiativeId}' is missing or archived`);
+    }
+
+    const refs: JobResultReference[] = [
+      {
+        kind: 'epic-compilation-candidate',
+        id: candidate.id,
+        digest: candidate.inputManifest.inputDigest,
+        revision: candidate.candidateVersion
+      }
+    ];
+    if (candidate.inputManifest.contextManifestId) {
+      refs.push({
+        kind: 'context-manifest',
+        id: candidate.inputManifest.contextManifestId,
+        ...(candidate.inputManifest.contextManifestHash
+          ? { digest: candidate.inputManifest.contextManifestHash }
+          : {})
+      });
+    }
+
+    const outputDigest = sha256({
+      stageKey: stage.stageKey,
+      stageInputDigest,
+      productId: product.id,
+      initiativeId: initiative.id,
+      originKind: candidate.originKind
+    });
+
+    return this.commitCompletedStage({
+      candidate,
+      stage,
+      stageInputDigest,
+      outputDigest,
+      resultRefs: refs,
+      summary: `Validated scope for initiative '${initiative.name}' (${candidate.originKind})`,
+      context
+    });
+  }
+
+  private async runCompileEpicScopeSpec(
+    candidate: EpicCompilationCandidate,
+    stage: JobStageDescriptor,
+    stageInputDigest: string,
+    scope: InitiativeScope,
+    context: JobStageExecutionContext
+  ): Promise<JobStageOutcome> {
+    const refs: JobResultReference[] = [];
+    let authorityDigest = 'no-baseline';
+
+    if (candidate.inputManifest.approvedBaselineId) {
+      const baseline = await this.deps.requirementsRepo.getRequirementsBaseline(
+        candidate.inputManifest.approvedBaselineId,
+        scope
+      );
+      if (!baseline) {
+        throw new Error(
+          `Pinned baseline '${candidate.inputManifest.approvedBaselineId}' not found in scope`
+        );
+      }
+      const authorityBundle = await this.deps.getAuthorityBundleUseCase.execute({
+        baselineId: baseline.id,
+        scope
+      });
+      authorityDigest = sha256({
+        baselineId: baseline.id,
+        requirementCount: authorityBundle.requirements.length,
+        policyCount: authorityBundle.policyConstraints.length
+      });
+      refs.push({
+        kind: 'baseline',
+        id: baseline.id,
+        digest: authorityDigest
+      });
+    }
+
+    const outputDigest = sha256({
+      stageKey: stage.stageKey,
+      stageInputDigest,
+      authorityDigest,
+      pinnedSources: candidate.inputManifest.pinnedSourceRevisions.length,
+      pinnedDecisions: candidate.inputManifest.pinnedDecisionRevisions.length
+    });
+
+    return this.commitCompletedStage({
+      candidate,
+      stage,
+      stageInputDigest,
+      outputDigest,
+      resultRefs: refs,
+      summary: candidate.inputManifest.approvedBaselineId
+        ? `Bound approved baseline '${candidate.inputManifest.approvedBaselineId}' and authority bundle`
+        : 'Compiled unapproved scope spec (baseline approval pending)',
+      context
+    });
+  }
+
+  private async runResolveArchitectureAndFoundation(
+    candidate: EpicCompilationCandidate,
+    stage: JobStageDescriptor,
+    stageInputDigest: string,
+    context: JobStageExecutionContext
+  ): Promise<JobStageOutcome> {
+    const target = candidate.inputManifest.target;
+
+    if (
+      target.mode === 'greenfield-planning-only' &&
+      candidate.inputManifest.pauseForBootstrapEvidence === true &&
+      !target.seedEvidenceRef
+    ) {
+      const now = nowInstant();
+      const waitingReason = `Waiting for operator repository seed/bootstrap evidence for '${target.prospectiveRepositorySlug}'`;
+      const outputDigest = sha256({
+        stageKey: stage.stageKey,
+        stageInputDigest,
+        waiting: 'waiting-for-bootstrap-evidence'
+      });
+
+      await this.deps.epicCompilationRepo.commitStageOutputFenced({
+        stageOutputId: `ecso-${randomUUID()}` as never,
+        candidateId: candidate.id,
+        productId: candidate.productId,
+        initiativeId: candidate.initiativeId,
+        attemptId: context.attemptId,
+        stageKey: stage.stageKey as EpicCompilationStageKey,
+        stageOrder: stage.stageOrder,
+        stageInputDigest,
+        outputDigest,
+        status: 'waiting-for-bootstrap-evidence',
+        resultRefs: [],
+        summary: waitingReason,
+        now
+      });
+
+      const readiness = evaluateEpicCompilationReadiness({
+        inputManifest: candidate.inputManifest,
+        evaluatedAt: now
+      });
+
+      await this.deps.epicCompilationRepo.transitionCandidateWaitingFenced({
+        candidateId: candidate.id,
+        productId: candidate.productId,
+        attemptId: context.attemptId,
+        lifecycleStatus: 'waiting-for-bootstrap-evidence',
+        readiness,
+        now
+      });
+
+      return {
+        kind: 'waiting-for-bootstrap-evidence',
+        outputDigest,
+        waitingReason,
+        resultRefs: [],
+        summary: waitingReason
+      };
+    }
+
+    const outputDigest = sha256({
+      stageKey: stage.stageKey,
+      stageInputDigest,
+      targetMode: target.mode,
+      targetStatus: target.targetStatus,
+      architecturePolicyRef: candidate.inputManifest.architecturePolicyRef ?? null
+    });
+
+    const summary =
+      target.mode === 'greenfield-planning-only'
+        ? `Resolved greenfield planning-only foundation for '${target.prospectiveRepositorySlug}' (${target.targetStatus})`
+        : `Resolved registered execution target '${target.repositorySlug}' (${target.targetStatus})`;
+
+    return this.commitCompletedStage({
+      candidate,
+      stage,
+      stageInputDigest,
+      outputDigest,
+      resultRefs: [],
+      summary,
+      context
+    });
+  }
+
+  private async runResolveDesignBranch(
+    candidate: EpicCompilationCandidate,
+    stage: JobStageDescriptor,
+    stageInputDigest: string,
+    context: JobStageExecutionContext
+  ): Promise<JobStageOutcome> {
+    const designBranch = candidate.inputManifest.designBranch;
+
+    if (designBranch.mode === 'no-design') {
+      const outputDigest = sha256({
+        stageKey: stage.stageKey,
+        stageInputDigest,
+        mode: 'no-design'
+      });
+      return this.commitCompletedStage({
+        candidate,
+        stage,
+        stageInputDigest,
+        outputDigest,
+        resultRefs: [],
+        summary: 'Design branch skipped (no-design mode)',
+        status: 'skipped',
+        context
+      });
+    }
+
+    if (
+      designBranch.mode === 'design-brief-return' &&
+      !designBranch.initiativeDesignPackageRevisionId
+    ) {
+      const now = nowInstant();
+      const waitingReason = 'Waiting for external design package revision to be attached/returned';
+      const outputDigest = sha256({
+        stageKey: stage.stageKey,
+        stageInputDigest,
+        waiting: 'waiting-for-design'
+      });
+
+      await this.deps.epicCompilationRepo.commitStageOutputFenced({
+        stageOutputId: `ecso-${randomUUID()}` as never,
+        candidateId: candidate.id,
+        productId: candidate.productId,
+        initiativeId: candidate.initiativeId,
+        attemptId: context.attemptId,
+        stageKey: stage.stageKey as EpicCompilationStageKey,
+        stageOrder: stage.stageOrder,
+        stageInputDigest,
+        outputDigest,
+        status: 'waiting-for-design',
+        resultRefs: [],
+        summary: waitingReason,
+        now
+      });
+
+      const readiness = evaluateEpicCompilationReadiness({
+        inputManifest: candidate.inputManifest,
+        evaluatedAt: now
+      });
+
+      await this.deps.epicCompilationRepo.transitionCandidateWaitingFenced({
+        candidateId: candidate.id,
+        productId: candidate.productId,
+        attemptId: context.attemptId,
+        lifecycleStatus: 'waiting-for-design',
+        readiness,
+        now
+      });
+
+      return {
+        kind: 'waiting-for-design',
+        outputDigest,
+        waitingReason,
+        resultRefs: [],
+        summary: waitingReason
+      };
+    }
+
+    const outputDigest = sha256({
+      stageKey: stage.stageKey,
+      stageInputDigest,
+      productDesignSystemRevisionId: designBranch.productDesignSystemRevisionId ?? null,
+      initiativeDesignPackageRevisionId: designBranch.initiativeDesignPackageRevisionId ?? null
+    });
+
+    return this.commitCompletedStage({
+      candidate,
+      stage,
+      stageInputDigest,
+      outputDigest,
+      resultRefs: [],
+      summary: `Resolved design branch (${designBranch.mode})`,
+      context
+    });
+  }
+
+  private async runCompileSharedDesignAndArtifacts(
+    candidate: EpicCompilationCandidate,
+    stage: JobStageDescriptor,
+    stageInputDigest: string,
+    scope: InitiativeScope,
+    context: JobStageExecutionContext
+  ): Promise<JobStageOutcome> {
+    const refs: JobResultReference[] = [];
+    const baselineId = candidate.inputManifest.approvedBaselineId;
+
+    if (baselineId && this.deps.projectBaselineUseCase) {
+      const existing = await this.deps.requirementsRepo.listProjectionRecords(baselineId, scope);
+      let sqlProj = existing.find((p) => p.artifactType === 'sql-schema');
+      if (!sqlProj) {
+        await context.reportProgress('Generating SQL schema projection');
+        const res = await this.deps.projectBaselineUseCase.project({
+          baselineId,
+          artifactType: 'sql-schema',
+          scope
+        });
+        sqlProj = (await this.deps.requirementsRepo.listProjectionRecords(baselineId, scope)).find(
+          (p) => p.id === res.projectionId
+        );
+      }
+      if (sqlProj) {
+        refs.push({ kind: 'projection', id: sqlProj.id, label: 'sql-schema' });
+      }
+    }
+
+    const outputDigest = sha256({
+      stageKey: stage.stageKey,
+      stageInputDigest,
+      projectionIds: refs.map((r) => r.id)
+    });
+
+    return this.commitCompletedStage({
+      candidate,
+      stage,
+      stageInputDigest,
+      outputDigest,
+      resultRefs: refs,
+      summary:
+        refs.length > 0
+          ? `Compiled/reused ${refs.length} shared artifact projection(s)`
+          : 'No baseline projections required at this stage',
+      context
+    });
+  }
+
+  private async runDecomposeAndVerifyStorySet(
+    candidate: EpicCompilationCandidate,
+    stage: JobStageDescriptor,
+    stageInputDigest: string,
+    scope: InitiativeScope,
+    context: JobStageExecutionContext
+  ): Promise<JobStageOutcome> {
+    const refs: JobResultReference[] = [];
+    const baselineId = candidate.inputManifest.approvedBaselineId;
+
+    if (baselineId) {
+      let stories = await this.deps.getStoriesUseCase.listStories(baselineId, scope);
+      if (stories.length === 0 && this.deps.projectBaselineUseCase) {
+        await context.reportProgress('Decomposing epic into verified story set');
+        await this.deps.projectBaselineUseCase.project({
+          baselineId,
+          artifactType: 'stories',
+          scope
+        });
+        stories = await this.deps.getStoriesUseCase.listStories(baselineId, scope);
+      }
+      if (stories.length > 0) {
+        refs.push({
+          kind: 'story-set',
+          id: `${baselineId}:stories:${stories.length}`,
+          digest: sha256(stories.map((s) => s.id))
+        });
+      }
+    }
+
+    const outputDigest = sha256({
+      stageKey: stage.stageKey,
+      stageInputDigest,
+      storyRefs: refs.map((r) => r.digest ?? r.id)
+    });
+
+    return this.commitCompletedStage({
+      candidate,
+      stage,
+      stageInputDigest,
+      outputDigest,
+      resultRefs: refs,
+      summary:
+        refs.length > 0
+          ? `Verified story set (${refs[0]!.id})`
+          : 'Story decomposition deferred until scope baseline is approved',
+      context
+    });
+  }
+
+  async onJobCancelled(input: {
+    readonly job: BackgroundJob;
+    readonly attemptId: JobAttemptId;
+    readonly now: Instant;
+    readonly reason?: string;
+  }): Promise<void> {
+    const candidate = await this.deps.epicCompilationRepo.getCandidateByJobId(
+      input.job.id,
+      input.job.scope.productId
+    );
+    if (
+      candidate &&
+      candidate.lifecycleStatus !== 'cancelled' &&
+      candidate.lifecycleStatus !== 'superseded'
+    ) {
+      await this.deps.epicCompilationRepo.syncCandidateLifecycleStatus({
+        candidateId: candidate.id,
+        productId: candidate.productId,
+        lifecycleStatus: 'cancelled',
+        now: input.now
+      });
+    }
+  }
+
+  async onJobFailed(input: {
+    readonly job: BackgroundJob;
+    readonly attemptId: JobAttemptId;
+    readonly now: Instant;
+    readonly failure: TypedJobFailure;
+    readonly willRetry: boolean;
+  }): Promise<void> {
+    const candidate = await this.deps.epicCompilationRepo.getCandidateByJobId(
+      input.job.id,
+      input.job.scope.productId
+    );
+    if (!candidate || candidate.lifecycleStatus === 'superseded') {
+      return;
+    }
+    await this.deps.epicCompilationRepo.syncCandidateLifecycleStatus({
+      candidateId: candidate.id,
+      productId: candidate.productId,
+      lifecycleStatus: input.willRetry ? 'queued' : 'failed',
+      now: input.now
+    });
+  }
+
+  private async runAssembleHandoffCandidate(
+    candidate: EpicCompilationCandidate,
+    stage: JobStageDescriptor,
+    stageInputDigest: string,
+    scope: InitiativeScope,
+    context: JobStageExecutionContext
+  ): Promise<JobStageOutcome> {
+    const now = nowInstant();
+    const baselineId = candidate.inputManifest.approvedBaselineId;
+    let isHandoffReady = false;
+
+    if (baselineId) {
+      const bundle = await this.deps.getEngineeringHandoffBundleUseCase.execute({
+        baselineId,
+        scope
+      });
+      isHandoffReady = bundle.summary.isHandoffReady;
+    }
+
+    const outputDigest = sha256({
+      stageKey: stage.stageKey,
+      stageInputDigest,
+      handoffReady: isHandoffReady
+    });
+
+    const updatedCandidate = await this.deps.epicCompilationRepo.commitStageOutputFenced({
+      stageOutputId: `ecso-${randomUUID()}` as never,
+      candidateId: candidate.id,
+      productId: candidate.productId,
+      initiativeId: candidate.initiativeId,
+      attemptId: context.attemptId,
+      stageKey: stage.stageKey as EpicCompilationStageKey,
+      stageOrder: stage.stageOrder,
+      stageInputDigest,
+      outputDigest,
+      status: 'completed',
+      resultRefs: [],
+      summary: 'Assembled versioned engineering handoff candidate',
+      now
+    });
+
+    return this.finalizeHandoffCandidate(updatedCandidate, outputDigest, scope, context, now);
+  }
+
+  private async finalizeHandoffCandidate(
+    updatedCandidate: EpicCompilationCandidate,
+    outputDigest: string,
+    scope: InitiativeScope,
+    context: JobStageExecutionContext,
+    now: Instant
+  ): Promise<JobStageOutcome> {
+    const baselineId = updatedCandidate.inputManifest.approvedBaselineId;
+
+    let handoffBundleCheck:
+      { readonly isHandoffReady: boolean; readonly reason?: string } | undefined;
+    let openBlockingFindingsCount = 0;
+
+    if (baselineId) {
+      const bundle = await this.deps.getEngineeringHandoffBundleUseCase.execute({
+        baselineId,
+        scope
+      });
+      openBlockingFindingsCount = bundle.blockingFindings.filter(isBlockingCandidateFinding).length;
+      handoffBundleCheck = {
+        isHandoffReady: bundle.summary.isHandoffReady,
+        ...(bundle.summary.isHandoffReady
+          ? {}
+          : {
+              reason: `Handoff bundle incomplete (${bundle.summary.readyStories}/${bundle.summary.totalStories} ready stories, ${bundle.summary.coveredRequirements}/${bundle.summary.totalRequirements} covered requirements)`
+            })
+      };
+    }
+
+    // Check live repository state if registered-execution
+    let liveRepositoryState:
+      | {
+          readonly exists: boolean;
+          readonly status?: 'ACTIVE' | 'ARCHIVED';
+          readonly refreshStatus?: 'PENDING' | 'VERIFIED' | 'STALE' | 'FAILED';
+          readonly latestSnapshotId?: string;
+          readonly latestCommitSha?: string;
+          readonly lastObservedCommitSha?: string;
+        }
+      | undefined;
+
+    if (updatedCandidate.inputManifest.target.mode === 'registered-execution') {
+      const repo = await this.deps.requirementsRepo.getRegisteredRepository(
+        updatedCandidate.inputManifest.target.repositoryId,
+        updatedCandidate.productId
+      );
+      if (!repo) {
+        liveRepositoryState = { exists: false };
+      } else {
+        const latestSnap = await this.deps.requirementsRepo.getLatestRepositoryContextSnapshot(
+          updatedCandidate.productId,
+          repo.id
+        );
+        liveRepositoryState = {
+          exists: true,
+          status: repo.status,
+          refreshStatus: repo.refreshStatus,
+          ...(latestSnap
+            ? { latestSnapshotId: latestSnap.id, latestCommitSha: latestSnap.commitSha }
+            : {}),
+          ...(repo.lastObservedCommitSha
+            ? { lastObservedCommitSha: repo.lastObservedCommitSha }
+            : {})
+        };
+      }
+    }
+
+    const readiness = evaluateEpicCompilationReadiness({
+      inputManifest: updatedCandidate.inputManifest,
+      stages: updatedCandidate.stages,
+      ...(baselineId
+        ? {
+            liveBaselineState: {
+              isApprovedBaselineActive: true,
+              openBlockingFindingsCount
+            }
+          }
+        : {}),
+      ...(liveRepositoryState ? { liveRepositoryState } : {}),
+      ...(handoffBundleCheck ? { handoffBundleCheck } : {}),
+      evaluatedAt: now
+    });
+
+    const lifecycleStatus =
+      readiness.status === 'execution-ready'
+        ? 'compiled-ready'
+        : readiness.status === 'planning-only'
+          ? 'compiled-planning-only'
+          : 'compiled-blocked';
+
+    const candidateDigest = computeCandidateDigest({
+      inputManifest: updatedCandidate.inputManifest,
+      stages: updatedCandidate.stages,
+      readiness
+    });
+
+    await this.deps.epicCompilationRepo.completeCandidateFenced({
+      candidateId: updatedCandidate.id,
+      productId: updatedCandidate.productId,
+      attemptId: context.attemptId,
+      lifecycleStatus,
+      readiness,
+      candidateDigest,
+      now
+    });
+
+    return {
+      kind: 'completed',
+      outputDigest,
+      resultRefs: [
+        {
+          kind: 'epic-compilation-candidate',
+          id: updatedCandidate.id,
+          digest: candidateDigest,
+          revision: updatedCandidate.candidateVersion
+        }
+      ],
+      summary: `Assembled candidate v${updatedCandidate.candidateVersion} (${lifecycleStatus})`
+    };
+  }
+}

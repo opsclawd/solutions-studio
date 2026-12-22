@@ -11,6 +11,7 @@ import type {
   InitiativeId,
   Instant,
   JobAttemptId,
+  JobInputManifest,
   JobKind,
   JobProgress,
   JobResultReference,
@@ -19,7 +20,8 @@ import type {
   PlanningScope,
   ProductId,
   SourceRevisionId,
-  TypedJobFailure
+  TypedJobFailure,
+  WaitingJobStatus
 } from '@solutions-studio/domain';
 
 export class DiscoverySessionNotFoundError extends Error {
@@ -108,6 +110,7 @@ export interface CommitJobCheckpointInput extends FencedJobWriteBase {
 }
 
 export interface TransitionJobToWaitingInput extends FencedJobWriteBase {
+  readonly waitingStatus?: WaitingJobStatus;
   readonly checkpoint?: JobStageCheckpoint;
   readonly progress: JobProgress;
   readonly waitingReason: string;
@@ -144,6 +147,8 @@ export interface ResumeJobInput {
   readonly now: Instant;
   readonly rationale: string;
   readonly decisionRef?: string;
+  readonly invalidateStageKeys?: readonly string[];
+  readonly updatedInputManifest?: JobInputManifest;
 }
 
 export interface RecoverExpiredLeasesInput {
@@ -196,6 +201,10 @@ export interface IBackgroundJobRepository {
   commitJobCheckpoint(input: CommitJobCheckpointInput): Promise<BackgroundJob>;
 
   transitionJobToWaitingForDecision(input: TransitionJobToWaitingInput): Promise<BackgroundJob>;
+
+  transitionJobToWaiting(
+    input: TransitionJobToWaitingInput & { readonly waitingStatus: WaitingJobStatus }
+  ): Promise<BackgroundJob>;
 
   completeJobSucceeded(input: CompleteJobSucceededInput): Promise<BackgroundJob>;
 

@@ -27,11 +27,20 @@ export const JOB_STATUSES = [
   'queued',
   'running',
   'waiting-for-decision',
+  'waiting-for-design',
+  'waiting-for-bootstrap-evidence',
   'succeeded',
   'failed',
   'cancelled'
 ] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
+
+export const WAITING_JOB_STATUSES = [
+  'waiting-for-decision',
+  'waiting-for-design',
+  'waiting-for-bootstrap-evidence'
+] as const;
+export type WaitingJobStatus = (typeof WAITING_JOB_STATUSES)[number];
 
 export const JOB_FAILURE_CATEGORIES = [
   'timeout',
@@ -67,14 +76,19 @@ export const JOB_RESULT_REFERENCE_KINDS = [
   'roadmap-generation-run',
   'roadmap-revision',
   'roadmap-epic',
-  'clarification-proposal'
+  'clarification-proposal',
+  'epic-compilation-candidate',
+  'epic-stage-output'
 ] as const;
 export type JobResultReferenceKind = (typeof JOB_RESULT_REFERENCE_KINDS)[number];
 
 export const JOB_STAGE_CHECKPOINT_STATUSES = [
   'completed',
   'skipped',
-  'waiting-for-decision'
+  'waiting-for-decision',
+  'waiting-for-design',
+  'waiting-for-bootstrap-evidence',
+  'invalidated'
 ] as const;
 export type JobStageCheckpointStatus = (typeof JOB_STAGE_CHECKPOINT_STATUSES)[number];
 
@@ -82,6 +96,8 @@ export const JOB_ATTEMPT_OUTCOMES = [
   'active',
   'succeeded',
   'waiting-for-decision',
+  'waiting-for-design',
+  'waiting-for-bootstrap-evidence',
   'failed',
   'cancelled',
   'recovered'
@@ -147,6 +163,14 @@ export type JobRoadmapConfig =
       readonly targetWaveCount?: number;
     };
 
+export interface JobEpicCompilationConfig {
+  readonly candidateId?: string;
+  readonly targetMode?: 'registered-execution' | 'greenfield-planning-only';
+  readonly designBranchMode?: 'no-design' | 'design-first' | 'design-brief-return';
+  readonly approvedBaselineId?: string;
+  readonly stageInputDigests?: Readonly<Record<string, string>>;
+}
+
 export interface JobInputManifest {
   readonly operationType: JobKind;
   readonly scope: PlanningScope;
@@ -158,6 +182,7 @@ export interface JobInputManifest {
   readonly modelRuntime?: JobModelRuntime;
   readonly compilationConfig?: JobCompilationConfig;
   readonly roadmapConfig?: JobRoadmapConfig;
+  readonly epicCompilationConfig?: JobEpicCompilationConfig;
 }
 
 export interface JobResultReference {
@@ -243,23 +268,41 @@ export interface BackgroundJob {
 
 const VALID_JOB_TRANSITIONS: Readonly<Record<JobStatus, readonly JobStatus[]>> = Object.freeze({
   queued: ['running', 'cancelled'],
-  running: ['waiting-for-decision', 'succeeded', 'queued', 'failed', 'cancelled'],
+  running: [
+    'waiting-for-decision',
+    'waiting-for-design',
+    'waiting-for-bootstrap-evidence',
+    'succeeded',
+    'queued',
+    'failed',
+    'cancelled'
+  ],
   'waiting-for-decision': ['queued', 'cancelled'],
+  'waiting-for-design': ['queued', 'cancelled'],
+  'waiting-for-bootstrap-evidence': ['queued', 'cancelled'],
   failed: ['queued'],
   succeeded: [],
   cancelled: []
 });
+
+export function isWaitingJobStatus(status: JobStatus): status is WaitingJobStatus {
+  return (
+    status === 'waiting-for-decision' ||
+    status === 'waiting-for-design' ||
+    status === 'waiting-for-bootstrap-evidence'
+  );
+}
 
 export function isTerminalJobStatus(status: JobStatus): boolean {
   return status === 'succeeded' || status === 'cancelled';
 }
 
 export function canCancelJob(status: JobStatus): boolean {
-  return status === 'queued' || status === 'running' || status === 'waiting-for-decision';
+  return status === 'queued' || status === 'running' || isWaitingJobStatus(status);
 }
 
 export function canResumeJob(status: JobStatus): boolean {
-  return status === 'waiting-for-decision' || status === 'failed';
+  return isWaitingJobStatus(status) || status === 'failed';
 }
 
 export function assertValidJobTransition(
@@ -302,6 +345,7 @@ export function createJobInputManifest(input: {
   readonly modelRuntime?: JobModelRuntime;
   readonly compilationConfig?: JobCompilationConfig;
   readonly roadmapConfig?: JobRoadmapConfig;
+  readonly epicCompilationConfig?: JobEpicCompilationConfig;
 }): JobInputManifest {
   const scope = assertNonLegacyJobScope(input.scope);
 
@@ -505,6 +549,31 @@ export function createJobInputManifest(input: {
                         ? { targetWaveCount: input.roadmapConfig.targetWaveCount }
                         : {})
                     })
+        }
+      : {}),
+    ...(input.epicCompilationConfig
+      ? {
+          epicCompilationConfig: Object.freeze({
+            ...(input.epicCompilationConfig.candidateId
+              ? { candidateId: input.epicCompilationConfig.candidateId }
+              : {}),
+            ...(input.epicCompilationConfig.targetMode
+              ? { targetMode: input.epicCompilationConfig.targetMode }
+              : {}),
+            ...(input.epicCompilationConfig.designBranchMode
+              ? { designBranchMode: input.epicCompilationConfig.designBranchMode }
+              : {}),
+            ...(input.epicCompilationConfig.approvedBaselineId
+              ? { approvedBaselineId: input.epicCompilationConfig.approvedBaselineId }
+              : {}),
+            ...(input.epicCompilationConfig.stageInputDigests
+              ? {
+                  stageInputDigests: Object.freeze({
+                    ...input.epicCompilationConfig.stageInputDigests
+                  })
+                }
+              : {})
+          })
         }
       : {})
   });

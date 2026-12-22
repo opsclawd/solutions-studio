@@ -1,0 +1,250 @@
+import { randomUUID } from 'node:crypto';
+import {
+  assertProductCanInitiateWork,
+  createBackgroundJob,
+  createBackgroundJobId,
+  createEpicCompilationCandidate,
+  createEpicCompilationCandidateId,
+  createEpicCompilationInputManifest,
+  createIdempotencyKey,
+  createInitiativeId,
+  createJobInputManifest,
+  createProductId,
+  createRegisteredRepositoryId,
+  createRequirementsBaselineId,
+  EPIC_COMPILATION_STAGES,
+  evaluateEpicCompilationReadiness,
+  now as nowInstant,
+  type ArchitecturePolicyRef,
+  type AuthenticatedActor,
+  type BackgroundJob,
+  type EpicCompilationCandidate,
+  type EpicDesignBranchMode,
+  type InitiativeId,
+  type InitiativeSelectionRecord,
+  type ProductId
+} from '@solutions-studio/domain';
+import type { BackgroundJobWorker } from '../../jobs/BackgroundJobWorker.js';
+import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
+import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
+import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
+import type { IRoadmapRepository } from '../../ports/persistence/IRoadmapRepository.js';
+import { UnknownInitiativeError, UnknownProductError } from '../product/ProductErrors.js';
+import {
+  resolveBaselineAndPinnedRefs,
+  resolveDesignBranchConfig,
+  resolveExecutionTarget
+} from './resolveEpicCompilationInputs.js';
+
+export interface StartEpicCompilationInput {
+  readonly productId: string;
+  readonly initiativeId: string;
+  readonly actor: AuthenticatedActor;
+  readonly idempotencyKey?: string;
+  readonly selectionId?: string;
+  readonly targetMode?: 'registered-execution' | 'greenfield-planning-only';
+  readonly repositoryId?: string;
+  readonly prospectiveRepositorySlug?: string;
+  readonly pauseForBootstrapEvidence?: boolean;
+  readonly approvedBaselineId?: string;
+  readonly sessionId?: string;
+  readonly designBranchMode?: EpicDesignBranchMode;
+  readonly requireDesignArtifacts?: boolean;
+  readonly productDesignSystemRevisionId?: string;
+  readonly initiativeDesignPackageRevisionId?: string;
+  readonly designBriefRef?: string;
+  readonly architecturePolicyRef?: ArchitecturePolicyRef;
+}
+
+export interface StartEpicCompilationResult {
+  readonly candidate: EpicCompilationCandidate;
+  readonly job: BackgroundJob;
+  readonly reusedExisting: boolean;
+}
+
+export class StartEpicCompilationUseCase {
+  constructor(
+    private readonly requirementsRepo: IRequirementsRepository,
+    private readonly epicCompilationRepo: IEpicCompilationRepository,
+    private readonly roadmapRepo: IRoadmapRepository | undefined,
+    private readonly authz: IAuthorizationPolicy,
+    private readonly worker?: BackgroundJobWorker
+  ) {}
+
+  async execute(input: StartEpicCompilationInput): Promise<StartEpicCompilationResult> {
+    const productId: ProductId = createProductId(input.productId);
+    const initiativeId: InitiativeId = createInitiativeId(input.initiativeId);
+    this.authz.authorize(input.actor, 'product:manage');
+
+    const product = await this.requirementsRepo.getProduct(productId);
+    if (!product) {
+      throw new UnknownProductError(productId);
+    }
+    assertProductCanInitiateWork(product, 'start epic compilation');
+
+    const initiative = await this.requirementsRepo.getInitiative(initiativeId, productId);
+    if (!initiative) {
+      throw new UnknownInitiativeError(initiativeId, productId);
+    }
+
+    // Resolve roadmap selection provenance if available
+    let selection: InitiativeSelectionRecord | undefined;
+    if (this.roadmapRepo) {
+      if (input.selectionId) {
+        const allSelections = await this.roadmapRepo.listInitiativeSelectionsByInitiative(
+          productId,
+          initiativeId
+        );
+        selection = allSelections.find((s) => s.id === input.selectionId);
+      } else {
+        selection = await this.roadmapRepo.getLatestInitiativeSelection(productId, initiativeId);
+      }
+    }
+
+    const now = nowInstant();
+    const targetMode = input.targetMode ?? 'registered-execution';
+    const effectiveRepositoryId =
+      input.repositoryId !== undefined
+        ? createRegisteredRepositoryId(input.repositoryId)
+        : (initiative.selectedRepositoryId ?? selection?.targetRepositoryId);
+
+    const target = await resolveExecutionTarget({
+      requirementsRepo: this.requirementsRepo,
+      productId,
+      targetMode,
+      ...(effectiveRepositoryId ? { repositoryId: effectiveRepositoryId } : {}),
+      ...(input.prospectiveRepositorySlug
+        ? { prospectiveRepositorySlug: input.prospectiveRepositorySlug }
+        : {})
+    });
+
+    const baselineData = await resolveBaselineAndPinnedRefs({
+      requirementsRepo: this.requirementsRepo,
+      productId,
+      initiativeId,
+      ...(input.approvedBaselineId
+        ? { approvedBaselineId: createRequirementsBaselineId(input.approvedBaselineId) }
+        : {})
+    });
+
+    const designBranch = await resolveDesignBranchConfig({
+      requirementsRepo: this.requirementsRepo,
+      productId,
+      initiativeId,
+      mode: input.designBranchMode ?? 'no-design',
+      ...(input.requireDesignArtifacts !== undefined
+        ? { requireDesignArtifacts: input.requireDesignArtifacts }
+        : {}),
+      ...(input.productDesignSystemRevisionId
+        ? { productDesignSystemRevisionId: input.productDesignSystemRevisionId }
+        : {}),
+      ...(input.initiativeDesignPackageRevisionId
+        ? { initiativeDesignPackageRevisionId: input.initiativeDesignPackageRevisionId }
+        : {}),
+      ...(input.designBriefRef ? { designBriefRef: input.designBriefRef } : {}),
+      now
+    });
+
+    const inputManifest = createEpicCompilationInputManifest({
+      productId,
+      initiativeId,
+      originKind: selection?.originKind ?? 'direct-epic',
+      ...(selection ? { selectionId: selection.id } : {}),
+      ...(selection?.roadmapId ? { roadmapId: selection.roadmapId } : {}),
+      ...(selection?.roadmapRevisionId ? { roadmapRevisionId: selection.roadmapRevisionId } : {}),
+      ...(selection?.roadmapEpicId ? { roadmapEpicId: selection.roadmapEpicId } : {}),
+      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+      target,
+      ...(baselineData.approvedBaselineId
+        ? { approvedBaselineId: baselineData.approvedBaselineId }
+        : {}),
+      ...(baselineData.approvedBaselineDigest
+        ? { approvedBaselineDigest: baselineData.approvedBaselineDigest }
+        : {}),
+      pinnedSourceRevisions: baselineData.pinnedSourceRevisions,
+      pinnedDecisionRevisions: baselineData.pinnedDecisionRevisions,
+      designBranch,
+      ...(input.architecturePolicyRef
+        ? { architecturePolicyRef: input.architecturePolicyRef }
+        : {}),
+      ...(input.pauseForBootstrapEvidence !== undefined
+        ? { pauseForBootstrapEvidence: input.pauseForBootstrapEvidence }
+        : {})
+    });
+
+    const candidateVersion = await this.epicCompilationRepo.getNextCandidateVersion(
+      productId,
+      initiativeId
+    );
+    const existingCandidates = await this.epicCompilationRepo.listCandidates(
+      productId,
+      initiativeId
+    );
+    const previousCandidate = existingCandidates[0];
+
+    const candidateId = createEpicCompilationCandidateId(`epcand-${randomUUID()}`);
+    const jobId = createBackgroundJobId(`job-${randomUUID()}`);
+
+    const initialReadiness = evaluateEpicCompilationReadiness({
+      inputManifest,
+      evaluatedAt: now
+    });
+
+    const candidate = createEpicCompilationCandidate({
+      id: candidateId,
+      productId,
+      initiativeId,
+      candidateVersion,
+      ...(previousCandidate ? { supersedesCandidateId: previousCandidate.id } : {}),
+      jobId,
+      inputManifest,
+      readiness: initialReadiness,
+      createdBy: input.actor.id,
+      createdAt: now
+    });
+
+    const jobManifest = createJobInputManifest({
+      operationType: 'epic-compilation',
+      scope: { kind: 'initiative', productId, initiativeId },
+      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+      inputDigest: inputManifest.inputDigest,
+      parametersSummary: `Epic compilation v${candidateVersion} (${target.mode}, design=${designBranch.mode})`,
+      epicCompilationConfig: {
+        candidateId,
+        targetMode: target.mode,
+        designBranchMode: designBranch.mode,
+        ...(baselineData.approvedBaselineId
+          ? { approvedBaselineId: baselineData.approvedBaselineId }
+          : {}),
+        stageInputDigests: inputManifest.stageInputDigests
+      }
+    });
+
+    const job = createBackgroundJob({
+      id: jobId,
+      kind: 'epic-compilation',
+      scope: { kind: 'initiative', productId, initiativeId },
+      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+      ...(input.idempotencyKey
+        ? { idempotencyKey: createIdempotencyKey(input.idempotencyKey) }
+        : {}),
+      inputManifest: jobManifest,
+      totalStages: EPIC_COMPILATION_STAGES.length,
+      initialStageKey: EPIC_COMPILATION_STAGES[0]!.stageKey,
+      initialStageLabel: EPIC_COMPILATION_STAGES[0]!.stageLabel,
+      createdBy: input.actor.id,
+      createdAt: now
+    });
+
+    const result = await this.epicCompilationRepo.createCandidateAndJobAtomic({
+      candidate,
+      job
+    });
+
+    if (!result.reusedExisting) {
+      this.worker?.nudge();
+    }
+
+    return result;
+  }
+}

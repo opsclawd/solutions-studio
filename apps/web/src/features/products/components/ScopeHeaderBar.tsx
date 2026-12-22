@@ -9,7 +9,7 @@ export interface ScopeHeaderBarProps {
   readonly productId?: string;
   readonly initiativeId?: string;
   readonly baselineId?: string;
-  readonly currentView: 'review' | 'handoff' | 'knowledge' | 'discovery' | 'roadmap';
+  readonly currentView: 'review' | 'handoff' | 'knowledge' | 'discovery' | 'roadmap' | 'epic';
 }
 
 export function ScopeHeaderBar({
@@ -121,6 +121,16 @@ export function ScopeHeaderBar({
           }`}
         >
           Roadmap
+        </Link>
+        <Link
+          href={`/epic${qs ? `?${qs}` : ''}`}
+          className={`px-2.5 py-1 rounded transition ${
+            currentView === 'epic'
+              ? 'bg-indigo-600 text-white font-semibold'
+              : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          Epic
         </Link>
         <Link
           href={`/discovery${qs ? `?${qs}` : ''}`}

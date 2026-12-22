@@ -110,6 +110,14 @@ export const JobRoadmapConfigDtoSchema = z.discriminatedUnion('operation', [
   })
 ]);
 
+export const JobEpicCompilationConfigDtoSchema = z.object({
+  candidateId: NonEmptyIdSchema.optional(),
+  targetMode: z.enum(['registered-execution', 'greenfield-planning-only']).optional(),
+  designBranchMode: z.enum(['no-design', 'design-first', 'design-brief-return']).optional(),
+  approvedBaselineId: NonEmptyIdSchema.optional(),
+  stageInputDigests: z.record(NonEmptyIdSchema, Sha256DtoSchema).optional()
+});
+
 export const JobInputManifestDtoSchema = z.object({
   operationType: JobKindSchema,
   scope: PlanningScopeDtoSchema,
@@ -120,7 +128,8 @@ export const JobInputManifestDtoSchema = z.object({
   parametersSummary: z.string().max(MAX_JOB_PARAMETERS_SUMMARY_LENGTH),
   modelRuntime: JobModelRuntimeDtoSchema.optional(),
   compilationConfig: JobCompilationConfigDtoSchema.optional(),
-  roadmapConfig: JobRoadmapConfigDtoSchema.optional()
+  roadmapConfig: JobRoadmapConfigDtoSchema.optional(),
+  epicCompilationConfig: JobEpicCompilationConfigDtoSchema.optional()
 });
 
 export const JobResultReferenceDtoSchema = z.object({
