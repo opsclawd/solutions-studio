@@ -217,13 +217,15 @@ export class EvaluateDiscoveryReadinessUseCase {
     }
 
     let contextManifest: ContextManifest | undefined;
+    const latestJobManifestRef = latestJob?.checkpoints
+      .flatMap((c) => c.resultRefs)
+      .find((r) => r.kind === 'context-manifest');
     const manifestId =
       input.contextManifestId !== undefined
         ? createContextManifestId(input.contextManifestId)
-        : (session.contextManifestId ??
-          (latestJob?.inputManifest.contextManifestId
-            ? latestJob.inputManifest.contextManifestId
-            : undefined));
+        : latestJobManifestRef?.id
+          ? createContextManifestId(latestJobManifestRef.id)
+          : (latestJob?.inputManifest.contextManifestId ?? session.contextManifestId);
     if (manifestId) {
       contextManifest = await this.deps.requirementsRepository.getContextManifest(
         manifestId,

@@ -694,8 +694,19 @@ export class CompileDiscoverySessionUseCase {
       );
     }
 
-    let pinnedManifestId = session.contextManifestId;
-    let pinnedManifestHash = session.contextManifestHash;
+    const nowInstant = createInstant(this.clock().toISOString());
+    const rawIntent = (input.featureIntent ?? input.featureIntentSummary)?.trim();
+    const featureIntentDigest = rawIntent ? sha256Text(rawIntent) : session.featureIntentDigest;
+    const intentChanged = Boolean(rawIntent && featureIntentDigest !== session.featureIntentDigest);
+    const featureIntentSummary = rawIntent
+      ? (
+          input.featureIntentSummary?.trim() ||
+          rawIntent.slice(0, MAX_DISCOVERY_INTENT_SUMMARY_LENGTH)
+        ).trim()
+      : session.featureIntentSummary;
+
+    let pinnedManifestId = intentChanged ? undefined : session.contextManifestId;
+    let pinnedManifestHash = intentChanged ? undefined : session.contextManifestHash;
     if (input.contextManifestId) {
       const manifestId = createContextManifestId(input.contextManifestId);
       const manifest = await this.deps.requirementsRepository.getContextManifest(
@@ -716,16 +727,6 @@ export class CompileDiscoverySessionUseCase {
       pinnedManifestId = manifest.id;
       pinnedManifestHash = manifest.contextHash;
     }
-
-    const nowInstant = createInstant(this.clock().toISOString());
-    const rawIntent = (input.featureIntent ?? input.featureIntentSummary)?.trim();
-    const featureIntentDigest = rawIntent ? sha256Text(rawIntent) : session.featureIntentDigest;
-    const featureIntentSummary = rawIntent
-      ? (
-          input.featureIntentSummary?.trim() ||
-          rawIntent.slice(0, MAX_DISCOVERY_INTENT_SUMMARY_LENGTH)
-        ).trim()
-      : session.featureIntentSummary;
 
     const confirmedDesignObservations = await validateAndBuildConfirmedObservations(
       this.deps.requirementsRepository,

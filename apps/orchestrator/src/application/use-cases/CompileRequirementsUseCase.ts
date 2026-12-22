@@ -20,6 +20,7 @@ import {
   createEvidenceLocator,
   createEvidenceReference,
   createRequirementRevision,
+  now,
   reviseRequirement,
   createCandidateFinding,
   evaluateContextSnapshotStaleness,
@@ -667,6 +668,43 @@ export class CompileRequirementsUseCase {
     const shouldPersist = input.persist !== false;
     if (shouldPersist) {
       for (const rev of revisionsToPersist) {
+        if (rev.supersedes) {
+          const effectiveScope = rev.scope ?? input.scope;
+          const history = await this.repository.listReconciliationRecords(
+            'requirement',
+            rev.requirementId,
+            effectiveScope
+          );
+          if (history.length > 0) {
+            const lastReview = history[history.length - 1].newReviewState;
+            const lastResolutionRecord = [...history]
+              .reverse()
+              .find((r) => r.newResolutionState !== undefined);
+            await this.repository.transitionRequirementRevision(
+              rev,
+              {
+                id: randomUUID(),
+                entityType: 'requirement',
+                entityId: rev.requirementId,
+                requirementRevisionId: rev.id,
+                action: 'REVISE',
+                previousReviewState: lastReview,
+                newReviewState: rev.reviewState,
+                ...(lastResolutionRecord?.newResolutionState !== undefined
+                  ? {
+                      previousResolutionState: lastResolutionRecord.newResolutionState,
+                      newResolutionState: rev.resolutionState
+                    }
+                  : {}),
+                rationale: 'Recompiled candidate requirement revision',
+                recordedAt: now(),
+                scope: effectiveScope
+              },
+              rev.supersedes
+            );
+            continue;
+          }
+        }
         await this.repository.saveRequirementRevision(rev);
       }
       for (const finding of findingsToPersist) {
