@@ -38,8 +38,24 @@ import {
   JobCancelledError,
   JobRetryBudgetExhaustedError,
   InvalidJobCheckpointError,
-  InvalidJobInputManifestError
+  InvalidJobInputManifestError,
+  InvalidFeatureInventoryError,
+  FeatureLifecycleTransitionError,
+  FeatureArchivedMutationError,
+  UngroundedSourcePriorityError,
+  InvalidFeatureOverlapError,
+  FeatureEvidenceScopeError
 } from '@solutions-studio/domain';
+import {
+  FeatureNotFoundError,
+  FeatureRevisionNotFoundError,
+  FeatureExtractionRunNotFoundError,
+  FeatureOverlapNotFoundError,
+  FeatureInventoryConcurrencyError,
+  MalformedFeatureExtractionOutputError,
+  EmptyFeatureExtractionSourcesError,
+  FeatureExtractionLimitExceededError
+} from '../application/use-cases/roadmap/FeatureInventoryErrors.js';
 import {
   DiscoverySessionNotFoundError,
   BackgroundJobNotFoundError
@@ -1211,6 +1227,73 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
         code: 'BACKGROUND_JOB_NOT_FOUND',
         message: error.message,
         details: { jobId: error.jobId }
+      }
+    };
+  }
+
+  if (
+    error instanceof FeatureNotFoundError ||
+    error instanceof FeatureRevisionNotFoundError ||
+    error instanceof FeatureExtractionRunNotFoundError ||
+    error instanceof FeatureOverlapNotFoundError
+  ) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'FEATURE_INVENTORY_NOT_FOUND',
+        message: error.message
+      }
+    };
+  }
+
+  if (
+    error instanceof FeatureInventoryConcurrencyError ||
+    error instanceof FeatureLifecycleTransitionError ||
+    error instanceof FeatureArchivedMutationError
+  ) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'FEATURE_INVENTORY_CONFLICT',
+        message: error.message
+      }
+    };
+  }
+
+  if (
+    error instanceof InvalidFeatureInventoryError ||
+    error instanceof UngroundedSourcePriorityError ||
+    error instanceof InvalidFeatureOverlapError ||
+    error instanceof FeatureEvidenceScopeError
+  ) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'INVALID_FEATURE_INVENTORY',
+        message: error.message
+      }
+    };
+  }
+
+  if (
+    error instanceof EmptyFeatureExtractionSourcesError ||
+    error instanceof FeatureExtractionLimitExceededError
+  ) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'FEATURE_EXTRACTION_UNPROCESSABLE',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof MalformedFeatureExtractionOutputError) {
+    return {
+      statusCode: 502,
+      body: {
+        code: 'MALFORMED_FEATURE_EXTRACTION_OUTPUT',
+        message: error.message
       }
     };
   }

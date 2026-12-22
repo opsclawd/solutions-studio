@@ -63,7 +63,11 @@ export const BACKUP_TABLES = [
   'backlog_export_history',
   'evaluation_runs',
   'validation_runs',
-  'governance_approvals'
+  'governance_approvals',
+  'feature_extraction_runs',
+  'feature_inventory_items',
+  'feature_revisions',
+  'feature_overlap_candidates'
 ] as const;
 
 export function resolveSafeBlobPath(baseDir: string, key: string): string {

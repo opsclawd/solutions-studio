@@ -42,7 +42,9 @@ export class RepositoryFactory {
     const connectionString = options.connectionString ?? process.env.DATABASE_URL;
     const type =
       options.type ??
-      (process.env.STORAGE_TYPE === 'postgres' || Boolean(connectionString)
+      (process.env.STORAGE_TYPE === 'postgres' ||
+      Boolean(connectionString) ||
+      Boolean(options.dbClient)
         ? 'postgres'
         : 'filesystem');
 
