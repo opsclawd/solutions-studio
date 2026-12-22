@@ -35,7 +35,9 @@
         "126": [122, 123, 125, 160],
         "160": [123, 125]
       },
-      "exitIssue": 126
+      "exitIssue": 126,
+      "status": "merged",
+      "promotionPr": 171
     },
     {
       "id": "E3",
@@ -51,7 +53,9 @@
         "132": [131],
         "133": [128, 129, 130, 131, 132]
       },
-      "exitIssue": 133
+      "exitIssue": 133,
+      "status": "merged",
+      "promotionPr": 179
     },
     {
       "id": "E4",
@@ -71,17 +75,19 @@
       "id": "E5",
       "title": "Autonomous epic compiler",
       "trackingIssue": 114,
-      "issues": [139, 140, 141, 161, 142, 143, 144, 145, 146],
+      "issues": [139, 140, 181, 182, 141, 161, 142, 143, 144, 145, 146],
       "directDependencies": {
         "139": [138],
         "140": [139],
-        "141": [140],
+        "141": [140, 182],
         "142": [141, 161],
         "143": [142],
         "144": [143],
         "145": [144],
         "146": [145],
-        "161": [141, 126, 133]
+        "161": [141, 126, 133],
+        "181": [140, 126],
+        "182": [181, 140]
       },
       "exitIssue": 146
     },
@@ -102,6 +108,6 @@
     }
   ],
   "humanOnlyIssues": [99, 153],
-  "admissionPolicy": "Merge current planning docs and verify/promote each predecessor batch before starting the next. E1 was merged via PR #159; remaining execution starts at E2. Only issues arrays are executable, in listed order (not numeric order).",
-  "scopeRevision": "2026-12-20-external-design-artifacts"
+  "admissionPolicy": "Merge current planning docs and verify/promote each predecessor batch before starting the next. E1–E3 promoted; E4 remains unchanged. E5 and E6 use this revision after E4 promotion. Only issues arrays are executable, in listed order (not numeric order).",
+  "scopeRevision": "2026-12-21-product-architecture-policies"
 }

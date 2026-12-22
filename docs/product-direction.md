@@ -29,3 +29,7 @@ Retain existing OIDC, authorization, persistence, governance, evidence and optio
 ## External design ecosystem
 
 Specialist design tools such as Claude Design and Google Stitch own visual exploration; Solutions Studio owns design intake, authority reconciliation, behavior and visual acceptance contracts; SDLC owns implementation and fidelity verification. Portable file import and design brief export are sufficient for MVP. Preserve the actual approved screenshots, design system and assets; do not copy generated markup as mandatory implementation or couple to proprietary APIs. See [external design artifacts](external-design-artifacts.md).
+
+## Reusable architecture policy
+
+Architecture is a product-level approved planning policy, not an SDLC hardcoded default. Recommend Clean Architecture + pragmatic DDD + modular monolith for substantial greenfield business applications; use simpler layering when appropriate; preserve existing architecture on brownfield work. Solutions Studio proposes domain boundaries, contracts, ADRs and operator bootstrap specification. The founder approves material choices, seeds repositories outside Studio, and verifies real onboarding; SDLC implements executable stories and runs existing deterministic gates. Automatic initialization is post-MVP. See [architecture policies](architecture-policies.md).
