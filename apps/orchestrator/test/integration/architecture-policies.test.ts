@@ -49,7 +49,7 @@ describe('Product Architecture Policies HTTP & Epic Compilation Integration (#18
 
     const authenticator: IAuthenticator = {
       async authenticate(token?: string) {
-        if (token === 'Bearer founder-token') {
+        if (token === 'Bearer founder-token' || token === 'founder-token') {
           return createAuthenticatedActor({
             id: createActorId('founder-1'),
             name: 'Founder',
@@ -64,7 +64,7 @@ describe('Product Architecture Policies HTTP & Epic Compilation Integration (#18
             ]
           });
         }
-        if (token === 'Bearer agent-token') {
+        if (token === 'Bearer agent-token' || token === 'agent-token') {
           return createAuthenticatedActor({
             id: createActorId('agent-1'),
             name: 'Planner Agent',
@@ -72,7 +72,7 @@ describe('Product Architecture Policies HTTP & Epic Compilation Integration (#18
             capabilities: ['product:manage', 'policy-constraint:author']
           });
         }
-        if (token === 'Bearer viewer-token') {
+        if (token === 'Bearer viewer-token' || token === 'viewer-token') {
           return createAuthenticatedActor({
             id: createActorId('viewer-1'),
             name: 'Viewer',

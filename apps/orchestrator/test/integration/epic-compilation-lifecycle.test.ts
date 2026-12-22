@@ -62,6 +62,7 @@ describe('Epic compilation durable lifecycle integration (#139)', () => {
             actorType: 'human',
             capabilities: [
               'product:manage',
+              'policy-constraint:author',
               'baseline:create',
               'projection:generate',
               'requirements:reconcile',
@@ -101,6 +102,26 @@ describe('Epic compilation durable lifecycle integration (#139)', () => {
         createdBy: 'founder-1'
       })
     );
+
+    const policyCreateRes = await composed.app.inject({
+      method: 'POST',
+      url: '/api/products/prod-1/architecture-policies',
+      headers: FOUNDER_HEADERS,
+      payload: {
+        slug: 'default-arch-policy',
+        name: 'Default Architecture Policy',
+        profileKind: 'custom'
+      }
+    });
+    expect(policyCreateRes.statusCode).toBe(201);
+    const createdPolicy = policyCreateRes.json();
+    const policyApproveRes = await composed.app.inject({
+      method: 'POST',
+      url: `/api/products/prod-1/architecture-policies/${createdPolicy.policy.id}/revisions/${createdPolicy.revision.id}/approve`,
+      headers: FOUNDER_HEADERS,
+      payload: { rationale: 'Approved baseline product architecture policy for epic compilation' }
+    });
+    expect(policyApproveRes.statusCode).toBe(200);
 
     cleanups.push(async () => {
       await composed.app.close();

@@ -17,6 +17,15 @@ test.describe('Epic Compilation Lifecycle Workspace', () => {
     await createForm.getByRole('button', { name: 'Create Product' }).click();
     await expect(page.getByTestId('selected-product-name')).toHaveText(productName);
 
+    // Approve baseline product architecture policy so stage 2 can resolve cleanly
+    const archPanel = page.getByTestId('architecture-policy-panel');
+    await expect(archPanel).toBeVisible();
+    await archPanel.getByRole('button', { name: 'Create Policy Draft' }).click();
+    await expect(archPanel.getByTestId('policy-revision-1')).toBeVisible();
+    await archPanel.getByLabel('Founder approval rationale').fill('Approved baseline policy');
+    await archPanel.getByRole('button', { name: 'Approve Revision' }).click();
+    await expect(archPanel.getByTestId('effective-policy-status')).toContainText('resolved');
+
     const initForm = page.getByTestId('create-initiative-form');
     await initForm.locator('input').nth(0).fill(initiativeName);
     await initForm.getByRole('button', { name: 'Create Initiative' }).click();
