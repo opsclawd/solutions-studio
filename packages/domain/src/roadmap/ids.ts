@@ -21,6 +21,13 @@ export type FeatureDependencyEdgeRevisionId = string & {
   readonly __brand: 'FeatureDependencyEdgeRevisionId';
 };
 export type PriorityConflictId = string & { readonly __brand: 'PriorityConflictId' };
+export type RoadmapId = string & { readonly __brand: 'RoadmapId' };
+export type RoadmapRevisionId = string & { readonly __brand: 'RoadmapRevisionId' };
+export type RoadmapGenerationRunId = string & { readonly __brand: 'RoadmapGenerationRunId' };
+export type RoadmapEpicId = string & { readonly __brand: 'RoadmapEpicId' };
+export type RoadmapEpicDependencyId = string & { readonly __brand: 'RoadmapEpicDependencyId' };
+export type RoadmapConflictId = string & { readonly __brand: 'RoadmapConflictId' };
+export type CrossRepoFlagId = string & { readonly __brand: 'CrossRepoFlagId' };
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -111,4 +118,32 @@ export function createFeatureDependencyEdgeRevisionId(
 
 export function createPriorityConflictId(value: string): PriorityConflictId {
   return assertValidRoadmapIdentifier(value, 'PriorityConflictId') as PriorityConflictId;
+}
+
+export function createRoadmapId(value: string): RoadmapId {
+  return assertValidRoadmapIdentifier(value, 'RoadmapId') as RoadmapId;
+}
+
+export function createRoadmapRevisionId(value: string): RoadmapRevisionId {
+  return assertValidRoadmapIdentifier(value, 'RoadmapRevisionId') as RoadmapRevisionId;
+}
+
+export function createRoadmapGenerationRunId(value: string): RoadmapGenerationRunId {
+  return assertValidRoadmapIdentifier(value, 'RoadmapGenerationRunId') as RoadmapGenerationRunId;
+}
+
+export function createRoadmapEpicId(value: string): RoadmapEpicId {
+  return assertValidRoadmapIdentifier(value, 'RoadmapEpicId') as RoadmapEpicId;
+}
+
+export function createRoadmapEpicDependencyId(value: string): RoadmapEpicDependencyId {
+  return assertValidRoadmapIdentifier(value, 'RoadmapEpicDependencyId') as RoadmapEpicDependencyId;
+}
+
+export function createRoadmapConflictId(value: string): RoadmapConflictId {
+  return assertValidRoadmapIdentifier(value, 'RoadmapConflictId') as RoadmapConflictId;
+}
+
+export function createCrossRepoFlagId(value: string): CrossRepoFlagId {
+  return assertValidRoadmapIdentifier(value, 'CrossRepoFlagId') as CrossRepoFlagId;
 }

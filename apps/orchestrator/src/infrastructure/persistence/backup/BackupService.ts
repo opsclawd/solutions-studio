@@ -78,7 +78,16 @@ export const BACKUP_TABLES = [
   'feature_priority_revisions',
   'feature_dependency_edges',
   'feature_dependency_edge_revisions',
-  'priority_conflict_records'
+  'priority_conflict_records',
+  'roadmap_generation_runs',
+  'product_roadmaps',
+  'roadmap_revisions',
+  'roadmap_epics',
+  'roadmap_epic_feature_mappings',
+  'roadmap_epic_dependencies',
+  'roadmap_unassigned_features',
+  'roadmap_cross_repo_flags',
+  'roadmap_conflicts'
 ] as const;
 
 export function resolveSafeBlobPath(baseDir: string, key: string): string {

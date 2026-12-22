@@ -157,6 +157,15 @@ export class RestoreService {
       await tx.exec(`
         DELETE FROM backlog_export_history;
         DELETE FROM backlog_export_mappings;
+        DELETE FROM roadmap_conflicts;
+        DELETE FROM roadmap_cross_repo_flags;
+        DELETE FROM roadmap_unassigned_features;
+        DELETE FROM roadmap_epic_dependencies;
+        DELETE FROM roadmap_epic_feature_mappings;
+        DELETE FROM roadmap_epics;
+        DELETE FROM roadmap_revisions;
+        DELETE FROM product_roadmaps;
+        DELETE FROM roadmap_generation_runs;
         DELETE FROM priority_conflict_records;
         DELETE FROM feature_dependency_edge_revisions;
         DELETE FROM feature_dependency_edges;
@@ -1945,6 +1954,299 @@ export class RestoreService {
             row.created_by,
             row.created_at,
             row.updated_at
+          ]
+        );
+      }
+
+      // 32. roadmap_generation_runs
+      for (const row of await loadRows('roadmap_generation_runs')) {
+        await tx.query(
+          `INSERT INTO roadmap_generation_runs (
+             id, product_id, background_job_id, context_manifest_id, context_manifest_hash,
+             pinned_feature_revision_map_json, pinned_priority_revision_map_json,
+             pinned_dependency_edge_revision_map_json, pinned_alignment_run_ids_json,
+             pinned_alignment_revision_map_json, pinned_goal_ids_json,
+             pinned_repository_ids_json, pinned_existing_initiative_ids_json,
+             input_digest, status, summary, model_provider, model_id,
+             omission_disclosures_json, missing_evidence_disclosures_json,
+             emitted_proposal_ids_json, produced_revision_id,
+             created_by, created_at, updated_at, completed_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12, $13,
+             $14, $15, $16, $17, $18,
+             $19, $20, $21, $22,
+             $23, $24, $25, $26
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.background_job_id ?? null,
+            row.context_manifest_id,
+            row.context_manifest_hash,
+            jsonCol(row.pinned_feature_revision_map_json ?? {}),
+            jsonCol(row.pinned_priority_revision_map_json ?? {}),
+            jsonCol(row.pinned_dependency_edge_revision_map_json ?? {}),
+            jsonCol(row.pinned_alignment_run_ids_json ?? []),
+            jsonCol(row.pinned_alignment_revision_map_json ?? {}),
+            jsonCol(row.pinned_goal_ids_json ?? []),
+            jsonCol(row.pinned_repository_ids_json ?? []),
+            jsonCol(row.pinned_existing_initiative_ids_json ?? []),
+            row.input_digest,
+            row.status,
+            row.summary,
+            row.model_provider ?? null,
+            row.model_id ?? null,
+            jsonCol(row.omission_disclosures_json ?? []),
+            jsonCol(row.missing_evidence_disclosures_json ?? []),
+            jsonCol(row.emitted_proposal_ids_json ?? []),
+            row.produced_revision_id ?? null,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.completed_at ?? null
+          ]
+        );
+      }
+
+      // 33. product_roadmaps
+      for (const row of await loadRows('product_roadmaps')) {
+        await tx.query(
+          `INSERT INTO product_roadmaps (
+             id, product_id, active_revision_id, approved_revision_id, pending_revision_id,
+             latest_ai_revision_id, latest_revision_number, authority,
+             approved_by, approved_by_name, approved_at, version,
+             created_by, created_at, updated_by, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8,
+             $9, $10, $11, $12,
+             $13, $14, $15, $16
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.active_revision_id,
+            row.approved_revision_id ?? null,
+            row.pending_revision_id ?? null,
+            row.latest_ai_revision_id ?? null,
+            row.latest_revision_number,
+            row.authority,
+            row.approved_by ?? null,
+            row.approved_by_name ?? null,
+            row.approved_at ?? null,
+            row.version,
+            row.created_by,
+            row.created_at,
+            row.updated_by,
+            row.updated_at
+          ]
+        );
+      }
+
+      // 34. roadmap_revisions (sort parent revisions before child revisions)
+      const roadmapRevisionRows = [...(await loadRows('roadmap_revisions'))].sort(
+        (a, b) => Number(a.revision_number) - Number(b.revision_number)
+      );
+      for (const row of roadmapRevisionRows) {
+        await tx.query(
+          `INSERT INTO roadmap_revisions (
+             id, roadmap_id, product_id, revision_number, supersedes_revision_id,
+             revision_origin, authority, generation_run_id,
+             context_manifest_id, context_manifest_hash,
+             input_digest, content_digest, graph_digest,
+             pinned_priority_revision_map_json, pinned_dependency_edge_revision_map_json,
+             pinned_alignment_revision_map_json, coverage_summary_json,
+             created_by, created_by_actor_type, created_at, change_summary
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8,
+             $9, $10,
+             $11, $12, $13,
+             $14, $15,
+             $16, $17,
+             $18, $19, $20, $21
+           );`,
+          [
+            row.id,
+            row.roadmap_id,
+            row.product_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.revision_origin,
+            row.authority,
+            row.generation_run_id ?? null,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            row.input_digest,
+            row.content_digest,
+            row.graph_digest,
+            jsonCol(row.pinned_priority_revision_map_json ?? {}),
+            jsonCol(row.pinned_dependency_edge_revision_map_json ?? {}),
+            row.pinned_alignment_revision_map_json !== null &&
+            row.pinned_alignment_revision_map_json !== undefined
+              ? jsonCol(row.pinned_alignment_revision_map_json)
+              : null,
+            jsonCol(row.coverage_summary_json ?? {}),
+            row.created_by,
+            row.created_by_actor_type,
+            row.created_at,
+            row.change_summary ?? null
+          ]
+        );
+      }
+
+      // 35. roadmap_epics
+      for (const row of await loadRows('roadmap_epics')) {
+        await tx.query(
+          `INSERT INTO roadmap_epics (
+             id, revision_id, product_id, initiative_id, initiative_binding,
+             epic_key, title, outcome, rationale, epic_kind, executability,
+             target_repository_id, target_repository_slug,
+             sequence_order, release_wave, risk_level, risk_summary,
+             source_evidence_refs_json
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9, $10, $11,
+             $12, $13,
+             $14, $15, $16, $17,
+             $18
+           );`,
+          [
+            row.id,
+            row.revision_id,
+            row.product_id,
+            row.initiative_id,
+            row.initiative_binding,
+            row.epic_key,
+            row.title,
+            row.outcome,
+            row.rationale,
+            row.epic_kind,
+            row.executability,
+            row.target_repository_id ?? null,
+            row.target_repository_slug ?? null,
+            row.sequence_order,
+            row.release_wave,
+            row.risk_level,
+            row.risk_summary,
+            jsonCol(row.source_evidence_refs_json ?? [])
+          ]
+        );
+      }
+
+      // 36. roadmap_epic_feature_mappings
+      for (const row of await loadRows('roadmap_epic_feature_mappings')) {
+        await tx.query(
+          `INSERT INTO roadmap_epic_feature_mappings (
+             id, revision_id, epic_id, product_id,
+             feature_id, feature_revision_id, feature_content_digest,
+             role_in_epic, rationale
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
+          [
+            row.id,
+            row.revision_id,
+            row.epic_id,
+            row.product_id,
+            row.feature_id,
+            row.feature_revision_id,
+            row.feature_content_digest,
+            row.role_in_epic,
+            row.rationale
+          ]
+        );
+      }
+
+      // 37. roadmap_epic_dependencies
+      for (const row of await loadRows('roadmap_epic_dependencies')) {
+        await tx.query(
+          `INSERT INTO roadmap_epic_dependencies (
+             id, revision_id, product_id, prerequisite_epic_id, dependent_epic_id,
+             kind, is_cross_repository, can_share_execution_batch, rationale,
+             derived_from_feature_edge_ids_json, derived_from_feature_edge_revision_ids_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
+          [
+            row.id,
+            row.revision_id,
+            row.product_id,
+            row.prerequisite_epic_id,
+            row.dependent_epic_id,
+            row.kind,
+            row.is_cross_repository,
+            row.can_share_execution_batch,
+            row.rationale,
+            jsonCol(row.derived_from_feature_edge_ids_json ?? []),
+            jsonCol(row.derived_from_feature_edge_revision_ids_json ?? [])
+          ]
+        );
+      }
+
+      // 38. roadmap_unassigned_features
+      for (const row of await loadRows('roadmap_unassigned_features')) {
+        await tx.query(
+          `INSERT INTO roadmap_unassigned_features (
+             id, revision_id, product_id, feature_id, feature_revision_id,
+             feature_content_digest, reason_kind, rationale, blocking_conflict_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
+          [
+            row.id,
+            row.revision_id,
+            row.product_id,
+            row.feature_id,
+            row.feature_revision_id,
+            row.feature_content_digest,
+            row.reason_kind,
+            row.rationale,
+            row.blocking_conflict_id ?? null
+          ]
+        );
+      }
+
+      // 39. roadmap_cross_repo_flags
+      for (const row of await loadRows('roadmap_cross_repo_flags')) {
+        await tx.query(
+          `INSERT INTO roadmap_cross_repo_flags (
+             id, revision_id, product_id, kind, feature_id,
+             epic_ids_json, repository_ids_json, summary, remediation_guidance
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
+          [
+            row.id,
+            row.revision_id,
+            row.product_id,
+            row.kind,
+            row.feature_id ?? null,
+            jsonCol(row.epic_ids_json ?? []),
+            jsonCol(row.repository_ids_json ?? []),
+            row.summary,
+            row.remediation_guidance
+          ]
+        );
+      }
+
+      // 40. roadmap_conflicts
+      for (const row of await loadRows('roadmap_conflicts')) {
+        await tx.query(
+          `INSERT INTO roadmap_conflicts (
+             id, revision_id, product_id, kind, severity, message,
+             affected_epic_ids_json, affected_feature_ids_json, affected_edge_ids_json,
+             cycle_path_json, remediation_options_json, clarification_proposal_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);`,
+          [
+            row.id,
+            row.revision_id,
+            row.product_id,
+            row.kind,
+            row.severity,
+            row.message,
+            jsonCol(row.affected_epic_ids_json ?? []),
+            jsonCol(row.affected_feature_ids_json ?? []),
+            jsonCol(row.affected_edge_ids_json ?? []),
+            row.cycle_path_json !== null && row.cycle_path_json !== undefined
+              ? jsonCol(row.cycle_path_json)
+              : null,
+            jsonCol(row.remediation_options_json ?? []),
+            row.clarification_proposal_id ?? null
           ]
         );
       }

@@ -57,7 +57,17 @@ import {
   DuplicateDependencyEdgeError,
   FeatureDependencyCycleError,
   IncompatiblePriorityOverrideError,
-  InvalidDependencyEdgeError
+  InvalidDependencyEdgeError,
+  InvalidRoadmapError,
+  InvalidRoadmapTargetRepositoryError,
+  CrossRepositoryBatchViolationError,
+  DroppedAcceptedFeaturesError,
+  DuplicateRoadmapFeatureMappingError,
+  UnknownRoadmapFeatureError,
+  RoadmapApprovalBlockedError,
+  RoadmapDependencyCycleError,
+  RoadmapRevisionImmutabilityError,
+  RoadmapSequenceInversionError
 } from '@solutions-studio/domain';
 import {
   BusinessGoalNotFoundError,
@@ -68,6 +78,15 @@ import {
   PriorityConflictNotFoundError,
   PriorityProposalRunNotFoundError
 } from '../application/use-cases/roadmap/FeaturePrioritizationErrors.js';
+import {
+  EmptyAcceptedFeatureInventoryError,
+  InvalidRoadmapGenerationRequestError,
+  MalformedRoadmapGenerationOutputError,
+  RoadmapConcurrencyError,
+  RoadmapGenerationRunNotFoundError,
+  RoadmapNotFoundError,
+  RoadmapRevisionNotFoundError
+} from '../application/use-cases/roadmap/RoadmapGenerationErrors.js';
 import {
   FeatureNotFoundError,
   FeatureRevisionNotFoundError,
@@ -2008,6 +2027,77 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 502,
       body: { code: 'MALFORMED_PRIORITIZATION_OUTPUT', message: error.message }
+    };
+  }
+  if (error instanceof RoadmapNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'ROADMAP_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof RoadmapRevisionNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'ROADMAP_REVISION_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof RoadmapGenerationRunNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'ROADMAP_GENERATION_RUN_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof EmptyAcceptedFeatureInventoryError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EMPTY_ACCEPTED_FEATURE_INVENTORY', message: error.message }
+    };
+  }
+  if (error instanceof RoadmapApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ROADMAP_APPROVAL_BLOCKED',
+        message: error.message,
+        details: {
+          blockingConflictIds: error.blockingConflictIds,
+          nonExecutableEpicIds: error.nonExecutableEpicIds
+        }
+      }
+    };
+  }
+  if (error instanceof RoadmapConcurrencyError) {
+    return {
+      statusCode: 409,
+      body: { code: 'CONCURRENCY_CONFLICT', message: error.message }
+    };
+  }
+  if (error instanceof CrossRepositoryBatchViolationError) {
+    return {
+      statusCode: 409,
+      body: { code: 'CROSS_REPO_BATCH_VIOLATION', message: error.message }
+    };
+  }
+  if (
+    error instanceof InvalidRoadmapError ||
+    error instanceof InvalidRoadmapTargetRepositoryError ||
+    error instanceof DroppedAcceptedFeaturesError ||
+    error instanceof DuplicateRoadmapFeatureMappingError ||
+    error instanceof UnknownRoadmapFeatureError ||
+    error instanceof RoadmapDependencyCycleError ||
+    error instanceof RoadmapSequenceInversionError ||
+    error instanceof RoadmapRevisionImmutabilityError ||
+    error instanceof InvalidRoadmapGenerationRequestError
+  ) {
+    return {
+      statusCode: 400,
+      body: { code: 'INVALID_ROADMAP', message: error.message }
+    };
+  }
+  if (error instanceof MalformedRoadmapGenerationOutputError) {
+    return {
+      statusCode: 502,
+      body: { code: 'MALFORMED_ROADMAP_GENERATION_OUTPUT', message: error.message }
     };
   }
 

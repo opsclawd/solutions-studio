@@ -100,6 +100,13 @@ export const JobRoadmapConfigDtoSchema = z.discriminatedUnion('operation', [
     goalIds: z.array(NonEmptyIdSchema).max(100).optional(),
     featureIds: z.array(NonEmptyIdSchema).max(200).optional(),
     forceRepropose: z.boolean().optional()
+  }),
+  z.object({
+    operation: z.literal('roadmap-generation'),
+    featureIds: z.array(NonEmptyIdSchema).max(300).optional(),
+    repositoryIds: z.array(NonEmptyIdSchema).max(50).optional(),
+    forceRegenerate: z.boolean().optional(),
+    targetWaveCount: z.number().int().min(1).max(12).optional()
   })
 ]);
 

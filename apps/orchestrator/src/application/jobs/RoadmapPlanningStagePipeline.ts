@@ -12,7 +12,8 @@ export class RoadmapPlanningStagePipeline implements IJobStagePipeline {
   constructor(
     private readonly featureInventoryPipeline: IJobStagePipeline,
     private readonly capabilityAlignmentPipeline: IJobStagePipeline,
-    private readonly featurePrioritizationPipeline?: IJobStagePipeline
+    private readonly featurePrioritizationPipeline?: IJobStagePipeline,
+    private readonly roadmapGenerationPipeline?: IJobStagePipeline
   ) {
     this.stages = featureInventoryPipeline.stages;
   }
@@ -24,6 +25,9 @@ export class RoadmapPlanningStagePipeline implements IJobStagePipeline {
     }
     if (op === 'feature-priority-and-dependency-proposal' && this.featurePrioritizationPipeline) {
       return this.featurePrioritizationPipeline;
+    }
+    if (op === 'roadmap-generation' && this.roadmapGenerationPipeline) {
+      return this.roadmapGenerationPipeline;
     }
     return this.featureInventoryPipeline;
   }

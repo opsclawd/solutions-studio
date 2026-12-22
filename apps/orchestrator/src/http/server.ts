@@ -53,6 +53,17 @@ import { backgroundJobsRoutes } from './routes/backgroundJobs.js';
 import { featureInventoryRoutes } from './routes/featureInventory.js';
 import { capabilityAlignmentRoutes } from './routes/capabilityAlignment.js';
 import { featurePrioritizationRoutes } from './routes/featurePrioritization.js';
+import { roadmapGenerationRoutes } from './routes/roadmapGeneration.js';
+import type {
+  ApproveRoadmapRevisionUseCase,
+  GetProductRoadmapUseCase,
+  GetRoadmapEpicGraphUseCase,
+  GetRoadmapGenerationRunUseCase,
+  GetRoadmapRevisionUseCase,
+  ListRoadmapGenerationRunsUseCase,
+  ListRoadmapRevisionsUseCase,
+  StartRoadmapGenerationUseCase
+} from '../application/use-cases/roadmap/RoadmapGenerationUseCases.js';
 import type {
   ArchiveBusinessGoalUseCase,
   CreateBusinessGoalUseCase,
@@ -357,6 +368,14 @@ export interface OrchestratorServerDependencies {
   readonly listProductDecisionProposalsUseCase?: ListProductDecisionProposalsUseCase;
   readonly recordProductFounderDecisionUseCase?: RecordProductFounderDecisionUseCase;
   readonly listProductFounderDecisionsUseCase?: ListProductFounderDecisionsUseCase;
+  readonly startRoadmapGenerationUseCase?: StartRoadmapGenerationUseCase;
+  readonly listRoadmapGenerationRunsUseCase?: ListRoadmapGenerationRunsUseCase;
+  readonly getRoadmapGenerationRunUseCase?: GetRoadmapGenerationRunUseCase;
+  readonly getProductRoadmapUseCase?: GetProductRoadmapUseCase;
+  readonly listRoadmapRevisionsUseCase?: ListRoadmapRevisionsUseCase;
+  readonly getRoadmapRevisionUseCase?: GetRoadmapRevisionUseCase;
+  readonly getRoadmapEpicGraphUseCase?: GetRoadmapEpicGraphUseCase;
+  readonly approveRoadmapRevisionUseCase?: ApproveRoadmapRevisionUseCase;
 }
 
 export function buildServer(
@@ -1113,6 +1132,28 @@ export function buildServer(
       listProductDecisionProposalsUseCase: deps.listProductDecisionProposalsUseCase,
       recordProductFounderDecisionUseCase: deps.recordProductFounderDecisionUseCase,
       listProductFounderDecisionsUseCase: deps.listProductFounderDecisionsUseCase
+    });
+  }
+
+  if (
+    deps.startRoadmapGenerationUseCase &&
+    deps.listRoadmapGenerationRunsUseCase &&
+    deps.getRoadmapGenerationRunUseCase &&
+    deps.getProductRoadmapUseCase &&
+    deps.listRoadmapRevisionsUseCase &&
+    deps.getRoadmapRevisionUseCase &&
+    deps.getRoadmapEpicGraphUseCase &&
+    deps.approveRoadmapRevisionUseCase
+  ) {
+    app.register(roadmapGenerationRoutes, {
+      startRoadmapGenerationUseCase: deps.startRoadmapGenerationUseCase,
+      listRoadmapGenerationRunsUseCase: deps.listRoadmapGenerationRunsUseCase,
+      getRoadmapGenerationRunUseCase: deps.getRoadmapGenerationRunUseCase,
+      getProductRoadmapUseCase: deps.getProductRoadmapUseCase,
+      listRoadmapRevisionsUseCase: deps.listRoadmapRevisionsUseCase,
+      getRoadmapRevisionUseCase: deps.getRoadmapRevisionUseCase,
+      getRoadmapEpicGraphUseCase: deps.getRoadmapEpicGraphUseCase,
+      approveRoadmapRevisionUseCase: deps.approveRoadmapRevisionUseCase
     });
   }
 
