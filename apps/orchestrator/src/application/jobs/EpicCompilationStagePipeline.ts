@@ -343,86 +343,117 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       specSummary =
         'Deferred behavioral spec compilation (brownfield target missing verified repository snapshot)';
     } else if (this.deps.compileEpicBehavioralSpecUseCase) {
-      const pipelineActor = createAuthenticatedActor({
-        id: candidate.createdBy,
-        name: 'Epic Compilation Pipeline',
-        actorType: 'system',
-        capabilities: ['product:manage']
-      });
-      const specResult = await this.deps.compileEpicBehavioralSpecUseCase.execute({
-        productId: candidate.productId,
-        initiativeId: candidate.initiativeId,
-        candidateId: candidate.id,
-        actor: pipelineActor
-      });
-      specDigest = specResult.specRevision.specContentDigest;
-      refs.push({
-        kind: 'epic-behavioral-spec',
-        id: specResult.specRevision.id,
-        digest: specResult.specRevision.specContentDigest,
-        revision: specResult.specRevision.revisionNumber
-      });
-      specSummary = `Compiled behavioral spec rev ${specResult.specRevision.revisionNumber} (${specResult.specRevision.status})`;
-
-      if (specResult.specRevision.status === 'PENDING_DECISIONS') {
-        const now = nowInstant();
-        const waitingReason = `Behavioral specification '${specResult.specRevision.id}' has unresolved material findings or decisions requiring founder resolution`;
-        const outputDigest = sha256({
-          stageKey: stage.stageKey,
-          stageInputDigest,
-          authorityDigest,
-          specDigest,
-          waiting: 'waiting-for-decision'
+      const existingLatestSpec =
+        await this.deps.epicCompilationRepo.getLatestBehavioralSpecRevision(
+          candidate.id,
+          candidate.productId
+        );
+      let canReuseApprovedSpec = false;
+      if (existingLatestSpec && existingLatestSpec.status === 'APPROVED') {
+        const liveSpecInputs = await loadBehavioralSpecLiveInputs({
+          candidate,
+          requirementsRepo: this.deps.requirementsRepo,
+          jobRepo: this.deps.jobRepo,
+          epicCompilationRepo: this.deps.epicCompilationRepo
         });
+        const reports = evaluateBehavioralSpecLiveReports({
+          spec: existingLatestSpec,
+          live: liveSpecInputs
+        });
+        canReuseApprovedSpec = !reports.staleness.isStale;
+      }
 
-        await this.deps.epicCompilationRepo.commitStageOutputFenced({
-          stageOutputId: `ecso-${randomUUID()}` as never,
-          candidateId: candidate.id,
+      if (canReuseApprovedSpec && existingLatestSpec) {
+        specDigest = existingLatestSpec.specContentDigest;
+        refs.push({
+          kind: 'epic-behavioral-spec',
+          id: existingLatestSpec.id,
+          digest: existingLatestSpec.specContentDigest,
+          revision: existingLatestSpec.revisionNumber
+        });
+        specSummary = `Reused founder-approved behavioral spec rev ${existingLatestSpec.revisionNumber}`;
+      } else {
+        const pipelineActor = createAuthenticatedActor({
+          id: candidate.createdBy,
+          name: 'Epic Compilation Pipeline',
+          actorType: 'system',
+          capabilities: ['product:manage']
+        });
+        const specResult = await this.deps.compileEpicBehavioralSpecUseCase.execute({
           productId: candidate.productId,
           initiativeId: candidate.initiativeId,
-          attemptId: context.attemptId,
-          stageKey: stage.stageKey as EpicCompilationStageKey,
-          stageOrder: stage.stageOrder,
-          stageInputDigest,
-          outputDigest,
-          status: 'waiting-for-decision',
-          resultRefs: refs,
-          summary: waitingReason,
-          now
-        });
-
-        const readiness = evaluateEpicCompilationReadiness({
-          inputManifest: candidate.inputManifest,
-          behavioralSpecState: {
-            exists: true,
-            isApproved: false,
-            isStale: specResult.staleness.isStale,
-            staleReasons: specResult.staleness.reasons.map((r) => r.message),
-            openFindingsCount: specResult.specRevision.linkedFindingIds.length,
-            unacceptedAssumptionsCount: specResult.specRevision.assumptions.filter(
-              (a) => a.status !== 'accepted-by-founder'
-            ).length,
-            readinessBlockerMessages: specResult.readiness.blockers.map((b) => b.message)
-          },
-          evaluatedAt: now
-        });
-
-        await this.deps.epicCompilationRepo.transitionCandidateWaitingFenced({
           candidateId: candidate.id,
-          productId: candidate.productId,
-          attemptId: context.attemptId,
-          lifecycleStatus: 'waiting-for-decision',
-          readiness,
-          now
+          actor: pipelineActor
         });
+        specDigest = specResult.specRevision.specContentDigest;
+        refs.push({
+          kind: 'epic-behavioral-spec',
+          id: specResult.specRevision.id,
+          digest: specResult.specRevision.specContentDigest,
+          revision: specResult.specRevision.revisionNumber
+        });
+        specSummary = `Compiled behavioral spec rev ${specResult.specRevision.revisionNumber} (${specResult.specRevision.status})`;
 
-        return {
-          kind: 'waiting-for-decision',
-          outputDigest,
-          waitingReason,
-          resultRefs: refs,
-          summary: waitingReason
-        };
+        if (specResult.specRevision.status === 'PENDING_DECISIONS') {
+          const now = nowInstant();
+          const waitingReason = `Behavioral specification '${specResult.specRevision.id}' has unresolved material findings or decisions requiring founder resolution`;
+          const outputDigest = sha256({
+            stageKey: stage.stageKey,
+            stageInputDigest,
+            authorityDigest,
+            specDigest,
+            waiting: 'waiting-for-decision'
+          });
+
+          await this.deps.epicCompilationRepo.commitStageOutputFenced({
+            stageOutputId: `ecso-${randomUUID()}` as never,
+            candidateId: candidate.id,
+            productId: candidate.productId,
+            initiativeId: candidate.initiativeId,
+            attemptId: context.attemptId,
+            stageKey: stage.stageKey as EpicCompilationStageKey,
+            stageOrder: stage.stageOrder,
+            stageInputDigest,
+            outputDigest,
+            status: 'waiting-for-decision',
+            resultRefs: refs,
+            summary: waitingReason,
+            now
+          });
+
+          const readiness = evaluateEpicCompilationReadiness({
+            inputManifest: candidate.inputManifest,
+            behavioralSpecState: {
+              exists: true,
+              isApproved: false,
+              isStale: specResult.staleness.isStale,
+              staleReasons: specResult.staleness.reasons.map((r) => r.message),
+              openFindingsCount: specResult.specRevision.linkedFindingIds.length,
+              unacceptedAssumptionsCount: specResult.specRevision.assumptions.filter(
+                (a) => a.status !== 'accepted-by-founder'
+              ).length,
+              readinessBlockerMessages: specResult.readiness.blockers.map((b) => b.message)
+            },
+            evaluatedAt: now
+          });
+
+          await this.deps.epicCompilationRepo.transitionCandidateWaitingFenced({
+            candidateId: candidate.id,
+            productId: candidate.productId,
+            attemptId: context.attemptId,
+            lifecycleStatus: 'waiting-for-decision',
+            readiness,
+            now
+          });
+
+          return {
+            kind: 'waiting-for-decision',
+            outputDigest,
+            waitingReason,
+            resultRefs: refs,
+            summary: waitingReason
+          };
+        }
       }
     }
 

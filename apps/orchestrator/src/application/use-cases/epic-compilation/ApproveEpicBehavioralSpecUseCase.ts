@@ -139,7 +139,10 @@ export class ApproveEpicBehavioralSpecUseCase {
         requirementRevisionIds: revision.pinnedInputs.pinnedRequirementRevisionIds,
         policyConstraintRevisionIds: revision.pinnedInputs.pinnedPolicyConstraintRevisionIds,
         ...(revision.baselineResolution.predecessorBaselineId
-          ? { supersedesBaselineId: revision.baselineResolution.predecessorBaselineId }
+          ? {
+              supersedesBaselineId: revision.baselineResolution.predecessorBaselineId,
+              supersessionRationale: rationale
+            }
           : {}),
         createdBy: input.actor.id,
         createdAt: now,

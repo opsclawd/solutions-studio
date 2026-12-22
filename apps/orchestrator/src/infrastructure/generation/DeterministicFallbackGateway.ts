@@ -77,7 +77,7 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
     } else if (isRequirementsCompiler) {
       text = this.buildRequirementsCompilerResponse(request.prompt);
     } else if (isStory) {
-      const baselineMatch = request.prompt.match(/baseline\s+([A-Za-z0-9_-]+)/i);
+      const baselineMatch = request.prompt.match(/baseline(?:\s+id)?[:\s]+([A-Za-z0-9_-]+)/i);
       const baselineId = baselineMatch ? baselineMatch[1] : 'BASE-001';
       const reqMatches = [...request.prompt.matchAll(/-\s*\[([A-Za-z0-9_-]+)\]/g)].map((m) => m[1]);
       const revisions = reqMatches.length > 0 ? reqMatches : ['REQ-001-R1'];
@@ -125,7 +125,7 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
         '```'
       ].join('\n');
     } else if (isOpenApi) {
-      const baselineMatch = request.prompt.match(/baseline\s+([A-Za-z0-9_-]+)/i);
+      const baselineMatch = request.prompt.match(/baseline(?:\s+id)?[:\s]+([A-Za-z0-9_-]+)/i);
       const baselineId = baselineMatch ? baselineMatch[1] : 'BASE-001';
       const reqMatches = [...request.prompt.matchAll(/-\s*\[([A-Za-z0-9_-]+)\]/g)].map((m) => m[1]);
       const revisions = reqMatches.length > 0 ? reqMatches.join(', ') : 'REQ-001-R1';
@@ -167,7 +167,7 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
         '```'
       ].join('\n');
     } else if (isSql) {
-      const baselineMatch = request.prompt.match(/baseline\s+([A-Za-z0-9_-]+)/i);
+      const baselineMatch = request.prompt.match(/baseline(?:\s+id)?[:\s]+([A-Za-z0-9_-]+)/i);
       const baselineId = baselineMatch ? baselineMatch[1] : 'BASE-001';
       const reqMatches = [...request.prompt.matchAll(/-\s*\[([A-Za-z0-9_-]+)\]/g)].map((m) => m[1]);
       const revisions = reqMatches.length > 0 ? reqMatches.join(', ') : 'REQ-001-R1';
@@ -195,7 +195,7 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
         '```'
       ].join('\n');
     } else if (isPrototype) {
-      const baselineMatch = request.prompt.match(/baseline\s+([A-Za-z0-9_-]+)/i);
+      const baselineMatch = request.prompt.match(/baseline(?:\s+id)?[:\s]+([A-Za-z0-9_-]+)/i);
       const baselineId = baselineMatch ? baselineMatch[1] : 'BASE-001';
       const reqMatches = [...request.prompt.matchAll(/-\s*\[([A-Za-z0-9_-]+)\]/g)].map((m) => m[1]);
       const revisions = reqMatches.length > 0 ? reqMatches.join(', ') : 'REQ-001-R1';

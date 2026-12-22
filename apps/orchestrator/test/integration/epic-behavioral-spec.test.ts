@@ -13,6 +13,8 @@ import {
   createConfirmedDesignObservation,
   createDesignArtifact,
   createDesignArtifactRevision,
+  createDiscoverySession,
+  createDiscoverySessionId,
   createInitiative,
   createInitiativeId,
   createInstant,
@@ -374,7 +376,7 @@ describe('Epic behavioral specification integration (#140)', () => {
       entityType: 'requirement',
       entityId: reqRev2.requirementId,
       requirementRevisionId: reqRev2.id,
-      action: 'ACCEPT',
+      action: 'REVISE',
       previousReviewState: 'ACCEPTED',
       newReviewState: 'ACCEPTED',
       rationale: 'Founder accepted updated requirement rev 2',
@@ -543,6 +545,11 @@ describe('Epic behavioral specification integration (#140)', () => {
         }
       ],
       visualIntentStatus: 'APPROVED_VISUAL_INTENT',
+      approvalRecord: {
+        approvedBy: 'founder-1',
+        approvedAt: NOW,
+        rationale: 'Approved checkout visual intent'
+      },
       createdBy: 'founder-1',
       createdAt: NOW
     });
@@ -560,13 +567,25 @@ describe('Epic behavioral specification integration (#140)', () => {
       confirmedAt: NOW
     });
 
+    const discSession = createDiscoverySession({
+      id: createDiscoverySessionId('sess-1'),
+      scope,
+      title: 'Checkout Discovery',
+      featureIntentSummary: 'Checkout UI flow',
+      featureIntentDigest: SHA256_A,
+      createdBy: createActorId('founder-1'),
+      createdAt: NOW
+    });
+
     const discJob = createBackgroundJob({
       id: 'job-disc-1' as never,
       kind: 'discovery',
       scope,
+      sessionId: discSession.id,
       inputManifest: createJobInputManifest({
         operationType: 'discovery',
         scope,
+        sessionId: discSession.id,
         inputDigest: SHA256_A,
         parametersSummary: 'Discovery with design observations',
         compilationConfig: {
@@ -577,9 +596,12 @@ describe('Epic behavioral specification integration (#140)', () => {
       createdBy: createActorId('founder-1'),
       createdAt: NOW
     });
-    await jobRepository.createJobWithIdempotency({
-      ...discJob,
-      resultRefs: [{ kind: 'discovery-session', id: 'sess-1' }]
+    await jobRepository.createSessionAndJobAtomic({
+      session: discSession,
+      job: {
+        ...discJob,
+        resultRefs: [{ kind: 'discovery-session', id: 'sess-1' }]
+      }
     });
 
     const startRes = await app.inject({
