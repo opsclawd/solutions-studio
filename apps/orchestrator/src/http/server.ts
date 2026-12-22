@@ -50,6 +50,24 @@ import { designArtifactsRoutes } from './routes/designArtifacts.js';
 import { contextManifestsRoutes } from './routes/contextManifests.js';
 import { discoverySessionsRoutes } from './routes/discoverySessions.js';
 import { backgroundJobsRoutes } from './routes/backgroundJobs.js';
+import { featureInventoryRoutes } from './routes/featureInventory.js';
+import type {
+  GetFeatureExtractionRunUseCase,
+  ListFeatureExtractionRunsUseCase,
+  StartFeatureInventoryExtractionUseCase
+} from '../application/use-cases/roadmap/FeatureInventoryExtractionUseCases.js';
+import type {
+  ArchiveFeatureUseCase,
+  CreateManualFeatureUseCase,
+  EditFeatureUseCase,
+  GetFeatureUseCase,
+  ListFeatureOverlapsUseCase,
+  ListFeatureRevisionsUseCase,
+  ListFeaturesUseCase,
+  ResolveFeatureEvidenceUseCase,
+  ResolveFeatureOverlapUseCase,
+  TransitionFeatureLifecycleUseCase
+} from '../application/use-cases/roadmap/FeatureInventoryUseCases.js';
 import type {
   CompileDiscoverySessionUseCase,
   StartDiscoverySessionUseCase,
@@ -262,6 +280,19 @@ export interface OrchestratorServerDependencies {
   readonly getBackgroundJobUseCase?: GetBackgroundJobUseCase;
   readonly cancelBackgroundJobUseCase?: CancelBackgroundJobUseCase;
   readonly resumeBackgroundJobUseCase?: ResumeBackgroundJobUseCase;
+  readonly startFeatureExtractionUseCase?: StartFeatureInventoryExtractionUseCase;
+  readonly listFeatureExtractionRunsUseCase?: ListFeatureExtractionRunsUseCase;
+  readonly getFeatureExtractionRunUseCase?: GetFeatureExtractionRunUseCase;
+  readonly listFeaturesUseCase?: ListFeaturesUseCase;
+  readonly getFeatureUseCase?: GetFeatureUseCase;
+  readonly listFeatureRevisionsUseCase?: ListFeatureRevisionsUseCase;
+  readonly createManualFeatureUseCase?: CreateManualFeatureUseCase;
+  readonly editFeatureUseCase?: EditFeatureUseCase;
+  readonly transitionFeatureLifecycleUseCase?: TransitionFeatureLifecycleUseCase;
+  readonly archiveFeatureUseCase?: ArchiveFeatureUseCase;
+  readonly resolveFeatureEvidenceUseCase?: ResolveFeatureEvidenceUseCase;
+  readonly listFeatureOverlapsUseCase?: ListFeatureOverlapsUseCase;
+  readonly resolveFeatureOverlapUseCase?: ResolveFeatureOverlapUseCase;
 }
 
 export function buildServer(
@@ -916,6 +947,38 @@ export function buildServer(
       cancelBackgroundJobUseCase: deps.cancelBackgroundJobUseCase,
       resumeBackgroundJobUseCase: deps.resumeBackgroundJobUseCase,
       authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.startFeatureExtractionUseCase &&
+    deps.listFeatureExtractionRunsUseCase &&
+    deps.getFeatureExtractionRunUseCase &&
+    deps.listFeaturesUseCase &&
+    deps.getFeatureUseCase &&
+    deps.listFeatureRevisionsUseCase &&
+    deps.createManualFeatureUseCase &&
+    deps.editFeatureUseCase &&
+    deps.transitionFeatureLifecycleUseCase &&
+    deps.archiveFeatureUseCase &&
+    deps.resolveFeatureEvidenceUseCase &&
+    deps.listFeatureOverlapsUseCase &&
+    deps.resolveFeatureOverlapUseCase
+  ) {
+    app.register(featureInventoryRoutes, {
+      startFeatureExtractionUseCase: deps.startFeatureExtractionUseCase,
+      listFeatureExtractionRunsUseCase: deps.listFeatureExtractionRunsUseCase,
+      getFeatureExtractionRunUseCase: deps.getFeatureExtractionRunUseCase,
+      listFeaturesUseCase: deps.listFeaturesUseCase,
+      getFeatureUseCase: deps.getFeatureUseCase,
+      listFeatureRevisionsUseCase: deps.listFeatureRevisionsUseCase,
+      createManualFeatureUseCase: deps.createManualFeatureUseCase,
+      editFeatureUseCase: deps.editFeatureUseCase,
+      transitionFeatureLifecycleUseCase: deps.transitionFeatureLifecycleUseCase,
+      archiveFeatureUseCase: deps.archiveFeatureUseCase,
+      resolveFeatureEvidenceUseCase: deps.resolveFeatureEvidenceUseCase,
+      listFeatureOverlapsUseCase: deps.listFeatureOverlapsUseCase,
+      resolveFeatureOverlapUseCase: deps.resolveFeatureOverlapUseCase
     });
   }
 

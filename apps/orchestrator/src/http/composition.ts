@@ -141,6 +141,27 @@ import { PostgresBackgroundJobRepository } from '../infrastructure/persistence/p
 import { FilesystemBackgroundJobRepository } from '../infrastructure/persistence/filesystem/FilesystemBackgroundJobRepository.js';
 import { DiscoveryCompilationStagePipeline } from '../application/jobs/DiscoveryCompilationStagePipeline.js';
 import { BackgroundJobWorker } from '../application/jobs/BackgroundJobWorker.js';
+import { FeatureInventoryExtractionStagePipeline } from '../application/jobs/FeatureInventoryExtractionStagePipeline.js';
+import type { IFeatureInventoryRepository } from '../application/ports/persistence/IFeatureInventoryRepository.js';
+import { PostgresFeatureInventoryRepository } from '../infrastructure/persistence/postgres/PostgresFeatureInventoryRepository.js';
+import { FilesystemFeatureInventoryRepository } from '../infrastructure/persistence/filesystem/FilesystemFeatureInventoryRepository.js';
+import {
+  GetFeatureExtractionRunUseCase,
+  ListFeatureExtractionRunsUseCase,
+  StartFeatureInventoryExtractionUseCase
+} from '../application/use-cases/roadmap/FeatureInventoryExtractionUseCases.js';
+import {
+  ArchiveFeatureUseCase,
+  CreateManualFeatureUseCase,
+  EditFeatureUseCase,
+  GetFeatureUseCase,
+  ListFeatureOverlapsUseCase,
+  ListFeatureRevisionsUseCase,
+  ListFeaturesUseCase,
+  ResolveFeatureEvidenceUseCase,
+  ResolveFeatureOverlapUseCase,
+  TransitionFeatureLifecycleUseCase
+} from '../application/use-cases/roadmap/FeatureInventoryUseCases.js';
 import type { IJobStagePipeline } from '../application/jobs/IJobStagePipeline.js';
 import type { JobKind } from '@solutions-studio/domain';
 import {
@@ -746,6 +767,10 @@ export function composeOrchestratorHttpServer(
       ? new PostgresBackgroundJobRepository(dbClient)
       : new FilesystemBackgroundJobRepository(storeDir));
 
+  const featureInventoryRepository: IFeatureInventoryRepository = dbClient
+    ? new PostgresFeatureInventoryRepository(dbClient)
+    : new FilesystemFeatureInventoryRepository(storeDir);
+
   const analyzeDiscoveryGapsUseCase = new AnalyzeDiscoveryGapsUseCase(
     repository,
     generationGateway
@@ -782,15 +807,77 @@ export function composeOrchestratorHttpServer(
     generateClarificationProposalsUseCase,
     reconcileDiscoveryDecisionsUseCase
   );
+  const featureInventoryPipeline = new FeatureInventoryExtractionStagePipeline(
+    repository,
+    featureInventoryRepository,
+    assembleProductContextUseCase,
+    generationGateway
+  );
   const backgroundJobWorker = new BackgroundJobWorker({
     jobRepository,
     pipelines: new Map<JobKind, IJobStagePipeline>([
       ['discovery', discoveryPipeline],
-      ['requirements-compile', discoveryPipeline]
+      ['requirements-compile', discoveryPipeline],
+      ['roadmap-planning', featureInventoryPipeline]
     ]),
     operationalLogger,
     telemetryRegistry
   });
+
+  const startFeatureExtractionUseCase = new StartFeatureInventoryExtractionUseCase(
+    repository,
+    jobRepository,
+    authorizer,
+    () => backgroundJobWorker.nudge()
+  );
+  const listFeatureExtractionRunsUseCase = new ListFeatureExtractionRunsUseCase(
+    repository,
+    featureInventoryRepository,
+    authorizer
+  );
+  const getFeatureExtractionRunUseCase = new GetFeatureExtractionRunUseCase(
+    repository,
+    featureInventoryRepository,
+    authorizer
+  );
+  const listFeaturesUseCase = new ListFeaturesUseCase(
+    repository,
+    featureInventoryRepository,
+    authorizer
+  );
+  const getFeatureUseCase = new GetFeatureUseCase(
+    repository,
+    featureInventoryRepository,
+    authorizer
+  );
+  const listFeatureRevisionsUseCase = new ListFeatureRevisionsUseCase(
+    featureInventoryRepository,
+    authorizer
+  );
+  const createManualFeatureUseCase = new CreateManualFeatureUseCase(
+    repository,
+    featureInventoryRepository,
+    authorizer
+  );
+  const editFeatureUseCase = new EditFeatureUseCase(featureInventoryRepository, authorizer);
+  const transitionFeatureLifecycleUseCase = new TransitionFeatureLifecycleUseCase(
+    featureInventoryRepository,
+    authorizer
+  );
+  const archiveFeatureUseCase = new ArchiveFeatureUseCase(featureInventoryRepository, authorizer);
+  const resolveFeatureEvidenceUseCase = new ResolveFeatureEvidenceUseCase(
+    repository,
+    featureInventoryRepository,
+    authorizer
+  );
+  const listFeatureOverlapsUseCase = new ListFeatureOverlapsUseCase(
+    featureInventoryRepository,
+    authorizer
+  );
+  const resolveFeatureOverlapUseCase = new ResolveFeatureOverlapUseCase(
+    featureInventoryRepository,
+    authorizer
+  );
 
   const discoveryUseCaseDeps = {
     jobRepository,
@@ -963,6 +1050,19 @@ export function composeOrchestratorHttpServer(
       evaluateDiscoveryReadinessUseCase,
       freezeDiscoveryBaselineUseCase,
       reopenDiscoveryScopeUseCase,
+      startFeatureExtractionUseCase,
+      listFeatureExtractionRunsUseCase,
+      getFeatureExtractionRunUseCase,
+      listFeaturesUseCase,
+      getFeatureUseCase,
+      listFeatureRevisionsUseCase,
+      createManualFeatureUseCase,
+      editFeatureUseCase,
+      transitionFeatureLifecycleUseCase,
+      archiveFeatureUseCase,
+      resolveFeatureEvidenceUseCase,
+      listFeatureOverlapsUseCase,
+      resolveFeatureOverlapUseCase,
       listBackgroundJobsUseCase,
       getBackgroundJobUseCase,
       cancelBackgroundJobUseCase,

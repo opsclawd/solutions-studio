@@ -56,7 +56,9 @@ export const JOB_RESULT_REFERENCE_KINDS = [
   'baseline',
   'projection',
   'story-set',
-  'decision-batch'
+  'decision-batch',
+  'feature-extraction-run',
+  'feature-candidate'
 ] as const;
 export type JobResultReferenceKind = (typeof JOB_RESULT_REFERENCE_KINDS)[number];
 
@@ -106,6 +108,15 @@ export interface JobCompilationConfig {
   readonly decisionIds?: readonly FounderDecisionId[];
 }
 
+export interface JobRoadmapConfig {
+  readonly operation: 'feature-inventory-extraction';
+  readonly sourceIds?: readonly SourceId[];
+  readonly excludedSourceIds?: readonly SourceId[];
+  readonly selectedSourceRevisionIds?: Readonly<Record<string, SourceRevisionId>>;
+  readonly maxChunkBytes?: number;
+  readonly forceReextract?: boolean;
+}
+
 export interface JobInputManifest {
   readonly operationType: JobKind;
   readonly scope: PlanningScope;
@@ -116,6 +127,7 @@ export interface JobInputManifest {
   readonly parametersSummary: string;
   readonly modelRuntime?: JobModelRuntime;
   readonly compilationConfig?: JobCompilationConfig;
+  readonly roadmapConfig?: JobRoadmapConfig;
 }
 
 export interface JobResultReference {
@@ -259,6 +271,7 @@ export function createJobInputManifest(input: {
   readonly parametersSummary: string;
   readonly modelRuntime?: JobModelRuntime;
   readonly compilationConfig?: JobCompilationConfig;
+  readonly roadmapConfig?: JobRoadmapConfig;
 }): JobInputManifest {
   const scope = assertNonLegacyJobScope(input.scope);
 
@@ -386,6 +399,32 @@ export function createJobInputManifest(input: {
               ? {
                   decisionIds: Object.freeze([...input.compilationConfig.decisionIds])
                 }
+              : {})
+          })
+        }
+      : {}),
+    ...(input.roadmapConfig
+      ? {
+          roadmapConfig: Object.freeze({
+            operation: input.roadmapConfig.operation,
+            ...(input.roadmapConfig.sourceIds
+              ? { sourceIds: Object.freeze([...input.roadmapConfig.sourceIds]) }
+              : {}),
+            ...(input.roadmapConfig.excludedSourceIds
+              ? { excludedSourceIds: Object.freeze([...input.roadmapConfig.excludedSourceIds]) }
+              : {}),
+            ...(input.roadmapConfig.selectedSourceRevisionIds
+              ? {
+                  selectedSourceRevisionIds: Object.freeze({
+                    ...input.roadmapConfig.selectedSourceRevisionIds
+                  })
+                }
+              : {}),
+            ...(input.roadmapConfig.maxChunkBytes !== undefined
+              ? { maxChunkBytes: input.roadmapConfig.maxChunkBytes }
+              : {}),
+            ...(input.roadmapConfig.forceReextract !== undefined
+              ? { forceReextract: input.roadmapConfig.forceReextract }
               : {})
           })
         }

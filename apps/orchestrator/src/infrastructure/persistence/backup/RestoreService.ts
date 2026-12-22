@@ -157,6 +157,10 @@ export class RestoreService {
       await tx.exec(`
         DELETE FROM backlog_export_history;
         DELETE FROM backlog_export_mappings;
+        DELETE FROM feature_overlap_candidates;
+        DELETE FROM feature_revisions;
+        DELETE FROM feature_inventory_items;
+        DELETE FROM feature_extraction_runs;
         DELETE FROM governance_approvals;
         DELETE FROM validation_runs;
         DELETE FROM evaluation_runs;
@@ -1300,6 +1304,168 @@ export class RestoreService {
             row.id
           ]);
         }
+      }
+
+      // 17. feature_extraction_runs
+      for (const row of await loadRows('feature_extraction_runs')) {
+        await tx.query(
+          `INSERT INTO feature_extraction_runs (
+             id, product_id, background_job_id, context_manifest_id, context_manifest_hash,
+             input_digest, status, chunk_count, processed_chunks,
+             omission_disclosures_json, incomplete_evidence_warnings_json, summary_json,
+             model_runtime_json, extractor_version, prompt_version,
+             created_by, created_at, updated_at, completed_at, error_message
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12,
+             $13, $14, $15,
+             $16, $17, $18, $19, $20
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.background_job_id,
+            row.context_manifest_id,
+            row.context_manifest_hash,
+            row.input_digest,
+            row.status,
+            row.chunk_count,
+            row.processed_chunks,
+            row.omission_disclosures_json,
+            row.incomplete_evidence_warnings_json,
+            row.summary_json,
+            row.model_runtime_json ?? null,
+            row.extractor_version,
+            row.prompt_version,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.completed_at ?? null,
+            row.error_message ?? null
+          ]
+        );
+      }
+
+      // 18. feature_inventory_items
+      for (const row of await loadRows('feature_inventory_items')) {
+        await tx.query(
+          `INSERT INTO feature_inventory_items (
+             id, product_id, stable_key, active_revision_id, pending_revision_id,
+             latest_revision_number, lifecycle_state, authority,
+             approved_by, approved_by_name, approved_at, approved_revision_id,
+             archived, archived_at, archived_by, archive_rationale,
+             version, created_by, created_at, updated_by, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8,
+             $9, $10, $11, $12,
+             $13, $14, $15, $16,
+             $17, $18, $19, $20, $21
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.stable_key,
+            row.active_revision_id,
+            row.pending_revision_id ?? null,
+            row.latest_revision_number,
+            row.lifecycle_state,
+            row.authority,
+            row.approved_by ?? null,
+            row.approved_by_name ?? null,
+            row.approved_at ?? null,
+            row.approved_revision_id ?? null,
+            row.archived ?? false,
+            row.archived_at ?? null,
+            row.archived_by ?? null,
+            row.archive_rationale ?? null,
+            row.version ?? 1,
+            row.created_by,
+            row.created_at,
+            row.updated_by,
+            row.updated_at
+          ]
+        );
+      }
+
+      // 19. feature_revisions
+      for (const row of await loadRows('feature_revisions')) {
+        await tx.query(
+          `INSERT INTO feature_revisions (
+             id, feature_id, product_id, revision_number, supersedes_revision_id,
+             revision_origin, authority, title, concise_outcome,
+             target_users_json, proposed_group, source_priority_json,
+             confidence, unknowns_json, evidence_json,
+             extraction_run_id, context_manifest_id, content_digest,
+             created_by, created_by_actor_type, created_at, change_summary
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12,
+             $13, $14, $15,
+             $16, $17, $18,
+             $19, $20, $21, $22
+           );`,
+          [
+            row.id,
+            row.feature_id,
+            row.product_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.revision_origin,
+            row.authority,
+            row.title,
+            row.concise_outcome,
+            row.target_users_json,
+            row.proposed_group ?? null,
+            row.source_priority_json ?? null,
+            row.confidence,
+            row.unknowns_json,
+            row.evidence_json,
+            row.extraction_run_id ?? null,
+            row.context_manifest_id ?? null,
+            row.content_digest,
+            row.created_by,
+            row.created_by_actor_type,
+            row.created_at,
+            row.change_summary ?? null
+          ]
+        );
+      }
+
+      // 20. feature_overlap_candidates
+      for (const row of await loadRows('feature_overlap_candidates')) {
+        await tx.query(
+          `INSERT INTO feature_overlap_candidates (
+             id, product_id, source_feature_id, target_feature_id,
+             relationship_kind, status, detection_source, similarity_score,
+             rationale, evidence_json, extraction_run_id, detected_at,
+             resolved_by, resolved_at, resolution_rationale
+           ) VALUES (
+             $1, $2, $3, $4,
+             $5, $6, $7, $8,
+             $9, $10, $11, $12,
+             $13, $14, $15
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.source_feature_id,
+            row.target_feature_id,
+            row.relationship_kind,
+            row.status,
+            row.detection_source,
+            row.similarity_score ?? null,
+            row.rationale,
+            row.evidence_json,
+            row.extraction_run_id ?? null,
+            row.detected_at,
+            row.resolved_by ?? null,
+            row.resolved_at ?? null,
+            row.resolution_rationale ?? null
+          ]
+        );
       }
     });
 

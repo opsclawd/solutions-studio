@@ -79,6 +79,15 @@ export const JobCompilationConfigDtoSchema = z.object({
   confirmedDesignObservations: z.array(ConfirmedDesignObservationDtoSchema).optional()
 });
 
+export const JobRoadmapConfigDtoSchema = z.object({
+  operation: z.literal('feature-inventory-extraction'),
+  sourceIds: z.array(NonEmptyIdSchema).optional(),
+  excludedSourceIds: z.array(NonEmptyIdSchema).optional(),
+  selectedSourceRevisionIds: z.record(NonEmptyIdSchema, NonEmptyIdSchema).optional(),
+  maxChunkBytes: z.number().int().min(1000).max(100_000).optional(),
+  forceReextract: z.boolean().optional()
+});
+
 export const JobInputManifestDtoSchema = z.object({
   operationType: JobKindSchema,
   scope: PlanningScopeDtoSchema,
@@ -88,7 +97,8 @@ export const JobInputManifestDtoSchema = z.object({
   inputDigest: Sha256DtoSchema,
   parametersSummary: z.string().max(MAX_JOB_PARAMETERS_SUMMARY_LENGTH),
   modelRuntime: JobModelRuntimeDtoSchema.optional(),
-  compilationConfig: JobCompilationConfigDtoSchema.optional()
+  compilationConfig: JobCompilationConfigDtoSchema.optional(),
+  roadmapConfig: JobRoadmapConfigDtoSchema.optional()
 });
 
 export const JobResultReferenceDtoSchema = z.object({

@@ -15,11 +15,13 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
   }
 
   async generate(request: GenerationRequest): Promise<GenerationResult> {
+    const isFeatureInventoryExtraction = request.prompt.includes('FEATURE_INVENTORY_EXTRACTION_V1');
     const isClarificationProposal = request.prompt.includes('CLARIFICATION_PROPOSAL_GENERATION_V1');
     const isCrossSourceAnalysis = request.prompt.includes(
       'CROSS_SOURCE_GAP_AND_CONTRADICTION_ANALYSIS_V1'
     );
     const isRequirementsCompiler =
+      !isFeatureInventoryExtraction &&
       !isClarificationProposal &&
       !isCrossSourceAnalysis &&
       request.prompt.toLowerCase().includes('requirements compiler');
@@ -49,7 +51,9 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       request.prompt.toLowerCase().includes('state diagram');
 
     let text: string;
-    if (isClarificationProposal) {
+    if (isFeatureInventoryExtraction) {
+      text = this.buildFeatureInventoryExtractionResponse(request.prompt);
+    } else if (isClarificationProposal) {
       text = this.buildClarificationProposalResponse(request.prompt);
     } else if (isCrossSourceAnalysis) {
       text = JSON.stringify({ findings: [] });
@@ -419,5 +423,81 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
     }
 
     return JSON.stringify({ requirements, findings: [] }, null, 2);
+  }
+
+  private buildFeatureInventoryExtractionResponse(prompt: string): string {
+    const blockRegex =
+      /\[BLOCK\s+sourceRevisionId="([^"]+)"\s+locator="([^"]+)"\s+heading="([^"]*)"\s+lines="[^"]*"\]\r?\n([\s\S]*?)\r?\n\[\/BLOCK\]/g;
+    const features: Array<{
+      title: string;
+      conciseOutcome: string;
+      targetUsers: string[];
+      proposedGroup?: string;
+      sourcePriority?: {
+        statedLabel: string;
+        sourceRevisionId: string;
+        locator: string;
+        sourceExcerpt: string;
+      } | null;
+      confidence: 'high' | 'medium' | 'low';
+      unknowns: string[];
+      evidence: Array<{
+        sourceRevisionId: string;
+        locator: string;
+        sourceWording: string;
+      }>;
+    }> = [];
+
+    for (const match of prompt.matchAll(blockRegex)) {
+      const sourceRevisionId = match[1]!;
+      const locator = match[2]!;
+      const heading = match[3] || 'General';
+      const body = match[4]!;
+      const lines = body
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0 && !l.startsWith('#'));
+
+      for (const line of lines) {
+        const cleaned = line.replace(/^[-*•\d.)]+\s*/, '').trim();
+        if (cleaned.length < 4) {
+          continue;
+        }
+        const priorityMatch = /\bPriority:\s*([A-Za-z0-9_-]+)/i.exec(cleaned);
+        const targetUserMatch = /\b(?:for|as\s+an?)\s+([A-Za-z][A-Za-z0-9\s-]{2,30})/i.exec(
+          cleaned
+        );
+        const isSparse = cleaned.split(/\s+/).length < 5;
+        const titleBase = cleaned.replace(/[.\s]*\bPriority:\s*[A-Za-z0-9_-]+/gi, '').trim();
+        const title = titleBase.length > 80 ? `${titleBase.slice(0, 77).trim()}...` : titleBase;
+        features.push({
+          title,
+          conciseOutcome: cleaned,
+          targetUsers: targetUserMatch ? [targetUserMatch[1]!.trim()] : [],
+          proposedGroup: heading !== 'Document' ? heading : undefined,
+          sourcePriority: priorityMatch
+            ? {
+                statedLabel: priorityMatch[1]!,
+                sourceRevisionId,
+                locator,
+                sourceExcerpt: cleaned
+              }
+            : null,
+          confidence: isSparse ? 'low' : 'medium',
+          unknowns: isSparse
+            ? ['Sparse wish list item; scope and target users need clarification']
+            : [],
+          evidence: [
+            {
+              sourceRevisionId,
+              locator,
+              sourceWording: cleaned
+            }
+          ]
+        });
+      }
+    }
+
+    return JSON.stringify({ features, overlaps: [], warnings: [] }, null, 2);
   }
 }
