@@ -19,9 +19,7 @@ test.describe('Founder Roadmap Review, Approval, and Initiative Selection (#138)
     const regRepoForm = page.getByTestId('register-repository-form');
     await regRepoForm.locator('input').nth(0).fill(`org/roadmap-${suffix}`);
     await regRepoForm.getByRole('button', { name: 'Register Repository' }).click();
-    await expect(page.getByTestId('registered-repository-list')).toContainText(
-      `org/roadmap-${suffix}`
-    );
+    await expect(page.getByTestId('repository-list')).toContainText(`org/roadmap-${suffix}`);
 
     // 2. Open Roadmap workspace
     await page.getByTestId('open-product-roadmap').click();
@@ -123,9 +121,7 @@ test.describe('Founder Roadmap Review, Approval, and Initiative Selection (#138)
     const regRepoForm = page.getByTestId('register-repository-form');
     await regRepoForm.locator('input').nth(0).fill(`org/direct-${suffix}`);
     await regRepoForm.getByRole('button', { name: 'Register Repository' }).click();
-    await expect(page.getByTestId('registered-repository-list')).toContainText(
-      `org/direct-${suffix}`
-    );
+    await expect(page.getByTestId('repository-list')).toContainText(`org/direct-${suffix}`);
 
     await page.getByTestId('open-direct-epic-modal').click();
     await expect(page.getByTestId('direct-epic-modal')).toBeVisible();
