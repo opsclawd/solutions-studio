@@ -161,6 +161,25 @@ import { RoadmapPlanningStagePipeline } from '../application/jobs/RoadmapPlannin
 import type { IRoadmapRepository } from '../application/ports/persistence/IRoadmapRepository.js';
 import { PostgresRoadmapRepository } from '../infrastructure/persistence/postgres/PostgresRoadmapRepository.js';
 import { FilesystemRoadmapRepository } from '../infrastructure/persistence/filesystem/FilesystemRoadmapRepository.js';
+import type { IArchitecturePolicyRepository } from '../application/ports/persistence/IArchitecturePolicyRepository.js';
+import { PostgresArchitecturePolicyRepository } from '../infrastructure/persistence/postgres/PostgresArchitecturePolicyRepository.js';
+import { FilesystemArchitecturePolicyRepository } from '../infrastructure/persistence/filesystem/FilesystemArchitecturePolicyRepository.js';
+import {
+  ApproveArchitecturePolicyExceptionUseCase,
+  ApproveArchitecturePolicyRevisionUseCase,
+  ArchiveArchitecturePolicyUseCase,
+  CreateArchitecturePolicyExceptionUseCase,
+  CreateArchitecturePolicyRevisionUseCase,
+  CreateArchitecturePolicyUseCase,
+  GetArchitecturePolicyUseCase,
+  ListArchitecturePoliciesUseCase,
+  ListArchitecturePolicyProfilesUseCase,
+  ProposePreserveExistingArchitecturePolicyUseCase,
+  RaiseArchitecturePolicyDecisionProposalUseCase,
+  ResolveArchitecturePolicyDecisionUseCase,
+  ResolveEffectiveArchitecturePolicyUseCase,
+  RevokeArchitecturePolicyExceptionUseCase
+} from '../application/use-cases/architecture-policy/index.js';
 import { RoadmapGenerationStagePipeline } from '../application/jobs/RoadmapGenerationStagePipeline.js';
 import {
   ApproveRoadmapRevisionUseCase,
@@ -442,6 +461,21 @@ export interface ComposedHttpServer {
   readonly compileEpicBehavioralSpecUseCase: CompileEpicBehavioralSpecUseCase;
   readonly getEpicBehavioralSpecUseCase: GetEpicBehavioralSpecUseCase;
   readonly approveEpicBehavioralSpecUseCase: ApproveEpicBehavioralSpecUseCase;
+  readonly architecturePolicyRepository: IArchitecturePolicyRepository;
+  readonly listArchitecturePolicyProfilesUseCase: ListArchitecturePolicyProfilesUseCase;
+  readonly listArchitecturePoliciesUseCase: ListArchitecturePoliciesUseCase;
+  readonly getArchitecturePolicyUseCase: GetArchitecturePolicyUseCase;
+  readonly createArchitecturePolicyUseCase: CreateArchitecturePolicyUseCase;
+  readonly proposePreserveExistingArchitecturePolicyUseCase: ProposePreserveExistingArchitecturePolicyUseCase;
+  readonly createArchitecturePolicyRevisionUseCase: CreateArchitecturePolicyRevisionUseCase;
+  readonly approveArchitecturePolicyRevisionUseCase: ApproveArchitecturePolicyRevisionUseCase;
+  readonly archiveArchitecturePolicyUseCase: ArchiveArchitecturePolicyUseCase;
+  readonly createArchitecturePolicyExceptionUseCase: CreateArchitecturePolicyExceptionUseCase;
+  readonly approveArchitecturePolicyExceptionUseCase: ApproveArchitecturePolicyExceptionUseCase;
+  readonly revokeArchitecturePolicyExceptionUseCase: RevokeArchitecturePolicyExceptionUseCase;
+  readonly resolveEffectiveArchitecturePolicyUseCase: ResolveEffectiveArchitecturePolicyUseCase;
+  readonly raiseArchitecturePolicyDecisionProposalUseCase: RaiseArchitecturePolicyDecisionProposalUseCase;
+  readonly resolveArchitecturePolicyDecisionUseCase: ResolveArchitecturePolicyDecisionUseCase;
 }
 
 export function composeOrchestratorHttpServer(
@@ -832,19 +866,30 @@ export function composeOrchestratorHttpServer(
   const archiveDesignArtifactUseCase = new ArchiveDesignArtifactUseCase(repository);
   const getDesignContextUseCase = new GetDesignContextUseCase(repository);
 
+  const dbClient: ISqlDatabaseClient | undefined =
+    options.dbClient ??
+    ('db' in repository && repository.db ? (repository.db as ISqlDatabaseClient) : undefined);
+
+  const architecturePolicyRepository: IArchitecturePolicyRepository = dbClient
+    ? new PostgresArchitecturePolicyRepository(dbClient)
+    : new FilesystemArchitecturePolicyRepository(storeDir);
+
   const contextRelevanceAdvisor = generationGateway
     ? new GenerationContextRelevanceAdvisor(generationGateway)
     : undefined;
   const assembleProductContextUseCase = new AssembleProductContextUseCase(
     repository,
-    contextRelevanceAdvisor
+    contextRelevanceAdvisor,
+    architecturePolicyRepository
   );
-  const listContextManifestsUseCase = new ListContextManifestsUseCase(repository);
-  const getContextManifestUseCase = new GetContextManifestUseCase(repository);
-
-  const dbClient: ISqlDatabaseClient | undefined =
-    options.dbClient ??
-    ('db' in repository && repository.db ? (repository.db as ISqlDatabaseClient) : undefined);
+  const listContextManifestsUseCase = new ListContextManifestsUseCase(
+    repository,
+    architecturePolicyRepository
+  );
+  const getContextManifestUseCase = new GetContextManifestUseCase(
+    repository,
+    architecturePolicyRepository
+  );
   const objectStore: IObjectStore | undefined =
     options.objectStore ??
     ('objectStore' in repository && repository.objectStore
@@ -982,6 +1027,7 @@ export function composeOrchestratorHttpServer(
   const epicCompilationPipeline = new EpicCompilationStagePipeline({
     epicCompilationRepo: epicCompilationRepository,
     requirementsRepo: repository,
+    architecturePolicyRepo: architecturePolicyRepository,
     jobRepo: jobRepository,
     compileEpicBehavioralSpecUseCase,
     getAuthorityBundleUseCase,
@@ -1006,20 +1052,23 @@ export function composeOrchestratorHttpServer(
     epicCompilationRepository,
     roadmapRepository,
     authorizer,
-    backgroundJobWorker
+    backgroundJobWorker,
+    architecturePolicyRepository
   );
   const getEpicCompilationCandidateUseCase = new GetEpicCompilationCandidateUseCase(
     epicCompilationRepository,
     jobRepository,
     repository,
     getEngineeringHandoffBundleUseCase,
-    authorizer
+    authorizer,
+    architecturePolicyRepository
   );
   const refreshAndResumeEpicCompilationUseCase = new RefreshAndResumeEpicCompilationUseCase(
     repository,
     epicCompilationRepository,
     authorizer,
-    backgroundJobWorker
+    backgroundJobWorker,
+    architecturePolicyRepository
   );
   const cancelEpicCompilationUseCase = new CancelEpicCompilationUseCase(
     epicCompilationRepository,
@@ -1353,7 +1402,54 @@ export function composeOrchestratorHttpServer(
   });
   const listDiscoveryProposalsUseCase = new ListDiscoveryProposalsUseCase(discoveryUseCaseDeps);
   const getDiscoveryProposalUseCase = new GetDiscoveryProposalUseCase(discoveryUseCaseDeps);
-  const founderDecisionDeps = { ...discoveryUseCaseDeps, authorizer };
+  const founderDecisionDeps = {
+    ...discoveryUseCaseDeps,
+    authorizer,
+    architecturePolicyRepository
+  };
+  const architecturePolicyDeps = {
+    architecturePolicyRepo: architecturePolicyRepository,
+    requirementsRepo: repository,
+    authorizer
+  };
+  const listArchitecturePolicyProfilesUseCase = new ListArchitecturePolicyProfilesUseCase(
+    authorizer
+  );
+  const listArchitecturePoliciesUseCase = new ListArchitecturePoliciesUseCase(
+    architecturePolicyDeps
+  );
+  const getArchitecturePolicyUseCase = new GetArchitecturePolicyUseCase(architecturePolicyDeps);
+  const createArchitecturePolicyUseCase = new CreateArchitecturePolicyUseCase(
+    architecturePolicyDeps
+  );
+  const proposePreserveExistingArchitecturePolicyUseCase =
+    new ProposePreserveExistingArchitecturePolicyUseCase(architecturePolicyDeps);
+  const createArchitecturePolicyRevisionUseCase = new CreateArchitecturePolicyRevisionUseCase(
+    architecturePolicyDeps
+  );
+  const approveArchitecturePolicyRevisionUseCase = new ApproveArchitecturePolicyRevisionUseCase(
+    architecturePolicyDeps
+  );
+  const archiveArchitecturePolicyUseCase = new ArchiveArchitecturePolicyUseCase(
+    architecturePolicyDeps
+  );
+  const createArchitecturePolicyExceptionUseCase = new CreateArchitecturePolicyExceptionUseCase(
+    architecturePolicyDeps
+  );
+  const approveArchitecturePolicyExceptionUseCase = new ApproveArchitecturePolicyExceptionUseCase(
+    architecturePolicyDeps
+  );
+  const revokeArchitecturePolicyExceptionUseCase = new RevokeArchitecturePolicyExceptionUseCase(
+    architecturePolicyDeps
+  );
+  const resolveEffectiveArchitecturePolicyUseCase = new ResolveEffectiveArchitecturePolicyUseCase(
+    architecturePolicyDeps
+  );
+  const raiseArchitecturePolicyDecisionProposalUseCase =
+    new RaiseArchitecturePolicyDecisionProposalUseCase(architecturePolicyDeps);
+  const resolveArchitecturePolicyDecisionUseCase = new ResolveArchitecturePolicyDecisionUseCase(
+    architecturePolicyDeps
+  );
   const recordFounderDecisionUseCase = new RecordFounderDecisionUseCase(founderDecisionDeps);
   const previewBulkFounderDecisionsUseCase = new PreviewBulkFounderDecisionsUseCase(
     founderDecisionDeps
@@ -1567,7 +1663,21 @@ export function composeOrchestratorHttpServer(
       retryEpicCompilationUseCase,
       compileEpicBehavioralSpecUseCase,
       getEpicBehavioralSpecUseCase,
-      approveEpicBehavioralSpecUseCase
+      approveEpicBehavioralSpecUseCase,
+      listArchitecturePolicyProfilesUseCase,
+      listArchitecturePoliciesUseCase,
+      getArchitecturePolicyUseCase,
+      createArchitecturePolicyUseCase,
+      proposePreserveExistingArchitecturePolicyUseCase,
+      createArchitecturePolicyRevisionUseCase,
+      approveArchitecturePolicyRevisionUseCase,
+      archiveArchitecturePolicyUseCase,
+      createArchitecturePolicyExceptionUseCase,
+      approveArchitecturePolicyExceptionUseCase,
+      revokeArchitecturePolicyExceptionUseCase,
+      resolveEffectiveArchitecturePolicyUseCase,
+      raiseArchitecturePolicyDecisionProposalUseCase,
+      resolveArchitecturePolicyDecisionUseCase
     },
     options.fastifyOptions
   );
@@ -1689,7 +1799,22 @@ export function composeOrchestratorHttpServer(
     retryEpicCompilationUseCase,
     compileEpicBehavioralSpecUseCase,
     getEpicBehavioralSpecUseCase,
-    approveEpicBehavioralSpecUseCase
+    approveEpicBehavioralSpecUseCase,
+    architecturePolicyRepository,
+    listArchitecturePolicyProfilesUseCase,
+    listArchitecturePoliciesUseCase,
+    getArchitecturePolicyUseCase,
+    createArchitecturePolicyUseCase,
+    proposePreserveExistingArchitecturePolicyUseCase,
+    createArchitecturePolicyRevisionUseCase,
+    approveArchitecturePolicyRevisionUseCase,
+    archiveArchitecturePolicyUseCase,
+    createArchitecturePolicyExceptionUseCase,
+    approveArchitecturePolicyExceptionUseCase,
+    revokeArchitecturePolicyExceptionUseCase,
+    resolveEffectiveArchitecturePolicyUseCase,
+    raiseArchitecturePolicyDecisionProposalUseCase,
+    resolveArchitecturePolicyDecisionUseCase
   };
 }
 

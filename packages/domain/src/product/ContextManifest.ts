@@ -57,6 +57,18 @@ import type {
 } from './DesignArtifact.js';
 import { DEFAULT_VISUAL_INSPECTION_DISCLOSURE } from './DesignArtifact.js';
 import type { DesignArtifactKind, DesignEvidenceMimeType } from './DesignEvidence.js';
+import type {
+  ArchitecturePolicyExceptionId,
+  ArchitecturePolicyId,
+  ArchitecturePolicyProfileKind,
+  ArchitecturePolicyRevisionId,
+  ArchitectureObservedEvidenceRef
+} from '../architecture-policy/index.js';
+import {
+  createArchitecturePolicyExceptionId,
+  createArchitecturePolicyId,
+  createArchitecturePolicyRevisionId
+} from '../architecture-policy/index.js';
 
 const SHA256_LOWERCASE_REGEX = /^[0-9a-f]{64}$/;
 
@@ -253,6 +265,29 @@ export interface ContextTruncationEntry {
   readonly rationale: string;
 }
 
+export interface ContextArchitecturePolicyExceptionPin {
+  readonly exceptionId: ArchitecturePolicyExceptionId;
+  readonly scopeKind: 'repository' | 'initiative';
+  readonly exceptionDigest: string;
+  readonly approvedBy: ActorId;
+  readonly approvedAt: Instant;
+  readonly expiresAt?: Instant;
+}
+
+export interface ContextArchitecturePolicyPin {
+  readonly policyId: ArchitecturePolicyId;
+  readonly policyRevisionId: ArchitecturePolicyRevisionId;
+  readonly revisionNumber: number;
+  readonly policyDigest: string;
+  readonly effectivePolicyDigest: string;
+  readonly profileKind: ArchitecturePolicyProfileKind;
+  readonly authorityClassification: 'founder-approved-policy';
+  readonly approvedBy: ActorId;
+  readonly approvedAt: Instant;
+  readonly approvedExceptions: readonly ContextArchitecturePolicyExceptionPin[];
+  readonly observedRepositoryConventions?: ArchitectureObservedEvidenceRef;
+}
+
 export interface ContextManifest {
   readonly id: ContextManifestId;
   readonly productId: ProductId;
@@ -270,6 +305,7 @@ export interface ContextManifest {
   readonly sources: readonly ContextSourceEntry[];
   readonly repositorySnapshot?: ContextRepositorySnapshotPin;
   readonly designContext: ContextDesignPin;
+  readonly architecturePolicy?: ContextArchitecturePolicyPin;
   readonly exclusions: readonly ContextExclusionEntry[];
   readonly truncations: readonly ContextTruncationEntry[];
 }
@@ -305,6 +341,10 @@ export interface ContextManifestStalenessReport {
       readonly reasons: readonly (DesignStaleReason | 'NEW_DESIGN_ARTIFACT_AVAILABLE')[];
       readonly message: string;
     }[];
+  };
+  readonly architecturePolicyStaleness?: {
+    readonly isStale: boolean;
+    readonly reasons: readonly string[];
   };
 }
 
@@ -408,6 +448,7 @@ export interface CreateContextManifestProps {
   readonly sources: readonly ContextSourceEntry[];
   readonly repositorySnapshot?: ContextRepositorySnapshotPin;
   readonly designContext: ContextDesignPin;
+  readonly architecturePolicy?: ContextArchitecturePolicyPin;
   readonly exclusions: readonly ContextExclusionEntry[];
   readonly truncations: readonly ContextTruncationEntry[];
 }
@@ -424,6 +465,7 @@ export function buildCanonicalContextHashInput(props: {
   readonly sources: readonly ContextSourceEntry[];
   readonly repositorySnapshot?: ContextRepositorySnapshotPin;
   readonly designContext: ContextDesignPin;
+  readonly architecturePolicy?: ContextArchitecturePolicyPin;
   readonly exclusions: readonly ContextExclusionEntry[];
   readonly truncations: readonly ContextTruncationEntry[];
 }): string {
@@ -508,6 +550,23 @@ export function buildCanonicalContextHashInput(props: {
             }))
         }))
     },
+    ...(props.architecturePolicy !== undefined
+      ? {
+          architecturePolicy: {
+            policyId: props.architecturePolicy.policyId,
+            policyRevisionId: props.architecturePolicy.policyRevisionId,
+            revisionNumber: props.architecturePolicy.revisionNumber,
+            policyDigest: props.architecturePolicy.policyDigest,
+            effectivePolicyDigest: props.architecturePolicy.effectivePolicyDigest,
+            approvedExceptions: [...props.architecturePolicy.approvedExceptions]
+              .sort((a, b) => a.exceptionId.localeCompare(b.exceptionId))
+              .map((e) => ({
+                exceptionId: e.exceptionId,
+                exceptionDigest: e.exceptionDigest
+              }))
+          }
+        }
+      : {}),
     exclusions: [...props.exclusions]
       .map((e) => ({
         itemKind: e.itemKind,
@@ -776,6 +835,25 @@ export function createContextManifest(props: CreateContextManifestProps): Contex
       pinnedArtifacts: Object.freeze(dc.pinnedArtifacts.map((p) => Object.freeze({ ...p }))),
       conflicts: Object.freeze(dc.conflicts.map((c) => Object.freeze({ ...c })))
     }),
+    ...(props.architecturePolicy
+      ? {
+          architecturePolicy: Object.freeze({
+            ...props.architecturePolicy,
+            policyId: createArchitecturePolicyId(props.architecturePolicy.policyId),
+            policyRevisionId: createArchitecturePolicyRevisionId(
+              props.architecturePolicy.policyRevisionId
+            ),
+            approvedExceptions: Object.freeze(
+              props.architecturePolicy.approvedExceptions.map((exc) =>
+                Object.freeze({
+                  ...exc,
+                  exceptionId: createArchitecturePolicyExceptionId(exc.exceptionId)
+                })
+              )
+            )
+          })
+        }
+      : {}),
     exclusions: Object.freeze(props.exclusions.map((e) => Object.freeze({ ...e }))),
     truncations: Object.freeze(props.truncations.map((t) => Object.freeze({ ...t })))
   });
@@ -793,6 +871,10 @@ export function evaluateContextManifestStaleness(params: {
     DesignArtifactRevisionId,
     DesignArtifactRevision
   >;
+  readonly architecturePolicyStaleness?: {
+    readonly isStale: boolean;
+    readonly reasons: readonly string[];
+  };
 }): ContextManifestStalenessReport {
   const staleSources: ContextManifestStalenessReport['staleSources'][number][] = [];
 
@@ -968,7 +1050,10 @@ export function evaluateContextManifestStaleness(params: {
   }
 
   const isStale =
-    staleSources.length > 0 || (repositoryStaleness?.isStale ?? false) || designDetails.length > 0;
+    staleSources.length > 0 ||
+    (repositoryStaleness?.isStale ?? false) ||
+    designDetails.length > 0 ||
+    (params.architecturePolicyStaleness?.isStale ?? false);
 
   return Object.freeze({
     isStale,
@@ -978,7 +1063,15 @@ export function evaluateContextManifestStaleness(params: {
       isStale: designDetails.length > 0,
       reasons: Object.freeze([...designReasonSet]),
       details: Object.freeze(designDetails)
-    })
+    }),
+    ...(params.architecturePolicyStaleness
+      ? {
+          architecturePolicyStaleness: Object.freeze({
+            isStale: params.architecturePolicyStaleness.isStale,
+            reasons: Object.freeze([...params.architecturePolicyStaleness.reasons])
+          })
+        }
+      : {})
   });
 }
 

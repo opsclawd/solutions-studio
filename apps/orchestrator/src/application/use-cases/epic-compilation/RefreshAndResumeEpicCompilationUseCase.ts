@@ -23,10 +23,12 @@ import {
 } from '@solutions-studio/domain';
 import type { BackgroundJobWorker } from '../../jobs/BackgroundJobWorker.js';
 import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
+import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
 import { UnknownRepositoryError } from '../product/RepositoryErrors.js';
 import {
+  resolveArchitecturePolicyRefForCompilation,
   resolveBaselineAndPinnedRefs,
   resolveDesignBranchConfig,
   resolveExecutionTarget
@@ -63,7 +65,8 @@ export class RefreshAndResumeEpicCompilationUseCase {
     private readonly requirementsRepo: IRequirementsRepository,
     private readonly epicCompilationRepo: IEpicCompilationRepository,
     private readonly authz: IAuthorizationPolicy,
-    private readonly worker?: BackgroundJobWorker
+    private readonly worker?: BackgroundJobWorker,
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
   ) {}
 
   async execute(
@@ -209,6 +212,15 @@ export class RefreshAndResumeEpicCompilationUseCase {
           ? prevManifest.pauseForBootstrapEvidence
           : false;
 
+    const resolvedPolicyRef = await resolveArchitecturePolicyRefForCompilation({
+      architecturePolicyRepo: this.architecturePolicyRepo,
+      productId,
+      initiativeId,
+      target: nextTarget,
+      explicitRef: input.architecturePolicyRef,
+      now
+    });
+
     const nextManifest = createEpicCompilationInputManifest({
       productId,
       initiativeId,
@@ -236,9 +248,9 @@ export class RefreshAndResumeEpicCompilationUseCase {
       pinnedSourceRevisions: baselineData.pinnedSourceRevisions,
       pinnedDecisionRevisions: baselineData.pinnedDecisionRevisions,
       designBranch: nextDesignBranch,
-      ...((input.architecturePolicyRef ?? prevManifest.architecturePolicyRef)
+      ...((resolvedPolicyRef ?? prevManifest.architecturePolicyRef)
         ? {
-            architecturePolicyRef: input.architecturePolicyRef ?? prevManifest.architecturePolicyRef
+            architecturePolicyRef: resolvedPolicyRef ?? prevManifest.architecturePolicyRef
           }
         : {}),
       ...(nextPauseForBootstrap !== undefined

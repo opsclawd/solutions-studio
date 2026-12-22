@@ -1,10 +1,17 @@
 import { createHash } from 'node:crypto';
 import {
+  ArchitecturePolicyCompatibilityError,
+  ArchitecturePolicyInvalidStateError,
+  createArchitecturePolicyRevisionId,
   createEpicCompilationTarget,
+  evaluateArchitecturePolicyStaleness,
   evaluateEpicCompilationReadiness,
   InvalidEpicCompilationTargetError,
   isBlockingCandidateFinding,
+  resolveEffectiveArchitecturePolicy,
   resolveRegisteredExecutionTarget,
+  type ArchitecturePolicyRef,
+  type ArchitectureTargetMode,
   type EpicCompilationCandidate,
   type EpicCompilationInputManifest,
   type EpicCompilationReadinessReport,
@@ -19,6 +26,7 @@ import {
   type RegisteredRepositoryId,
   type RequirementsBaselineId
 } from '@solutions-studio/domain';
+import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
 import type { IBackgroundJobRepository } from '../../ports/persistence/IBackgroundJobRepository.js';
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
@@ -239,11 +247,206 @@ export async function resolveDesignBranchConfig(input: {
   };
 }
 
+export async function resolveArchitecturePolicyRefForCompilation(input: {
+  readonly architecturePolicyRepo: IArchitecturePolicyRepository | undefined;
+  readonly productId: ProductId;
+  readonly initiativeId: InitiativeId;
+  readonly target: EpicCompilationTarget;
+  readonly explicitRef?: ArchitecturePolicyRef;
+  readonly now: Instant;
+}): Promise<ArchitecturePolicyRef | undefined> {
+  if (!input.architecturePolicyRepo) {
+    return input.explicitRef;
+  }
+
+  const targetMode: ArchitectureTargetMode =
+    input.target.mode === 'greenfield-planning-only' ? 'greenfield' : 'brownfield';
+  const repositoryId = input.target.repositoryId;
+
+  const activePolicy = await input.architecturePolicyRepo.findActivePolicyForProduct(
+    input.productId
+  );
+  const [revisions, exceptions] = activePolicy
+    ? await Promise.all([
+        input.architecturePolicyRepo.listRevisionsForPolicy(input.productId, activePolicy.id),
+        input.architecturePolicyRepo.listExceptionsForPolicy(input.productId, activePolicy.id)
+      ])
+    : [[], []];
+
+  const live = resolveEffectiveArchitecturePolicy({
+    productId: input.productId,
+    target: {
+      mode: targetMode,
+      ...(repositoryId ? { repositoryId } : {})
+    },
+    initiativeId: input.initiativeId,
+    policy: activePolicy,
+    revisions,
+    exceptions,
+    now: input.now
+  });
+
+  if (input.explicitRef) {
+    if (live.status !== 'resolved' || !live.basePolicy || !live.effectivePolicyDigest) {
+      throw new ArchitecturePolicyInvalidStateError(
+        live.blockers[0]?.message ??
+          `Cannot pin architecture policy revision '${input.explicitRef.policyRevisionId}': no resolved active policy for product '${input.productId}'`
+      );
+    }
+    if (
+      live.basePolicy.policyRevisionId !== input.explicitRef.policyRevisionId ||
+      live.basePolicy.policyDigest !== input.explicitRef.policyDigest
+    ) {
+      throw new ArchitecturePolicyCompatibilityError(
+        `Supplied architecturePolicyRef '${input.explicitRef.policyRevisionId}' (${input.explicitRef.policyDigest.slice(0, 8)}) does not match active approved policy revision '${live.basePolicy.policyRevisionId}' (${live.basePolicy.policyDigest.slice(0, 8)}) for product '${input.productId}'.`
+      );
+    }
+    return {
+      policyId: live.basePolicy.policyId,
+      policyRevisionId: live.basePolicy.policyRevisionId,
+      revisionNumber: live.basePolicy.revisionNumber,
+      policyDigest: live.basePolicy.policyDigest,
+      effectivePolicyDigest: live.effectivePolicyDigest,
+      profileKind: live.basePolicy.profileKind,
+      approvedExceptionRefs: live.appliedExceptions.map((e) => ({
+        exceptionId: e.exceptionId,
+        exceptionDigest: e.exceptionDigest
+      }))
+    };
+  }
+
+  if (live.status !== 'resolved' || !live.basePolicy || !live.effectivePolicyDigest) {
+    return undefined;
+  }
+
+  return {
+    policyId: live.basePolicy.policyId,
+    policyRevisionId: live.basePolicy.policyRevisionId,
+    revisionNumber: live.basePolicy.revisionNumber,
+    policyDigest: live.basePolicy.policyDigest,
+    effectivePolicyDigest: live.effectivePolicyDigest,
+    profileKind: live.basePolicy.profileKind,
+    approvedExceptionRefs: live.appliedExceptions.map((e) => ({
+      exceptionId: e.exceptionId,
+      exceptionDigest: e.exceptionDigest
+    }))
+  };
+}
+
+export async function computeArchitecturePolicyReadinessState(input: {
+  readonly architecturePolicyRepo: IArchitecturePolicyRepository;
+  readonly productId: ProductId;
+  readonly initiativeId: InitiativeId;
+  readonly target: EpicCompilationTarget;
+  readonly pinnedRef?: ArchitecturePolicyRef;
+  readonly now: Instant;
+}): Promise<{
+  readonly hasApprovedPolicy: boolean;
+  readonly isApplicable?: boolean;
+  readonly isStale?: boolean;
+  readonly staleReasons?: readonly string[];
+  readonly hasConflict?: boolean;
+  readonly conflictMessages?: readonly string[];
+  readonly hasInvalidOrStaleException?: boolean;
+  readonly exceptionMessages?: readonly string[];
+  readonly inapplicableMessages?: readonly string[];
+}> {
+  const targetMode: ArchitectureTargetMode =
+    input.target.mode === 'greenfield-planning-only' ? 'greenfield' : 'brownfield';
+  const repositoryId = input.target.repositoryId;
+
+  const activePolicy = await input.architecturePolicyRepo.findActivePolicyForProduct(
+    input.productId
+  );
+  const [revisions, exceptions] = activePolicy
+    ? await Promise.all([
+        input.architecturePolicyRepo.listRevisionsForPolicy(input.productId, activePolicy.id),
+        input.architecturePolicyRepo.listExceptionsForPolicy(input.productId, activePolicy.id)
+      ])
+    : [[], []];
+
+  const live = resolveEffectiveArchitecturePolicy({
+    productId: input.productId,
+    target: {
+      mode: targetMode,
+      ...(repositoryId ? { repositoryId } : {})
+    },
+    initiativeId: input.initiativeId,
+    policy: activePolicy,
+    revisions,
+    exceptions,
+    now: input.now
+  });
+
+  if (live.status === 'missing-approval') {
+    return {
+      hasApprovedPolicy: false,
+      ...(input.pinnedRef
+        ? {
+            isStale: true,
+            staleReasons: [
+              `Pinned architecture policy '${input.pinnedRef.policyRevisionId}' is no longer active or approved.`
+            ]
+          }
+        : {})
+    };
+  }
+
+  const inapplicableMessages = live.blockers
+    .filter((b) => b.code === 'INAPPLICABLE_ARCHITECTURE_POLICY')
+    .map((b) => b.message);
+  const exceptionMessages = live.blockers
+    .filter((b) => b.code === 'INVALID_OR_STALE_POLICY_EXCEPTION')
+    .map((b) => b.message);
+  const conflictMessages = live.blockers
+    .filter((b) => b.code === 'ARCHITECTURE_POLICY_CONFLICT')
+    .map((b) => b.message);
+
+  let isStale = false;
+  let staleReasons: readonly string[] = [];
+  if (live.status === 'resolved') {
+    if (!input.pinnedRef) {
+      isStale = true;
+      staleReasons = [
+        `Candidate input manifest does not pin the active approved architecture policy revision '${live.basePolicy?.policyRevisionId ?? 'unknown'}' and must be refreshed.`
+      ];
+    } else {
+      const staleness = evaluateArchitecturePolicyStaleness(
+        {
+          policyRevisionId: createArchitecturePolicyRevisionId(input.pinnedRef.policyRevisionId),
+          policyDigest: input.pinnedRef.policyDigest,
+          effectivePolicyDigest: input.pinnedRef.effectivePolicyDigest,
+          approvedExceptionRefs: input.pinnedRef.approvedExceptionRefs?.map((e) => ({
+            exceptionId: e.exceptionId as never,
+            exceptionDigest: e.exceptionDigest
+          }))
+        },
+        live
+      );
+      isStale = staleness.stale;
+      staleReasons = staleness.reasons;
+    }
+  }
+
+  return {
+    hasApprovedPolicy: true,
+    isApplicable: inapplicableMessages.length === 0,
+    ...(inapplicableMessages.length > 0 ? { inapplicableMessages } : {}),
+    isStale,
+    ...(staleReasons.length > 0 ? { staleReasons } : {}),
+    hasInvalidOrStaleException: exceptionMessages.length > 0,
+    ...(exceptionMessages.length > 0 ? { exceptionMessages } : {}),
+    hasConflict: conflictMessages.length > 0,
+    ...(conflictMessages.length > 0 ? { conflictMessages } : {})
+  };
+}
+
 export async function evaluateLiveCandidateReadiness(input: {
   readonly candidate: EpicCompilationCandidate;
   readonly requirementsRepo: IRequirementsRepository;
   readonly epicCompilationRepo?: IEpicCompilationRepository;
   readonly jobRepo?: IBackgroundJobRepository;
+  readonly architecturePolicyRepo?: IArchitecturePolicyRepository;
   readonly getEngineeringHandoffBundleUseCase?: GetEngineeringHandoffBundleUseCase;
   readonly now: Instant;
 }): Promise<EpicCompilationReadinessReport> {
@@ -431,6 +634,17 @@ export async function evaluateLiveCandidateReadiness(input: {
     }
   }
 
+  const architecturePolicyState = input.architecturePolicyRepo
+    ? await computeArchitecturePolicyReadinessState({
+        architecturePolicyRepo: input.architecturePolicyRepo,
+        productId: candidate.productId,
+        initiativeId: candidate.initiativeId,
+        target: manifest.target,
+        pinnedRef: manifest.architecturePolicyRef,
+        now: input.now
+      })
+    : undefined;
+
   return evaluateEpicCompilationReadiness({
     inputManifest: manifest,
     stages: candidate.stages,
@@ -440,6 +654,7 @@ export async function evaluateLiveCandidateReadiness(input: {
     ...(staleDesignRevisionIds.length > 0 ? { staleDesignRevisionIds } : {}),
     ...(handoffBundleCheck ? { handoffBundleCheck } : {}),
     ...(behavioralSpecState ? { behavioralSpecState } : {}),
+    ...(architecturePolicyState ? { architecturePolicyState } : {}),
     evaluatedAt: input.now
   });
 }

@@ -80,7 +80,15 @@ import {
   EpicCompilationCandidateNotFoundError,
   EpicCompilationInvalidStateError,
   InitiativeSelectionConflictError,
-  InvalidEpicCompilationTargetError
+  InvalidEpicCompilationTargetError,
+  ArchitecturePolicyNotFoundError,
+  ArchitecturePolicyRevisionNotFoundError,
+  ArchitecturePolicyExceptionNotFoundError,
+  ArchitecturePolicyInvalidStateError,
+  ArchitecturePolicyImmutabilityError,
+  ArchitecturePolicyCompatibilityError,
+  ArchitecturePolicyConflictError,
+  StaleArchitecturePolicyExceptionError
 } from '@solutions-studio/domain';
 import {
   BusinessGoalNotFoundError,
@@ -2220,6 +2228,70 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 403,
       body: { code: 'EPIC_BEHAVIORAL_SPEC_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof ArchitecturePolicyNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'ARCHITECTURE_POLICY_NOT_FOUND',
+        message: error.message,
+        details: { policyId: error.policyId, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof ArchitecturePolicyRevisionNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'ARCHITECTURE_POLICY_REVISION_NOT_FOUND',
+        message: error.message,
+        details: { revisionId: error.revisionId, policyId: error.policyId }
+      }
+    };
+  }
+  if (error instanceof ArchitecturePolicyExceptionNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'ARCHITECTURE_POLICY_EXCEPTION_NOT_FOUND',
+        message: error.message,
+        details: { exceptionId: error.exceptionId, policyId: error.policyId }
+      }
+    };
+  }
+  if (error instanceof ArchitecturePolicyInvalidStateError) {
+    return {
+      statusCode: 409,
+      body: { code: 'ARCHITECTURE_POLICY_INVALID_STATE', message: error.message }
+    };
+  }
+  if (error instanceof ArchitecturePolicyImmutabilityError) {
+    return {
+      statusCode: 409,
+      body: { code: 'ARCHITECTURE_POLICY_IMMUTABILITY_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof ArchitecturePolicyCompatibilityError) {
+    return {
+      statusCode: 422,
+      body: { code: 'ARCHITECTURE_POLICY_COMPATIBILITY_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof ArchitecturePolicyConflictError) {
+    return {
+      statusCode: 409,
+      body: { code: 'ARCHITECTURE_POLICY_CONFLICT', message: error.message }
+    };
+  }
+  if (error instanceof StaleArchitecturePolicyExceptionError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'STALE_ARCHITECTURE_POLICY_EXCEPTION',
+        message: error.message,
+        details: { exceptionId: error.exceptionId, reason: error.reason }
+      }
     };
   }
   if (error instanceof MalformedRoadmapGenerationOutputError) {

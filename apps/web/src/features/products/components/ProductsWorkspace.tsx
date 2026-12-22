@@ -29,6 +29,7 @@ import {
 import { ApiError, setActiveRequestScope } from '../../review/api/client';
 import { ActorIdentity } from '../../review/components/ActorIdentity';
 import { RepositorySnapshotPanel } from './RepositorySnapshotPanel';
+import { ArchitecturePolicyPanel } from './ArchitecturePolicyPanel';
 
 function toSlug(value: string): string {
   return value
@@ -854,6 +855,13 @@ export function ProductsWorkspace() {
                   </form>
                 )}
               </div>
+
+              <ArchitecturePolicyPanel
+                productId={selectedProduct.id}
+                repositories={repositories}
+                initiatives={selectedDetail?.initiatives ?? []}
+                isReadOnly={isProductReadOnly}
+              />
 
               {repositories.length > 0 && (
                 <RepositorySnapshotPanel

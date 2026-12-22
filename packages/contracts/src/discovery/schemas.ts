@@ -185,9 +185,31 @@ export const DesignProposalReferenceDtoSchema = z
     path: ['regionRef']
   });
 
+export const ArchitecturePolicyEvidenceRefDtoSchema = z.object({
+  kind: z.enum([
+    'architecture-policy-revision',
+    'architecture-policy-exception',
+    'repository-snapshot'
+  ]),
+  refId: NonEmptyIdSchema,
+  digest: z.string().trim().min(1).max(256),
+  summary: z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH),
+  citations: z.array(z.string().trim().min(1)).optional()
+});
+
+export const ArchitecturePolicyProposalContextDtoSchema = z.object({
+  policyId: NonEmptyIdSchema,
+  policyRevisionId: NonEmptyIdSchema.optional(),
+  policyDigest: Sha256DtoSchema.optional(),
+  exceptionIds: z.array(NonEmptyIdSchema).optional(),
+  repositoryId: NonEmptyIdSchema.optional(),
+  repositorySnapshotId: NonEmptyIdSchema.optional()
+});
+
 export const EstablishedFactDtoSchema = z.object({
   statement: z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH),
-  evidence: z.array(EvidenceReferenceDtoSchema).min(1)
+  evidence: z.array(EvidenceReferenceDtoSchema),
+  architecturePolicyEvidence: z.array(ArchitecturePolicyEvidenceRefDtoSchema).optional()
 });
 
 export const ProposalAlternativeDtoSchema = z.object({
@@ -221,6 +243,9 @@ export const ClarificationProposalDtoSchema = z
     requiresFounderDecision: z.boolean(),
     findingIds: z.array(NonEmptyIdSchema),
     affectedFeatureIds: z.array(NonEmptyIdSchema).optional(),
+    affectedArchitecturePolicyIds: z.array(NonEmptyIdSchema).optional(),
+    architecturePolicyContext: ArchitecturePolicyProposalContextDtoSchema.optional(),
+    architecturePolicyEvidence: z.array(ArchitecturePolicyEvidenceRefDtoSchema).optional(),
     findingStableKeys: z.array(NonEmptyIdSchema).optional(),
     affectedRequirementRevisionIds: z.array(NonEmptyIdSchema),
     affectedScopeSummary: z.string().trim().min(1).max(MAX_PROPOSAL_SCOPE_SUMMARY_LENGTH),
@@ -233,7 +258,7 @@ export const ClarificationProposalDtoSchema = z
       .array(z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH))
       .min(1),
     recommendationStatus: z.literal('proposed'),
-    evidence: z.array(EvidenceReferenceDtoSchema).min(1),
+    evidence: z.array(EvidenceReferenceDtoSchema),
     establishedFacts: z.array(EstablishedFactDtoSchema).min(1),
     explicitAssumptions: z.array(z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH)),
     isDesignRelated: z.boolean(),

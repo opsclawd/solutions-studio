@@ -48,6 +48,10 @@ import {
   type KnowledgeSourceMimeType,
   ArchivedSourceMutationError,
   InvalidSourceSupersessionError,
+  createArchitecturePolicyId,
+  type ArchitecturePolicyEvidenceRef,
+  type ArchitecturePolicyId,
+  type ArchitecturePolicyProposalContext,
   validateSourceArchiveRationale,
   type FindingDisposition,
   type FindingSeverity,
@@ -7014,6 +7018,9 @@ export class PostgresRequirementsRepository
     requires_founder_decision: boolean;
     finding_ids: unknown;
     affected_feature_ids?: unknown;
+    affected_architecture_policy_ids?: unknown;
+    architecture_policy_context?: unknown;
+    architecture_policy_evidence?: unknown;
     finding_stable_keys: unknown;
     affected_requirement_revision_ids: unknown;
     affected_scope_summary: string;
@@ -7050,6 +7057,21 @@ export class PostgresRequirementsRepository
       row.affected_feature_ids !== undefined && row.affected_feature_ids !== null
         ? this.parseJsonValue<FeatureId[]>(row.affected_feature_ids).map((f) => createFeatureId(f))
         : [];
+    const affectedArchitecturePolicyIds =
+      row.affected_architecture_policy_ids !== undefined &&
+      row.affected_architecture_policy_ids !== null
+        ? this.parseJsonValue<ArchitecturePolicyId[]>(row.affected_architecture_policy_ids).map(
+            (p) => createArchitecturePolicyId(p)
+          )
+        : [];
+    const architecturePolicyContext =
+      row.architecture_policy_context !== undefined && row.architecture_policy_context !== null
+        ? this.parseJsonValue<ArchitecturePolicyProposalContext>(row.architecture_policy_context)
+        : undefined;
+    const architecturePolicyEvidence =
+      row.architecture_policy_evidence !== undefined && row.architecture_policy_evidence !== null
+        ? this.parseJsonValue<ArchitecturePolicyEvidenceRef[]>(row.architecture_policy_evidence)
+        : [];
     return createClarificationProposal({
       id: createClarificationProposalId(row.id),
       version: Number(row.version),
@@ -7070,6 +7092,9 @@ export class PostgresRequirementsRepository
       requiresFounderDecision: Boolean(row.requires_founder_decision),
       findingIds: this.parseJsonValue<FindingId[]>(row.finding_ids),
       ...(affectedFeatureIds.length > 0 ? { affectedFeatureIds } : {}),
+      ...(affectedArchitecturePolicyIds.length > 0 ? { affectedArchitecturePolicyIds } : {}),
+      ...(architecturePolicyContext !== undefined ? { architecturePolicyContext } : {}),
+      ...(architecturePolicyEvidence.length > 0 ? { architecturePolicyEvidence } : {}),
       ...(row.finding_stable_keys !== null
         ? { findingStableKeys: this.parseJsonValue<string[]>(row.finding_stable_keys) }
         : {}),
@@ -7198,7 +7223,9 @@ export class PostgresRequirementsRepository
         id, version, product_id, initiative_id, session_id,
         context_manifest_id, context_manifest_hash, input_digest, group_key,
         status, authority_class, requires_founder_decision,
-        finding_ids, affected_feature_ids, finding_stable_keys, affected_requirement_revision_ids,
+        finding_ids, affected_feature_ids, affected_architecture_policy_ids,
+        architecture_policy_context, architecture_policy_evidence,
+        finding_stable_keys, affected_requirement_revision_ids,
         affected_scope_summary, question, why_material, alternatives,
         recommended_alternative_id, recommendation_rationale, recommendation_tradeoffs,
         recommendation_status, evidence, established_facts, explicit_assumptions,
@@ -7212,16 +7239,16 @@ export class PostgresRequirementsRepository
         $1, $2, $3, $4, $5,
         $6, $7, $8, $9,
         $10, $11, $12,
-        $13::jsonb, $14::jsonb, $15::jsonb, $16::jsonb,
-        $17, $18, $19, $20::jsonb,
-        $21, $22, $23::jsonb,
-        $24, $25::jsonb, $26::jsonb, $27::jsonb,
-        $28, $29, $30::jsonb,
-        $31::jsonb, $32, $33,
-        $34, $35, $36,
-        $37, $38, $39, $40,
-        $41, $42,
-        $43, $44, $45
+        $13::jsonb, $14::jsonb, $15::jsonb, $16::jsonb, $17::jsonb, $18::jsonb, $19::jsonb,
+        $20, $21, $22, $23::jsonb,
+        $24, $25, $26::jsonb,
+        $27, $28::jsonb, $29::jsonb, $30::jsonb,
+        $31, $32, $33::jsonb,
+        $34::jsonb, $35, $36,
+        $37, $38, $39,
+        $40, $41, $42, $43,
+        $44, $45,
+        $46, $47, $48
       );`,
       [
         proposal.id,
@@ -7238,6 +7265,11 @@ export class PostgresRequirementsRepository
         proposal.requiresFounderDecision,
         JSON.stringify(proposal.findingIds),
         JSON.stringify(proposal.affectedFeatureIds ?? []),
+        JSON.stringify(proposal.affectedArchitecturePolicyIds ?? []),
+        proposal.architecturePolicyContext
+          ? JSON.stringify(proposal.architecturePolicyContext)
+          : null,
+        JSON.stringify(proposal.architecturePolicyEvidence ?? []),
         proposal.findingStableKeys ? JSON.stringify(proposal.findingStableKeys) : null,
         JSON.stringify(proposal.affectedRequirementRevisionIds),
         proposal.affectedScopeSummary,

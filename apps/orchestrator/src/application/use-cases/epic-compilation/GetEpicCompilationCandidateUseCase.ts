@@ -14,6 +14,7 @@ import {
   type EpicCompilationStageKey
 } from '@solutions-studio/domain';
 import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
+import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
 import {
   BackgroundJobNotFoundError,
   type IBackgroundJobRepository
@@ -43,7 +44,8 @@ export class GetEpicCompilationCandidateUseCase {
     private readonly jobRepo: IBackgroundJobRepository,
     private readonly requirementsRepo: IRequirementsRepository,
     private readonly getEngineeringHandoffBundleUseCase: GetEngineeringHandoffBundleUseCase,
-    private readonly authz: IAuthorizationPolicy
+    private readonly authz: IAuthorizationPolicy,
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
   ) {}
 
   async listCandidates(input: {
@@ -84,6 +86,7 @@ export class GetEpicCompilationCandidateUseCase {
       requirementsRepo: this.requirementsRepo,
       epicCompilationRepo: this.epicCompilationRepo,
       jobRepo: this.jobRepo,
+      architecturePolicyRepo: this.architecturePolicyRepo,
       getEngineeringHandoffBundleUseCase: this.getEngineeringHandoffBundleUseCase,
       now: nowInstant()
     });
@@ -117,9 +120,26 @@ export class GetEpicCompilationCandidateUseCase {
       .filter((s) => s.status === 'invalidated')
       .map((s) => s.stageKey);
 
+    const policyStaleBlockers = liveReadiness.blockers.filter(
+      (b) =>
+        b.code === 'STALE_ARCHITECTURE_POLICY' ||
+        b.code === 'INVALID_OR_STALE_POLICY_EXCEPTION' ||
+        b.code === 'INAPPLICABLE_ARCHITECTURE_POLICY'
+    );
+    const projectedApprovalStatus =
+      candidate.approvalStatus === 'approved' && policyStaleBlockers.length > 0
+        ? ('stale' as const)
+        : candidate.approvalStatus;
+    const projectedStaleReason =
+      projectedApprovalStatus === 'stale'
+        ? (candidate.approvalStaleReason ?? policyStaleBlockers.map((b) => b.message).join('; '))
+        : candidate.approvalStaleReason;
+
     return {
       candidate: Object.freeze({
         ...candidate,
+        approvalStatus: projectedApprovalStatus,
+        ...(projectedStaleReason ? { approvalStaleReason: projectedStaleReason } : {}),
         readiness: liveReadiness
       }),
       job,

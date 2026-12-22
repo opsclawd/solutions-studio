@@ -47,12 +47,15 @@ import {
   createRepositorySnapshotId,
   createSourceId,
   evaluateContextManifestStaleness,
+  evaluateArchitecturePolicyStaleness,
+  resolveEffectiveArchitecturePolicy,
   isReservedLegacyProductId,
   now,
   resolveDesignContextBundle,
   scoreContextCandidatesDeterministically,
   truncateUtf8ToByteBudget,
-  validateContextAssemblyBounds
+  validateContextAssemblyBounds,
+  type ContextArchitecturePolicyPin
 } from '@solutions-studio/domain';
 import type { AssembleContextRequestDto } from '@solutions-studio/contracts';
 import type {
@@ -61,6 +64,7 @@ import type {
   SourceRecord,
   SourceRevisionRecord
 } from '../../ports/persistence/IRequirementsRepository.js';
+import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
 import type {
   IContextRelevanceAdvisor,
   RelevanceCandidateDescriptor
@@ -175,6 +179,28 @@ export function renderBoundedContextPayload(params: {
     lines.push('');
   }
 
+  if (params.manifest.architecturePolicy) {
+    const ap = params.manifest.architecturePolicy;
+    lines.push('--- APPROVED ARCHITECTURE POLICY (NORMATIVE) ---');
+    lines.push(
+      `Policy: ${ap.policyId} revision=${ap.revisionNumber} (${ap.policyRevisionId}) profile=${ap.profileKind} authority=${ap.authorityClassification}`
+    );
+    lines.push(
+      `Digests: policy=${ap.policyDigest} effective=${ap.effectivePolicyDigest} approvedBy=${ap.approvedBy} approvedAt=${ap.approvedAt}`
+    );
+    if (ap.approvedExceptions.length > 0) {
+      lines.push(
+        `Approved Exceptions: ${ap.approvedExceptions.map((e) => `${e.exceptionId}(${e.scopeKind}:${e.exceptionDigest.slice(0, 8)})`).join(', ')}`
+      );
+    }
+    if (ap.observedRepositoryConventions) {
+      lines.push(
+        `Observed Repository Conventions (${ap.observedRepositoryConventions.authorityClassification}): ${ap.observedRepositoryConventions.observedConventionsSummary}`
+      );
+    }
+    lines.push('');
+  }
+
   lines.push('--- DESIGN ARTIFACT CONTEXT ---');
   lines.push(
     `Visual Inspection Disclosure: imageAnalysisSupported=${params.manifest.designContext.visualInspectionDisclosure.imageAnalysisSupported}; status=${params.manifest.designContext.visualInspectionDisclosure.visualInspectionStatus}; ${params.manifest.designContext.visualInspectionDisclosure.notice}`
@@ -268,7 +294,8 @@ async function createStalenessLookupContext(
 
 async function computeLiveStalenessWithContext(
   ctx: StalenessLookupContext,
-  manifest: ContextManifest
+  manifest: ContextManifest,
+  architecturePolicyRepo?: IArchitecturePolicyRepository
 ): Promise<ContextManifestStalenessReport> {
   let currentRepository: RegisteredRepository | undefined;
   let latestRepositorySnapshot: RepositoryContextSnapshot | undefined;
@@ -306,6 +333,51 @@ async function computeLiveStalenessWithContext(
     pinnedRepositorySnapshot = ctx.snapshotsById.get(pin.snapshotId);
   }
 
+  let architecturePolicyStaleness:
+    { readonly isStale: boolean; readonly reasons: readonly string[] } | undefined;
+  if (manifest.architecturePolicy && architecturePolicyRepo) {
+    const activePolicy = await architecturePolicyRepo.findActivePolicyForProduct(
+      manifest.productId
+    );
+    const revisions = activePolicy
+      ? await architecturePolicyRepo.listRevisionsForPolicy(manifest.productId, activePolicy.id)
+      : [];
+    const exceptions = activePolicy
+      ? await architecturePolicyRepo.listExceptionsForPolicy(manifest.productId, activePolicy.id)
+      : [];
+    const liveResolution = resolveEffectiveArchitecturePolicy({
+      productId: manifest.productId,
+      target: {
+        ...(manifest.repositorySnapshot
+          ? { repositoryId: manifest.repositorySnapshot.repositoryId }
+          : {})
+      },
+      ...(manifest.scope.kind === 'initiative'
+        ? { initiativeId: manifest.scope.initiativeId }
+        : {}),
+      policy: activePolicy,
+      revisions,
+      exceptions,
+      now: now()
+    });
+    const evalResult = evaluateArchitecturePolicyStaleness(
+      {
+        policyRevisionId: manifest.architecturePolicy.policyRevisionId,
+        policyDigest: manifest.architecturePolicy.policyDigest,
+        effectivePolicyDigest: manifest.architecturePolicy.effectivePolicyDigest,
+        approvedExceptionRefs: manifest.architecturePolicy.approvedExceptions.map((e) => ({
+          exceptionId: e.exceptionId,
+          exceptionDigest: e.exceptionDigest
+        }))
+      },
+      liveResolution
+    );
+    architecturePolicyStaleness = {
+      isStale: evalResult.stale,
+      reasons: evalResult.reasons
+    };
+  }
+
   return evaluateContextManifestStaleness({
     manifest,
     currentSourcesById: ctx.currentSourcesById,
@@ -314,16 +386,18 @@ async function computeLiveStalenessWithContext(
     latestRepositorySnapshot,
     pinnedRepositorySnapshot,
     currentDesignArtifacts: ctx.currentDesignArtifacts,
-    currentDesignRevisionsById: ctx.currentDesignRevisionsById
+    currentDesignRevisionsById: ctx.currentDesignRevisionsById,
+    ...(architecturePolicyStaleness ? { architecturePolicyStaleness } : {})
   });
 }
 
 async function computeLiveStaleness(
   repository: IRequirementsRepository,
-  manifest: ContextManifest
+  manifest: ContextManifest,
+  architecturePolicyRepo?: IArchitecturePolicyRepository
 ): Promise<ContextManifestStalenessReport> {
   const ctx = await createStalenessLookupContext(repository, manifest.productId);
-  return computeLiveStalenessWithContext(ctx, manifest);
+  return computeLiveStalenessWithContext(ctx, manifest, architecturePolicyRepo);
 }
 
 export class AssembleProductContextUseCase {
@@ -331,7 +405,8 @@ export class AssembleProductContextUseCase {
 
   constructor(
     private readonly repository: IRequirementsRepository,
-    private readonly relevanceAdvisor?: IContextRelevanceAdvisor
+    private readonly relevanceAdvisor?: IContextRelevanceAdvisor,
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
   ) {
     this.resolveSourceSelection = new ResolvePlanningSourceSelectionUseCase(repository);
   }
@@ -1252,6 +1327,56 @@ export class AssembleProductContextUseCase {
       recordedAt: now()
     };
 
+    let architecturePolicyPin: ContextArchitecturePolicyPin | undefined;
+    if (this.architecturePolicyRepo) {
+      const activePolicy = await this.architecturePolicyRepo.findActivePolicyForProduct(productId);
+      if (activePolicy) {
+        const [revisions, exceptions] = await Promise.all([
+          this.architecturePolicyRepo.listRevisionsForPolicy(productId, activePolicy.id),
+          this.architecturePolicyRepo.listExceptionsForPolicy(productId, activePolicy.id)
+        ]);
+        const resolvedPolicy = resolveEffectiveArchitecturePolicy({
+          productId,
+          target: {
+            ...(repositorySnapshotPin ? { repositoryId: repositorySnapshotPin.repositoryId } : {})
+          },
+          ...(scope.kind === 'initiative' ? { initiativeId: scope.initiativeId } : {}),
+          policy: activePolicy,
+          revisions,
+          exceptions,
+          now: now()
+        });
+        if (
+          resolvedPolicy.status === 'resolved' &&
+          resolvedPolicy.basePolicy &&
+          resolvedPolicy.effectivePolicyDigest
+        ) {
+          architecturePolicyPin = {
+            policyId: resolvedPolicy.basePolicy.policyId,
+            policyRevisionId: resolvedPolicy.basePolicy.policyRevisionId,
+            revisionNumber: resolvedPolicy.basePolicy.revisionNumber,
+            policyDigest: resolvedPolicy.basePolicy.policyDigest,
+            effectivePolicyDigest: resolvedPolicy.effectivePolicyDigest,
+            profileKind: resolvedPolicy.basePolicy.profileKind,
+            authorityClassification: resolvedPolicy.basePolicy.authorityClassification,
+            approvedBy: resolvedPolicy.basePolicy.approvedBy,
+            approvedAt: resolvedPolicy.basePolicy.approvedAt,
+            approvedExceptions: resolvedPolicy.appliedExceptions.map((e) => ({
+              exceptionId: e.exceptionId,
+              scopeKind: e.scopeKind,
+              exceptionDigest: e.exceptionDigest,
+              approvedBy: e.approvedBy,
+              approvedAt: e.approvedAt,
+              ...(e.expiresAt ? { expiresAt: e.expiresAt } : {})
+            })),
+            ...(resolvedPolicy.observedEvidence
+              ? { observedRepositoryConventions: resolvedPolicy.observedEvidence }
+              : {})
+          };
+        }
+      }
+    }
+
     const canonicalInput = buildCanonicalContextHashInput({
       productId,
       scope,
@@ -1260,6 +1385,7 @@ export class AssembleProductContextUseCase {
       sources: includedSources,
       repositorySnapshot: repositorySnapshotPin,
       designContext,
+      ...(architecturePolicyPin ? { architecturePolicy: architecturePolicyPin } : {}),
       exclusions,
       truncations
     });
@@ -1279,6 +1405,7 @@ export class AssembleProductContextUseCase {
       sources: includedSources,
       repositorySnapshot: repositorySnapshotPin,
       designContext,
+      ...(architecturePolicyPin ? { architecturePolicy: architecturePolicyPin } : {}),
       exclusions,
       truncations
     });
@@ -1287,7 +1414,11 @@ export class AssembleProductContextUseCase {
       await this.repository.saveContextManifest(manifest);
     }
 
-    const staleness = await computeLiveStaleness(this.repository, manifest);
+    const staleness = await computeLiveStaleness(
+      this.repository,
+      manifest,
+      this.architecturePolicyRepo
+    );
     const renderedPayload = renderBoundedContextPayload({
       manifest,
       sourceContents,
@@ -1307,7 +1438,10 @@ export class AssembleProductContextUseCase {
 }
 
 export class ListContextManifestsUseCase {
-  constructor(private readonly repository: IRequirementsRepository) {}
+  constructor(
+    private readonly repository: IRequirementsRepository,
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
+  ) {}
 
   async execute(input: {
     readonly productId: string;
@@ -1336,7 +1470,11 @@ export class ListContextManifestsUseCase {
     const stalenessCtx = await createStalenessLookupContext(this.repository, productId);
     const results: ContextManifestSummaryResult[] = [];
     for (const manifest of manifests) {
-      const staleness = await computeLiveStalenessWithContext(stalenessCtx, manifest);
+      const staleness = await computeLiveStalenessWithContext(
+        stalenessCtx,
+        manifest,
+        this.architecturePolicyRepo
+      );
       results.push({ manifest, staleness });
     }
     return results;
@@ -1344,7 +1482,10 @@ export class ListContextManifestsUseCase {
 }
 
 export class GetContextManifestUseCase {
-  constructor(private readonly repository: IRequirementsRepository) {}
+  constructor(
+    private readonly repository: IRequirementsRepository,
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
+  ) {}
 
   async execute(input: {
     readonly productId: string;
@@ -1474,7 +1615,11 @@ export class GetContextManifestUseCase {
       }
     }
 
-    const staleness = await computeLiveStaleness(this.repository, manifest);
+    const staleness = await computeLiveStaleness(
+      this.repository,
+      manifest,
+      this.architecturePolicyRepo
+    );
     const renderedPayload = renderBoundedContextPayload({
       manifest,
       sourceContents,

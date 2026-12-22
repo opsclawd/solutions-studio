@@ -70,6 +70,7 @@ describe('Epic behavioral specification integration (#140)', () => {
             actorType: 'human',
             capabilities: [
               'product:manage',
+              'policy-constraint:author',
               'baseline:create',
               'projection:generate',
               'requirements:reconcile',
@@ -171,6 +172,28 @@ describe('Epic behavioral specification integration (#140)', () => {
       scope
     });
     await composed.repository.saveRequirementsBaseline(baseline, [reqRev.id]);
+
+    const policyCreateRes = await composed.app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/architecture-policies`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        slug: 'default-arch-policy',
+        name: 'Default Architecture Policy',
+        profileKind: 'clean-architecture-pragmatic-ddd-modular-monolith'
+      }
+    });
+    expect(policyCreateRes.statusCode).toBe(201);
+    const createdPolicy = policyCreateRes.json();
+    const policyApproveRes = await composed.app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/architecture-policies/${createdPolicy.policy.id}/revisions/${createdPolicy.revision.id}/approve`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        rationale: 'Approved baseline product architecture policy for behavioral spec tests'
+      }
+    });
+    expect(policyApproveRes.statusCode).toBe(200);
 
     return {
       ...composed,
