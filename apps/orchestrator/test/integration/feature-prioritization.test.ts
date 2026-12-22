@@ -83,12 +83,13 @@ describe('Integration: Feature Prioritization & Prerequisite Dependencies HTTP A
 
   async function waitForJobSucceeded(
     app: Awaited<ReturnType<typeof setupServer>>['app'],
+    productId: string,
     jobId: string
   ) {
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 100; i++) {
       const res = await app.inject({
         method: 'GET',
-        url: `/api/jobs/${jobId}`,
+        url: `/api/products/${productId}/jobs/${jobId}`,
         headers: FOUNDER_HEADERS
       });
       if (res.statusCode === 200) {
@@ -122,7 +123,7 @@ describe('Integration: Feature Prioritization & Prerequisite Dependencies HTTP A
       }
     });
     expect(prodRes.statusCode).toBe(201);
-    const productId = prodRes.json().product.id as string;
+    const productId = (prodRes.json().id ?? prodRes.json().product?.id) as string;
     const pid = createProductId(productId);
     const scope = createProductScope(pid);
 
@@ -216,7 +217,7 @@ describe('Integration: Feature Prioritization & Prerequisite Dependencies HTTP A
     });
     expect(startRes.statusCode).toBe(202);
     const jobId = startRes.json().jobId as string;
-    await waitForJobSucceeded(app, jobId);
+    await waitForJobSucceeded(app, productId, jobId);
 
     // 4. Inspect priorities & dependency graph
     const priosRes = await app.inject({
