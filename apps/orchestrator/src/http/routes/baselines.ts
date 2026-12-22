@@ -7,7 +7,11 @@ import {
   EngineeringDecisionStateSchema,
   BaselineRequirementCoverageDtoSchema
 } from '@solutions-studio/contracts';
-import { DomainError } from '@solutions-studio/domain';
+import {
+  DomainError,
+  HumanActorRequiredForApprovalError,
+  isLegacyScope
+} from '@solutions-studio/domain';
 import type { IRequirementsRepository } from '../../application/ports/persistence/IRequirementsRepository.js';
 import type { CreateRequirementsBaselineUseCase } from '../../application/use-cases/CreateRequirementsBaselineUseCase.js';
 import type { ProjectBaselineUseCase } from '../../application/use-cases/ProjectBaselineUseCase.js';
@@ -85,6 +89,11 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
       }
 
       const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
+      if (scope && !isLegacyScope(scope) && request.actor && request.actor.actorType !== 'human') {
+        throw new HumanActorRequiredForApprovalError(
+          `Creating a baseline in initiative scope requires an authenticated human actor, received '${request.actor.actorType}'`
+        );
+      }
       const createdBy = request.actor?.id ?? request.body.createdBy ?? 'lead-reviewer';
       const result = await options.baselineUseCase.create({
         id: request.body.id,

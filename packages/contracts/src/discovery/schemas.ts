@@ -19,7 +19,14 @@ import {
   REMEDIATION_PATH_STATUSES,
   REQUIREMENT_REVIEW_STATES,
   REQUIREMENT_RESOLUTION_STATES,
-  DISCOVERY_RECONCILIATION_RUN_STATUSES
+  DISCOVERY_RECONCILIATION_RUN_STATUSES,
+  DISCOVERY_READINESS_RULE_IDS,
+  DISCOVERY_READINESS_ADVISORY_RULE_IDS,
+  DISCOVERY_READINESS_STATUSES,
+  DESIGN_MODES,
+  DISCOVERY_READINESS_CATEGORIES,
+  RECOMMENDED_BASELINE_ACTIONS,
+  VISUAL_INTENT_STATUSES
 } from '@solutions-studio/domain';
 import { InitiativeScopeDtoSchema, PlanningScopeDtoSchema } from '../product/schemas.js';
 import {
@@ -818,4 +825,158 @@ export const FreezeSuccessorBaselineRequestDtoSchema = z
 export const FreezeSuccessorBaselineResponseDtoSchema = z.object({
   baseline: RequirementsBaselineDtoSchema,
   staleArtifacts: DiscoveryStalenessReportDtoSchema
+});
+
+export const DiscoveryReadinessBlockerDtoSchema = z.object({
+  ruleId: z.enum(DISCOVERY_READINESS_RULE_IDS),
+  code: z.string().min(1),
+  message: z.string().min(1),
+  affectedIds: z.array(z.string()),
+  category: z.enum(DISCOVERY_READINESS_CATEGORIES)
+});
+
+export const DiscoveryReadinessAdvisoryDtoSchema = z.object({
+  ruleId: z.enum(DISCOVERY_READINESS_ADVISORY_RULE_IDS),
+  code: z.string().min(1),
+  message: z.string().min(1),
+  affectedIds: z.array(z.string()),
+  category: z.enum(DISCOVERY_READINESS_CATEGORIES)
+});
+
+export const AcceptedAssumptionSummaryDtoSchema = z.object({
+  sourceKind: z.enum(['requirement', 'founder-decision']),
+  id: NonEmptyIdSchema,
+  summary: z.string().min(1),
+  requirementId: NonEmptyIdSchema.optional(),
+  proposalId: NonEmptyIdSchema.optional(),
+  actorId: NonEmptyIdSchema.optional()
+});
+
+export const DesignSourceSummaryDtoSchema = z.object({
+  designArtifactId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  title: z.string().min(1),
+  applicability: z.string().min(1),
+  revisionNumber: z.number().int().min(1),
+  manifestDigest: Sha256DtoSchema,
+  visualIntentStatus: z.enum(VISUAL_INTENT_STATUSES),
+  screenCount: z.number().int().min(0),
+  isArchived: z.boolean(),
+  isSuperseded: z.boolean()
+});
+
+export const DesignReviewSummaryDtoSchema = z.object({
+  designMode: z.enum(DESIGN_MODES),
+  requireDesignArtifacts: z.boolean(),
+  selectedDesignSources: z.array(DesignSourceSummaryDtoSchema),
+  confirmedObservationsCount: z.number().int().min(0),
+  confirmedObservationIds: z.array(z.string()),
+  unresolvedDesignFindingIds: z.array(NonEmptyIdSchema),
+  unresolvedDesignProposalIds: z.array(NonEmptyIdSchema)
+});
+
+export const DiscoveryPinnedDesignRevisionDtoSchema = z.object({
+  designArtifactId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  revisionNumber: z.number().int().min(1),
+  manifestDigest: Sha256DtoSchema,
+  visualIntentStatus: z.enum(VISUAL_INTENT_STATUSES)
+});
+
+export const DiscoveryInputReferencesDtoSchema = z.object({
+  featureIntentSourceRevisionId: NonEmptyIdSchema.optional(),
+  featureIntentDigest: Sha256DtoSchema,
+  contextManifestId: NonEmptyIdSchema.optional(),
+  contextManifestHash: Sha256DtoSchema.optional(),
+  repositorySnapshotId: NonEmptyIdSchema.optional(),
+  repositoryCommitSha: z.string().min(1).optional(),
+  referencedSourceRevisionIds: z.array(NonEmptyIdSchema),
+  pinnedDesignRevisions: z.array(DiscoveryPinnedDesignRevisionDtoSchema)
+});
+
+export const ActiveFounderDecisionRefDtoSchema = z.object({
+  decisionId: NonEmptyIdSchema,
+  proposalId: NonEmptyIdSchema,
+  action: z.enum(FOUNDER_DECISION_ACTIONS),
+  actorId: NonEmptyIdSchema,
+  actorName: z.string().min(1),
+  decidedAt: InstantDtoSchema
+});
+
+export const LatestFrozenBaselineRefDtoSchema = z.object({
+  baselineId: NonEmptyIdSchema,
+  createdBy: NonEmptyIdSchema,
+  createdAt: InstantDtoSchema,
+  supersedesBaselineId: NonEmptyIdSchema.optional(),
+  pinnedDesignRevisionsCount: z.number().int().min(0)
+});
+
+export const DiscoveryApprovalReferencesDtoSchema = z.object({
+  activeFounderDecisions: z.array(ActiveFounderDecisionRefDtoSchema),
+  acceptedRequirementRevisionCount: z.number().int().min(0),
+  latestFrozenBaseline: LatestFrozenBaselineRefDtoSchema.optional()
+});
+
+export const DiscoveryReadinessReportDtoSchema = z.object({
+  sessionId: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  status: z.enum(DISCOVERY_READINESS_STATUSES),
+  isReady: z.boolean(),
+  evaluatedAt: InstantDtoSchema,
+  readinessInputDigest: Sha256DtoSchema,
+  passedRules: z.array(z.enum(DISCOVERY_READINESS_RULE_IDS)),
+  blockers: z.array(DiscoveryReadinessBlockerDtoSchema),
+  advisories: z.array(DiscoveryReadinessAdvisoryDtoSchema),
+  designSummary: DesignReviewSummaryDtoSchema,
+  acceptedAssumptions: z.array(AcceptedAssumptionSummaryDtoSchema),
+  inputReferences: DiscoveryInputReferencesDtoSchema,
+  approvalReferences: DiscoveryApprovalReferencesDtoSchema,
+  recommendedBaselineAction: z.enum(RECOMMENDED_BASELINE_ACTIONS)
+});
+
+export const FreezeDiscoveryBaselineRequestDtoSchema = z
+  .object({
+    id: NonEmptyIdSchema.optional(),
+    requirementRevisions: z.array(NonEmptyIdSchema).min(1).optional(),
+    policyConstraintRevisions: z.array(NonEmptyIdSchema).optional(),
+    supersedesBaselineId: NonEmptyIdSchema.optional(),
+    supersessionRationale: z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH).optional(),
+    expectedReadinessDigest: Sha256DtoSchema,
+    confirmExactBaselineInput: z.literal(true),
+    contextManifestId: NonEmptyIdSchema.optional()
+  })
+  .strict();
+
+export const FreezeDiscoveryBaselineResponseDtoSchema = z.object({
+  baseline: RequirementsBaselineDtoSchema,
+  readiness: DiscoveryReadinessReportDtoSchema,
+  staleArtifacts: DiscoveryStalenessReportDtoSchema
+});
+
+export const ReopenDiscoveryScopeRequestDtoSchema = z
+  .object({
+    featureIntent: z.string().trim().min(1).max(50000).optional(),
+    featureIntentSummary: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_DISCOVERY_INTENT_SUMMARY_LENGTH)
+      .optional(),
+    rationale: z.string().trim().min(1).max(MAX_PROPOSAL_TEXT_FIELD_LENGTH),
+    contextManifestId: NonEmptyIdSchema.optional(),
+    productDesignSystemRevisionId: NonEmptyIdSchema.optional(),
+    initiativeDesignPackageRevisionId: NonEmptyIdSchema.optional(),
+    requireDesignArtifacts: z.boolean().optional(),
+    confirmedDesignObservations: z.array(ConfirmedDesignObservationInputDtoSchema).optional(),
+    pauseForDecisions: z.boolean().optional(),
+    idempotencyKey: IdempotencyKeyDtoSchema.optional()
+  })
+  .strict();
+
+export const ReopenDiscoveryScopeResponseDtoSchema = z.object({
+  session: DiscoverySessionDtoSchema,
+  job: BackgroundJobDtoSchema,
+  previousBaselineId: NonEmptyIdSchema.optional(),
+  idempotentReplay: z.boolean()
 });

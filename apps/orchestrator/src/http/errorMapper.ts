@@ -59,10 +59,12 @@ import {
   ClarificationProposalNotFoundError,
   ConflictingClarificationProposalError,
   ConflictingFounderDecisionError,
+  DiscoveryReadinessBlockedError,
   DuplicateClarificationProposalError,
   InvalidProposalReferenceError,
   MalformedClarificationProposalError,
   StaleClarificationProposalError,
+  StaleDiscoveryReadinessError,
   StaleReconciliationInputError,
   UncoveredBlockingFindingsError,
   UnsupportedProposalChoiceError
@@ -1481,6 +1483,34 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
         message: error.message,
         details: {
           staleDetails: error.staleDetails
+        }
+      }
+    };
+  }
+
+  if (error instanceof DiscoveryReadinessBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'DISCOVERY_READINESS_BLOCKED',
+        message: error.message,
+        details: {
+          readinessInputDigest: error.readinessInputDigest,
+          blockers: error.blockers
+        }
+      }
+    };
+  }
+
+  if (error instanceof StaleDiscoveryReadinessError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'STALE_DISCOVERY_READINESS',
+        message: error.message,
+        details: {
+          expectedDigest: error.expectedDigest,
+          actualDigest: error.actualDigest
         }
       }
     };

@@ -61,3 +61,31 @@ export class StaleReconciliationInputError extends ClarificationProposalError {
     super(message);
   }
 }
+
+export class DiscoveryReadinessBlockedError extends ClarificationProposalError {
+  constructor(
+    public readonly readinessInputDigest: string,
+    public readonly blockers: readonly {
+      readonly ruleId: string;
+      readonly code: string;
+      readonly message: string;
+      readonly affectedIds: readonly string[];
+      readonly category: string;
+    }[]
+  ) {
+    super(
+      `Baseline freeze blocked by ${blockers.length} discovery readiness blocker(s): ${blockers.map((b) => b.code).join(', ')}`
+    );
+  }
+}
+
+export class StaleDiscoveryReadinessError extends ClarificationProposalError {
+  constructor(
+    public readonly expectedDigest: string,
+    public readonly actualDigest: string
+  ) {
+    super(
+      `Discovery readiness input changed since preview (expected digest '${expectedDigest}', actual '${actualDigest}'). Re-evaluate readiness and confirm the updated baseline input.`
+    );
+  }
+}
