@@ -46,3 +46,27 @@ export class FeatureEvidenceScopeError extends DomainError {
     super(message);
   }
 }
+
+export class InvalidFeatureAlignmentError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class UngroundedAlignmentClassificationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class FabricatedAbsenceClassificationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class InvalidTrackerOverlapError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}

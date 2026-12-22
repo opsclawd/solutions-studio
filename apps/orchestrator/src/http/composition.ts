@@ -142,9 +142,25 @@ import { FilesystemBackgroundJobRepository } from '../infrastructure/persistence
 import { DiscoveryCompilationStagePipeline } from '../application/jobs/DiscoveryCompilationStagePipeline.js';
 import { BackgroundJobWorker } from '../application/jobs/BackgroundJobWorker.js';
 import { FeatureInventoryExtractionStagePipeline } from '../application/jobs/FeatureInventoryExtractionStagePipeline.js';
+import { CapabilityBacklogAlignmentStagePipeline } from '../application/jobs/CapabilityBacklogAlignmentStagePipeline.js';
+import { RoadmapPlanningStagePipeline } from '../application/jobs/RoadmapPlanningStagePipeline.js';
 import type { IFeatureInventoryRepository } from '../application/ports/persistence/IFeatureInventoryRepository.js';
 import { PostgresFeatureInventoryRepository } from '../infrastructure/persistence/postgres/PostgresFeatureInventoryRepository.js';
 import { FilesystemFeatureInventoryRepository } from '../infrastructure/persistence/filesystem/FilesystemFeatureInventoryRepository.js';
+import type { ICapabilityAlignmentRepository } from '../application/ports/persistence/ICapabilityAlignmentRepository.js';
+import { PostgresCapabilityAlignmentRepository } from '../infrastructure/persistence/postgres/PostgresCapabilityAlignmentRepository.js';
+import { FilesystemCapabilityAlignmentRepository } from '../infrastructure/persistence/filesystem/FilesystemCapabilityAlignmentRepository.js';
+import {
+  GetCapabilityAlignmentRunUseCase,
+  GetFeatureAlignmentUseCase,
+  ListCapabilityAlignmentRunsUseCase,
+  ListFeatureAlignmentRevisionsUseCase,
+  ListFeatureAlignmentsUseCase,
+  ListTrackerOverlapsUseCase,
+  ResolveTrackerOverlapUseCase,
+  ReviewFeatureAlignmentUseCase,
+  StartCapabilityAlignmentUseCase
+} from '../application/use-cases/roadmap/CapabilityAlignmentUseCases.js';
 import {
   GetFeatureExtractionRunUseCase,
   ListFeatureExtractionRunsUseCase,
@@ -771,6 +787,10 @@ export function composeOrchestratorHttpServer(
     ? new PostgresFeatureInventoryRepository(dbClient)
     : new FilesystemFeatureInventoryRepository(storeDir);
 
+  const capabilityAlignmentRepository: ICapabilityAlignmentRepository = dbClient
+    ? new PostgresCapabilityAlignmentRepository(dbClient)
+    : new FilesystemCapabilityAlignmentRepository(storeDir);
+
   const analyzeDiscoveryGapsUseCase = new AnalyzeDiscoveryGapsUseCase(
     repository,
     generationGateway
@@ -813,12 +833,22 @@ export function composeOrchestratorHttpServer(
     assembleProductContextUseCase,
     generationGateway
   );
+  const capabilityAlignmentPipeline = new CapabilityBacklogAlignmentStagePipeline(
+    repository,
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    generationGateway
+  );
+  const roadmapPlanningPipeline = new RoadmapPlanningStagePipeline(
+    featureInventoryPipeline,
+    capabilityAlignmentPipeline
+  );
   const backgroundJobWorker = new BackgroundJobWorker({
     jobRepository,
     pipelines: new Map<JobKind, IJobStagePipeline>([
       ['discovery', discoveryPipeline],
       ['requirements-compile', discoveryPipeline],
-      ['roadmap-planning', featureInventoryPipeline]
+      ['roadmap-planning', roadmapPlanningPipeline]
     ]),
     operationalLogger,
     telemetryRegistry
@@ -876,6 +906,54 @@ export function composeOrchestratorHttpServer(
   );
   const resolveFeatureOverlapUseCase = new ResolveFeatureOverlapUseCase(
     featureInventoryRepository,
+    authorizer
+  );
+
+  const startCapabilityAlignmentUseCase = new StartCapabilityAlignmentUseCase(
+    repository,
+    featureInventoryRepository,
+    jobRepository,
+    authorizer,
+    () => backgroundJobWorker.nudge()
+  );
+  const listCapabilityAlignmentRunsUseCase = new ListCapabilityAlignmentRunsUseCase(
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const getCapabilityAlignmentRunUseCase = new GetCapabilityAlignmentRunUseCase(
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const listFeatureAlignmentsUseCase = new ListFeatureAlignmentsUseCase(
+    repository,
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const getFeatureAlignmentUseCase = new GetFeatureAlignmentUseCase(
+    repository,
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const listFeatureAlignmentRevisionsUseCase = new ListFeatureAlignmentRevisionsUseCase(
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const reviewFeatureAlignmentUseCase = new ReviewFeatureAlignmentUseCase(
+    repository,
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const listTrackerOverlapsUseCase = new ListTrackerOverlapsUseCase(
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const resolveTrackerOverlapUseCase = new ResolveTrackerOverlapUseCase(
+    repository,
+    capabilityAlignmentRepository,
     authorizer
   );
 
@@ -1063,6 +1141,15 @@ export function composeOrchestratorHttpServer(
       resolveFeatureEvidenceUseCase,
       listFeatureOverlapsUseCase,
       resolveFeatureOverlapUseCase,
+      startCapabilityAlignmentUseCase,
+      listCapabilityAlignmentRunsUseCase,
+      getCapabilityAlignmentRunUseCase,
+      listFeatureAlignmentsUseCase,
+      getFeatureAlignmentUseCase,
+      listFeatureAlignmentRevisionsUseCase,
+      reviewFeatureAlignmentUseCase,
+      listTrackerOverlapsUseCase,
+      resolveTrackerOverlapUseCase,
       listBackgroundJobsUseCase,
       getBackgroundJobUseCase,
       cancelBackgroundJobUseCase,

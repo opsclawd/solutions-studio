@@ -79,14 +79,23 @@ export const JobCompilationConfigDtoSchema = z.object({
   confirmedDesignObservations: z.array(ConfirmedDesignObservationDtoSchema).optional()
 });
 
-export const JobRoadmapConfigDtoSchema = z.object({
-  operation: z.literal('feature-inventory-extraction'),
-  sourceIds: z.array(NonEmptyIdSchema).optional(),
-  excludedSourceIds: z.array(NonEmptyIdSchema).optional(),
-  selectedSourceRevisionIds: z.record(NonEmptyIdSchema, NonEmptyIdSchema).optional(),
-  maxChunkBytes: z.number().int().min(1000).max(100_000).optional(),
-  forceReextract: z.boolean().optional()
-});
+export const JobRoadmapConfigDtoSchema = z.discriminatedUnion('operation', [
+  z.object({
+    operation: z.literal('feature-inventory-extraction'),
+    sourceIds: z.array(NonEmptyIdSchema).optional(),
+    excludedSourceIds: z.array(NonEmptyIdSchema).optional(),
+    selectedSourceRevisionIds: z.record(NonEmptyIdSchema, NonEmptyIdSchema).optional(),
+    maxChunkBytes: z.number().int().min(1000).max(100_000).optional(),
+    forceReextract: z.boolean().optional()
+  }),
+  z.object({
+    operation: z.literal('capability-backlog-alignment'),
+    repositoryId: NonEmptyIdSchema.optional(),
+    repositorySnapshotId: NonEmptyIdSchema.optional(),
+    featureIds: z.array(NonEmptyIdSchema).max(200).optional(),
+    forceRealign: z.boolean().optional()
+  })
+]);
 
 export const JobInputManifestDtoSchema = z.object({
   operationType: JobKindSchema,

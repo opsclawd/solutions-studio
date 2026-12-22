@@ -4,6 +4,12 @@ export type FeatureId = string & { readonly __brand: 'FeatureId' };
 export type FeatureRevisionId = string & { readonly __brand: 'FeatureRevisionId' };
 export type FeatureExtractionRunId = string & { readonly __brand: 'FeatureExtractionRunId' };
 export type FeatureOverlapId = string & { readonly __brand: 'FeatureOverlapId' };
+export type CapabilityAlignmentRunId = string & { readonly __brand: 'CapabilityAlignmentRunId' };
+export type FeatureAlignmentId = string & { readonly __brand: 'FeatureAlignmentId' };
+export type FeatureAlignmentRevisionId = string & {
+  readonly __brand: 'FeatureAlignmentRevisionId';
+};
+export type TrackerOverlapLinkId = string & { readonly __brand: 'TrackerOverlapLinkId' };
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -36,4 +42,26 @@ export function createFeatureExtractionRunId(value: string): FeatureExtractionRu
 
 export function createFeatureOverlapId(value: string): FeatureOverlapId {
   return assertValidRoadmapIdentifier(value, 'FeatureOverlapId') as FeatureOverlapId;
+}
+
+export function createCapabilityAlignmentRunId(value: string): CapabilityAlignmentRunId {
+  return assertValidRoadmapIdentifier(
+    value,
+    'CapabilityAlignmentRunId'
+  ) as CapabilityAlignmentRunId;
+}
+
+export function createFeatureAlignmentId(value: string): FeatureAlignmentId {
+  return assertValidRoadmapIdentifier(value, 'FeatureAlignmentId') as FeatureAlignmentId;
+}
+
+export function createFeatureAlignmentRevisionId(value: string): FeatureAlignmentRevisionId {
+  return assertValidRoadmapIdentifier(
+    value,
+    'FeatureAlignmentRevisionId'
+  ) as FeatureAlignmentRevisionId;
+}
+
+export function createTrackerOverlapLinkId(value: string): TrackerOverlapLinkId {
+  return assertValidRoadmapIdentifier(value, 'TrackerOverlapLinkId') as TrackerOverlapLinkId;
 }

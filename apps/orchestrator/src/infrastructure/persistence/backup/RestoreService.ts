@@ -157,6 +157,10 @@ export class RestoreService {
       await tx.exec(`
         DELETE FROM backlog_export_history;
         DELETE FROM backlog_export_mappings;
+        DELETE FROM feature_tracker_overlap_links;
+        DELETE FROM feature_alignment_revisions;
+        DELETE FROM feature_alignment_records;
+        DELETE FROM capability_alignment_runs;
         DELETE FROM feature_overlap_candidates;
         DELETE FROM feature_revisions;
         DELETE FROM feature_inventory_items;
@@ -1464,6 +1468,186 @@ export class RestoreService {
             row.resolved_by ?? null,
             row.resolved_at ?? null,
             row.resolution_rationale ?? null
+          ]
+        );
+      }
+
+      // 21. capability_alignment_runs
+      for (const row of await loadRows('capability_alignment_runs')) {
+        await tx.query(
+          `INSERT INTO capability_alignment_runs (
+             id, product_id, background_job_id,
+             requested_repository_id, requested_repository_snapshot_id, requested_feature_ids_json, force_realign,
+             resolved_repository_id, resolved_repository_snapshot_id, snapshot_availability,
+             input_digest, status, summary_json, model_metadata_json, uncertainty_disclosures_json,
+             created_by, created_at, updated_at, completed_at, error_message
+           ) VALUES (
+             $1, $2, $3,
+             $4, $5, $6, $7,
+             $8, $9, $10,
+             $11, $12, $13, $14, $15,
+             $16, $17, $18, $19, $20
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.background_job_id,
+            row.requested_repository_id ?? null,
+            row.requested_repository_snapshot_id ?? null,
+            row.requested_feature_ids_json ?? null,
+            row.force_realign,
+            row.resolved_repository_id ?? null,
+            row.resolved_repository_snapshot_id ?? null,
+            row.snapshot_availability,
+            row.input_digest,
+            row.status,
+            row.summary_json,
+            row.model_metadata_json,
+            row.uncertainty_disclosures_json,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.completed_at ?? null,
+            row.error_message ?? null
+          ]
+        );
+      }
+
+      // 22. feature_alignment_records
+      for (const row of await loadRows('feature_alignment_records')) {
+        await tx.query(
+          `INSERT INTO feature_alignment_records (
+             id, product_id, feature_id, repository_key, repository_id,
+             active_revision_id, pending_revision_id, latest_revision_number, authority,
+             approved_by, approved_by_name, approved_at, approved_revision_id,
+             version, created_by, created_at, updated_by, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12, $13,
+             $14, $15, $16, $17, $18
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.feature_id,
+            row.repository_key,
+            row.repository_id ?? null,
+            row.active_revision_id,
+            row.pending_revision_id ?? null,
+            row.latest_revision_number,
+            row.authority,
+            row.approved_by ?? null,
+            row.approved_by_name ?? null,
+            row.approved_at ?? null,
+            row.approved_revision_id ?? null,
+            row.version,
+            row.created_by,
+            row.created_at,
+            row.updated_by,
+            row.updated_at
+          ]
+        );
+      }
+
+      // 23. feature_alignment_revisions
+      for (const row of await loadRows('feature_alignment_revisions')) {
+        await tx.query(
+          `INSERT INTO feature_alignment_revisions (
+             id, alignment_id, feature_id, product_id, revision_number, supersedes_revision_id,
+             revision_origin, authority, classification, confidence, rationale, gaps_json,
+             suggested_delta, uncertainty_reasons_json, citations_json, disagreements_json,
+             aligned_feature_revision_id, aligned_feature_content_digest,
+             repository_id, repository_snapshot_id, pinned_commit_sha,
+             pinned_issues_snapshot_hash, pinned_pull_requests_snapshot_hash,
+             snapshot_availability, alignment_run_id, content_digest,
+             created_by, created_by_actor_type, created_at, change_summary
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11, $12,
+             $13, $14, $15, $16,
+             $17, $18,
+             $19, $20, $21,
+             $22, $23,
+             $24, $25, $26,
+             $27, $28, $29, $30
+           );`,
+          [
+            row.id,
+            row.alignment_id,
+            row.feature_id,
+            row.product_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.revision_origin,
+            row.authority,
+            row.classification,
+            row.confidence,
+            row.rationale,
+            row.gaps_json,
+            row.suggested_delta ?? null,
+            row.uncertainty_reasons_json,
+            row.citations_json,
+            row.disagreements_json,
+            row.aligned_feature_revision_id,
+            row.aligned_feature_content_digest,
+            row.repository_id ?? null,
+            row.repository_snapshot_id ?? null,
+            row.pinned_commit_sha ?? null,
+            row.pinned_issues_snapshot_hash ?? null,
+            row.pinned_pull_requests_snapshot_hash ?? null,
+            row.snapshot_availability,
+            row.alignment_run_id ?? null,
+            row.content_digest,
+            row.created_by,
+            row.created_by_actor_type,
+            row.created_at,
+            row.change_summary ?? null
+          ]
+        );
+      }
+
+      // 24. feature_tracker_overlap_links
+      for (const row of await loadRows('feature_tracker_overlap_links')) {
+        await tx.query(
+          `INSERT INTO feature_tracker_overlap_links (
+             id, product_id, feature_id, repository_id, alignment_id, alignment_run_id,
+             tracker_kind, tracker_number, tracker_title, tracker_state, tracker_url,
+             tracker_snapshot_hash, relationship_kind, detection_source, similarity_score,
+             ambiguous, rationale, status, resolved_by, resolved_at, resolution_rationale,
+             version, created_at, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11,
+             $12, $13, $14, $15,
+             $16, $17, $18, $19, $20, $21,
+             $22, $23, $24
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.feature_id,
+            row.repository_id,
+            row.alignment_id,
+            row.alignment_run_id ?? null,
+            row.tracker_kind,
+            row.tracker_number,
+            row.tracker_title,
+            row.tracker_state,
+            row.tracker_url,
+            row.tracker_snapshot_hash ?? null,
+            row.relationship_kind,
+            row.detection_source,
+            row.similarity_score,
+            row.ambiguous,
+            row.rationale,
+            row.status,
+            row.resolved_by ?? null,
+            row.resolved_at ?? null,
+            row.resolution_rationale ?? null,
+            row.version,
+            row.created_at,
+            row.updated_at
           ]
         );
       }
