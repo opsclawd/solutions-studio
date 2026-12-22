@@ -313,7 +313,7 @@ describe('Epic compilation durable lifecycle integration (#139)', () => {
     };
     const capturedBaselineSrc = await repository.captureSourceRevision({
       sourceId: createSourceId('src-retry-1'),
-      sourceType: 'markdown',
+      sourceType: 'knowledge-document',
       markdownText: '# Retry Scope\n\nRetryable compilation must not duplicate outputs.\n',
       actorId: createActorId('founder-1'),
       scope,

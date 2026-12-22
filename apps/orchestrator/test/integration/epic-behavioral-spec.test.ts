@@ -13,6 +13,7 @@ import {
   createConfirmedDesignObservation,
   createDesignArtifact,
   createDesignArtifactRevision,
+  createDesignArtifactRevisionId,
   createDiscoverySession,
   createDiscoverySessionId,
   createInitiative,
@@ -546,9 +547,13 @@ describe('Epic behavioral specification integration (#140)', () => {
       ],
       visualIntentStatus: 'APPROVED_VISUAL_INTENT',
       approvalRecord: {
-        approvedBy: 'founder-1',
+        approvedBy: createActorId('founder-1'),
+        approvedByName: 'Founder One',
         approvedAt: NOW,
-        rationale: 'Approved checkout visual intent'
+        rationale: 'Approved checkout visual intent',
+        exactRevisionId: createDesignArtifactRevisionId('drev-1'),
+        exactManifestDigest: SHA256_A,
+        scopeBoundaryAck: 'visual-intent-only'
       },
       createdBy: 'founder-1',
       createdAt: NOW
@@ -563,7 +568,7 @@ describe('Epic behavioral specification integration (#140)', () => {
       regionRef: 'submit-cta',
       observedElement: 'Submit Order Button',
       behavioralNote: 'Triggers order submission',
-      confirmedBy: 'founder-1',
+      confirmedBy: createActorId('founder-1'),
       confirmedAt: NOW
     });
 
