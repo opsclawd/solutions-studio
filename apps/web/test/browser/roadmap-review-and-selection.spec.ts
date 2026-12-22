@@ -70,7 +70,9 @@ test.describe('Founder Roadmap Review, Approval, and Initiative Selection (#138)
     // 3. Import wish list -> extract features -> accept features
     await page
       .getByTestId('wishlist-content-input')
-      .fill('- Multi-tenant SSO login\n- Automated billing webhooks');
+      .fill(
+        '- Multi-tenant SSO login\n- Automated billing webhooks\n- Custom CSV reporting export'
+      );
     await page.getByTestId('import-wishlist-btn').click();
     await expect(page.getByTestId('roadmap-success-banner')).toContainText(
       'Wish list imported and feature inventory extracted',
@@ -93,7 +95,7 @@ test.describe('Founder Roadmap Review, Approval, and Initiative Selection (#138)
       { timeout: 15_000 }
     );
 
-    const moveDownBtn = page.locator('[data-testid^="move-priority-down-"]').first();
+    const moveDownBtn = page.locator('[data-testid^="move-priority-down-"]').nth(1);
     if (await moveDownBtn.isEnabled()) {
       await moveDownBtn.click();
       await expect(page.getByTestId('roadmap-success-banner')).toContainText(
