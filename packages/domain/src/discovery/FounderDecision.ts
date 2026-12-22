@@ -10,8 +10,15 @@ import type { EvidenceReference } from '../requirements/EvidenceReference.js';
 import { DomainError } from '../requirements/errors.js';
 import { HumanActorRequiredForApprovalError } from '../governance/errors.js';
 import type { ActorType } from '../identity/AuthenticatedActor.js';
-import type { InitiativeScope } from '../product/Scope.js';
-import { createInitiativeScope, isLegacyScope } from '../product/Scope.js';
+import type { PlanningScope } from '../product/Scope.js';
+import {
+  createInitiativeScope,
+  createProductScope,
+  isLegacyScope,
+  validatePlanningScope
+} from '../product/Scope.js';
+import type { FeatureId } from '../roadmap/ids.js';
+import { createFeatureId } from '../roadmap/ids.js';
 import { LegacyScopeAssignmentError } from '../product/errors.js';
 import type { ContextManifestId } from '../product/ids.js';
 import { createContextManifestId } from '../product/ids.js';
@@ -56,7 +63,7 @@ export interface FounderDecisionRecord {
   readonly proposalVersionBefore: number;
   readonly proposalVersionAfter: number;
   readonly proposalInputDigest: string;
-  readonly scope: InitiativeScope;
+  readonly scope: PlanningScope;
   readonly sessionId?: DiscoverySessionId;
   readonly contextManifestId?: ContextManifestId;
   readonly contextManifestHash?: string;
@@ -70,6 +77,7 @@ export interface FounderDecisionRecord {
   readonly actorType: 'human';
   readonly decidedAt: Instant;
   readonly findingIds: readonly FindingId[];
+  readonly affectedFeatureIds?: readonly FeatureId[];
   readonly affectedRequirementRevisionIds: readonly RequirementRevisionId[];
   readonly evidence: readonly EvidenceReference[];
   readonly designReferences: readonly DesignProposalReference[];
@@ -89,7 +97,7 @@ export interface CreateFounderDecisionRecordParams {
   readonly proposalVersionBefore: number;
   readonly proposalVersionAfter: number;
   readonly proposalInputDigest: string;
-  readonly scope: InitiativeScope;
+  readonly scope: PlanningScope;
   readonly sessionId?: DiscoverySessionId;
   readonly contextManifestId?: ContextManifestId;
   readonly contextManifestHash?: string;
@@ -103,6 +111,7 @@ export interface CreateFounderDecisionRecordParams {
   readonly actorType: ActorType;
   readonly decidedAt: Instant;
   readonly findingIds: readonly FindingId[];
+  readonly affectedFeatureIds?: readonly FeatureId[];
   readonly affectedRequirementRevisionIds: readonly RequirementRevisionId[];
   readonly evidence: readonly EvidenceReference[];
   readonly designReferences: readonly DesignProposalReference[];
@@ -168,12 +177,16 @@ export function createFounderDecisionRecord(
 
   const proposalInputDigest = requireSha256(params.proposalInputDigest, 'proposalInputDigest');
 
-  const scope = createInitiativeScope(params.scope.productId, params.scope.initiativeId, {
-    isLegacy: params.scope.isLegacy
-  });
+  const validatedScope = validatePlanningScope(params.scope);
+  const scope: PlanningScope =
+    validatedScope.kind === 'product'
+      ? createProductScope(validatedScope.productId, { isLegacy: validatedScope.isLegacy })
+      : createInitiativeScope(validatedScope.productId, validatedScope.initiativeId, {
+          isLegacy: validatedScope.isLegacy
+        });
   if (isLegacyScope(scope)) {
     throw new LegacyScopeAssignmentError(
-      'FounderDecisionRecord requires a non-legacy InitiativeScope'
+      'FounderDecisionRecord requires a non-legacy PlanningScope'
     );
   }
 
@@ -298,6 +311,13 @@ export function createFounderDecisionRecord(
     actorType: 'human',
     decidedAt: params.decidedAt,
     findingIds: Object.freeze([...params.findingIds]),
+    ...(params.affectedFeatureIds !== undefined && params.affectedFeatureIds.length > 0
+      ? {
+          affectedFeatureIds: Object.freeze(
+            Array.from(new Set(params.affectedFeatureIds.map((fId) => createFeatureId(fId))))
+          )
+        }
+      : {}),
     affectedRequirementRevisionIds: Object.freeze([...params.affectedRequirementRevisionIds]),
     evidence: Object.freeze([...params.evidence]),
     designReferences: Object.freeze([...params.designReferences]),

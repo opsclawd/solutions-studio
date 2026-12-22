@@ -94,6 +94,12 @@ export const JobRoadmapConfigDtoSchema = z.discriminatedUnion('operation', [
     repositorySnapshotId: NonEmptyIdSchema.optional(),
     featureIds: z.array(NonEmptyIdSchema).max(200).optional(),
     forceRealign: z.boolean().optional()
+  }),
+  z.object({
+    operation: z.literal('feature-priority-and-dependency-proposal'),
+    goalIds: z.array(NonEmptyIdSchema).max(100).optional(),
+    featureIds: z.array(NonEmptyIdSchema).max(200).optional(),
+    forceRepropose: z.boolean().optional()
   })
 ]);
 

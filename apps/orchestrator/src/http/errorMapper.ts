@@ -48,8 +48,26 @@ import {
   InvalidFeatureAlignmentError,
   UngroundedAlignmentClassificationError,
   FabricatedAbsenceClassificationError,
-  InvalidTrackerOverlapError
+  InvalidTrackerOverlapError,
+  InvalidBusinessGoalError,
+  InvalidFeaturePriorityError,
+  UnsupportedFinancialOrScheduleClaimError,
+  UnknownDependencyNodeError,
+  SelfDependencyEdgeError,
+  DuplicateDependencyEdgeError,
+  FeatureDependencyCycleError,
+  IncompatiblePriorityOverrideError,
+  InvalidDependencyEdgeError
 } from '@solutions-studio/domain';
+import {
+  BusinessGoalNotFoundError,
+  DependencyEdgeNotFoundError,
+  FeaturePriorityNotFoundError,
+  InvalidPrioritizationRequestError,
+  MalformedPrioritizationOutputError,
+  PriorityConflictNotFoundError,
+  PriorityProposalRunNotFoundError
+} from '../application/use-cases/roadmap/FeaturePrioritizationErrors.js';
 import {
   FeatureNotFoundError,
   FeatureRevisionNotFoundError,
@@ -1902,6 +1920,94 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
         code: 'VALIDATION_ERROR',
         message: error.message
       }
+    };
+  }
+
+  if (error instanceof BusinessGoalNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'BUSINESS_GOAL_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof FeaturePriorityNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'FEATURE_PRIORITY_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof PriorityProposalRunNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'PRIORITY_PROPOSAL_RUN_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof DependencyEdgeNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'DEPENDENCY_EDGE_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof PriorityConflictNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'PRIORITY_CONFLICT_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof FeatureDependencyCycleError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'DEPENDENCY_CYCLE_DETECTED',
+        message: error.message,
+        details: { cycles: error.cycles }
+      }
+    };
+  }
+  if (
+    error instanceof UnknownDependencyNodeError ||
+    error instanceof SelfDependencyEdgeError ||
+    error instanceof DuplicateDependencyEdgeError ||
+    error instanceof InvalidDependencyEdgeError
+  ) {
+    return {
+      statusCode: 400,
+      body: { code: 'INVALID_DEPENDENCY_GRAPH', message: error.message }
+    };
+  }
+  if (error instanceof IncompatiblePriorityOverrideError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'INCOMPATIBLE_PRIORITY_OVERRIDE',
+        message: error.message,
+        details: { constraintViolations: error.constraintViolations }
+      }
+    };
+  }
+  if (error instanceof UnsupportedFinancialOrScheduleClaimError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'UNSUPPORTED_FINANCIAL_ASSUMPTION',
+        message: error.message,
+        details: { violations: error.violations }
+      }
+    };
+  }
+  if (
+    error instanceof InvalidBusinessGoalError ||
+    error instanceof InvalidFeaturePriorityError ||
+    error instanceof InvalidPrioritizationRequestError
+  ) {
+    return {
+      statusCode: 400,
+      body: { code: 'VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof MalformedPrioritizationOutputError) {
+    return {
+      statusCode: 502,
+      body: { code: 'MALFORMED_PRIORITIZATION_OUTPUT', message: error.message }
     };
   }
 

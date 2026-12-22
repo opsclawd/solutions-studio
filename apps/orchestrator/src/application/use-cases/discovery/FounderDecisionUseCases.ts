@@ -158,33 +158,35 @@ async function inspectProposalLiveFreshness(
   const findings: CandidateFinding[] = [];
   const affectedRevisions: RequirementRevision[] = [];
 
-  for (const findingId of proposal.findingIds) {
-    const finding = await repo.getCandidateFinding(findingId, proposal.scope);
-    if (!finding) {
-      staleReasons.push(`Referenced finding '${findingId}' no longer exists`);
-      continue;
+  if (proposal.scope.kind === 'initiative') {
+    for (const findingId of proposal.findingIds) {
+      const finding = await repo.getCandidateFinding(findingId, proposal.scope);
+      if (!finding) {
+        staleReasons.push(`Referenced finding '${findingId}' no longer exists`);
+        continue;
+      }
+      if (finding.disposition === 'SUPERSEDED') {
+        staleReasons.push(`Referenced finding '${findingId}' has been superseded`);
+        continue;
+      }
+      findings.push(finding);
     }
-    if (finding.disposition === 'SUPERSEDED') {
-      staleReasons.push(`Referenced finding '${findingId}' has been superseded`);
-      continue;
-    }
-    findings.push(finding);
-  }
 
-  for (const revId of proposal.affectedRequirementRevisionIds) {
-    const rev = await repo.getRequirementRevision(revId, proposal.scope);
-    if (!rev) {
-      staleReasons.push(`Affected requirement revision '${revId}' no longer exists`);
-      continue;
+    for (const revId of proposal.affectedRequirementRevisionIds) {
+      const rev = await repo.getRequirementRevision(revId, proposal.scope);
+      if (!rev) {
+        staleReasons.push(`Affected requirement revision '${revId}' no longer exists`);
+        continue;
+      }
+      const allRevs = await repo.listRequirementRevisions(rev.requirementId, proposal.scope);
+      if (allRevs.length > 0 && allRevs[allRevs.length - 1].id !== rev.id) {
+        staleReasons.push(
+          `Affected requirement revision '${revId}' has been superseded by '${allRevs[allRevs.length - 1].id}'`
+        );
+        continue;
+      }
+      affectedRevisions.push(rev);
     }
-    const allRevs = await repo.listRequirementRevisions(rev.requirementId, proposal.scope);
-    if (allRevs.length > 0 && allRevs[allRevs.length - 1].id !== rev.id) {
-      staleReasons.push(
-        `Affected requirement revision '${revId}' has been superseded by '${allRevs[allRevs.length - 1].id}'`
-      );
-      continue;
-    }
-    affectedRevisions.push(rev);
   }
 
   if (proposal.contextManifestId !== undefined) {
@@ -328,7 +330,7 @@ function buildFindingResolutionTransitions(
         rationale: resolvedRationale,
         actorId,
         recordedAt: decidedAt,
-        scope: proposal.scope
+        scope: proposal.scope.kind === 'initiative' ? proposal.scope : undefined
       }
     });
   }

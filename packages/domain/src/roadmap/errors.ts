@@ -70,3 +70,92 @@ export class InvalidTrackerOverlapError extends DomainError {
     super(message);
   }
 }
+
+export class InvalidBusinessGoalError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class InvalidFeaturePriorityError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class UnsupportedFinancialOrScheduleClaimError extends DomainError {
+  constructor(
+    message: string,
+    public readonly violations: readonly {
+      readonly kind: 'fabricated-financial' | 'fabricated-roi' | 'fabricated-schedule';
+      readonly matchedText: string;
+      readonly reason: string;
+    }[] = []
+  ) {
+    super(message);
+  }
+}
+
+export class InvalidDependencyEdgeError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class UnknownDependencyNodeError extends DomainError {
+  constructor(
+    message: string,
+    public readonly missingNodeIds: readonly string[] = []
+  ) {
+    super(message);
+  }
+}
+
+export class SelfDependencyEdgeError extends DomainError {
+  constructor(
+    message: string,
+    public readonly featureId: string
+  ) {
+    super(message);
+  }
+}
+
+export class DuplicateDependencyEdgeError extends DomainError {
+  constructor(
+    message: string,
+    public readonly prerequisiteFeatureId: string,
+    public readonly dependentFeatureId: string,
+    public readonly edgeType: string
+  ) {
+    super(message);
+  }
+}
+
+export class FeatureDependencyCycleError extends DomainError {
+  constructor(
+    message: string,
+    public readonly cycles: readonly (readonly string[])[] = []
+  ) {
+    super(message);
+  }
+}
+
+export interface PriorityConstraintViolationDetail {
+  readonly edgeId: string;
+  readonly edgeType: string;
+  readonly edgeStatus: string;
+  readonly prerequisiteFeatureId: string;
+  readonly dependentFeatureId: string;
+  readonly violationKind: 'rank-inversion' | 'deferred-prerequisite';
+  readonly message: string;
+  readonly remediationOptions: readonly string[];
+}
+
+export class IncompatiblePriorityOverrideError extends DomainError {
+  constructor(
+    message: string,
+    public readonly constraintViolations: readonly PriorityConstraintViolationDetail[] = []
+  ) {
+    super(message);
+  }
+}

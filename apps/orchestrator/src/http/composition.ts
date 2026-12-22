@@ -143,7 +143,33 @@ import { DiscoveryCompilationStagePipeline } from '../application/jobs/Discovery
 import { BackgroundJobWorker } from '../application/jobs/BackgroundJobWorker.js';
 import { FeatureInventoryExtractionStagePipeline } from '../application/jobs/FeatureInventoryExtractionStagePipeline.js';
 import { CapabilityBacklogAlignmentStagePipeline } from '../application/jobs/CapabilityBacklogAlignmentStagePipeline.js';
+import { FeaturePrioritizationStagePipeline } from '../application/jobs/FeaturePrioritizationStagePipeline.js';
 import { RoadmapPlanningStagePipeline } from '../application/jobs/RoadmapPlanningStagePipeline.js';
+import type { IFeaturePrioritizationRepository } from '../application/ports/persistence/IFeaturePrioritizationRepository.js';
+import { PostgresFeaturePrioritizationRepository } from '../infrastructure/persistence/postgres/PostgresFeaturePrioritizationRepository.js';
+import { FilesystemFeaturePrioritizationRepository } from '../infrastructure/persistence/filesystem/FilesystemFeaturePrioritizationRepository.js';
+import {
+  ArchiveBusinessGoalUseCase,
+  CreateBusinessGoalUseCase,
+  DeferFeaturePriorityUseCase,
+  GetFeatureDependencyGraphUseCase,
+  GetFeaturePriorityUseCase,
+  GetPriorityProposalRunUseCase,
+  ListBusinessGoalsUseCase,
+  ListFeaturePrioritiesUseCase,
+  ListFeaturePriorityRevisionsUseCase,
+  ListPriorityConflictsUseCase,
+  ListPriorityProposalRunsUseCase,
+  ListProductDecisionProposalsUseCase,
+  ListProductFounderDecisionsUseCase,
+  ManageFeatureDependencyEdgeUseCase,
+  OverrideFeaturePriorityOrderUseCase,
+  RecordProductFounderDecisionUseCase,
+  ResolvePriorityConflictUseCase,
+  ReviewFeaturePriorityUseCase,
+  StartFeaturePrioritizationUseCase,
+  UpdateBusinessGoalUseCase
+} from '../application/use-cases/roadmap/FeaturePrioritizationUseCases.js';
 import type { IFeatureInventoryRepository } from '../application/ports/persistence/IFeatureInventoryRepository.js';
 import { PostgresFeatureInventoryRepository } from '../infrastructure/persistence/postgres/PostgresFeatureInventoryRepository.js';
 import { FilesystemFeatureInventoryRepository } from '../infrastructure/persistence/filesystem/FilesystemFeatureInventoryRepository.js';
@@ -791,6 +817,10 @@ export function composeOrchestratorHttpServer(
     ? new PostgresCapabilityAlignmentRepository(dbClient)
     : new FilesystemCapabilityAlignmentRepository(storeDir);
 
+  const featurePrioritizationRepository: IFeaturePrioritizationRepository = dbClient
+    ? new PostgresFeaturePrioritizationRepository(dbClient)
+    : new FilesystemFeaturePrioritizationRepository(storeDir);
+
   const analyzeDiscoveryGapsUseCase = new AnalyzeDiscoveryGapsUseCase(
     repository,
     generationGateway
@@ -839,9 +869,17 @@ export function composeOrchestratorHttpServer(
     capabilityAlignmentRepository,
     generationGateway
   );
+  const featurePrioritizationPipeline = new FeaturePrioritizationStagePipeline(
+    repository,
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    featurePrioritizationRepository,
+    generationGateway
+  );
   const roadmapPlanningPipeline = new RoadmapPlanningStagePipeline(
     featureInventoryPipeline,
-    capabilityAlignmentPipeline
+    capabilityAlignmentPipeline,
+    featurePrioritizationPipeline
   );
   const backgroundJobWorker = new BackgroundJobWorker({
     jobRepository,
@@ -954,6 +992,106 @@ export function composeOrchestratorHttpServer(
   const resolveTrackerOverlapUseCase = new ResolveTrackerOverlapUseCase(
     repository,
     capabilityAlignmentRepository,
+    authorizer
+  );
+
+  const createBusinessGoalUseCase = new CreateBusinessGoalUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const listBusinessGoalsUseCase = new ListBusinessGoalsUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const updateBusinessGoalUseCase = new UpdateBusinessGoalUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const archiveBusinessGoalUseCase = new ArchiveBusinessGoalUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const startFeaturePrioritizationUseCase = new StartFeaturePrioritizationUseCase(
+    repository,
+    jobRepository,
+    authorizer
+  );
+  const listPriorityProposalRunsUseCase = new ListPriorityProposalRunsUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const getPriorityProposalRunUseCase = new GetPriorityProposalRunUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const listFeaturePrioritiesUseCase = new ListFeaturePrioritiesUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const getFeaturePriorityUseCase = new GetFeaturePriorityUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const listFeaturePriorityRevisionsUseCase = new ListFeaturePriorityRevisionsUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const reviewFeaturePriorityUseCase = new ReviewFeaturePriorityUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const overrideFeaturePriorityOrderUseCase = new OverrideFeaturePriorityOrderUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const deferFeaturePriorityUseCase = new DeferFeaturePriorityUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const getFeatureDependencyGraphUseCase = new GetFeatureDependencyGraphUseCase(
+    repository,
+    featureInventoryRepository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const manageFeatureDependencyEdgeUseCase = new ManageFeatureDependencyEdgeUseCase(
+    repository,
+    featureInventoryRepository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const listPriorityConflictsUseCase = new ListPriorityConflictsUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const resolvePriorityConflictUseCase = new ResolvePriorityConflictUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const listProductDecisionProposalsUseCase = new ListProductDecisionProposalsUseCase(
+    repository,
+    authorizer
+  );
+  const recordProductFounderDecisionUseCase = new RecordProductFounderDecisionUseCase(
+    repository,
+    authorizer
+  );
+  const listProductFounderDecisionsUseCase = new ListProductFounderDecisionsUseCase(
+    repository,
     authorizer
   );
 
@@ -1150,6 +1288,26 @@ export function composeOrchestratorHttpServer(
       reviewFeatureAlignmentUseCase,
       listTrackerOverlapsUseCase,
       resolveTrackerOverlapUseCase,
+      createBusinessGoalUseCase,
+      listBusinessGoalsUseCase,
+      updateBusinessGoalUseCase,
+      archiveBusinessGoalUseCase,
+      startFeaturePrioritizationUseCase,
+      listPriorityProposalRunsUseCase,
+      getPriorityProposalRunUseCase,
+      listFeaturePrioritiesUseCase,
+      getFeaturePriorityUseCase,
+      listFeaturePriorityRevisionsUseCase,
+      reviewFeaturePriorityUseCase,
+      overrideFeaturePriorityOrderUseCase,
+      deferFeaturePriorityUseCase,
+      getFeatureDependencyGraphUseCase,
+      manageFeatureDependencyEdgeUseCase,
+      listPriorityConflictsUseCase,
+      resolvePriorityConflictUseCase,
+      listProductDecisionProposalsUseCase,
+      recordProductFounderDecisionUseCase,
+      listProductFounderDecisionsUseCase,
       listBackgroundJobsUseCase,
       getBackgroundJobUseCase,
       cancelBackgroundJobUseCase,

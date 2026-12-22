@@ -4991,12 +4991,26 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
     return resolveStorePath(this.baseDir, 'clarification-remediation-paths', `${safeId}.json`);
   }
 
+  private isExactPlanningScopeMatch(a: PlanningScope, b: PlanningScope): boolean {
+    if (a.kind !== b.kind || a.productId !== b.productId) {
+      return false;
+    }
+    if (a.kind === 'initiative' && b.kind === 'initiative') {
+      return a.initiativeId === b.initiativeId;
+    }
+    return true;
+  }
+
   private rehydrateClarificationProposal(raw: Record<string, unknown>): ClarificationProposal {
-    const scopeRaw = raw.scope as { productId: string; initiativeId: string };
+    const scopeRaw = raw.scope as { kind?: string; productId: string; initiativeId?: string };
+    const scope =
+      scopeRaw.kind === 'product' || scopeRaw.initiativeId === undefined
+        ? createProductScope(scopeRaw.productId)
+        : createInitiativeScope(scopeRaw.productId, scopeRaw.initiativeId);
     return createClarificationProposal({
       ...(raw as unknown as Parameters<typeof createClarificationProposal>[0]),
       id: createClarificationProposalId(String(raw.id)),
-      scope: createInitiativeScope(scopeRaw.productId, scopeRaw.initiativeId),
+      scope,
       ...(raw.sessionId !== undefined
         ? { sessionId: createDiscoverySessionId(String(raw.sessionId)) }
         : {}),
@@ -5044,7 +5058,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       } catch {
         throw new Error(`ClarificationProposal '${proposal.id}' not found`);
       }
-      if (!isInitiativeScopeMatch(existing.scope, proposal.scope)) {
+      if (!this.isExactPlanningScopeMatch(existing.scope, proposal.scope)) {
         throw new Error(`ClarificationProposal '${proposal.id}' not found in scope`);
       }
       if (expectedVersion !== undefined && existing.version !== expectedVersion) {
@@ -5078,10 +5092,10 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
   }
 
   async listClarificationProposals(
-    scope: InitiativeScope,
+    scope: InitiativeScope | PlanningScope,
     options?: { readonly sessionId?: DiscoverySessionId; readonly includeHistory?: boolean }
   ): Promise<readonly ClarificationProposal[]> {
-    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const validatedScope = validatePlanningScope(scope);
     const files = await this.listJsonFilesInDir('clarification-proposals');
     const items: ClarificationProposal[] = [];
     for (const filePath of files) {
@@ -5089,7 +5103,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       const proposal = this.rehydrateClarificationProposal(
         JSON.parse(content) as Record<string, unknown>
       );
-      if (!isInitiativeScopeMatch(proposal.scope, validatedScope)) {
+      if (!this.isExactPlanningScopeMatch(proposal.scope, validatedScope)) {
         continue;
       }
       if (options?.sessionId !== undefined && proposal.sessionId !== options.sessionId) {
@@ -5172,12 +5186,16 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
   }
 
   private rehydrateFounderDecisionRecord(raw: Record<string, unknown>): FounderDecisionRecord {
-    const scopeRaw = raw.scope as { productId: string; initiativeId: string };
+    const scopeRaw = raw.scope as { kind?: string; productId: string; initiativeId?: string };
+    const scope =
+      scopeRaw.kind === 'product' || scopeRaw.initiativeId === undefined
+        ? createProductScope(scopeRaw.productId)
+        : createInitiativeScope(scopeRaw.productId, scopeRaw.initiativeId);
     return createFounderDecisionRecord({
       ...(raw as unknown as Parameters<typeof createFounderDecisionRecord>[0]),
       id: createFounderDecisionId(String(raw.id)),
       proposalId: createClarificationProposalId(String(raw.proposalId)),
-      scope: createInitiativeScope(scopeRaw.productId, scopeRaw.initiativeId),
+      scope,
       ...(raw.supersedesDecisionId !== undefined
         ? { supersedesDecisionId: createFounderDecisionId(String(raw.supersedesDecisionId)) }
         : {}),
@@ -5216,7 +5234,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       } catch {
         throw new Error(`ClarificationProposal '${item.proposal.id}' not found`);
       }
-      if (!isInitiativeScopeMatch(existing.scope, item.proposal.scope)) {
+      if (!this.isExactPlanningScopeMatch(existing.scope, item.proposal.scope)) {
         throw new Error(`ClarificationProposal '${item.proposal.id}' not found in scope`);
       }
       if (existing.version !== item.expectedProposalVersion) {
@@ -5271,14 +5289,14 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
   }
 
   async listFounderDecisionRecords(
-    scope: InitiativeScope,
+    scope: InitiativeScope | PlanningScope,
     options?: {
       readonly sessionId?: DiscoverySessionId;
       readonly proposalId?: ClarificationProposalId;
       readonly bulkBatchId?: DecisionBulkBatchId;
     }
   ): Promise<readonly FounderDecisionRecord[]> {
-    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
+    const validatedScope = validatePlanningScope(scope);
     const files = await this.listJsonFilesInDir('founder-decision-records');
     const items: FounderDecisionRecord[] = [];
     for (const filePath of files) {
@@ -5286,7 +5304,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       const record = this.rehydrateFounderDecisionRecord(
         JSON.parse(content) as Record<string, unknown>
       );
-      if (!isInitiativeScopeMatch(record.scope, validatedScope)) {
+      if (!this.isExactPlanningScopeMatch(record.scope, validatedScope)) {
         continue;
       }
       if (options?.sessionId !== undefined && record.sessionId !== options.sessionId) {

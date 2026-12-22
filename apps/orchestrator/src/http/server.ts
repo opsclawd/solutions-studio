@@ -52,6 +52,29 @@ import { discoverySessionsRoutes } from './routes/discoverySessions.js';
 import { backgroundJobsRoutes } from './routes/backgroundJobs.js';
 import { featureInventoryRoutes } from './routes/featureInventory.js';
 import { capabilityAlignmentRoutes } from './routes/capabilityAlignment.js';
+import { featurePrioritizationRoutes } from './routes/featurePrioritization.js';
+import type {
+  ArchiveBusinessGoalUseCase,
+  CreateBusinessGoalUseCase,
+  DeferFeaturePriorityUseCase,
+  GetFeatureDependencyGraphUseCase,
+  GetFeaturePriorityUseCase,
+  GetPriorityProposalRunUseCase,
+  ListBusinessGoalsUseCase,
+  ListFeaturePrioritiesUseCase,
+  ListFeaturePriorityRevisionsUseCase,
+  ListPriorityConflictsUseCase,
+  ListPriorityProposalRunsUseCase,
+  ListProductDecisionProposalsUseCase,
+  ListProductFounderDecisionsUseCase,
+  ManageFeatureDependencyEdgeUseCase,
+  OverrideFeaturePriorityOrderUseCase,
+  RecordProductFounderDecisionUseCase,
+  ResolvePriorityConflictUseCase,
+  ReviewFeaturePriorityUseCase,
+  StartFeaturePrioritizationUseCase,
+  UpdateBusinessGoalUseCase
+} from '../application/use-cases/roadmap/FeaturePrioritizationUseCases.js';
 import type {
   GetCapabilityAlignmentRunUseCase,
   GetFeatureAlignmentUseCase,
@@ -314,6 +337,26 @@ export interface OrchestratorServerDependencies {
   readonly reviewFeatureAlignmentUseCase?: ReviewFeatureAlignmentUseCase;
   readonly listTrackerOverlapsUseCase?: ListTrackerOverlapsUseCase;
   readonly resolveTrackerOverlapUseCase?: ResolveTrackerOverlapUseCase;
+  readonly createBusinessGoalUseCase?: CreateBusinessGoalUseCase;
+  readonly listBusinessGoalsUseCase?: ListBusinessGoalsUseCase;
+  readonly updateBusinessGoalUseCase?: UpdateBusinessGoalUseCase;
+  readonly archiveBusinessGoalUseCase?: ArchiveBusinessGoalUseCase;
+  readonly startFeaturePrioritizationUseCase?: StartFeaturePrioritizationUseCase;
+  readonly listPriorityProposalRunsUseCase?: ListPriorityProposalRunsUseCase;
+  readonly getPriorityProposalRunUseCase?: GetPriorityProposalRunUseCase;
+  readonly listFeaturePrioritiesUseCase?: ListFeaturePrioritiesUseCase;
+  readonly getFeaturePriorityUseCase?: GetFeaturePriorityUseCase;
+  readonly listFeaturePriorityRevisionsUseCase?: ListFeaturePriorityRevisionsUseCase;
+  readonly reviewFeaturePriorityUseCase?: ReviewFeaturePriorityUseCase;
+  readonly overrideFeaturePriorityOrderUseCase?: OverrideFeaturePriorityOrderUseCase;
+  readonly deferFeaturePriorityUseCase?: DeferFeaturePriorityUseCase;
+  readonly getFeatureDependencyGraphUseCase?: GetFeatureDependencyGraphUseCase;
+  readonly manageFeatureDependencyEdgeUseCase?: ManageFeatureDependencyEdgeUseCase;
+  readonly listPriorityConflictsUseCase?: ListPriorityConflictsUseCase;
+  readonly resolvePriorityConflictUseCase?: ResolvePriorityConflictUseCase;
+  readonly listProductDecisionProposalsUseCase?: ListProductDecisionProposalsUseCase;
+  readonly recordProductFounderDecisionUseCase?: RecordProductFounderDecisionUseCase;
+  readonly listProductFounderDecisionsUseCase?: ListProductFounderDecisionsUseCase;
 }
 
 export function buildServer(
@@ -1024,6 +1067,52 @@ export function buildServer(
       reviewFeatureAlignmentUseCase: deps.reviewFeatureAlignmentUseCase,
       listTrackerOverlapsUseCase: deps.listTrackerOverlapsUseCase,
       resolveTrackerOverlapUseCase: deps.resolveTrackerOverlapUseCase
+    });
+  }
+
+  if (
+    deps.createBusinessGoalUseCase &&
+    deps.listBusinessGoalsUseCase &&
+    deps.updateBusinessGoalUseCase &&
+    deps.archiveBusinessGoalUseCase &&
+    deps.startFeaturePrioritizationUseCase &&
+    deps.listPriorityProposalRunsUseCase &&
+    deps.getPriorityProposalRunUseCase &&
+    deps.listFeaturePrioritiesUseCase &&
+    deps.getFeaturePriorityUseCase &&
+    deps.listFeaturePriorityRevisionsUseCase &&
+    deps.reviewFeaturePriorityUseCase &&
+    deps.overrideFeaturePriorityOrderUseCase &&
+    deps.deferFeaturePriorityUseCase &&
+    deps.getFeatureDependencyGraphUseCase &&
+    deps.manageFeatureDependencyEdgeUseCase &&
+    deps.listPriorityConflictsUseCase &&
+    deps.resolvePriorityConflictUseCase &&
+    deps.listProductDecisionProposalsUseCase &&
+    deps.recordProductFounderDecisionUseCase &&
+    deps.listProductFounderDecisionsUseCase
+  ) {
+    app.register(featurePrioritizationRoutes, {
+      createBusinessGoalUseCase: deps.createBusinessGoalUseCase,
+      listBusinessGoalsUseCase: deps.listBusinessGoalsUseCase,
+      updateBusinessGoalUseCase: deps.updateBusinessGoalUseCase,
+      archiveBusinessGoalUseCase: deps.archiveBusinessGoalUseCase,
+      startFeaturePrioritizationUseCase: deps.startFeaturePrioritizationUseCase,
+      listPriorityProposalRunsUseCase: deps.listPriorityProposalRunsUseCase,
+      getPriorityProposalRunUseCase: deps.getPriorityProposalRunUseCase,
+      listFeaturePrioritiesUseCase: deps.listFeaturePrioritiesUseCase,
+      getFeaturePriorityUseCase: deps.getFeaturePriorityUseCase,
+      listFeaturePriorityRevisionsUseCase: deps.listFeaturePriorityRevisionsUseCase,
+      reviewFeaturePriorityUseCase: deps.reviewFeaturePriorityUseCase,
+      overrideFeaturePriorityOrderUseCase: deps.overrideFeaturePriorityOrderUseCase,
+      deferFeaturePriorityUseCase: deps.deferFeaturePriorityUseCase,
+      getFeatureDependencyGraphUseCase: deps.getFeatureDependencyGraphUseCase,
+      manageFeatureDependencyEdgeUseCase: deps.manageFeatureDependencyEdgeUseCase,
+      listPriorityConflictsUseCase: deps.listPriorityConflictsUseCase,
+      resolvePriorityConflictUseCase: deps.resolvePriorityConflictUseCase,
+      listProductDecisionProposalsUseCase: deps.listProductDecisionProposalsUseCase,
+      recordProductFounderDecisionUseCase: deps.recordProductFounderDecisionUseCase,
+      listProductFounderDecisionsUseCase: deps.listProductFounderDecisionsUseCase
     });
   }
 

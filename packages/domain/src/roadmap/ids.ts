@@ -10,6 +10,17 @@ export type FeatureAlignmentRevisionId = string & {
   readonly __brand: 'FeatureAlignmentRevisionId';
 };
 export type TrackerOverlapLinkId = string & { readonly __brand: 'TrackerOverlapLinkId' };
+export type BusinessGoalId = string & { readonly __brand: 'BusinessGoalId' };
+export type PriorityProposalRunId = string & { readonly __brand: 'PriorityProposalRunId' };
+export type FeaturePriorityId = string & { readonly __brand: 'FeaturePriorityId' };
+export type FeaturePriorityRevisionId = string & {
+  readonly __brand: 'FeaturePriorityRevisionId';
+};
+export type FeatureDependencyEdgeId = string & { readonly __brand: 'FeatureDependencyEdgeId' };
+export type FeatureDependencyEdgeRevisionId = string & {
+  readonly __brand: 'FeatureDependencyEdgeRevisionId';
+};
+export type PriorityConflictId = string & { readonly __brand: 'PriorityConflictId' };
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -64,4 +75,40 @@ export function createFeatureAlignmentRevisionId(value: string): FeatureAlignmen
 
 export function createTrackerOverlapLinkId(value: string): TrackerOverlapLinkId {
   return assertValidRoadmapIdentifier(value, 'TrackerOverlapLinkId') as TrackerOverlapLinkId;
+}
+
+export function createBusinessGoalId(value: string): BusinessGoalId {
+  return assertValidRoadmapIdentifier(value, 'BusinessGoalId') as BusinessGoalId;
+}
+
+export function createPriorityProposalRunId(value: string): PriorityProposalRunId {
+  return assertValidRoadmapIdentifier(value, 'PriorityProposalRunId') as PriorityProposalRunId;
+}
+
+export function createFeaturePriorityId(value: string): FeaturePriorityId {
+  return assertValidRoadmapIdentifier(value, 'FeaturePriorityId') as FeaturePriorityId;
+}
+
+export function createFeaturePriorityRevisionId(value: string): FeaturePriorityRevisionId {
+  return assertValidRoadmapIdentifier(
+    value,
+    'FeaturePriorityRevisionId'
+  ) as FeaturePriorityRevisionId;
+}
+
+export function createFeatureDependencyEdgeId(value: string): FeatureDependencyEdgeId {
+  return assertValidRoadmapIdentifier(value, 'FeatureDependencyEdgeId') as FeatureDependencyEdgeId;
+}
+
+export function createFeatureDependencyEdgeRevisionId(
+  value: string
+): FeatureDependencyEdgeRevisionId {
+  return assertValidRoadmapIdentifier(
+    value,
+    'FeatureDependencyEdgeRevisionId'
+  ) as FeatureDependencyEdgeRevisionId;
+}
+
+export function createPriorityConflictId(value: string): PriorityConflictId {
+  return assertValidRoadmapIdentifier(value, 'PriorityConflictId') as PriorityConflictId;
 }
