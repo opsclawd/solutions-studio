@@ -613,7 +613,7 @@ export interface IRequirementsRepository {
     scope: InitiativeScope | PlanningScope
   ): Promise<ClarificationProposal | undefined>;
   listClarificationProposals(
-    scope: InitiativeScope,
+    scope: InitiativeScope | PlanningScope,
     options?: { readonly sessionId?: DiscoverySessionId; readonly includeHistory?: boolean }
   ): Promise<readonly ClarificationProposal[]>;
   saveClarificationRemediationPath(path: NonDecisionRemediationPath): Promise<void>;
@@ -628,7 +628,7 @@ export interface IRequirementsRepository {
     readonly deduplicatedFindingTransitions: readonly FindingResolutionPersistenceItem[];
   }): Promise<void>;
   listFounderDecisionRecords(
-    scope: InitiativeScope,
+    scope: InitiativeScope | PlanningScope,
     options?: {
       readonly sessionId?: DiscoverySessionId;
       readonly proposalId?: ClarificationProposalId;

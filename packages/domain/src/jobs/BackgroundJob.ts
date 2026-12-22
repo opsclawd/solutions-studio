@@ -60,7 +60,11 @@ export const JOB_RESULT_REFERENCE_KINDS = [
   'feature-extraction-run',
   'feature-candidate',
   'capability-alignment-run',
-  'feature-alignment'
+  'feature-alignment',
+  'priority-proposal-run',
+  'feature-priority',
+  'feature-dependency-edge',
+  'clarification-proposal'
 ] as const;
 export type JobResultReferenceKind = (typeof JOB_RESULT_REFERENCE_KINDS)[number];
 
@@ -125,6 +129,12 @@ export type JobRoadmapConfig =
       readonly repositorySnapshotId?: RepositorySnapshotId;
       readonly featureIds?: readonly string[];
       readonly forceRealign?: boolean;
+    }
+  | {
+      readonly operation: 'feature-priority-and-dependency-proposal';
+      readonly goalIds?: readonly string[];
+      readonly featureIds?: readonly string[];
+      readonly forceRepropose?: boolean;
     };
 
 export interface JobInputManifest {
@@ -441,21 +451,34 @@ export function createJobInputManifest(input: {
                     ? { forceReextract: input.roadmapConfig.forceReextract }
                     : {})
                 })
-              : Object.freeze({
-                  operation: 'capability-backlog-alignment' as const,
-                  ...(input.roadmapConfig.repositoryId !== undefined
-                    ? { repositoryId: input.roadmapConfig.repositoryId }
-                    : {}),
-                  ...(input.roadmapConfig.repositorySnapshotId !== undefined
-                    ? { repositorySnapshotId: input.roadmapConfig.repositorySnapshotId }
-                    : {}),
-                  ...(input.roadmapConfig.featureIds
-                    ? { featureIds: Object.freeze([...input.roadmapConfig.featureIds]) }
-                    : {}),
-                  ...(input.roadmapConfig.forceRealign !== undefined
-                    ? { forceRealign: input.roadmapConfig.forceRealign }
-                    : {})
-                })
+              : input.roadmapConfig.operation === 'capability-backlog-alignment'
+                ? Object.freeze({
+                    operation: 'capability-backlog-alignment' as const,
+                    ...(input.roadmapConfig.repositoryId !== undefined
+                      ? { repositoryId: input.roadmapConfig.repositoryId }
+                      : {}),
+                    ...(input.roadmapConfig.repositorySnapshotId !== undefined
+                      ? { repositorySnapshotId: input.roadmapConfig.repositorySnapshotId }
+                      : {}),
+                    ...(input.roadmapConfig.featureIds
+                      ? { featureIds: Object.freeze([...input.roadmapConfig.featureIds]) }
+                      : {}),
+                    ...(input.roadmapConfig.forceRealign !== undefined
+                      ? { forceRealign: input.roadmapConfig.forceRealign }
+                      : {})
+                  })
+                : Object.freeze({
+                    operation: 'feature-priority-and-dependency-proposal' as const,
+                    ...(input.roadmapConfig.goalIds
+                      ? { goalIds: Object.freeze([...input.roadmapConfig.goalIds]) }
+                      : {}),
+                    ...(input.roadmapConfig.featureIds
+                      ? { featureIds: Object.freeze([...input.roadmapConfig.featureIds]) }
+                      : {}),
+                    ...(input.roadmapConfig.forceRepropose !== undefined
+                      ? { forceRepropose: input.roadmapConfig.forceRepropose }
+                      : {})
+                  })
         }
       : {})
   });

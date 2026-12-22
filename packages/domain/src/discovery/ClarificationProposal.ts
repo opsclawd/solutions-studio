@@ -7,8 +7,15 @@ import type {
 } from '../requirements/ids.js';
 import type { EvidenceReference } from '../requirements/EvidenceReference.js';
 import { DomainError } from '../requirements/errors.js';
-import type { InitiativeScope } from '../product/Scope.js';
-import { createInitiativeScope, isLegacyScope } from '../product/Scope.js';
+import type { PlanningScope } from '../product/Scope.js';
+import {
+  createInitiativeScope,
+  createProductScope,
+  isLegacyScope,
+  validatePlanningScope
+} from '../product/Scope.js';
+import type { FeatureId } from '../roadmap/ids.js';
+import { createFeatureId } from '../roadmap/ids.js';
 import { LegacyScopeAssignmentError } from '../product/errors.js';
 import type {
   ContextManifestId,
@@ -116,7 +123,7 @@ export interface ProposalGenerationProvenance {
 export interface ClarificationProposal {
   readonly id: ClarificationProposalId;
   readonly version: number;
-  readonly scope: InitiativeScope;
+  readonly scope: PlanningScope;
   readonly sessionId?: DiscoverySessionId;
   readonly contextManifestId?: ContextManifestId;
   readonly contextManifestHash?: string;
@@ -126,6 +133,7 @@ export interface ClarificationProposal {
   readonly authorityClass: ProposalAuthorityClass;
   readonly requiresFounderDecision: boolean;
   readonly findingIds: readonly FindingId[];
+  readonly affectedFeatureIds?: readonly FeatureId[];
   readonly findingStableKeys?: readonly string[];
   readonly affectedRequirementRevisionIds: readonly RequirementRevisionId[];
   readonly affectedScopeSummary: string;
@@ -161,7 +169,7 @@ export interface ClarificationProposal {
 
 export interface NonDecisionRemediationPath {
   readonly id: RemediationPathId;
-  readonly scope: InitiativeScope;
+  readonly scope: Extract<PlanningScope, { readonly kind: 'initiative' }>;
   readonly sessionId?: DiscoverySessionId;
   readonly contextManifestId?: ContextManifestId;
   readonly contextManifestHash?: string;
@@ -201,7 +209,25 @@ function requireSha256(value: unknown, fieldName: string): string {
   return value;
 }
 
-function assertNonLegacyInitiativeScope(scope: InitiativeScope): InitiativeScope {
+function assertNonLegacyPlanningScope(scope: PlanningScope): PlanningScope {
+  const validated = validatePlanningScope(scope);
+  const normalized =
+    validated.kind === 'product'
+      ? createProductScope(validated.productId, { isLegacy: validated.isLegacy })
+      : createInitiativeScope(validated.productId, validated.initiativeId, {
+          isLegacy: validated.isLegacy
+        });
+  if (isLegacyScope(normalized)) {
+    throw new LegacyScopeAssignmentError(
+      'Clarification proposals and remediation paths require a non-legacy PlanningScope'
+    );
+  }
+  return normalized;
+}
+
+function assertNonLegacyInitiativeScope(
+  scope: Extract<PlanningScope, { readonly kind: 'initiative' }>
+): Extract<PlanningScope, { readonly kind: 'initiative' }> {
   const normalized = createInitiativeScope(scope.productId, scope.initiativeId, {
     isLegacy: scope.isLegacy
   });
@@ -300,7 +326,7 @@ function validateNonEmptyStringList(
 export interface CreateClarificationProposalParams {
   readonly id: ClarificationProposalId;
   readonly version?: number;
-  readonly scope: InitiativeScope;
+  readonly scope: PlanningScope;
   readonly sessionId?: DiscoverySessionId;
   readonly contextManifestId?: ContextManifestId;
   readonly contextManifestHash?: string;
@@ -310,6 +336,7 @@ export interface CreateClarificationProposalParams {
   readonly authorityClass: ProposalAuthorityClass;
   readonly requiresFounderDecision: boolean;
   readonly findingIds: readonly FindingId[];
+  readonly affectedFeatureIds?: readonly FeatureId[];
   readonly findingStableKeys?: readonly string[];
   readonly affectedRequirementRevisionIds?: readonly RequirementRevisionId[];
   readonly affectedScopeSummary: string;
@@ -352,7 +379,7 @@ export function createClarificationProposal(
     throw new DomainError('ClarificationProposal.version must be an integer >= 1');
   }
 
-  const scope = assertNonLegacyInitiativeScope(params.scope);
+  const scope = assertNonLegacyPlanningScope(params.scope);
   const sessionId =
     params.sessionId !== undefined ? createDiscoverySessionId(params.sessionId) : undefined;
   const manifest = validatePairedContextManifest(
@@ -381,7 +408,17 @@ export function createClarificationProposal(
   }
 
   const findingIds = deduplicateStrings(params.findingIds) as readonly FindingId[];
-  if (findingIds.length === 0) {
+  const affectedFeatureIds = deduplicateStrings(
+    params.affectedFeatureIds?.map((fId) => createFeatureId(fId))
+  ) as readonly FeatureId[];
+
+  if (scope.kind === 'product') {
+    if (affectedFeatureIds.length === 0) {
+      throw new DomainError(
+        'Product-scoped ClarificationProposal must reference at least one affectedFeatureId'
+      );
+    }
+  } else if (findingIds.length === 0 && affectedFeatureIds.length === 0) {
     throw new DomainError('ClarificationProposal must reference at least one findingId');
   }
 
@@ -650,6 +687,7 @@ export function createClarificationProposal(
     authorityClass: params.authorityClass,
     requiresFounderDecision: params.requiresFounderDecision,
     findingIds,
+    ...(affectedFeatureIds.length > 0 ? { affectedFeatureIds } : {}),
     ...(findingStableKeys !== undefined && findingStableKeys.length > 0
       ? { findingStableKeys }
       : {}),
@@ -995,7 +1033,7 @@ export function reverseClarificationProposalDecision(
 
 export interface CreateNonDecisionRemediationPathParams {
   readonly id: RemediationPathId;
-  readonly scope: InitiativeScope;
+  readonly scope: Extract<PlanningScope, { readonly kind: 'initiative' }>;
   readonly sessionId?: DiscoverySessionId;
   readonly contextManifestId?: ContextManifestId;
   readonly contextManifestHash?: string;

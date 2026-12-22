@@ -71,7 +71,14 @@ export const BACKUP_TABLES = [
   'capability_alignment_runs',
   'feature_alignment_records',
   'feature_alignment_revisions',
-  'feature_tracker_overlap_links'
+  'feature_tracker_overlap_links',
+  'product_business_goals',
+  'priority_proposal_runs',
+  'feature_priority_records',
+  'feature_priority_revisions',
+  'feature_dependency_edges',
+  'feature_dependency_edge_revisions',
+  'priority_conflict_records'
 ] as const;
 
 export function resolveSafeBlobPath(baseDir: string, key: string): string {

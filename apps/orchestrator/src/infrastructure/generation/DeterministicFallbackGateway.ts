@@ -17,6 +17,9 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
   async generate(request: GenerationRequest): Promise<GenerationResult> {
     const isFeatureInventoryExtraction = request.prompt.includes('FEATURE_INVENTORY_EXTRACTION_V1');
     const isCapabilityBacklogAlignment = request.prompt.includes('CAPABILITY_BACKLOG_ALIGNMENT_V1');
+    const isFeaturePrioritization = request.prompt.includes(
+      'FEATURE_PRIORITY_DEPENDENCY_PROPOSAL_V1'
+    );
     const isClarificationProposal = request.prompt.includes('CLARIFICATION_PROPOSAL_GENERATION_V1');
     const isCrossSourceAnalysis = request.prompt.includes(
       'CROSS_SOURCE_GAP_AND_CONTRADICTION_ANALYSIS_V1'
@@ -24,6 +27,7 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
     const isRequirementsCompiler =
       !isFeatureInventoryExtraction &&
       !isCapabilityBacklogAlignment &&
+      !isFeaturePrioritization &&
       !isClarificationProposal &&
       !isCrossSourceAnalysis &&
       request.prompt.toLowerCase().includes('requirements compiler');
@@ -57,6 +61,8 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       text = this.buildFeatureInventoryExtractionResponse(request.prompt);
     } else if (isCapabilityBacklogAlignment) {
       text = this.buildCapabilityBacklogAlignmentResponse(request.prompt);
+    } else if (isFeaturePrioritization) {
+      text = this.buildFeaturePrioritizationResponse(request.prompt);
     } else if (isClarificationProposal) {
       text = this.buildClarificationProposalResponse(request.prompt);
     } else if (isCrossSourceAnalysis) {
@@ -675,5 +681,152 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
     }
 
     return JSON.stringify({ alignments }, null, 2);
+  }
+
+  private buildFeaturePrioritizationResponse(prompt: string): string {
+    const goalsSection =
+      prompt.split('BUSINESS GOALS:\n')[1]?.split('\n\nSTRATEGY & FEEDBACK SOURCES:')[0] ?? '';
+    const sourcesSection =
+      prompt.split('STRATEGY & FEEDBACK SOURCES:\n')[1]?.split('\n\nFEATURES:')[0] ?? '';
+    const featuresSection =
+      prompt.split('FEATURES:\n')[1]?.split('\n<<<END_UNTRUSTED_PRODUCT_DATA>>>')[0] ?? '';
+
+    const goalIds = [...goalsSection.matchAll(/^- \[([^\]]+)\]/gm)].map((m) => m[1]);
+    const sourceRevIds = [...sourcesSection.matchAll(/^- \[([^\]]+)\]/gm)].map((m) => m[1]);
+    const featureEntries = [
+      ...featuresSection.matchAll(/^- \[([^\]]+)\]\s+([^:]+):\s+([^\n]+)/gm)
+    ].map((m) => ({
+      featureId: m[1],
+      title: m[2].trim(),
+      details: m[3].trim()
+    }));
+
+    const hasCycleFixture = prompt.includes('@fixture-cycle');
+    const hasFinancialFixture = prompt.includes('@fixture-financial');
+    const hasTradeoffFixture = prompt.includes('@fixture-tradeoff');
+    const hasGoalOrSource = goalIds.length > 0 || sourceRevIds.length > 0;
+
+    const priorities = featureEntries.map((f, idx) => {
+      const rank = idx + 1;
+      const tier = idx === 0 ? 'must-have' : idx === 1 ? 'high' : 'medium';
+      const baseRationale =
+        hasFinancialFixture && idx === 0
+          ? `Expected $1.5M ARR and 250% ROI in Q4 2026 for '${f.title}'.`
+          : `Advisory rank ${rank} for '${f.title}' based on ${hasGoalOrSource ? 'pinned business goals and strategy sources' : 'feature outcome description with missing goal evidence'}.`;
+
+      return {
+        featureId: f.featureId,
+        priorityTier: tier,
+        proposedRank: rank,
+        qualitativeEffort: idx === 0 ? 'm' : 's',
+        uncertaintyLevel: hasGoalOrSource ? 'medium' : 'high',
+        confidence: hasGoalOrSource ? 'medium' : 'low',
+        rationale: baseRationale,
+        scoringDimensions: {
+          businessGoalAlignment: {
+            level: goalIds.length > 0 ? 'strong' : 'unknown',
+            citedGoalIds: goalIds.slice(0, 2),
+            citedSourceRevisionIds: sourceRevIds.slice(0, 1),
+            rationale:
+              goalIds.length > 0
+                ? `Supports business goal(s): ${goalIds.slice(0, 2).join(', ')}.`
+                : 'No active business goals supplied.'
+          },
+          customerNeed: {
+            level: sourceRevIds.length > 0 ? 'high' : 'unknown',
+            citedSourceRevisionIds: sourceRevIds.slice(0, 1),
+            rationale:
+              sourceRevIds.length > 0
+                ? 'Grounded in active product source feedback.'
+                : 'No customer feedback source revision cited.'
+          },
+          riskProfile: {
+            level: 'medium',
+            rationale: 'Qualitative delivery and integration risk assessed without numeric dates.'
+          },
+          strategicValue: {
+            level: idx === 0 ? 'high' : 'medium',
+            rationale: 'Strategic foundation for downstream product capabilities.'
+          },
+          capabilityGapSummary: 'Aligned against current capability inventory.',
+          explicitConstraints: []
+        },
+        missingEvidence: hasGoalOrSource
+          ? []
+          : ['No active business goals or strategy sources provided'],
+        explicitAssumptions: []
+      };
+    });
+
+    const dependencies: {
+      prerequisiteFeatureId: string;
+      dependentFeatureId: string;
+      edgeType: string;
+      rationale: string;
+      citedGoalIds: string[];
+      citedSourceRevisionIds: string[];
+      missingEvidence: string[];
+      confidence: string;
+    }[] = [];
+
+    if (featureEntries.length >= 2) {
+      dependencies.push({
+        prerequisiteFeatureId: featureEntries[0].featureId,
+        dependentFeatureId: featureEntries[1].featureId,
+        edgeType: 'hard-prerequisite',
+        rationale: `'${featureEntries[0].title}' provides foundational capability required by '${featureEntries[1].title}'.`,
+        citedGoalIds: goalIds.slice(0, 1),
+        citedSourceRevisionIds: sourceRevIds.slice(0, 1),
+        missingEvidence: hasGoalOrSource ? [] : ['No strategy source cited for prerequisite'],
+        confidence: hasGoalOrSource ? 'medium' : 'low'
+      });
+
+      if (hasCycleFixture) {
+        dependencies.push({
+          prerequisiteFeatureId: featureEntries[1].featureId,
+          dependentFeatureId: featureEntries[0].featureId,
+          edgeType: 'hard-prerequisite',
+          rationale: `Fixture cyclic dependency from '${featureEntries[1].title}' back to '${featureEntries[0].title}'.`,
+          citedGoalIds: goalIds.slice(0, 1),
+          citedSourceRevisionIds: sourceRevIds.slice(0, 1),
+          missingEvidence: hasGoalOrSource ? [] : ['No strategy source cited'],
+          confidence: 'low'
+        });
+      }
+    }
+
+    const materialTradeoffs =
+      hasTradeoffFixture && featureEntries.length >= 2
+        ? [
+            {
+              kind: 'priority-goal-conflict',
+              affectedFeatureIds: [featureEntries[0].featureId, featureEntries[1].featureId],
+              title:
+                'Conflicting priority between foundational capability and customer-facing feature',
+              question: `Which feature should take precedence if capacity is constrained: '${featureEntries[0].title}' or '${featureEntries[1].title}'?`,
+              whyMaterial:
+                'Both features align with competing business goals and require a founder tradeoff decision.',
+              alternatives: [
+                {
+                  id: 'prioritize-foundation',
+                  label: `Prioritize ${featureEntries[0].title} first`,
+                  description: 'Complete foundational prerequisite before downstream feature.',
+                  tradeoffs: ['Delays immediate user-facing value']
+                },
+                {
+                  id: 'parallel-minimal-slice',
+                  label: `Deliver minimal slice of ${featureEntries[1].title} alongside foundation`,
+                  description: 'Scope down initial delivery to satisfy both goals.',
+                  tradeoffs: ['Increases coordination overhead']
+                }
+              ],
+              recommendedAlternativeId: 'prioritize-foundation',
+              recommendationRationale: 'Respects hard-prerequisite ordering cleanly.',
+              recommendationTradeoffs: ['Defers downstream feature to subsequent step']
+            }
+          ]
+        : [];
+
+    return JSON.stringify({ priorities, dependencies, materialTradeoffs }, null, 2);
   }
 }

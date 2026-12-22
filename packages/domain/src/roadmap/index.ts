@@ -5,3 +5,7 @@ export * from './FeatureOverlap.js';
 export * from './FeatureDeduplication.js';
 export * from './CapabilityBacklogAlignment.js';
 export * from './TrackerOverlapMatching.js';
+export * from './BusinessGoal.js';
+export * from './PriorityFabricationGuard.js';
+export * from './FeatureDependencyGraph.js';
+export * from './FeaturePrioritization.js';
