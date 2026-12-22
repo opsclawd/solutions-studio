@@ -9,3 +9,6 @@ export * from './BusinessGoal.js';
 export * from './PriorityFabricationGuard.js';
 export * from './FeatureDependencyGraph.js';
 export * from './FeaturePrioritization.js';
+export * from './Roadmap.js';
+export * from './RoadmapGraph.js';
+export * from './sha256.js';

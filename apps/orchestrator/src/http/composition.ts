@@ -145,6 +145,20 @@ import { FeatureInventoryExtractionStagePipeline } from '../application/jobs/Fea
 import { CapabilityBacklogAlignmentStagePipeline } from '../application/jobs/CapabilityBacklogAlignmentStagePipeline.js';
 import { FeaturePrioritizationStagePipeline } from '../application/jobs/FeaturePrioritizationStagePipeline.js';
 import { RoadmapPlanningStagePipeline } from '../application/jobs/RoadmapPlanningStagePipeline.js';
+import type { IRoadmapRepository } from '../application/ports/persistence/IRoadmapRepository.js';
+import { PostgresRoadmapRepository } from '../infrastructure/persistence/postgres/PostgresRoadmapRepository.js';
+import { FilesystemRoadmapRepository } from '../infrastructure/persistence/filesystem/FilesystemRoadmapRepository.js';
+import { RoadmapGenerationStagePipeline } from '../application/jobs/RoadmapGenerationStagePipeline.js';
+import {
+  ApproveRoadmapRevisionUseCase,
+  GetProductRoadmapUseCase,
+  GetRoadmapEpicGraphUseCase,
+  GetRoadmapGenerationRunUseCase,
+  GetRoadmapRevisionUseCase,
+  ListRoadmapGenerationRunsUseCase,
+  ListRoadmapRevisionsUseCase,
+  StartRoadmapGenerationUseCase
+} from '../application/use-cases/roadmap/RoadmapGenerationUseCases.js';
 import type { IFeaturePrioritizationRepository } from '../application/ports/persistence/IFeaturePrioritizationRepository.js';
 import { PostgresFeaturePrioritizationRepository } from '../infrastructure/persistence/postgres/PostgresFeaturePrioritizationRepository.js';
 import { FilesystemFeaturePrioritizationRepository } from '../infrastructure/persistence/filesystem/FilesystemFeaturePrioritizationRepository.js';
@@ -317,6 +331,14 @@ export interface ComposedHttpServer {
   readonly repository: IRequirementsRepository;
   readonly provider: ProviderType;
   readonly model?: string;
+  readonly startRoadmapGenerationUseCase: StartRoadmapGenerationUseCase;
+  readonly listRoadmapGenerationRunsUseCase: ListRoadmapGenerationRunsUseCase;
+  readonly getRoadmapGenerationRunUseCase: GetRoadmapGenerationRunUseCase;
+  readonly getProductRoadmapUseCase: GetProductRoadmapUseCase;
+  readonly listRoadmapRevisionsUseCase: ListRoadmapRevisionsUseCase;
+  readonly getRoadmapRevisionUseCase: GetRoadmapRevisionUseCase;
+  readonly getRoadmapEpicGraphUseCase: GetRoadmapEpicGraphUseCase;
+  readonly approveRoadmapRevisionUseCase: ApproveRoadmapRevisionUseCase;
   readonly generationGateway: IGenerationGateway;
   readonly linterGateway: IMermaidLinterGateway;
   readonly prototypeValidatorGateway: IPrototypeValidatorGateway;
@@ -821,6 +843,10 @@ export function composeOrchestratorHttpServer(
     ? new PostgresFeaturePrioritizationRepository(dbClient)
     : new FilesystemFeaturePrioritizationRepository(storeDir);
 
+  const roadmapRepository: IRoadmapRepository = dbClient
+    ? new PostgresRoadmapRepository(dbClient)
+    : new FilesystemRoadmapRepository(storeDir);
+
   const analyzeDiscoveryGapsUseCase = new AnalyzeDiscoveryGapsUseCase(
     repository,
     generationGateway
@@ -876,10 +902,19 @@ export function composeOrchestratorHttpServer(
     featurePrioritizationRepository,
     generationGateway
   );
+  const roadmapGenerationPipeline = new RoadmapGenerationStagePipeline(
+    repository,
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    featurePrioritizationRepository,
+    roadmapRepository,
+    generationGateway
+  );
   const roadmapPlanningPipeline = new RoadmapPlanningStagePipeline(
     featureInventoryPipeline,
     capabilityAlignmentPipeline,
-    featurePrioritizationPipeline
+    featurePrioritizationPipeline,
+    roadmapGenerationPipeline
   );
   const backgroundJobWorker = new BackgroundJobWorker({
     jobRepository,
@@ -1092,6 +1127,48 @@ export function composeOrchestratorHttpServer(
   );
   const listProductFounderDecisionsUseCase = new ListProductFounderDecisionsUseCase(
     repository,
+    authorizer
+  );
+
+  const startRoadmapGenerationUseCase = new StartRoadmapGenerationUseCase(
+    repository,
+    featureInventoryRepository,
+    jobRepository,
+    authorizer
+  );
+  const listRoadmapGenerationRunsUseCase = new ListRoadmapGenerationRunsUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const getRoadmapGenerationRunUseCase = new GetRoadmapGenerationRunUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const getProductRoadmapUseCase = new GetProductRoadmapUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const listRoadmapRevisionsUseCase = new ListRoadmapRevisionsUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const getRoadmapRevisionUseCase = new GetRoadmapRevisionUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const getRoadmapEpicGraphUseCase = new GetRoadmapEpicGraphUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const approveRoadmapRevisionUseCase = new ApproveRoadmapRevisionUseCase(
+    repository,
+    roadmapRepository,
     authorizer
   );
 
@@ -1308,6 +1385,14 @@ export function composeOrchestratorHttpServer(
       listProductDecisionProposalsUseCase,
       recordProductFounderDecisionUseCase,
       listProductFounderDecisionsUseCase,
+      startRoadmapGenerationUseCase,
+      listRoadmapGenerationRunsUseCase,
+      getRoadmapGenerationRunUseCase,
+      getProductRoadmapUseCase,
+      listRoadmapRevisionsUseCase,
+      getRoadmapRevisionUseCase,
+      getRoadmapEpicGraphUseCase,
+      approveRoadmapRevisionUseCase,
       listBackgroundJobsUseCase,
       getBackgroundJobUseCase,
       cancelBackgroundJobUseCase,
@@ -1410,7 +1495,15 @@ export function composeOrchestratorHttpServer(
     listBackgroundJobsUseCase,
     getBackgroundJobUseCase,
     cancelBackgroundJobUseCase,
-    resumeBackgroundJobUseCase
+    resumeBackgroundJobUseCase,
+    startRoadmapGenerationUseCase,
+    listRoadmapGenerationRunsUseCase,
+    getRoadmapGenerationRunUseCase,
+    getProductRoadmapUseCase,
+    listRoadmapRevisionsUseCase,
+    getRoadmapRevisionUseCase,
+    getRoadmapEpicGraphUseCase,
+    approveRoadmapRevisionUseCase
   };
 }
 

@@ -64,6 +64,9 @@ export const JOB_RESULT_REFERENCE_KINDS = [
   'priority-proposal-run',
   'feature-priority',
   'feature-dependency-edge',
+  'roadmap-generation-run',
+  'roadmap-revision',
+  'roadmap-epic',
   'clarification-proposal'
 ] as const;
 export type JobResultReferenceKind = (typeof JOB_RESULT_REFERENCE_KINDS)[number];
@@ -135,6 +138,13 @@ export type JobRoadmapConfig =
       readonly goalIds?: readonly string[];
       readonly featureIds?: readonly string[];
       readonly forceRepropose?: boolean;
+    }
+  | {
+      readonly operation: 'roadmap-generation';
+      readonly featureIds?: readonly string[];
+      readonly repositoryIds?: readonly string[];
+      readonly forceRegenerate?: boolean;
+      readonly targetWaveCount?: number;
     };
 
 export interface JobInputManifest {
@@ -467,18 +477,34 @@ export function createJobInputManifest(input: {
                       ? { forceRealign: input.roadmapConfig.forceRealign }
                       : {})
                   })
-                : Object.freeze({
-                    operation: 'feature-priority-and-dependency-proposal' as const,
-                    ...(input.roadmapConfig.goalIds
-                      ? { goalIds: Object.freeze([...input.roadmapConfig.goalIds]) }
-                      : {}),
-                    ...(input.roadmapConfig.featureIds
-                      ? { featureIds: Object.freeze([...input.roadmapConfig.featureIds]) }
-                      : {}),
-                    ...(input.roadmapConfig.forceRepropose !== undefined
-                      ? { forceRepropose: input.roadmapConfig.forceRepropose }
-                      : {})
-                  })
+                : input.roadmapConfig.operation === 'feature-priority-and-dependency-proposal'
+                  ? Object.freeze({
+                      operation: 'feature-priority-and-dependency-proposal' as const,
+                      ...(input.roadmapConfig.goalIds
+                        ? { goalIds: Object.freeze([...input.roadmapConfig.goalIds]) }
+                        : {}),
+                      ...(input.roadmapConfig.featureIds
+                        ? { featureIds: Object.freeze([...input.roadmapConfig.featureIds]) }
+                        : {}),
+                      ...(input.roadmapConfig.forceRepropose !== undefined
+                        ? { forceRepropose: input.roadmapConfig.forceRepropose }
+                        : {})
+                    })
+                  : Object.freeze({
+                      operation: 'roadmap-generation' as const,
+                      ...(input.roadmapConfig.featureIds
+                        ? { featureIds: Object.freeze([...input.roadmapConfig.featureIds]) }
+                        : {}),
+                      ...(input.roadmapConfig.repositoryIds
+                        ? { repositoryIds: Object.freeze([...input.roadmapConfig.repositoryIds]) }
+                        : {}),
+                      ...(input.roadmapConfig.forceRegenerate !== undefined
+                        ? { forceRegenerate: input.roadmapConfig.forceRegenerate }
+                        : {}),
+                      ...(input.roadmapConfig.targetWaveCount !== undefined
+                        ? { targetWaveCount: input.roadmapConfig.targetWaveCount }
+                        : {})
+                    })
         }
       : {})
   });

@@ -159,3 +159,90 @@ export class IncompatiblePriorityOverrideError extends DomainError {
     super(message);
   }
 }
+
+export class InvalidRoadmapError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class DroppedAcceptedFeaturesError extends DomainError {
+  constructor(
+    message: string,
+    public readonly droppedFeatureIds: readonly string[] = []
+  ) {
+    super(message);
+  }
+}
+
+export class DuplicateRoadmapFeatureMappingError extends DomainError {
+  constructor(
+    message: string,
+    public readonly duplicateFeatureIds: readonly string[] = []
+  ) {
+    super(message);
+  }
+}
+
+export class UnknownRoadmapFeatureError extends DomainError {
+  constructor(
+    message: string,
+    public readonly unknownFeatureIds: readonly string[] = []
+  ) {
+    super(message);
+  }
+}
+
+export class InvalidRoadmapTargetRepositoryError extends DomainError {
+  constructor(
+    message: string,
+    public readonly epicId?: string,
+    public readonly repositoryId?: string
+  ) {
+    super(message);
+  }
+}
+
+export class CrossRepositoryBatchViolationError extends DomainError {
+  constructor(
+    message: string,
+    public readonly repositoryIds: readonly string[] = []
+  ) {
+    super(message);
+  }
+}
+
+export class RoadmapDependencyCycleError extends DomainError {
+  constructor(
+    message: string,
+    public readonly cycles: readonly (readonly string[])[] = []
+  ) {
+    super(message);
+  }
+}
+
+export class RoadmapSequenceInversionError extends DomainError {
+  constructor(
+    message: string,
+    public readonly prerequisiteEpicId: string,
+    public readonly dependentEpicId: string
+  ) {
+    super(message);
+  }
+}
+
+export class RoadmapApprovalBlockedError extends DomainError {
+  constructor(
+    message: string,
+    public readonly blockingConflictIds: readonly string[] = [],
+    public readonly nonExecutableEpicIds: readonly string[] = []
+  ) {
+    super(message);
+  }
+}
+
+export class RoadmapRevisionImmutabilityError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}

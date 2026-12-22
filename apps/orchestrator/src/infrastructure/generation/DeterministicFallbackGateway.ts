@@ -20,6 +20,7 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
     const isFeaturePrioritization = request.prompt.includes(
       'FEATURE_PRIORITY_DEPENDENCY_PROPOSAL_V1'
     );
+    const isRoadmapGeneration = request.prompt.includes('ROADMAP_GENERATION_V1');
     const isClarificationProposal = request.prompt.includes('CLARIFICATION_PROPOSAL_GENERATION_V1');
     const isCrossSourceAnalysis = request.prompt.includes(
       'CROSS_SOURCE_GAP_AND_CONTRADICTION_ANALYSIS_V1'
@@ -28,6 +29,7 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       !isFeatureInventoryExtraction &&
       !isCapabilityBacklogAlignment &&
       !isFeaturePrioritization &&
+      !isRoadmapGeneration &&
       !isClarificationProposal &&
       !isCrossSourceAnalysis &&
       request.prompt.toLowerCase().includes('requirements compiler');
@@ -63,6 +65,8 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       text = this.buildCapabilityBacklogAlignmentResponse(request.prompt);
     } else if (isFeaturePrioritization) {
       text = this.buildFeaturePrioritizationResponse(request.prompt);
+    } else if (isRoadmapGeneration) {
+      text = this.buildRoadmapGenerationResponse(request.prompt);
     } else if (isClarificationProposal) {
       text = this.buildClarificationProposalResponse(request.prompt);
     } else if (isCrossSourceAnalysis) {
@@ -828,5 +832,185 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
         : [];
 
     return JSON.stringify({ priorities, dependencies, materialTradeoffs }, null, 2);
+  }
+
+  private buildRoadmapGenerationResponse(prompt: string): string {
+    const markerIdx = prompt.indexOf('"marker": "ROADMAP_GENERATION_V1"');
+    const jsonStart = markerIdx >= 0 ? prompt.lastIndexOf('{', markerIdx) : -1;
+    if (jsonStart < 0) {
+      return JSON.stringify({ epics: [], unassignedFeatures: [], epicDependencies: [] });
+    }
+    const payload = JSON.parse(prompt.slice(jsonStart)) as {
+      repositories?: { id: string; slug: string }[];
+      existingInitiatives?: {
+        initiativeId: string;
+        slug: string;
+        name: string;
+        selectedRepositoryId?: string;
+      }[];
+      features?: {
+        featureId: string;
+        title: string;
+        summary: string;
+        lifecycleState: string;
+        priorityTier?: string;
+        proposedRank?: number;
+        alignments?: { repositoryId?: string; classification: string }[];
+      }[];
+      featureDependencyEdges?: {
+        prerequisiteFeatureId: string;
+        dependentFeatureId: string;
+        edgeType: string;
+      }[];
+    };
+
+    const repos = payload.repositories ?? [];
+    const features = payload.features ?? [];
+    const existingInitiatives = payload.existingInitiatives ?? [];
+
+    const unassignedFeatures: {
+      featureId: string;
+      reasonKind: string;
+      rationale: string;
+    }[] = [];
+
+    // Group accepted features by target repositoryId (defaulting to first repo if single-repo or unaligned)
+    const groups = new Map<string, typeof features>();
+    for (const f of features) {
+      if (f.lifecycleState === 'deferred' || f.priorityTier === 'deferred') {
+        unassignedFeatures.push({
+          featureId: f.featureId,
+          reasonKind:
+            f.lifecycleState === 'deferred' ? 'deferred-in-inventory' : 'deferred-by-priority',
+          rationale: `Feature '${f.title}' is deferred and excluded from active release waves.`
+        });
+        continue;
+      }
+
+      const alignedRepoIds = [
+        ...new Set(
+          (f.alignments ?? [])
+            .filter(
+              (a) =>
+                a.repositoryId !== undefined &&
+                (a.classification === 'new' || a.classification === 'partial')
+            )
+            .map((a) => a.repositoryId!)
+        )
+      ];
+
+      const targetRepoId =
+        alignedRepoIds.length === 1
+          ? alignedRepoIds[0]!
+          : alignedRepoIds.length === 0 && repos.length >= 1
+            ? repos[0]!.id
+            : (alignedRepoIds[0] ?? 'unassigned');
+
+      const list = groups.get(targetRepoId) ?? [];
+      list.push(f);
+      groups.set(targetRepoId, list);
+    }
+
+    const epics: Record<string, unknown>[] = [];
+    const epicKeyByFeature = new Map<string, string>();
+    let seq = 1;
+
+    for (const [repoId, groupFeatures] of groups.entries()) {
+      const repo = repos.find((r) => r.id === repoId);
+      const foundationFeatures = groupFeatures.filter(
+        (f) =>
+          f.title.toLowerCase().includes('foundation') ||
+          f.title.toLowerCase().includes('auth') ||
+          f.title.toLowerCase().includes('schema') ||
+          f.priorityTier === 'must-have'
+      );
+      const deliveryFeatures = groupFeatures.filter((f) => !foundationFeatures.includes(f));
+
+      const buckets: { kind: string; suffix: string; items: typeof groupFeatures; wave: number }[] =
+        [];
+      if (foundationFeatures.length > 0) {
+        buckets.push({
+          kind: 'shared-foundation',
+          suffix: 'foundation',
+          items: foundationFeatures,
+          wave: 1
+        });
+      }
+      if (deliveryFeatures.length > 0) {
+        buckets.push({
+          kind: 'feature-delivery',
+          suffix: 'delivery',
+          items: deliveryFeatures,
+          wave: foundationFeatures.length > 0 ? 2 : 1
+        });
+      }
+
+      for (const bucket of buckets) {
+        const slugBase = repo ? repo.slug.replace(/[^a-z0-9]+/gi, '-').toLowerCase() : 'core';
+        const epicKey = `${slugBase}-${bucket.suffix}`;
+        const matchedInit = existingInitiatives.find(
+          (i) => i.slug.toLowerCase() === epicKey || i.selectedRepositoryId === repoId
+        );
+        for (const f of bucket.items) {
+          epicKeyByFeature.set(f.featureId, epicKey);
+        }
+        epics.push({
+          epicKey,
+          ...(matchedInit ? { initiativeId: matchedInit.initiativeId } : {}),
+          title:
+            bucket.kind === 'shared-foundation'
+              ? `${repo?.slug ?? 'Core'} Shared Foundation`
+              : `${repo?.slug ?? 'Core'} Feature Delivery`,
+          outcome: `Deliver ${bucket.items.map((i) => i.title).join(', ')} in ${repo?.slug ?? 'target repository'}.`,
+          rationale: `Coherent single-repository grouping of ${bucket.items.length} accepted feature(s).`,
+          epicKind: bucket.kind,
+          ...(repo ? { targetRepositoryId: repo.id } : {}),
+          sequenceOrder: seq++,
+          releaseWave: bucket.wave,
+          riskLevel: bucket.kind === 'shared-foundation' ? 'medium' : 'low',
+          riskSummary:
+            'Validate prerequisite alignment and repository boundaries before execution.',
+          featureMappings: bucket.items.map((f, idx) => ({
+            featureId: f.featureId,
+            roleInEpic:
+              bucket.kind === 'shared-foundation'
+                ? 'foundation'
+                : idx === 0
+                  ? 'primary'
+                  : 'supporting',
+            rationale: `Grouped into ${epicKey} based on repository alignment and priority tier.`
+          }))
+        });
+      }
+    }
+
+    const epicDependencies: Record<string, unknown>[] = [];
+    const seenPairs = new Set<string>();
+    for (const edge of payload.featureDependencyEdges ?? []) {
+      const pKey = epicKeyByFeature.get(edge.prerequisiteFeatureId);
+      const dKey = epicKeyByFeature.get(edge.dependentFeatureId);
+      if (pKey && dKey && pKey !== dKey && !seenPairs.has(`${pKey}->${dKey}`)) {
+        seenPairs.add(`${pKey}->${dKey}`);
+        epicDependencies.push({
+          prerequisiteEpicKey: pKey,
+          dependentEpicKey: dKey,
+          kind: 'hard-prerequisite',
+          rationale: `Derived from feature dependency '${edge.prerequisiteFeatureId}' -> '${edge.dependentFeatureId}'.`
+        });
+      }
+    }
+
+    return JSON.stringify(
+      {
+        epics,
+        unassignedFeatures,
+        epicDependencies,
+        crossRepoFlags: [],
+        omissionDisclosures: [],
+        missingEvidenceDisclosures: []
+      },
+      null,
+      2
+    );
   }
 }
