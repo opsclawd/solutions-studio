@@ -1,6 +1,6 @@
 # Solutions Studio — Founder MVP Product Requirements
 
-Version: 2.1-founder-MVP | Direction approved: 2026-12-20 | Status: approved product direction; planned implementation
+Version: 2.2-founder-MVP | Direction approved: 2026-12-20 | Status: approved product direction; planned implementation
 
 This PRD supersedes the previous enterprise-first MVP scope ([archived v1.4](archive/PRD-enterprise-v1.4.md)). It does not revoke historical technical evidence or remove existing enterprise capabilities. The [decision register](decision-register.md), [architecture](architecture.md), [MVP scope](mvp-scope.md) and [roadmap](mvp-roadmap.md) define the implementation contract.
 
@@ -53,17 +53,23 @@ A persisted compilation lifecycle loads exact context and verified scope, genera
 
 Support optional design-first or design-brief round trip. Generate a portable brief from exact scope and product design system; founder creates/imports design outside Solutions Studio, then resumes. Reconcile actual design evidence against requirements and repository UI conventions; use capability-aware image inspection with disclosure or explicit founder-confirmed observations. Produce exact approved visual intent contract; external design can replace generated prototype where applicable. No-design workflow remains valid.
 
+**Product architecture policies and greenfield foundation:** persistent, reusable, versioned founder-approved architecture policies with explicit repository exceptions; recommend Clean Architecture + pragmatic DDD + modular monolith together for substantial greenfield business applications, lighter layering for simple projects, preserve observed brownfield architecture unless change is approved. Generate an appropriate domain model, ubiquitous language, bounded contexts/interaction contracts, invariants, shared ports and dependency/test constraints, architecture decisions and a manual bootstrap specification. Greenfield planning may proceed with a declared prospective or unseeded target and no invented commit; unavailable brownfield evidence is unknown, not greenfield. Require actual registered target, pinned real commit and verified applicable non-vacuous onboarding evidence before executable readiness. See [architecture policies](architecture-policies.md).
+
 ### FR-6 — Whole-epic backlog and verification
 
 Generate a coordinated versioned story set, reuse existing per-story Gherkin generation, ensure scope separation, full mapped coverage, explicit AC and relevant positive/negative paths, and stable acyclic dependency order. Independent review checks semantic coverage, conflicting behavior, duplicated scope, unsupported assumptions, prerequisites and contracts; structured findings and bounded fixes escalate nonconvergence. Produce measurable epic-level acceptance outcomes and final integration story that tests complete feature behavior. Require all relevant deterministic readiness checks and no known blocking finding; exact founder approval of candidate before export. Never claim semantic correctness merely from mapping coverage.
 
 For applicable UI work, include exact visual contract, screen/state/viewport references, component reuse, responsive, interaction and accessibility AC plus objective fidelity checks. Review visual/behavioral consistency, include design revisions/hashes in candidate digest, and verify relevant screens in final integration story. Design changes invalidate affected approval.
 
+Bind exact effective architecture policy/model/decision revisions and applicable onboarding evidence to candidate digest. Foundation implementation stories precede consumers; operator seed actions stay out of executable dependencies. Applicable story AC includes substantive architecture constraints and boundary/invariant tests; independent review checks consistency and unauthorized exceptions. Planning-ready is distinct from execution-ready.
+
 ### FR-7 — GitHub export and SDLC handoff
 
 Render a self-contained versioned package with actual normative text and relevant shared artifacts, traceability and disclosure preview. Use existing GitHub adapter and current SDLC issue format (Objective, Context, Depends On, Scope, Architecture, Acceptance Criteria, validation, exclusions, exit gate). Only immediate implementation prerequisite issue numbers belong in dependencies. Operator authorizes exact target/candidate and external mutation; preflight whole epic, export in dependency order, persist and verify mappings, resume safely after partial failures, prevent duplicates and detect external edits/staleness. No silent overwrite. Emit ordered manifest and copyable existing SDLC release command only after complete verified export. Operator starts, monitors and promotes SDLC separately.
 
 UI handoff contains actual approved images/assets and normative design rules; operator provides verified immutable, agent-accessible artifact locations (e.g. GitHub commit/path). Preflight checks access, hashes and disclosure. Internal IDs, descriptions alone or mutable tool sharing URLs are insufficient. Solutions Studio does not automatically write repository files.
+
+Export actual approved architectural constraints, domain model, ADRs and boundary verification obligations as normative text or verified immutable accessible references. Provide a clearly labeled planning-only bootstrap download; no GitHub issue export or batch command for unseeded/unverified target. No automatic repository creation, source scaffolding, CI configuration, branch protection or SDLC registration.
 
 ### FR-8 — Unified founder experience
 

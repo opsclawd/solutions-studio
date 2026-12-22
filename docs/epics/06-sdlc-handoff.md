@@ -27,6 +27,10 @@ Additionally demonstrate portable approved design bytes, verified immutable agen
 
 See [external design artifacts](../external-design-artifacts.md).
 
+Handoff includes exact approved normative architecture/model/ADR content, applicable boundary AC and verified onboarding evidence; cumulative fixture exercises greenfield planning-only, seeded, stale/unapproved policy/seed rejection, brownfield preserve-existing and lightweight paths. Human bootstrap remains separate.
+
+See [architecture policies](../architecture-policies.md).
+
 ## Exclusions
 
 Direct SDLC execution or monitoring, auto-promotion, automatic external overwrites, enterprise collaboration.

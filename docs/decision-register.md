@@ -45,3 +45,16 @@ Founder authorized adding design artifacts to the existing roadmap after E1 prom
 | D-19 | Capability-aware visual inspection with explicit disclosure or founder-confirmed observations; no fabricated screenshot analysis.                                              |
 | D-20 | Actual approved design bytes in portable package; operator publishes or supplies immutable accessible references verified before issue export. No automatic repository writes. |
 | D-21 | Add #160 to E2 before #126, #161 to E5 before #142; retain six epics, 39 implementation issues total, human-only pilots excluded.                                              |
+
+## Product architecture amendment (2026-12-21)
+
+Founder authorized extending E5 and amending E6. Adopted planning defaults, not separate claims of explicit founder approval:
+
+| ID   | Default                                                                                                                                                                                 |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D-22 | Recommend Clean Architecture + pragmatic DDD + modular monolith together for substantial greenfield applications; preserve simpler alternatives and existing brownfield architecture.   |
+| D-23 | Persistent product policy revision, explicitly approved compatible scoped exceptions, and exact effective policy in compiler/candidate authority.                                       |
+| D-24 | Appropriate domain model, bounded contexts, interaction contracts, ADR and manual bootstrap specification; no universal pattern mandates.                                               |
+| D-25 | Planning-only greenfield may be unseeded; executable export requires registered pinned real target and verified non-vacuous onboarding evidence, with explicit operator responsibility. |
+| D-26 | Architecture rules and testable AC travel through exact approved handoff; SDLC remains architecture-agnostic.                                                                           |
+| D-27 | #181 then #182 before #141; six epics and 41 implementation stories total. Automatic repository initialization is post-MVP.                                                             |
