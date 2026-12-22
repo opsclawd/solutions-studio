@@ -55,6 +55,14 @@ import { capabilityAlignmentRoutes } from './routes/capabilityAlignment.js';
 import { featurePrioritizationRoutes } from './routes/featurePrioritization.js';
 import { roadmapGenerationRoutes } from './routes/roadmapGeneration.js';
 import { roadmapReviewRoutes } from './routes/roadmapReview.js';
+import { epicCompilationRoutes } from './routes/epicCompilation.js';
+import type {
+  CancelEpicCompilationUseCase,
+  GetEpicCompilationCandidateUseCase,
+  RefreshAndResumeEpicCompilationUseCase,
+  RetryEpicCompilationUseCase,
+  StartEpicCompilationUseCase
+} from '../application/use-cases/epic-compilation/index.js';
 import type {
   ApproveRoadmapRevisionUseCase,
   GetProductRoadmapUseCase,
@@ -393,6 +401,11 @@ export interface OrchestratorServerDependencies {
   readonly listRoadmapInitiativeSelectionsUseCase?: ListRoadmapInitiativeSelectionsUseCase;
   readonly getInitiativeSelectionUseCase?: GetInitiativeSelectionUseCase;
   readonly createDirectEpicInitiativeUseCase?: CreateDirectEpicInitiativeUseCase;
+  readonly startEpicCompilationUseCase?: StartEpicCompilationUseCase;
+  readonly getEpicCompilationCandidateUseCase?: GetEpicCompilationCandidateUseCase;
+  readonly refreshAndResumeEpicCompilationUseCase?: RefreshAndResumeEpicCompilationUseCase;
+  readonly cancelEpicCompilationUseCase?: CancelEpicCompilationUseCase;
+  readonly retryEpicCompilationUseCase?: RetryEpicCompilationUseCase;
 }
 
 export function buildServer(
@@ -1191,6 +1204,22 @@ export function buildServer(
       listRoadmapInitiativeSelectionsUseCase: deps.listRoadmapInitiativeSelectionsUseCase,
       getInitiativeSelectionUseCase: deps.getInitiativeSelectionUseCase,
       createDirectEpicInitiativeUseCase: deps.createDirectEpicInitiativeUseCase
+    });
+  }
+
+  if (
+    deps.startEpicCompilationUseCase &&
+    deps.getEpicCompilationCandidateUseCase &&
+    deps.refreshAndResumeEpicCompilationUseCase &&
+    deps.cancelEpicCompilationUseCase &&
+    deps.retryEpicCompilationUseCase
+  ) {
+    app.register(epicCompilationRoutes, {
+      startEpicCompilationUseCase: deps.startEpicCompilationUseCase,
+      getEpicCompilationCandidateUseCase: deps.getEpicCompilationCandidateUseCase,
+      refreshAndResumeEpicCompilationUseCase: deps.refreshAndResumeEpicCompilationUseCase,
+      cancelEpicCompilationUseCase: deps.cancelEpicCompilationUseCase,
+      retryEpicCompilationUseCase: deps.retryEpicCompilationUseCase
     });
   }
 

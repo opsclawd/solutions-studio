@@ -1,0 +1,783 @@
+import {
+  applySelectiveInvalidationToCandidate,
+  ActiveEpicCompilationJobExistsError,
+  canResumeJob,
+  computeCandidateDigest,
+  createEpicCompilationStageOutputId,
+  EpicCompilationCandidateNotFoundError,
+  IdempotencyConflictError,
+  InvalidJobStateTransitionError,
+  isActiveEpicCompilationLifecycleStatus,
+  JobRetryBudgetExhaustedError,
+  MAX_JOB_ATTEMPTS_HARD_CAP,
+  StaleJobAttemptError,
+  type BackgroundJob,
+  type BackgroundJobId,
+  type EpicCompilationCandidate,
+  type EpicCompilationCandidateId,
+  type EpicCompilationLifecycleStatus,
+  type EpicCompilationReadinessReport,
+  type EpicCompilationStageKey,
+  type EpicCompilationStageOutputRecord,
+  type InitiativeId,
+  type Instant,
+  type JobAttemptId,
+  type JobResultReference,
+  type ProductId
+} from '@solutions-studio/domain';
+import {
+  BackgroundJobNotFoundError,
+  type IBackgroundJobRepository
+} from '../../../application/ports/persistence/IBackgroundJobRepository.js';
+import type {
+  ApplyEpicRefreshAndInvalidationAtomicInput,
+  ApplyEpicRefreshAndInvalidationAtomicResult,
+  CommitEpicStageOutputFencedInput,
+  CompleteEpicCandidateFencedInput,
+  CreateEpicCompilationCandidateAndJobInput,
+  CreateEpicCompilationCandidateAndJobResult,
+  FailEpicCandidateFencedInput,
+  IEpicCompilationRepository,
+  TransitionEpicCandidateWaitingFencedInput
+} from '../../../application/ports/persistence/IEpicCompilationRepository.js';
+import type { ISqlDatabaseClient } from '../../../application/ports/persistence/ISqlDatabaseClient.js';
+
+interface PayloadRow {
+  readonly payload_json: unknown;
+}
+
+function parsePayload<T>(raw: unknown): T {
+  if (typeof raw === 'string') {
+    return JSON.parse(raw) as T;
+  }
+  return raw as T;
+}
+
+function buildIdempotencyScopeKey(
+  productId: ProductId,
+  initiativeId: InitiativeId,
+  idempotencyKey: string
+): string {
+  return `initiative:${productId}:${initiativeId}:epic-compilation:${idempotencyKey}`;
+}
+
+function isUniqueViolationError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const err = error as { code?: unknown; cause?: unknown };
+  if (err.code === '23505') {
+    return true;
+  }
+  if (
+    err.cause &&
+    typeof err.cause === 'object' &&
+    (err.cause as { code?: unknown }).code === '23505'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function omitJobKeys<T extends object, K extends keyof T>(obj: T, keys: readonly K[]): Omit<T, K> {
+  const copy = { ...obj };
+  for (const key of keys) {
+    delete copy[key];
+  }
+  return copy;
+}
+
+function mergeJobResultRefs(
+  existing: readonly JobResultReference[],
+  added: readonly JobResultReference[]
+): readonly JobResultReference[] {
+  if (added.length === 0) {
+    return existing;
+  }
+  const seen = new Set(existing.map((r) => `${r.kind}:${r.id}`));
+  const merged = [...existing];
+  for (const ref of added) {
+    const key = `${ref.kind}:${ref.id}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(ref);
+    }
+  }
+  return Object.freeze(merged);
+}
+
+export class PostgresEpicCompilationRepository implements IEpicCompilationRepository {
+  constructor(
+    private readonly db: ISqlDatabaseClient,
+    private readonly jobRepo: IBackgroundJobRepository
+  ) {}
+
+  async createCandidateAndJobAtomic(
+    input: CreateEpicCompilationCandidateAndJobInput
+  ): Promise<CreateEpicCompilationCandidateAndJobResult> {
+    const { candidate, job } = input;
+    const scopeKey = job.idempotencyKey
+      ? buildIdempotencyScopeKey(candidate.productId, candidate.initiativeId, job.idempotencyKey)
+      : undefined;
+
+    const findIdempotentReplay = async (
+      client: ISqlDatabaseClient
+    ): Promise<CreateEpicCompilationCandidateAndJobResult | undefined> => {
+      if (!scopeKey || !job.idempotencyKey) {
+        return undefined;
+      }
+      const existingJobRes = await client.query<PayloadRow>(
+        `SELECT payload_json FROM background_jobs WHERE idempotency_scope_key = $1`,
+        [scopeKey]
+      );
+      if (existingJobRes.rows.length === 0) {
+        return undefined;
+      }
+      const existingJob = parsePayload<BackgroundJob>(existingJobRes.rows[0].payload_json);
+      if (existingJob.inputManifest.inputDigest !== job.inputManifest.inputDigest) {
+        throw new IdempotencyConflictError(job.idempotencyKey, existingJob.id);
+      }
+      const existingCandRes = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_compilation_candidates WHERE job_id = $1 AND product_id = $2`,
+        [existingJob.id, candidate.productId]
+      );
+      if (existingCandRes.rows.length > 0) {
+        const existingCand = parsePayload<EpicCompilationCandidate>(
+          existingCandRes.rows[0].payload_json
+        );
+        return { candidate: existingCand, job: existingJob, reusedExisting: true };
+      }
+      return undefined;
+    };
+
+    const assertNoActiveCandidate = async (client: ISqlDatabaseClient): Promise<void> => {
+      const activeRes = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_compilation_candidates
+         WHERE product_id = $1
+           AND initiative_id = $2
+           AND lifecycle_status IN (
+             'queued',
+             'running',
+             'waiting-for-decision',
+             'waiting-for-design',
+             'waiting-for-bootstrap-evidence'
+           )
+         LIMIT 1`,
+        [candidate.productId, candidate.initiativeId]
+      );
+      if (activeRes.rows.length > 0) {
+        const active = parsePayload<EpicCompilationCandidate>(activeRes.rows[0].payload_json);
+        throw new ActiveEpicCompilationJobExistsError(
+          candidate.productId,
+          candidate.initiativeId,
+          active.id,
+          active.jobId
+        );
+      }
+    };
+
+    try {
+      return await this.db.transaction(async (client) => {
+        const replay = await findIdempotentReplay(client);
+        if (replay) {
+          return replay;
+        }
+
+        await assertNoActiveCandidate(client);
+
+        await client.query(
+          `INSERT INTO background_jobs (
+             id, product_id, initiative_id, scope_kind, session_id, kind, status,
+             idempotency_key, idempotency_scope_key, input_digest, attempt_count, max_attempts,
+             created_by, created_at, updated_at, version, payload_json
+           ) VALUES (
+             $1, $2, $3, 'initiative', $4, $5, $6,
+             $7, $8, $9, $10, $11,
+             $12, $13::timestamptz, $14::timestamptz, $15, $16::jsonb
+           )`,
+          [
+            job.id,
+            candidate.productId,
+            candidate.initiativeId,
+            job.sessionId ?? null,
+            job.kind,
+            job.status,
+            job.idempotencyKey ?? null,
+            scopeKey ?? null,
+            job.inputManifest.inputDigest,
+            job.attemptCount,
+            job.maxAttempts,
+            job.createdBy,
+            job.createdAt,
+            job.updatedAt,
+            job.version,
+            JSON.stringify(job)
+          ]
+        );
+
+        await client.query(
+          `INSERT INTO epic_compilation_candidates (
+             id, product_id, initiative_id, candidate_version, supersedes_candidate_id,
+             job_id, origin_kind, selection_id, target_mode, target_status,
+             lifecycle_status, approval_status, input_digest, candidate_digest,
+             active_attempt_id, created_by, created_at, updated_at, version, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9, $10,
+             $11, $12, $13, $14,
+             $15, $16, $17::timestamptz, $18::timestamptz, $19, $20::jsonb
+           )`,
+          [
+            candidate.id,
+            candidate.productId,
+            candidate.initiativeId,
+            candidate.candidateVersion,
+            candidate.supersedesCandidateId ?? null,
+            candidate.jobId,
+            candidate.originKind,
+            candidate.selectionId ?? null,
+            candidate.inputManifest.target.mode,
+            candidate.inputManifest.target.targetStatus,
+            candidate.lifecycleStatus,
+            candidate.approvalStatus,
+            candidate.inputManifest.inputDigest,
+            candidate.candidateDigest ?? null,
+            candidate.activeAttemptId ?? null,
+            candidate.createdBy,
+            candidate.createdAt,
+            candidate.updatedAt,
+            candidate.version,
+            JSON.stringify(candidate)
+          ]
+        );
+
+        return { candidate, job, reusedExisting: false };
+      });
+    } catch (error) {
+      if (isUniqueViolationError(error)) {
+        const replay = await findIdempotentReplay(this.db);
+        if (replay) {
+          return replay;
+        }
+        await assertNoActiveCandidate(this.db);
+      }
+      throw error;
+    }
+  }
+
+  async getCandidate(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicCompilationCandidate | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_compilation_candidates WHERE id = $1 AND product_id = $2`,
+      [candidateId, productId]
+    );
+    return res.rows.length > 0
+      ? parsePayload<EpicCompilationCandidate>(res.rows[0].payload_json)
+      : undefined;
+  }
+
+  async getCandidateByJobId(
+    jobId: BackgroundJobId,
+    productId: ProductId
+  ): Promise<EpicCompilationCandidate | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_compilation_candidates WHERE job_id = $1 AND product_id = $2`,
+      [jobId, productId]
+    );
+    return res.rows.length > 0
+      ? parsePayload<EpicCompilationCandidate>(res.rows[0].payload_json)
+      : undefined;
+  }
+
+  async listCandidates(
+    productId: ProductId,
+    initiativeId: InitiativeId
+  ): Promise<readonly EpicCompilationCandidate[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_compilation_candidates
+       WHERE product_id = $1 AND initiative_id = $2
+       ORDER BY candidate_version DESC`,
+      [productId, initiativeId]
+    );
+    return res.rows.map((r) => parsePayload<EpicCompilationCandidate>(r.payload_json));
+  }
+
+  async getNextCandidateVersion(productId: ProductId, initiativeId: InitiativeId): Promise<number> {
+    const res = await this.db.query<{ readonly max_ver: number | null }>(
+      `SELECT MAX(candidate_version) AS max_ver
+       FROM epic_compilation_candidates
+       WHERE product_id = $1 AND initiative_id = $2`,
+      [productId, initiativeId]
+    );
+    return (Number(res.rows[0]?.max_ver ?? 0) || 0) + 1;
+  }
+
+  async listStageOutputs(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicCompilationStageOutputRecord[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_compilation_stage_outputs
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY stage_order ASC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicCompilationStageOutputRecord>(r.payload_json));
+  }
+
+  async findCommittedStageOutput(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    stageKey: EpicCompilationStageKey,
+    stageInputDigest: string
+  ): Promise<EpicCompilationStageOutputRecord | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_compilation_stage_outputs
+       WHERE candidate_id = $1 AND product_id = $2 AND stage_key = $3 AND stage_input_digest = $4`,
+      [candidateId, productId, stageKey, stageInputDigest]
+    );
+    return res.rows.length > 0
+      ? parsePayload<EpicCompilationStageOutputRecord>(res.rows[0].payload_json)
+      : undefined;
+  }
+
+  private async assertAttemptFenced(
+    client: ISqlDatabaseClient,
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    attemptId: JobAttemptId
+  ): Promise<EpicCompilationCandidate> {
+    const candRes = await client.query<PayloadRow>(
+      `SELECT payload_json FROM epic_compilation_candidates
+       WHERE id = $1 AND product_id = $2
+       FOR UPDATE`,
+      [candidateId, productId]
+    );
+    if (candRes.rows.length === 0) {
+      throw new EpicCompilationCandidateNotFoundError(candidateId, productId);
+    }
+    const candidate = parsePayload<EpicCompilationCandidate>(candRes.rows[0].payload_json);
+
+    const jobRes = await client.query<PayloadRow>(
+      `SELECT payload_json FROM background_jobs WHERE id = $1 AND product_id = $2`,
+      [candidate.jobId, productId]
+    );
+    if (jobRes.rows.length === 0) {
+      throw new BackgroundJobNotFoundError(candidate.jobId);
+    }
+    const job = parsePayload<BackgroundJob>(jobRes.rows[0].payload_json);
+    if (job.status !== 'running' || job.currentAttemptId !== attemptId) {
+      throw new StaleJobAttemptError(job.id, attemptId, job.currentAttemptId);
+    }
+    return candidate;
+  }
+
+  private async updateCandidateRow(
+    client: ISqlDatabaseClient,
+    next: EpicCompilationCandidate
+  ): Promise<EpicCompilationCandidate> {
+    await client.query(
+      `UPDATE epic_compilation_candidates
+       SET target_mode = $1,
+           target_status = $2,
+           lifecycle_status = $3,
+           approval_status = $4,
+           input_digest = $5,
+           candidate_digest = $6,
+           active_attempt_id = $7,
+           updated_at = $8::timestamptz,
+           version = $9,
+           payload_json = $10::jsonb
+       WHERE id = $11 AND product_id = $12`,
+      [
+        next.inputManifest.target.mode,
+        next.inputManifest.target.targetStatus,
+        next.lifecycleStatus,
+        next.approvalStatus,
+        next.inputManifest.inputDigest,
+        next.candidateDigest ?? null,
+        next.activeAttemptId ?? null,
+        next.updatedAt,
+        next.version,
+        JSON.stringify(next),
+        next.id,
+        next.productId
+      ]
+    );
+    return next;
+  }
+
+  async markStageRunningFenced(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly attemptId: JobAttemptId;
+    readonly stageKey: EpicCompilationStageKey;
+    readonly now: Instant;
+  }): Promise<EpicCompilationCandidate> {
+    return this.db.transaction(async (client) => {
+      const candidate = await this.assertAttemptFenced(
+        client,
+        input.candidateId,
+        input.productId,
+        input.attemptId
+      );
+      const nextStages = candidate.stages.map((s) =>
+        s.stageKey === input.stageKey
+          ? Object.freeze({
+              ...s,
+              status: 'running' as const,
+              attemptId: input.attemptId,
+              updatedAt: input.now
+            })
+          : s
+      );
+      const next: EpicCompilationCandidate = Object.freeze({
+        ...candidate,
+        lifecycleStatus: 'running',
+        activeAttemptId: input.attemptId,
+        stages: Object.freeze(nextStages),
+        updatedAt: input.now,
+        version: candidate.version + 1
+      });
+      return this.updateCandidateRow(client, next);
+    });
+  }
+
+  async commitStageOutputFenced(
+    input: CommitEpicStageOutputFencedInput
+  ): Promise<EpicCompilationCandidate> {
+    return this.db.transaction(async (client) => {
+      const candidate = await this.assertAttemptFenced(
+        client,
+        input.candidateId,
+        input.productId,
+        input.attemptId
+      );
+
+      const outputRecord: EpicCompilationStageOutputRecord = Object.freeze({
+        id: createEpicCompilationStageOutputId(input.stageOutputId),
+        candidateId: input.candidateId,
+        productId: input.productId,
+        initiativeId: input.initiativeId,
+        stageKey: input.stageKey,
+        stageOrder: input.stageOrder,
+        stageInputDigest: input.stageInputDigest,
+        outputDigest: input.outputDigest,
+        status: input.status,
+        attemptId: input.attemptId,
+        resultRefs: input.resultRefs,
+        summary: input.summary,
+        committedAt: input.now
+      });
+
+      await client.query(
+        `INSERT INTO epic_compilation_stage_outputs (
+           id, candidate_id, product_id, initiative_id, stage_key, stage_order,
+           stage_input_digest, output_digest, status, attempt_id, committed_at, payload_json
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10, $11::timestamptz, $12::jsonb
+         )
+         ON CONFLICT (candidate_id, stage_key, stage_input_digest)
+         DO UPDATE SET
+           output_digest = EXCLUDED.output_digest,
+           status = EXCLUDED.status,
+           attempt_id = EXCLUDED.attempt_id,
+           committed_at = EXCLUDED.committed_at,
+           payload_json = EXCLUDED.payload_json`,
+        [
+          outputRecord.id,
+          outputRecord.candidateId,
+          outputRecord.productId,
+          outputRecord.initiativeId,
+          outputRecord.stageKey,
+          outputRecord.stageOrder,
+          outputRecord.stageInputDigest,
+          outputRecord.outputDigest,
+          outputRecord.status,
+          outputRecord.attemptId,
+          outputRecord.committedAt,
+          JSON.stringify(outputRecord)
+        ]
+      );
+
+      const nextStages = candidate.stages.map((s) => {
+        if (s.stageKey !== input.stageKey) return s;
+        const rest = { ...s };
+        delete (rest as { invalidationReason?: string }).invalidationReason;
+        return Object.freeze({
+          ...rest,
+          status: input.status,
+          stageInputDigest: input.stageInputDigest,
+          outputDigest: input.outputDigest,
+          attemptId: input.attemptId,
+          resultRefs: input.resultRefs,
+          summary: input.summary,
+          updatedAt: input.now
+        });
+      });
+
+      const next: EpicCompilationCandidate = Object.freeze({
+        ...candidate,
+        stages: Object.freeze(nextStages),
+        updatedAt: input.now,
+        version: candidate.version + 1
+      });
+      return this.updateCandidateRow(client, next);
+    });
+  }
+
+  async transitionCandidateWaitingFenced(
+    input: TransitionEpicCandidateWaitingFencedInput
+  ): Promise<EpicCompilationCandidate> {
+    return this.db.transaction(async (client) => {
+      const candidate = await this.assertAttemptFenced(
+        client,
+        input.candidateId,
+        input.productId,
+        input.attemptId
+      );
+      const rest = { ...candidate };
+      delete (rest as { activeAttemptId?: JobAttemptId }).activeAttemptId;
+      const next: EpicCompilationCandidate = Object.freeze({
+        ...rest,
+        lifecycleStatus: input.lifecycleStatus,
+        readiness: input.readiness,
+        updatedAt: input.now,
+        version: candidate.version + 1
+      });
+      return this.updateCandidateRow(client, next);
+    });
+  }
+
+  async completeCandidateFenced(
+    input: CompleteEpicCandidateFencedInput
+  ): Promise<EpicCompilationCandidate> {
+    return this.db.transaction(async (client) => {
+      const candidate = await this.assertAttemptFenced(
+        client,
+        input.candidateId,
+        input.productId,
+        input.attemptId
+      );
+      const rest = { ...candidate };
+      delete (rest as { activeAttemptId?: JobAttemptId }).activeAttemptId;
+      const next: EpicCompilationCandidate = Object.freeze({
+        ...rest,
+        lifecycleStatus: input.lifecycleStatus,
+        readiness: input.readiness,
+        candidateDigest: input.candidateDigest,
+        updatedAt: input.now,
+        version: candidate.version + 1
+      });
+      return this.updateCandidateRow(client, next);
+    });
+  }
+
+  async failCandidateFenced(
+    input: FailEpicCandidateFencedInput
+  ): Promise<EpicCompilationCandidate> {
+    return this.db.transaction(async (client) => {
+      const candidate = await this.assertAttemptFenced(
+        client,
+        input.candidateId,
+        input.productId,
+        input.attemptId
+      );
+      const rest = { ...candidate };
+      delete (rest as { activeAttemptId?: JobAttemptId }).activeAttemptId;
+      const next: EpicCompilationCandidate = Object.freeze({
+        ...rest,
+        lifecycleStatus: 'failed',
+        readiness: input.readiness,
+        updatedAt: input.now,
+        version: candidate.version + 1
+      });
+      return this.updateCandidateRow(client, next);
+    });
+  }
+
+  async applyRefreshAndSelectiveInvalidationAtomic(
+    input: ApplyEpicRefreshAndInvalidationAtomicInput
+  ): Promise<ApplyEpicRefreshAndInvalidationAtomicResult> {
+    return this.db.transaction(async (client) => {
+      const candRes = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_compilation_candidates
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [input.candidateId, input.productId]
+      );
+      if (candRes.rows.length === 0) {
+        throw new EpicCompilationCandidateNotFoundError(input.candidateId, input.productId);
+      }
+      const candidate = parsePayload<EpicCompilationCandidate>(candRes.rows[0].payload_json);
+
+      const jobRes = await client.query<PayloadRow>(
+        `SELECT payload_json FROM background_jobs
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [candidate.jobId, input.productId]
+      );
+      if (jobRes.rows.length === 0) {
+        throw new BackgroundJobNotFoundError(candidate.jobId);
+      }
+      const currentJob = parsePayload<BackgroundJob>(jobRes.rows[0].payload_json);
+
+      const invalidateSet = new Set<string>(input.invalidatedStages);
+      const allowSelectiveRequeueFromSucceeded =
+        currentJob.status === 'succeeded' && invalidateSet.size > 0;
+
+      let nextJob = currentJob;
+      if (currentJob.status === 'succeeded' && invalidateSet.size === 0) {
+        // Nothing invalidated on an already-succeeded job; keep job as succeeded.
+      } else {
+        if (!canResumeJob(currentJob.status) && !allowSelectiveRequeueFromSucceeded) {
+          throw new InvalidJobStateTransitionError(currentJob.id, currentJob.status, 'queued');
+        }
+        if (
+          currentJob.status === 'failed' &&
+          currentJob.attemptCount >= MAX_JOB_ATTEMPTS_HARD_CAP
+        ) {
+          throw new JobRetryBudgetExhaustedError(
+            currentJob.id,
+            currentJob.attemptCount,
+            MAX_JOB_ATTEMPTS_HARD_CAP
+          );
+        }
+
+        const nextMaxAttempts =
+          currentJob.status === 'failed' && currentJob.attemptCount >= currentJob.maxAttempts
+            ? Math.min(currentJob.maxAttempts + 1, MAX_JOB_ATTEMPTS_HARD_CAP)
+            : currentJob.maxAttempts;
+
+        const decisionRefs: readonly JobResultReference[] = input.decisionRef
+          ? [
+              {
+                kind: 'decision-batch',
+                id: input.decisionRef,
+                label: input.rationale.slice(0, 120)
+              }
+            ]
+          : [];
+
+        const nextCheckpoints =
+          invalidateSet.size > 0
+            ? Object.freeze(currentJob.checkpoints.filter((c) => !invalidateSet.has(c.stageKey)))
+            : currentJob.checkpoints;
+
+        nextJob = Object.freeze({
+          ...omitJobKeys(currentJob, [
+            'waitingReason',
+            'failure',
+            'completedAt',
+            'nextEligibleAt',
+            'currentAttemptId',
+            'claimedByWorkerId',
+            'leaseExpiresAt'
+          ]),
+          status: 'queued',
+          inputManifest: input.updatedJobManifest,
+          checkpoints: nextCheckpoints,
+          maxAttempts: nextMaxAttempts,
+          resultRefs: mergeJobResultRefs(currentJob.resultRefs, decisionRefs),
+          progress: Object.freeze({
+            ...currentJob.progress,
+            completedStages: nextCheckpoints.filter(
+              (c) => c.status === 'completed' || c.status === 'skipped'
+            ).length,
+            message: `Resumed by ${input.actorId}: ${input.rationale.slice(0, 120)}`,
+            updatedAt: input.now
+          }),
+          updatedAt: input.now,
+          version: currentJob.version + 1
+        });
+
+        await client.query(
+          `UPDATE background_jobs
+           SET status = 'queued',
+               input_digest = $1,
+               max_attempts = $2,
+               current_attempt_id = NULL,
+               claimed_by_worker_id = NULL,
+               lease_expires_at = NULL,
+               next_eligible_at = NULL,
+               completed_at = NULL,
+               updated_at = $3::timestamptz,
+               version = $4,
+               payload_json = $5::jsonb
+           WHERE id = $6 AND product_id = $7`,
+          [
+            nextJob.inputManifest.inputDigest,
+            nextJob.maxAttempts,
+            input.now,
+            nextJob.version,
+            JSON.stringify(nextJob),
+            nextJob.id,
+            input.productId
+          ]
+        );
+      }
+
+      const updated = applySelectiveInvalidationToCandidate({
+        candidate,
+        nextManifest: input.nextManifest,
+        invalidatedStages: input.invalidatedStages,
+        invalidationReasons: input.invalidationReasons,
+        nextReadiness: input.nextReadiness,
+        now: input.now
+      });
+
+      const candidateDigest = computeCandidateDigest({
+        inputManifest: updated.inputManifest,
+        stages: updated.stages,
+        readiness: updated.readiness
+      });
+
+      const finalCandidate = Object.freeze({
+        ...updated,
+        ...(currentJob.status === 'succeeded' && invalidateSet.size === 0
+          ? { lifecycleStatus: candidate.lifecycleStatus }
+          : {}),
+        candidateDigest
+      });
+      await this.updateCandidateRow(client, finalCandidate);
+
+      return { candidate: finalCandidate, job: nextJob };
+    });
+  }
+
+  async syncCandidateLifecycleStatus(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly lifecycleStatus: EpicCompilationLifecycleStatus;
+    readonly readiness?: EpicCompilationReadinessReport;
+    readonly now: Instant;
+  }): Promise<EpicCompilationCandidate> {
+    return this.db.transaction(async (client) => {
+      const res = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_compilation_candidates
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [input.candidateId, input.productId]
+      );
+      if (res.rows.length === 0) {
+        throw new EpicCompilationCandidateNotFoundError(input.candidateId, input.productId);
+      }
+      const current = parsePayload<EpicCompilationCandidate>(res.rows[0].payload_json);
+      const rest = { ...current };
+      if (!isActiveEpicCompilationLifecycleStatus(input.lifecycleStatus)) {
+        delete (rest as { activeAttemptId?: JobAttemptId }).activeAttemptId;
+      }
+      const next: EpicCompilationCandidate = Object.freeze({
+        ...rest,
+        lifecycleStatus: input.lifecycleStatus,
+        ...(input.readiness ? { readiness: input.readiness } : {}),
+        updatedAt: input.now,
+        version: current.version + 1
+      });
+      return this.updateCandidateRow(client, next);
+    });
+  }
+}

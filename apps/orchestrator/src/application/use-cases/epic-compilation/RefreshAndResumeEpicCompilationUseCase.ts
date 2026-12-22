@@ -1,0 +1,317 @@
+import {
+  computeSelectiveStageInvalidation,
+  createEpicCompilationCandidateId,
+  createEpicCompilationInputManifest,
+  createEpicCompilationTarget,
+  createGreenfieldSeedEvidenceRef,
+  createInitiativeId,
+  createJobInputManifest,
+  createProductId,
+  createRegisteredRepositoryId,
+  createRequirementsBaselineId,
+  EpicCompilationCandidateNotFoundError,
+  EpicCompilationInvalidStateError,
+  evaluateEpicCompilationReadiness,
+  InvalidEpicCompilationTargetError,
+  now as nowInstant,
+  type ArchitecturePolicyRef,
+  type AuthenticatedActor,
+  type BackgroundJob,
+  type EpicCompilationCandidate,
+  type EpicCompilationStageKey,
+  type EpicDesignBranchMode
+} from '@solutions-studio/domain';
+import type { BackgroundJobWorker } from '../../jobs/BackgroundJobWorker.js';
+import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
+import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
+import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
+import { UnknownRepositoryError } from '../product/RepositoryErrors.js';
+import {
+  resolveBaselineAndPinnedRefs,
+  resolveDesignBranchConfig,
+  resolveExecutionTarget
+} from './resolveEpicCompilationInputs.js';
+
+export interface RefreshAndResumeEpicCompilationInput {
+  readonly productId: string;
+  readonly initiativeId: string;
+  readonly candidateId: string;
+  readonly actor: AuthenticatedActor;
+  readonly rationale: string;
+  readonly repositoryId?: string;
+  readonly seedVerificationSummary?: string;
+  readonly transitionGreenfieldToRegistered?: boolean;
+  readonly pauseForBootstrapEvidence?: boolean;
+  readonly approvedBaselineId?: string;
+  readonly designBranchMode?: EpicDesignBranchMode;
+  readonly requireDesignArtifacts?: boolean;
+  readonly productDesignSystemRevisionId?: string;
+  readonly initiativeDesignPackageRevisionId?: string;
+  readonly designBriefRef?: string;
+  readonly architecturePolicyRef?: ArchitecturePolicyRef;
+  readonly decisionRef?: string;
+}
+
+export interface RefreshAndResumeEpicCompilationResult {
+  readonly candidate: EpicCompilationCandidate;
+  readonly job: BackgroundJob;
+  readonly invalidatedStages: readonly EpicCompilationStageKey[];
+}
+
+export class RefreshAndResumeEpicCompilationUseCase {
+  constructor(
+    private readonly requirementsRepo: IRequirementsRepository,
+    private readonly epicCompilationRepo: IEpicCompilationRepository,
+    private readonly authz: IAuthorizationPolicy,
+    private readonly worker?: BackgroundJobWorker
+  ) {}
+
+  async execute(
+    input: RefreshAndResumeEpicCompilationInput
+  ): Promise<RefreshAndResumeEpicCompilationResult> {
+    const productId = createProductId(input.productId);
+    const initiativeId = createInitiativeId(input.initiativeId);
+    const candidateId = createEpicCompilationCandidateId(input.candidateId);
+    this.authz.authorize(input.actor, 'product:manage');
+
+    const candidate = await this.epicCompilationRepo.getCandidate(candidateId, productId);
+    if (!candidate || candidate.initiativeId !== initiativeId) {
+      throw new EpicCompilationCandidateNotFoundError(candidateId, productId);
+    }
+
+    if (
+      candidate.lifecycleStatus === 'cancelled' ||
+      candidate.lifecycleStatus === 'superseded' ||
+      candidate.lifecycleStatus === 'running'
+    ) {
+      throw new EpicCompilationInvalidStateError(
+        `Cannot refresh and resume candidate '${candidateId}' in lifecycleStatus '${candidate.lifecycleStatus}'`
+      );
+    }
+
+    const now = nowInstant();
+    const prevManifest = candidate.inputManifest;
+
+    // 1. Resolve target (including greenfield -> seeded/registered transition)
+    let nextTarget = prevManifest.target;
+    if (prevManifest.target.mode === 'greenfield-planning-only') {
+      if (input.transitionGreenfieldToRegistered || input.repositoryId) {
+        const repoId = input.repositoryId
+          ? createRegisteredRepositoryId(input.repositoryId)
+          : prevManifest.target.repositoryId;
+        if (!repoId) {
+          throw new InvalidEpicCompilationTargetError(
+            'repositoryId is required to transition greenfield target with seed evidence'
+          );
+        }
+        const repo = await this.requirementsRepo.getRegisteredRepository(repoId, productId);
+        if (!repo) {
+          throw new UnknownRepositoryError(repoId);
+        }
+        const latestSnapshot = await this.requirementsRepo.getLatestRepositoryContextSnapshot(
+          productId,
+          repo.id
+        );
+        if (input.transitionGreenfieldToRegistered) {
+          nextTarget = await resolveExecutionTarget({
+            requirementsRepo: this.requirementsRepo,
+            productId,
+            targetMode: 'registered-execution',
+            repositoryId: repo.id
+          });
+        } else if (latestSnapshot && repo.refreshStatus === 'VERIFIED') {
+          nextTarget = createEpicCompilationTarget({
+            mode: 'greenfield-planning-only',
+            targetStatus: 'seeded-pending-revalidation',
+            prospectiveRepositorySlug: prevManifest.target.prospectiveRepositorySlug,
+            repositoryId: repo.id,
+            seedEvidenceRef: createGreenfieldSeedEvidenceRef({
+              repositoryId: repo.id,
+              repositorySnapshotId: latestSnapshot.id,
+              commitSha: latestSnapshot.commitSha,
+              manifestDigest: latestSnapshot.manifestDigest,
+              attestedBy: input.actor.id,
+              attestedAt: now,
+              verificationSummary:
+                input.seedVerificationSummary ??
+                `Seeded repository '${repo.repositorySlug}' at commit ${latestSnapshot.commitSha}`
+            })
+          });
+        } else {
+          nextTarget = createEpicCompilationTarget({
+            mode: 'greenfield-planning-only',
+            targetStatus: 'registered-unseeded',
+            prospectiveRepositorySlug: prevManifest.target.prospectiveRepositorySlug,
+            repositoryId: repo.id
+          });
+        }
+      }
+    } else {
+      const repoId = input.repositoryId
+        ? createRegisteredRepositoryId(input.repositoryId)
+        : prevManifest.target.repositoryId;
+      nextTarget = await resolveExecutionTarget({
+        requirementsRepo: this.requirementsRepo,
+        productId,
+        targetMode: 'registered-execution',
+        repositoryId: repoId
+      });
+    }
+
+    // 2. Resolve baseline & pinned refs (only recompute if baseline changed or requested)
+    const baselineId = input.approvedBaselineId
+      ? createRequirementsBaselineId(input.approvedBaselineId)
+      : prevManifest.approvedBaselineId;
+    const baselineData = await resolveBaselineAndPinnedRefs({
+      requirementsRepo: this.requirementsRepo,
+      productId,
+      initiativeId,
+      ...(baselineId ? { approvedBaselineId: baselineId } : {})
+    });
+
+    // 3. Resolve design branch
+    const nextDesignMode = input.designBranchMode ?? prevManifest.designBranch.mode;
+    const nextDesignBranch = await resolveDesignBranchConfig({
+      requirementsRepo: this.requirementsRepo,
+      productId,
+      initiativeId,
+      mode: nextDesignMode,
+      ...(input.requireDesignArtifacts !== undefined
+        ? { requireDesignArtifacts: input.requireDesignArtifacts }
+        : { requireDesignArtifacts: prevManifest.designBranch.required }),
+      ...(input.productDesignSystemRevisionId !== undefined
+        ? { productDesignSystemRevisionId: input.productDesignSystemRevisionId }
+        : prevManifest.designBranch.productDesignSystemRevisionId
+          ? {
+              productDesignSystemRevisionId: prevManifest.designBranch.productDesignSystemRevisionId
+            }
+          : {}),
+      ...(input.initiativeDesignPackageRevisionId !== undefined
+        ? { initiativeDesignPackageRevisionId: input.initiativeDesignPackageRevisionId }
+        : prevManifest.designBranch.initiativeDesignPackageRevisionId
+          ? {
+              initiativeDesignPackageRevisionId:
+                prevManifest.designBranch.initiativeDesignPackageRevisionId
+            }
+          : {}),
+      ...(input.designBriefRef !== undefined
+        ? { designBriefRef: input.designBriefRef }
+        : prevManifest.designBranch.designBriefRef
+          ? { designBriefRef: prevManifest.designBranch.designBriefRef }
+          : {}),
+      now
+    });
+
+    const nextPauseForBootstrap =
+      input.pauseForBootstrapEvidence !== undefined
+        ? input.pauseForBootstrapEvidence
+        : nextTarget.mode === 'greenfield-planning-only'
+          ? prevManifest.pauseForBootstrapEvidence
+          : false;
+
+    const nextManifest = createEpicCompilationInputManifest({
+      productId,
+      initiativeId,
+      originKind: prevManifest.originKind,
+      ...(prevManifest.selectionId ? { selectionId: prevManifest.selectionId } : {}),
+      ...(prevManifest.roadmapId ? { roadmapId: prevManifest.roadmapId } : {}),
+      ...(prevManifest.roadmapRevisionId
+        ? { roadmapRevisionId: prevManifest.roadmapRevisionId }
+        : {}),
+      ...(prevManifest.roadmapEpicId ? { roadmapEpicId: prevManifest.roadmapEpicId } : {}),
+      ...(prevManifest.sessionId ? { sessionId: prevManifest.sessionId } : {}),
+      target: nextTarget,
+      ...(baselineData.approvedBaselineId
+        ? { approvedBaselineId: baselineData.approvedBaselineId }
+        : {}),
+      ...(baselineData.approvedBaselineDigest
+        ? { approvedBaselineDigest: baselineData.approvedBaselineDigest }
+        : {}),
+      ...(prevManifest.contextManifestId
+        ? { contextManifestId: prevManifest.contextManifestId }
+        : {}),
+      ...(prevManifest.contextManifestHash
+        ? { contextManifestHash: prevManifest.contextManifestHash }
+        : {}),
+      pinnedSourceRevisions: baselineData.pinnedSourceRevisions,
+      pinnedDecisionRevisions: baselineData.pinnedDecisionRevisions,
+      designBranch: nextDesignBranch,
+      ...((input.architecturePolicyRef ?? prevManifest.architecturePolicyRef)
+        ? {
+            architecturePolicyRef: input.architecturePolicyRef ?? prevManifest.architecturePolicyRef
+          }
+        : {}),
+      ...(nextPauseForBootstrap !== undefined
+        ? { pauseForBootstrapEvidence: nextPauseForBootstrap }
+        : {})
+    });
+
+    const invalidation = computeSelectiveStageInvalidation(
+      prevManifest.stageInputDigests,
+      nextManifest.stageInputDigests
+    );
+
+    // Ensure waiting stages that didn't have a digest change (e.g., retry after waiting) are also re-run
+    const waitingStages = candidate.stages
+      .filter(
+        (s) =>
+          s.status === 'waiting-for-decision' ||
+          s.status === 'waiting-for-design' ||
+          s.status === 'waiting-for-bootstrap-evidence' ||
+          s.status === 'failed'
+      )
+      .map((s) => s.stageKey);
+
+    const invalidatedSet = new Set<EpicCompilationStageKey>([
+      ...invalidation.invalidatedStages,
+      ...waitingStages
+    ]);
+    const invalidatedStages = candidate.stages
+      .filter((s) => invalidatedSet.has(s.stageKey))
+      .map((s) => s.stageKey);
+
+    const nextReadiness = evaluateEpicCompilationReadiness({
+      inputManifest: nextManifest,
+      evaluatedAt: now
+    });
+
+    const updatedJobManifest = createJobInputManifest({
+      operationType: 'epic-compilation',
+      scope: { kind: 'initiative', productId, initiativeId },
+      ...(nextManifest.sessionId ? { sessionId: nextManifest.sessionId } : {}),
+      inputDigest: nextManifest.inputDigest,
+      parametersSummary: `Epic compilation v${candidate.candidateVersion} (${nextTarget.mode}, design=${nextDesignBranch.mode})`,
+      epicCompilationConfig: {
+        candidateId: candidate.id,
+        targetMode: nextTarget.mode,
+        designBranchMode: nextDesignBranch.mode,
+        ...(nextManifest.approvedBaselineId
+          ? { approvedBaselineId: nextManifest.approvedBaselineId }
+          : {}),
+        stageInputDigests: nextManifest.stageInputDigests
+      }
+    });
+
+    const result = await this.epicCompilationRepo.applyRefreshAndSelectiveInvalidationAtomic({
+      candidateId: candidate.id,
+      productId,
+      actorId: input.actor.id,
+      nextManifest,
+      invalidatedStages,
+      invalidationReasons: invalidation.invalidationReasons,
+      nextReadiness,
+      updatedJobManifest,
+      rationale: input.rationale,
+      ...(input.decisionRef ? { decisionRef: input.decisionRef } : {}),
+      now
+    });
+
+    this.worker?.nudge();
+
+    return {
+      candidate: result.candidate,
+      job: result.job,
+      invalidatedStages
+    };
+  }
+}

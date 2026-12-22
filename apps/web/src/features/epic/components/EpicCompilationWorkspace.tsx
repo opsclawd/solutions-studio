@@ -1,0 +1,450 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import type {
+  EpicCompilationCandidateDetailResponseDto,
+  EpicCompilationCandidateDto,
+  EpicDesignBranchModeDto
+} from '@solutions-studio/contracts';
+import { ScopeHeaderBar } from '../../products/components/ScopeHeaderBar';
+import {
+  cancelEpicCompilation,
+  getEpicCompilationCandidateDetail,
+  listEpicCompilationCandidates,
+  refreshAndResumeEpicCompilation,
+  retryEpicCompilation,
+  startEpicCompilation
+} from '../api/epicCompilationApi';
+
+export interface EpicCompilationWorkspaceProps {
+  readonly productId?: string;
+  readonly initiativeId?: string;
+}
+
+const STAGE_BADGE_COLORS: Record<string, string> = {
+  completed: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+  skipped: 'bg-slate-100 text-slate-700 border-slate-300',
+  running: 'bg-blue-100 text-blue-800 border-blue-300',
+  'waiting-for-decision': 'bg-amber-100 text-amber-800 border-amber-300',
+  'waiting-for-design': 'bg-amber-100 text-amber-800 border-amber-300',
+  'waiting-for-bootstrap-evidence': 'bg-amber-100 text-amber-800 border-amber-300',
+  invalidated: 'bg-orange-100 text-orange-800 border-orange-300',
+  failed: 'bg-rose-100 text-rose-800 border-rose-300',
+  pending: 'bg-gray-100 text-gray-700 border-gray-300'
+};
+
+export function EpicCompilationWorkspace({
+  productId,
+  initiativeId
+}: EpicCompilationWorkspaceProps) {
+  const [candidates, setCandidates] = useState<readonly EpicCompilationCandidateDto[]>([]);
+  const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
+  const [detail, setDetail] = useState<EpicCompilationCandidateDetailResponseDto | undefined>(
+    undefined
+  );
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+
+  // Start form state
+  const [targetMode, setTargetMode] = useState<'registered-execution' | 'greenfield-planning-only'>(
+    'registered-execution'
+  );
+  const [repositoryId, setRepositoryId] = useState('');
+  const [prospectiveSlug, setProspectiveSlug] = useState('');
+  const [pauseForBootstrap, setPauseForBootstrap] = useState(false);
+  const [designBranchMode, setDesignBranchMode] = useState<EpicDesignBranchModeDto>('no-design');
+  const [rationale, setRationale] = useState('Operator refresh and resume');
+
+  const refreshList = useCallback(
+    async (overrideSelectedId?: string, options?: { readonly silent?: boolean }) => {
+      if (!productId || !initiativeId) return;
+      if (!options?.silent) {
+        setLoading(true);
+        setError(undefined);
+      }
+      try {
+        const res = await listEpicCompilationCandidates(productId, initiativeId);
+        setCandidates(res.candidates);
+        const targetId = overrideSelectedId ?? selectedId ?? res.candidates[0]?.id;
+        if (targetId) {
+          setSelectedId(targetId);
+          const det = await getEpicCompilationCandidateDetail(productId, initiativeId, targetId);
+          setDetail(det);
+        } else {
+          setDetail(undefined);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load epic compilation candidates');
+      } finally {
+        if (!options?.silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [productId, initiativeId, selectedId]
+  );
+
+  useEffect(() => {
+    void refreshList();
+  }, [refreshList]);
+
+  const isInFlight =
+    detail?.candidate.lifecycleStatus === 'queued' ||
+    detail?.candidate.lifecycleStatus === 'running' ||
+    detail?.job.status === 'queued' ||
+    detail?.job.status === 'running';
+
+  useEffect(() => {
+    if (!isInFlight) return;
+    const timer = setInterval(() => {
+      void refreshList(selectedId, { silent: true });
+    }, 400);
+    return () => clearInterval(timer);
+  }, [isInFlight, refreshList, selectedId]);
+
+  async function handleStart(e: React.FormEvent) {
+    e.preventDefault();
+    if (!productId || !initiativeId) return;
+    setError(undefined);
+    setLoading(true);
+    try {
+      const res = await startEpicCompilation(productId, initiativeId, {
+        targetMode,
+        ...(repositoryId.trim() ? { repositoryId: repositoryId.trim() } : {}),
+        ...(prospectiveSlug.trim() ? { prospectiveRepositorySlug: prospectiveSlug.trim() } : {}),
+        pauseForBootstrapEvidence: pauseForBootstrap,
+        designBranchMode
+      });
+      setSelectedId(res.candidate.id);
+      await refreshList(res.candidate.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to start epic compilation');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRefreshResume() {
+    if (!productId || !initiativeId || !detail) return;
+    setError(undefined);
+    setLoading(true);
+    try {
+      const res = await refreshAndResumeEpicCompilation(
+        productId,
+        initiativeId,
+        detail.candidate.id,
+        {
+          rationale: rationale.trim() || 'Operator refresh',
+          ...(designBranchMode ? { designBranchMode } : {}),
+          ...(repositoryId.trim() ? { repositoryId: repositoryId.trim() } : {})
+        }
+      );
+      setSelectedId(res.candidate.id);
+      await refreshList(res.candidate.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to refresh and resume');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRetry() {
+    if (!productId || !initiativeId || !detail) return;
+    setError(undefined);
+    setLoading(true);
+    try {
+      const res = await retryEpicCompilation(productId, initiativeId, detail.candidate.id, {
+        rationale: rationale.trim() || 'Operator retry'
+      });
+      setSelectedId(res.candidate.id);
+      await refreshList(res.candidate.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to retry');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCancel() {
+    if (!productId || !initiativeId || !detail) return;
+    setError(undefined);
+    setLoading(true);
+    try {
+      await cancelEpicCompilation(productId, initiativeId, detail.candidate.id, {
+        reason: 'Cancelled by operator'
+      });
+      await refreshList();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to cancel');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <ScopeHeaderBar productId={productId} initiativeId={initiativeId} currentView="epic" />
+      <main className="max-w-6xl mx-auto p-6 space-y-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">Epic Compilation Lifecycle</h1>
+            <p className="text-sm text-slate-600">
+              Orchestrate an initiative into a versioned engineering handoff candidate with durable
+              checkpoints.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void refreshList()}
+            disabled={loading || !productId || !initiativeId}
+            className="px-3 py-1.5 rounded border border-slate-300 bg-white text-sm font-medium hover:bg-slate-100 disabled:opacity-50"
+          >
+            Refresh
+          </button>
+        </div>
+
+        {(!productId || !initiativeId) && (
+          <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm">
+            Select a product and initiative scope (query params <code>productId</code> and{' '}
+            <code>initiativeId</code>) to manage epic compilation.
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm"
+          >
+            {error}
+          </div>
+        )}
+
+        {productId && initiativeId && (
+          <form
+            onSubmit={handleStart}
+            className="p-4 rounded-lg bg-white border border-slate-200 shadow-sm space-y-4"
+          >
+            <h2 className="font-semibold text-base">Start Epic Compilation</h2>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-sm">
+              <label className="flex flex-col gap-1">
+                <span className="font-medium text-slate-700">Target Mode</span>
+                <select
+                  aria-label="Target Mode"
+                  value={targetMode}
+                  onChange={(e) =>
+                    setTargetMode(
+                      e.target.value as 'registered-execution' | 'greenfield-planning-only'
+                    )
+                  }
+                  className="rounded border border-slate-300 px-2.5 py-1.5 bg-white"
+                >
+                  <option value="registered-execution">Registered Execution</option>
+                  <option value="greenfield-planning-only">Greenfield Planning-Only</option>
+                </select>
+              </label>
+
+              {targetMode === 'registered-execution' ? (
+                <label className="flex flex-col gap-1">
+                  <span className="font-medium text-slate-700">Repository ID (optional)</span>
+                  <input
+                    aria-label="Repository ID"
+                    type="text"
+                    value={repositoryId}
+                    onChange={(e) => setRepositoryId(e.target.value)}
+                    placeholder="repo-..."
+                    className="rounded border border-slate-300 px-2.5 py-1.5"
+                  />
+                </label>
+              ) : (
+                <label className="flex flex-col gap-1">
+                  <span className="font-medium text-slate-700">Prospective Repo Slug</span>
+                  <input
+                    aria-label="Prospective Repo Slug"
+                    type="text"
+                    value={prospectiveSlug}
+                    onChange={(e) => setProspectiveSlug(e.target.value)}
+                    placeholder="new-service"
+                    className="rounded border border-slate-300 px-2.5 py-1.5"
+                  />
+                </label>
+              )}
+
+              <label className="flex flex-col gap-1">
+                <span className="font-medium text-slate-700">Design Branch Mode</span>
+                <select
+                  aria-label="Design Branch Mode"
+                  value={designBranchMode}
+                  onChange={(e) => setDesignBranchMode(e.target.value as EpicDesignBranchModeDto)}
+                  className="rounded border border-slate-300 px-2.5 py-1.5 bg-white"
+                >
+                  <option value="no-design">No Design</option>
+                  <option value="design-first">Design First</option>
+                  <option value="design-brief-return">Design Brief Return</option>
+                </select>
+              </label>
+
+              <div className="flex items-end gap-2">
+                {targetMode === 'greenfield-planning-only' && (
+                  <label className="flex items-center gap-1.5 text-xs text-slate-700 mb-2">
+                    <input
+                      type="checkbox"
+                      checked={pauseForBootstrap}
+                      onChange={(e) => setPauseForBootstrap(e.target.checked)}
+                    />
+                    Pause for bootstrap
+                  </label>
+                )}
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="ml-auto px-4 py-1.5 rounded bg-indigo-600 text-white font-medium hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  Start Compilation
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+
+        {detail && (
+          <section
+            data-testid="epic-candidate-detail"
+            className="p-5 rounded-lg bg-white border border-slate-200 shadow-sm space-y-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-lg font-semibold">
+                    Candidate v{detail.candidate.candidateVersion}
+                  </h2>
+                  <span
+                    data-testid="candidate-lifecycle-status"
+                    className="px-2 py-0.5 rounded text-xs font-semibold bg-indigo-100 text-indigo-800"
+                  >
+                    {detail.candidate.lifecycleStatus}
+                  </span>
+                  <span
+                    data-testid="candidate-readiness-status"
+                    className={`px-2 py-0.5 rounded text-xs font-semibold ${
+                      detail.candidate.readiness.status === 'execution-ready'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : detail.candidate.readiness.status === 'planning-only'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-rose-100 text-rose-800'
+                    }`}
+                  >
+                    {detail.candidate.readiness.status}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-1">
+                  ID: {detail.candidate.id} | Job: {detail.job.id} ({detail.job.status}) | Target:{' '}
+                  {detail.candidate.inputManifest.target.mode} (
+                  {detail.candidate.inputManifest.target.targetStatus})
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  aria-label="Resume Rationale"
+                  type="text"
+                  value={rationale}
+                  onChange={(e) => setRationale(e.target.value)}
+                  className="rounded border border-slate-300 px-2.5 py-1 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleRefreshResume()}
+                  disabled={loading}
+                  className="px-3 py-1.5 rounded bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  Refresh & Resume
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRetry()}
+                  disabled={loading}
+                  className="px-3 py-1.5 rounded border border-slate-300 bg-white text-xs font-medium hover:bg-slate-100 disabled:opacity-50"
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCancel()}
+                  disabled={loading}
+                  className="px-3 py-1.5 rounded border border-rose-300 text-rose-700 bg-white text-xs font-medium hover:bg-rose-50 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+
+            {detail.candidate.readiness.blockers.length > 0 && (
+              <div className="space-y-1.5">
+                <h3 className="text-sm font-semibold text-slate-800">Readiness Blockers</h3>
+                <ul className="space-y-1 text-xs">
+                  {detail.candidate.readiness.blockers.map((b, idx) => (
+                    <li
+                      key={`${b.code}-${idx}`}
+                      className="p-2 rounded bg-amber-50 border border-amber-200 text-amber-900"
+                    >
+                      <strong>{b.code}:</strong> {b.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div>
+              <h3 className="text-sm font-semibold text-slate-800 mb-2">Stage Checkpoints</h3>
+              <div className="space-y-2">
+                {detail.candidate.stages.map((stage) => (
+                  <div
+                    key={stage.stageKey}
+                    data-testid={`stage-row-${stage.stageKey}`}
+                    className="flex items-center justify-between p-2.5 rounded border border-slate-200 bg-slate-50 text-xs"
+                  >
+                    <div>
+                      <span className="font-semibold text-slate-800">
+                        {stage.stageOrder + 1}. {stage.stageKey}
+                      </span>
+                      <p className="text-slate-600">{stage.summary}</p>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded border font-semibold ${
+                        STAGE_BADGE_COLORS[stage.status] ?? 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {stage.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {candidates.length > 1 && (
+          <section className="p-4 rounded-lg bg-white border border-slate-200">
+            <h3 className="text-sm font-semibold mb-2">Candidate History</h3>
+            <div className="flex flex-wrap gap-2">
+              {candidates.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setSelectedId(c.id)}
+                  className={`px-3 py-1 rounded text-xs border ${
+                    c.id === detail?.candidate.id
+                      ? 'bg-indigo-50 border-indigo-400 text-indigo-800 font-semibold'
+                      : 'bg-white border-slate-300 text-slate-700'
+                  }`}
+                >
+                  v{c.candidateVersion} ({c.lifecycleStatus})
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}

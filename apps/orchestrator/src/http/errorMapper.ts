@@ -72,7 +72,11 @@ import {
   RoadmapRevisionNotApprovedError,
   RoadmapEpicNotFoundError,
   RoadmapEpicNotExecutableError,
-  InitiativeSelectionConflictError
+  ActiveEpicCompilationJobExistsError,
+  EpicCompilationCandidateNotFoundError,
+  EpicCompilationInvalidStateError,
+  InitiativeSelectionConflictError,
+  InvalidEpicCompilationTargetError
 } from '@solutions-studio/domain';
 import {
   BusinessGoalNotFoundError,
@@ -2143,6 +2147,43 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 400,
       body: { code: 'INVALID_ROADMAP', message: error.message }
+    };
+  }
+  if (error instanceof ActiveEpicCompilationJobExistsError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ACTIVE_EPIC_COMPILATION_EXISTS',
+        message: error.message,
+        details: {
+          productId: error.productId,
+          initiativeId: error.initiativeId,
+          existingCandidateId: error.existingCandidateId,
+          existingJobId: error.existingJobId
+        }
+      }
+    };
+  }
+  if (error instanceof InvalidEpicCompilationTargetError) {
+    return {
+      statusCode: 422,
+      body: { code: 'INVALID_EPIC_COMPILATION_TARGET', message: error.message }
+    };
+  }
+  if (error instanceof EpicCompilationCandidateNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_COMPILATION_CANDIDATE_NOT_FOUND',
+        message: error.message,
+        details: { candidateId: error.candidateId, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicCompilationInvalidStateError) {
+    return {
+      statusCode: 409,
+      body: { code: 'EPIC_COMPILATION_INVALID_STATE', message: error.message }
     };
   }
   if (error instanceof MalformedRoadmapGenerationOutputError) {

@@ -348,7 +348,9 @@ export class BackgroundJobWorker {
       const stages = pipeline.getStages ? pipeline.getStages(job) : pipeline.stages;
       const totalStages = stages.length;
       const completedStageKeys = new Set(
-        job.checkpoints.filter((c) => c.status === 'completed').map((c) => c.stageKey)
+        job.checkpoints
+          .filter((c) => c.status === 'completed' || c.status === 'skipped')
+          .map((c) => c.stageKey)
       );
       let completedCount = completedStageKeys.size;
       const accumulatedRefs: JobResultReference[] = [...job.resultRefs];
@@ -427,11 +429,15 @@ export class BackgroundJobWorker {
           );
         }
 
-        if (stageOutcome.kind === 'waiting-for-decision') {
+        if (
+          stageOutcome.kind === 'waiting-for-decision' ||
+          stageOutcome.kind === 'waiting-for-design' ||
+          stageOutcome.kind === 'waiting-for-bootstrap-evidence'
+        ) {
           const checkpoint = createJobStageCheckpoint({
             stageKey: stage.stageKey,
             stageOrder: stage.stageOrder,
-            status: 'waiting-for-decision',
+            status: stageOutcome.kind,
             attemptId,
             committedAt: this.nowInstant(),
             outputDigest: stageOutcome.outputDigest,
@@ -449,7 +455,8 @@ export class BackgroundJobWorker {
             updatedAt: this.nowInstant()
           });
 
-          await this.jobRepository.transitionJobToWaitingForDecision({
+          await this.jobRepository.transitionJobToWaiting({
+            waitingStatus: stageOutcome.kind,
             jobId: job.id,
             productId: job.scope.productId,
             attemptId,
@@ -462,7 +469,7 @@ export class BackgroundJobWorker {
           });
 
           this.operationalLogger?.log('command.executed', {
-            action: 'background_job.waiting_for_decision',
+            action: `background_job.${stageOutcome.kind.replaceAll('-', '_')}`,
             jobId: job.id,
             productId: job.scope.productId,
             stageKey: stage.stageKey,
@@ -476,7 +483,7 @@ export class BackgroundJobWorker {
         const checkpoint = createJobStageCheckpoint({
           stageKey: stage.stageKey,
           stageOrder: stage.stageOrder,
-          status: 'completed',
+          status: stageOutcome.kind === 'skipped' ? 'skipped' : 'completed',
           attemptId,
           committedAt: this.nowInstant(),
           outputDigest: stageOutcome.outputDigest,
@@ -578,13 +585,20 @@ export class BackgroundJobWorker {
       if (error instanceof JobCancelledError || abortController.signal.aborted) {
         const reason =
           cancelReasonRef.reason ?? (error instanceof JobCancelledError ? error.reason : undefined);
+        const cancelledAt = this.nowInstant();
         try {
-          await this.jobRepository.finalizeJobCancelled({
+          const cancelledJob = await this.jobRepository.finalizeJobCancelled({
             jobId: job.id,
             productId: job.scope.productId,
             attemptId,
             workerId: this.workerId,
-            now: this.nowInstant(),
+            now: cancelledAt,
+            reason
+          });
+          await pipeline.onJobCancelled?.({
+            job: cancelledJob,
+            attemptId,
+            now: cancelledAt,
             reason
           });
         } catch (finalizeErr) {
@@ -628,7 +642,7 @@ export class BackgroundJobWorker {
       }
 
       try {
-        await this.jobRepository.failOrRetryJob({
+        const updatedJob = await this.jobRepository.failOrRetryJob({
           jobId: job.id,
           productId: job.scope.productId,
           attemptId,
@@ -636,6 +650,13 @@ export class BackgroundJobWorker {
           now,
           failure,
           retryAt
+        });
+        await pipeline.onJobFailed?.({
+          job: updatedJob,
+          attemptId,
+          now,
+          failure,
+          willRetry: updatedJob.status === 'queued'
         });
       } catch (persistErr) {
         if (persistErr instanceof StaleJobAttemptError) {

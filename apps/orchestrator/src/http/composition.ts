@@ -139,6 +139,16 @@ import { GenerationContextRelevanceAdvisor } from '../infrastructure/context/Gen
 import type { IBackgroundJobRepository } from '../application/ports/persistence/IBackgroundJobRepository.js';
 import { PostgresBackgroundJobRepository } from '../infrastructure/persistence/postgres/PostgresBackgroundJobRepository.js';
 import { FilesystemBackgroundJobRepository } from '../infrastructure/persistence/filesystem/FilesystemBackgroundJobRepository.js';
+import { PostgresEpicCompilationRepository } from '../infrastructure/persistence/postgres/PostgresEpicCompilationRepository.js';
+import { FilesystemEpicCompilationRepository } from '../infrastructure/persistence/filesystem/FilesystemEpicCompilationRepository.js';
+import { EpicCompilationStagePipeline } from '../application/jobs/EpicCompilationStagePipeline.js';
+import {
+  CancelEpicCompilationUseCase,
+  GetEpicCompilationCandidateUseCase,
+  RefreshAndResumeEpicCompilationUseCase,
+  RetryEpicCompilationUseCase,
+  StartEpicCompilationUseCase
+} from '../application/use-cases/epic-compilation/index.js';
 import { DiscoveryCompilationStagePipeline } from '../application/jobs/DiscoveryCompilationStagePipeline.js';
 import { BackgroundJobWorker } from '../application/jobs/BackgroundJobWorker.js';
 import { FeatureInventoryExtractionStagePipeline } from '../application/jobs/FeatureInventoryExtractionStagePipeline.js';
@@ -421,6 +431,11 @@ export interface ComposedHttpServer {
   readonly getBackgroundJobUseCase: GetBackgroundJobUseCase;
   readonly cancelBackgroundJobUseCase: CancelBackgroundJobUseCase;
   readonly resumeBackgroundJobUseCase: ResumeBackgroundJobUseCase;
+  readonly startEpicCompilationUseCase: StartEpicCompilationUseCase;
+  readonly getEpicCompilationCandidateUseCase: GetEpicCompilationCandidateUseCase;
+  readonly refreshAndResumeEpicCompilationUseCase: RefreshAndResumeEpicCompilationUseCase;
+  readonly cancelEpicCompilationUseCase: CancelEpicCompilationUseCase;
+  readonly retryEpicCompilationUseCase: RetryEpicCompilationUseCase;
 }
 
 export function composeOrchestratorHttpServer(
@@ -847,6 +862,10 @@ export function composeOrchestratorHttpServer(
       ? new PostgresBackgroundJobRepository(dbClient)
       : new FilesystemBackgroundJobRepository(storeDir));
 
+  const epicCompilationRepository = dbClient
+    ? new PostgresEpicCompilationRepository(dbClient, jobRepository)
+    : new FilesystemEpicCompilationRepository(storeDir, jobRepository);
+
   const featureInventoryRepository: IFeatureInventoryRepository = dbClient
     ? new PostgresFeatureInventoryRepository(dbClient)
     : new FilesystemFeatureInventoryRepository(storeDir);
@@ -932,16 +951,58 @@ export function composeOrchestratorHttpServer(
     featurePrioritizationPipeline,
     roadmapGenerationPipeline
   );
+  const epicCompilationPipeline = new EpicCompilationStagePipeline({
+    epicCompilationRepo: epicCompilationRepository,
+    requirementsRepo: repository,
+    getAuthorityBundleUseCase,
+    getEngineeringHandoffBundleUseCase,
+    getStoriesUseCase,
+    projectBaselineUseCase
+  });
   const backgroundJobWorker = new BackgroundJobWorker({
     jobRepository,
     pipelines: new Map<JobKind, IJobStagePipeline>([
       ['discovery', discoveryPipeline],
       ['requirements-compile', discoveryPipeline],
-      ['roadmap-planning', roadmapPlanningPipeline]
+      ['roadmap-planning', roadmapPlanningPipeline],
+      ['epic-compilation', epicCompilationPipeline]
     ]),
     operationalLogger,
     telemetryRegistry
   });
+
+  const startEpicCompilationUseCase = new StartEpicCompilationUseCase(
+    repository,
+    epicCompilationRepository,
+    roadmapRepository,
+    authorizer,
+    backgroundJobWorker
+  );
+  const getEpicCompilationCandidateUseCase = new GetEpicCompilationCandidateUseCase(
+    epicCompilationRepository,
+    jobRepository,
+    repository,
+    getEngineeringHandoffBundleUseCase,
+    authorizer
+  );
+  const refreshAndResumeEpicCompilationUseCase = new RefreshAndResumeEpicCompilationUseCase(
+    repository,
+    epicCompilationRepository,
+    authorizer,
+    backgroundJobWorker
+  );
+  const cancelEpicCompilationUseCase = new CancelEpicCompilationUseCase(
+    epicCompilationRepository,
+    jobRepository,
+    authorizer,
+    backgroundJobWorker
+  );
+  const retryEpicCompilationUseCase = new RetryEpicCompilationUseCase(
+    epicCompilationRepository,
+    jobRepository,
+    authorizer,
+    backgroundJobWorker
+  );
 
   const startFeatureExtractionUseCase = new StartFeatureInventoryExtractionUseCase(
     repository,
@@ -1468,7 +1529,12 @@ export function composeOrchestratorHttpServer(
       listBackgroundJobsUseCase,
       getBackgroundJobUseCase,
       cancelBackgroundJobUseCase,
-      resumeBackgroundJobUseCase
+      resumeBackgroundJobUseCase,
+      startEpicCompilationUseCase,
+      getEpicCompilationCandidateUseCase,
+      refreshAndResumeEpicCompilationUseCase,
+      cancelEpicCompilationUseCase,
+      retryEpicCompilationUseCase
     },
     options.fastifyOptions
   );
@@ -1582,7 +1648,12 @@ export function composeOrchestratorHttpServer(
     selectRoadmapEpicInitiativeUseCase,
     listRoadmapInitiativeSelectionsUseCase,
     getInitiativeSelectionUseCase,
-    createDirectEpicInitiativeUseCase
+    createDirectEpicInitiativeUseCase,
+    startEpicCompilationUseCase,
+    getEpicCompilationCandidateUseCase,
+    refreshAndResumeEpicCompilationUseCase,
+    cancelEpicCompilationUseCase,
+    retryEpicCompilationUseCase
   };
 }
 

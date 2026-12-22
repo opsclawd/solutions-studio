@@ -1,0 +1,288 @@
+import type { Instant } from '../requirements/ids.js';
+import type {
+  EpicCompilationInputManifest,
+  EpicCompilationStageRecord
+} from './EpicCompilationManifest.js';
+
+export const EPIC_COMPILATION_READINESS_STATUSES = [
+  'execution-ready',
+  'planning-only',
+  'blocked'
+] as const;
+export type EpicCompilationReadinessStatus = (typeof EPIC_COMPILATION_READINESS_STATUSES)[number];
+
+export const EPIC_COMPILATION_BLOCKER_CODES = [
+  'MISSING_SCOPE_APPROVAL',
+  'STALE_SCOPE_BASELINE',
+  'STALE_SOURCE_EVIDENCE',
+  'UNSEEDED_GREENFIELD_TARGET',
+  'INACCESSIBLE_OR_UNKNOWN_REPOSITORY',
+  'STALE_REPOSITORY_SNAPSHOT',
+  'WAITING_FOR_DESIGN',
+  'MISSING_REQUIRED_DESIGN',
+  'STALE_DESIGN_ARTIFACT',
+  'WAITING_FOR_DECISION',
+  'WAITING_FOR_BOOTSTRAP_EVIDENCE',
+  'INCOMPLETE_STAGES',
+  'HANDOFF_BUNDLE_NOT_READY'
+] as const;
+export type EpicCompilationBlockerCode = (typeof EPIC_COMPILATION_BLOCKER_CODES)[number];
+
+export interface EpicCompilationReadinessBlocker {
+  readonly code: EpicCompilationBlockerCode;
+  readonly message: string;
+  readonly refId?: string;
+}
+
+export interface EpicCompilationReadinessReport {
+  readonly status: EpicCompilationReadinessStatus;
+  readonly isExecutionReady: boolean;
+  readonly isPlanningOnly: boolean;
+  readonly blockers: readonly EpicCompilationReadinessBlocker[];
+  readonly evaluatedAt: Instant;
+}
+
+export interface EvaluateEpicCompilationReadinessInput {
+  readonly inputManifest: EpicCompilationInputManifest;
+  readonly stages?: readonly EpicCompilationStageRecord[];
+  readonly liveBaselineState?: {
+    readonly isApprovedBaselineActive: boolean;
+    readonly hasNewerBaseline?: boolean;
+    readonly openBlockingFindingsCount?: number;
+  };
+  readonly staleSourceRevisionIds?: readonly string[];
+  readonly liveRepositoryState?: {
+    readonly exists: boolean;
+    readonly status?: 'ACTIVE' | 'ARCHIVED';
+    readonly refreshStatus?: 'PENDING' | 'VERIFIED' | 'STALE' | 'FAILED';
+    readonly latestSnapshotId?: string;
+    readonly latestCommitSha?: string;
+    readonly lastObservedCommitSha?: string;
+  };
+  readonly staleDesignRevisionIds?: readonly string[];
+  readonly handoffBundleCheck?: {
+    readonly isHandoffReady: boolean;
+    readonly reason?: string;
+  };
+  readonly evaluatedAt: Instant;
+}
+
+export function evaluateEpicCompilationReadiness(
+  input: EvaluateEpicCompilationReadinessInput
+): EpicCompilationReadinessReport {
+  const blockers: EpicCompilationReadinessBlocker[] = [];
+  const { inputManifest, stages } = input;
+
+  // 1. Scope approval & baseline freshness
+  if (!inputManifest.approvedBaselineId || !inputManifest.approvedBaselineDigest) {
+    blockers.push(
+      Object.freeze({
+        code: 'MISSING_SCOPE_APPROVAL',
+        message: 'Approved scope baseline is required before epic compilation is execution-ready'
+      })
+    );
+  } else if (input.liveBaselineState) {
+    if (
+      !input.liveBaselineState.isApprovedBaselineActive ||
+      input.liveBaselineState.hasNewerBaseline ||
+      (input.liveBaselineState.openBlockingFindingsCount ?? 0) > 0
+    ) {
+      blockers.push(
+        Object.freeze({
+          code: 'STALE_SCOPE_BASELINE',
+          message:
+            (input.liveBaselineState.openBlockingFindingsCount ?? 0) > 0
+              ? `Approved baseline '${inputManifest.approvedBaselineId}' has ${input.liveBaselineState.openBlockingFindingsCount} open blocking finding(s)`
+              : `Pinned baseline '${inputManifest.approvedBaselineId}' is stale or superseded`,
+          refId: inputManifest.approvedBaselineId
+        })
+      );
+    }
+  }
+
+  // 2. Source evidence freshness
+  if (input.staleSourceRevisionIds && input.staleSourceRevisionIds.length > 0) {
+    for (const revId of input.staleSourceRevisionIds) {
+      blockers.push(
+        Object.freeze({
+          code: 'STALE_SOURCE_EVIDENCE',
+          message: `Pinned source revision '${revId}' is superseded or archived`,
+          refId: revId
+        })
+      );
+    }
+  }
+
+  // 3. Target repository / greenfield evaluation
+  const target = inputManifest.target;
+  let isGreenfieldPlanningOnly = false;
+  if (target.mode === 'greenfield-planning-only') {
+    isGreenfieldPlanningOnly = true;
+    blockers.push(
+      Object.freeze({
+        code: 'UNSEEDED_GREENFIELD_TARGET',
+        message:
+          target.targetStatus === 'seeded-pending-revalidation'
+            ? `Greenfield target '${target.prospectiveRepositorySlug}' has seed evidence pending full revalidation as a registered execution target`
+            : `Greenfield planning-only target '${target.prospectiveRepositorySlug}' (${target.targetStatus}) lacks verified repository seed evidence`
+      })
+    );
+  } else {
+    if (target.targetStatus === 'blocked-unknown') {
+      blockers.push(
+        Object.freeze({
+          code: 'INACCESSIBLE_OR_UNKNOWN_REPOSITORY',
+          message:
+            target.blockingReason ??
+            `Registered repository '${target.repositorySlug}' is inaccessible or unverified`,
+          refId: target.repositoryId
+        })
+      );
+    } else if (target.targetStatus === 'blocked-stale') {
+      blockers.push(
+        Object.freeze({
+          code: 'STALE_REPOSITORY_SNAPSHOT',
+          message:
+            target.blockingReason ??
+            `Registered repository '${target.repositorySlug}' snapshot is stale`,
+          refId: target.repositoryId
+        })
+      );
+    } else if (input.liveRepositoryState) {
+      const live = input.liveRepositoryState;
+      if (
+        !live.exists ||
+        live.status !== 'ACTIVE' ||
+        (live.refreshStatus !== 'VERIFIED' && live.refreshStatus !== 'STALE') ||
+        !live.latestSnapshotId
+      ) {
+        blockers.push(
+          Object.freeze({
+            code: 'INACCESSIBLE_OR_UNKNOWN_REPOSITORY',
+            message: `Registered repository '${target.repositorySlug}' is currently unavailable or unverified`,
+            refId: target.repositoryId
+          })
+        );
+      } else if (
+        live.refreshStatus === 'STALE' ||
+        live.latestSnapshotId !== target.repositorySnapshotId ||
+        (live.lastObservedCommitSha && live.lastObservedCommitSha !== target.commitSha)
+      ) {
+        blockers.push(
+          Object.freeze({
+            code: 'STALE_REPOSITORY_SNAPSHOT',
+            message: `Pinned snapshot '${target.repositorySnapshotId}' for repository '${target.repositorySlug}' is stale`,
+            refId: target.repositoryId
+          })
+        );
+      }
+    }
+  }
+
+  // 4. Design branch checks
+  const designBranch = inputManifest.designBranch;
+  if (
+    designBranch.mode === 'design-brief-return' &&
+    !designBranch.initiativeDesignPackageRevisionId
+  ) {
+    blockers.push(
+      Object.freeze({
+        code: 'WAITING_FOR_DESIGN',
+        message: 'Waiting for external design package return before compilation can complete'
+      })
+    );
+  } else if (
+    designBranch.required &&
+    !designBranch.productDesignSystemRevisionId &&
+    !designBranch.initiativeDesignPackageRevisionId
+  ) {
+    blockers.push(
+      Object.freeze({
+        code: 'MISSING_REQUIRED_DESIGN',
+        message: 'Required design artifact revision is missing'
+      })
+    );
+  }
+
+  if (input.staleDesignRevisionIds && input.staleDesignRevisionIds.length > 0) {
+    for (const revId of input.staleDesignRevisionIds) {
+      blockers.push(
+        Object.freeze({
+          code: 'STALE_DESIGN_ARTIFACT',
+          message: `Pinned design artifact revision '${revId}' is stale, superseded, or archived`,
+          refId: revId
+        })
+      );
+    }
+  }
+
+  // 5. Stage status checks
+  let hasNonGreenfieldHardBlocker = false;
+  if (stages && stages.length > 0) {
+    const waitingDecision = stages.find((s) => s.status === 'waiting-for-decision');
+    if (waitingDecision) {
+      blockers.push(
+        Object.freeze({
+          code: 'WAITING_FOR_DECISION',
+          message: `Stage '${waitingDecision.stageKey}' is waiting for founder decision`,
+          refId: waitingDecision.stageKey
+        })
+      );
+    }
+
+    const waitingBootstrap = stages.find((s) => s.status === 'waiting-for-bootstrap-evidence');
+    if (waitingBootstrap) {
+      blockers.push(
+        Object.freeze({
+          code: 'WAITING_FOR_BOOTSTRAP_EVIDENCE',
+          message: `Stage '${waitingBootstrap.stageKey}' is waiting for repository seed/bootstrap evidence`,
+          refId: waitingBootstrap.stageKey
+        })
+      );
+    }
+
+    const incomplete = stages.filter((s) => s.status !== 'completed' && s.status !== 'skipped');
+    if (incomplete.length > 0) {
+      blockers.push(
+        Object.freeze({
+          code: 'INCOMPLETE_STAGES',
+          message: `Pending/incomplete stages: ${incomplete.map((s) => s.stageKey).join(', ')}`
+        })
+      );
+    }
+  }
+
+  // 6. Handoff bundle completeness
+  if (input.handoffBundleCheck && !input.handoffBundleCheck.isHandoffReady) {
+    blockers.push(
+      Object.freeze({
+        code: 'HANDOFF_BUNDLE_NOT_READY',
+        message:
+          input.handoffBundleCheck.reason ??
+          'Engineering handoff bundle deterministic readiness checks failed'
+      })
+    );
+  }
+
+  for (const b of blockers) {
+    if (b.code !== 'UNSEEDED_GREENFIELD_TARGET') {
+      hasNonGreenfieldHardBlocker = true;
+      break;
+    }
+  }
+
+  const status: EpicCompilationReadinessStatus =
+    blockers.length === 0
+      ? 'execution-ready'
+      : isGreenfieldPlanningOnly && !hasNonGreenfieldHardBlocker
+        ? 'planning-only'
+        : 'blocked';
+
+  return Object.freeze({
+    status,
+    isExecutionReady: status === 'execution-ready',
+    isPlanningOnly: status === 'planning-only',
+    blockers: Object.freeze(blockers),
+    evaluatedAt: input.evaluatedAt
+  });
+}

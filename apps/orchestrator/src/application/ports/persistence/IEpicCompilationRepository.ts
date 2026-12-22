@@ -1,0 +1,163 @@
+import type {
+  ActorId,
+  BackgroundJob,
+  BackgroundJobId,
+  EpicCompilationCandidate,
+  EpicCompilationCandidateId,
+  EpicCompilationInputManifest,
+  EpicCompilationLifecycleStatus,
+  EpicCompilationReadinessReport,
+  EpicCompilationStageKey,
+  EpicCompilationStageOutputId,
+  EpicCompilationStageOutputRecord,
+  EpicCompilationStageStatus,
+  InitiativeId,
+  Instant,
+  JobAttemptId,
+  JobInputManifest,
+  JobResultReference,
+  ProductId
+} from '@solutions-studio/domain';
+
+export interface CreateEpicCompilationCandidateAndJobInput {
+  readonly candidate: EpicCompilationCandidate;
+  readonly job: BackgroundJob;
+}
+
+export interface CreateEpicCompilationCandidateAndJobResult {
+  readonly candidate: EpicCompilationCandidate;
+  readonly job: BackgroundJob;
+  readonly reusedExisting: boolean;
+}
+
+export interface CommitEpicStageOutputFencedInput {
+  readonly stageOutputId: EpicCompilationStageOutputId;
+  readonly candidateId: EpicCompilationCandidateId;
+  readonly productId: ProductId;
+  readonly initiativeId: InitiativeId;
+  readonly attemptId: JobAttemptId;
+  readonly stageKey: EpicCompilationStageKey;
+  readonly stageOrder: number;
+  readonly stageInputDigest: string;
+  readonly outputDigest: string;
+  readonly status: EpicCompilationStageStatus;
+  readonly resultRefs: readonly JobResultReference[];
+  readonly summary: string;
+  readonly now: Instant;
+}
+
+export interface TransitionEpicCandidateWaitingFencedInput {
+  readonly candidateId: EpicCompilationCandidateId;
+  readonly productId: ProductId;
+  readonly attemptId: JobAttemptId;
+  readonly lifecycleStatus:
+    'waiting-for-decision' | 'waiting-for-design' | 'waiting-for-bootstrap-evidence';
+  readonly readiness: EpicCompilationReadinessReport;
+  readonly now: Instant;
+}
+
+export interface CompleteEpicCandidateFencedInput {
+  readonly candidateId: EpicCompilationCandidateId;
+  readonly productId: ProductId;
+  readonly attemptId: JobAttemptId;
+  readonly lifecycleStatus: 'compiled-ready' | 'compiled-planning-only' | 'compiled-blocked';
+  readonly readiness: EpicCompilationReadinessReport;
+  readonly candidateDigest: string;
+  readonly now: Instant;
+}
+
+export interface FailEpicCandidateFencedInput {
+  readonly candidateId: EpicCompilationCandidateId;
+  readonly productId: ProductId;
+  readonly attemptId: JobAttemptId;
+  readonly readiness: EpicCompilationReadinessReport;
+  readonly now: Instant;
+}
+
+export interface ApplyEpicRefreshAndInvalidationAtomicInput {
+  readonly candidateId: EpicCompilationCandidateId;
+  readonly productId: ProductId;
+  readonly actorId: ActorId;
+  readonly nextManifest: EpicCompilationInputManifest;
+  readonly invalidatedStages: readonly EpicCompilationStageKey[];
+  readonly invalidationReasons: Readonly<Partial<Record<EpicCompilationStageKey, string>>>;
+  readonly nextReadiness: EpicCompilationReadinessReport;
+  readonly updatedJobManifest: JobInputManifest;
+  readonly rationale: string;
+  readonly decisionRef?: string;
+  readonly now: Instant;
+}
+
+export interface ApplyEpicRefreshAndInvalidationAtomicResult {
+  readonly candidate: EpicCompilationCandidate;
+  readonly job: BackgroundJob;
+}
+
+export interface IEpicCompilationRepository {
+  createCandidateAndJobAtomic(
+    input: CreateEpicCompilationCandidateAndJobInput
+  ): Promise<CreateEpicCompilationCandidateAndJobResult>;
+
+  getCandidate(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicCompilationCandidate | undefined>;
+
+  getCandidateByJobId(
+    jobId: BackgroundJobId,
+    productId: ProductId
+  ): Promise<EpicCompilationCandidate | undefined>;
+
+  listCandidates(
+    productId: ProductId,
+    initiativeId: InitiativeId
+  ): Promise<readonly EpicCompilationCandidate[]>;
+
+  getNextCandidateVersion(productId: ProductId, initiativeId: InitiativeId): Promise<number>;
+
+  listStageOutputs(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicCompilationStageOutputRecord[]>;
+
+  findCommittedStageOutput(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    stageKey: EpicCompilationStageKey,
+    stageInputDigest: string
+  ): Promise<EpicCompilationStageOutputRecord | undefined>;
+
+  markStageRunningFenced(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly attemptId: JobAttemptId;
+    readonly stageKey: EpicCompilationStageKey;
+    readonly now: Instant;
+  }): Promise<EpicCompilationCandidate>;
+
+  commitStageOutputFenced(
+    input: CommitEpicStageOutputFencedInput
+  ): Promise<EpicCompilationCandidate>;
+
+  transitionCandidateWaitingFenced(
+    input: TransitionEpicCandidateWaitingFencedInput
+  ): Promise<EpicCompilationCandidate>;
+
+  completeCandidateFenced(
+    input: CompleteEpicCandidateFencedInput
+  ): Promise<EpicCompilationCandidate>;
+
+  failCandidateFenced(input: FailEpicCandidateFencedInput): Promise<EpicCompilationCandidate>;
+
+  applyRefreshAndSelectiveInvalidationAtomic(
+    input: ApplyEpicRefreshAndInvalidationAtomicInput
+  ): Promise<ApplyEpicRefreshAndInvalidationAtomicResult>;
+
+  syncCandidateLifecycleStatus(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly lifecycleStatus: EpicCompilationLifecycleStatus;
+    readonly readiness?: EpicCompilationReadinessReport;
+    readonly now: Instant;
+  }): Promise<EpicCompilationCandidate>;
+}

@@ -8,3 +8,4 @@ export * from './product/index.js';
 export * from './jobs/index.js';
 export * from './discovery/index.js';
 export * from './roadmap/index.js';
+export * from './epic-compilation/index.js';

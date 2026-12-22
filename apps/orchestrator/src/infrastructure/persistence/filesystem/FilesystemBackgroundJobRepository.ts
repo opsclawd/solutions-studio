@@ -5,6 +5,7 @@ import {
   assertValidJobTransition,
   canCancelJob,
   canResumeJob,
+  isWaitingJobStatus,
   MAX_JOB_ATTEMPTS_HARD_CAP,
   MAX_JOB_FAILURE_MESSAGE_LENGTH,
   syncDiscoverySessionWithJob,
@@ -22,6 +23,7 @@ import {
   type PlanningScope,
   type ProductId,
   type TypedJobFailure,
+  type WaitingJobStatus,
   IdempotencyConflictError,
   InvalidJobStateTransitionError,
   JobCancelledError,
@@ -534,14 +536,23 @@ export class FilesystemBackgroundJobRepository implements IBackgroundJobReposito
   async transitionJobToWaitingForDecision(
     input: TransitionJobToWaitingInput
   ): Promise<BackgroundJob> {
+    return this.transitionJobToWaiting({
+      ...input,
+      waitingStatus: input.waitingStatus ?? 'waiting-for-decision'
+    });
+  }
+
+  async transitionJobToWaiting(
+    input: TransitionJobToWaitingInput & { readonly waitingStatus: WaitingJobStatus }
+  ): Promise<BackgroundJob> {
     return this.executeFencedWrite(
       input,
       { requireNotCancelled: true, requireActiveLease: true },
       (current) => {
-        assertValidJobTransition(current.id, current.status, 'waiting-for-decision');
+        assertValidJobTransition(current.id, current.status, input.waitingStatus);
         return Object.freeze({
           ...omitKeys(current, ['currentAttemptId', 'claimedByWorkerId', 'leaseExpiresAt']),
-          status: 'waiting-for-decision',
+          status: input.waitingStatus,
           checkpoints: input.checkpoint
             ? appendOrUpdateCheckpoint(current.checkpoints, input.checkpoint)
             : current.checkpoints,
@@ -552,7 +563,7 @@ export class FilesystemBackgroundJobRepository implements IBackgroundJobReposito
           version: current.version + 1
         });
       },
-      { syncSession: true, attemptOutcome: 'waiting-for-decision' }
+      { syncSession: true, attemptOutcome: input.waitingStatus }
     );
   }
 
@@ -648,7 +659,7 @@ export class FilesystemBackgroundJobRepository implements IBackgroundJobReposito
         throw new InvalidJobStateTransitionError(current.id, current.status, 'cancelled');
       }
 
-      if (current.status === 'queued' || current.status === 'waiting-for-decision') {
+      if (current.status === 'queued' || isWaitingJobStatus(current.status)) {
         const cancelledJob: BackgroundJob = Object.freeze({
           ...omitKeys(current, [
             'currentAttemptId',
@@ -724,7 +735,9 @@ export class FilesystemBackgroundJobRepository implements IBackgroundJobReposito
       if (!current || current.scope.productId !== input.productId) {
         throw new BackgroundJobNotFoundError(input.jobId);
       }
-      if (!canResumeJob(current.status)) {
+      const allowSelectiveRequeueFromSucceeded =
+        current.status === 'succeeded' && (input.invalidateStageKeys?.length ?? 0) > 0;
+      if (!canResumeJob(current.status) && !allowSelectiveRequeueFromSucceeded) {
         throw new InvalidJobStateTransitionError(current.id, current.status, 'queued');
       }
       if (current.status === 'failed' && current.attemptCount >= MAX_JOB_ATTEMPTS_HARD_CAP) {
@@ -744,6 +757,13 @@ export class FilesystemBackgroundJobRepository implements IBackgroundJobReposito
         ? [{ kind: 'decision-batch', id: input.decisionRef, label: input.rationale.slice(0, 120) }]
         : [];
 
+      const invalidateSet = new Set(input.invalidateStageKeys ?? []);
+      const nextCheckpoints =
+        invalidateSet.size > 0
+          ? Object.freeze(current.checkpoints.filter((c) => !invalidateSet.has(c.stageKey)))
+          : current.checkpoints;
+      const nextInputManifest = input.updatedInputManifest ?? current.inputManifest;
+
       const resumedJob: BackgroundJob = Object.freeze({
         ...omitKeys(current, [
           'waitingReason',
@@ -755,10 +775,15 @@ export class FilesystemBackgroundJobRepository implements IBackgroundJobReposito
           'leaseExpiresAt'
         ]),
         status: 'queued',
+        inputManifest: nextInputManifest,
+        checkpoints: nextCheckpoints,
         maxAttempts: nextMaxAttempts,
         resultRefs: mergeResultRefs(current.resultRefs, decisionRefs),
         progress: Object.freeze({
           ...current.progress,
+          completedStages: nextCheckpoints.filter(
+            (c) => c.status === 'completed' || c.status === 'skipped'
+          ).length,
           message: `Resumed by ${input.actorId}: ${input.rationale.slice(0, 120)}`,
           updatedAt: input.now
         }),

@@ -1,0 +1,199 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { InvalidScopeError } from '@solutions-studio/domain';
+import {
+  CancelEpicCompilationRequestDtoSchema,
+  RefreshAndResumeEpicCompilationRequestDtoSchema,
+  RetryEpicCompilationRequestDtoSchema,
+  StartEpicCompilationRequestDtoSchema
+} from '@solutions-studio/contracts';
+import type {
+  CancelEpicCompilationUseCase,
+  GetEpicCompilationCandidateUseCase,
+  RefreshAndResumeEpicCompilationUseCase,
+  RetryEpicCompilationUseCase,
+  StartEpicCompilationUseCase
+} from '../../application/use-cases/epic-compilation/index.js';
+
+export interface EpicCompilationRoutesOptions {
+  readonly startEpicCompilationUseCase: StartEpicCompilationUseCase;
+  readonly getEpicCompilationCandidateUseCase: GetEpicCompilationCandidateUseCase;
+  readonly refreshAndResumeEpicCompilationUseCase: RefreshAndResumeEpicCompilationUseCase;
+  readonly cancelEpicCompilationUseCase: CancelEpicCompilationUseCase;
+  readonly retryEpicCompilationUseCase: RetryEpicCompilationUseCase;
+}
+
+const InitiativeParamsSchema = z.object({
+  productId: z.string().min(1),
+  initiativeId: z.string().min(1)
+});
+
+const CandidateParamsSchema = z.object({
+  productId: z.string().min(1),
+  initiativeId: z.string().min(1),
+  candidateId: z.string().min(1)
+});
+
+function assertHeaderProductMatchesPath(request: FastifyRequest, productId: string): void {
+  const raw = request.headers['x-product-id'];
+  if (raw === undefined) return;
+  const headerProductId = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof headerProductId === 'string' && headerProductId.trim() !== productId) {
+    throw new InvalidScopeError(
+      `Header X-Product-Id '${headerProductId.trim()}' does not match path productId '${productId}'`
+    );
+  }
+}
+
+export async function epicCompilationRoutes(
+  app: FastifyInstance,
+  options: EpicCompilationRoutesOptions
+): Promise<void> {
+  app.post(
+    '/api/products/:productId/initiatives/:initiativeId/epic-compilation/start',
+    async (request, reply) => {
+      const { productId, initiativeId } = InitiativeParamsSchema.parse(request.params);
+      assertHeaderProductMatchesPath(request, productId);
+      const body = StartEpicCompilationRequestDtoSchema.parse(request.body ?? {});
+      const headerIdem = request.headers['idempotency-key'];
+      const idempotencyKey =
+        body.idempotencyKey ??
+        (typeof headerIdem === 'string' && headerIdem.trim() ? headerIdem.trim() : undefined);
+
+      const result = await options.startEpicCompilationUseCase.execute({
+        productId,
+        initiativeId,
+        actor: request.actor!,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+        ...(body.selectionId ? { selectionId: body.selectionId } : {}),
+        ...(body.targetMode ? { targetMode: body.targetMode } : {}),
+        ...(body.repositoryId ? { repositoryId: body.repositoryId } : {}),
+        ...(body.prospectiveRepositorySlug
+          ? { prospectiveRepositorySlug: body.prospectiveRepositorySlug }
+          : {}),
+        ...(body.pauseForBootstrapEvidence !== undefined
+          ? { pauseForBootstrapEvidence: body.pauseForBootstrapEvidence }
+          : {}),
+        ...(body.approvedBaselineId ? { approvedBaselineId: body.approvedBaselineId } : {}),
+        ...(body.sessionId ? { sessionId: body.sessionId } : {}),
+        ...(body.designBranchMode ? { designBranchMode: body.designBranchMode } : {}),
+        ...(body.requireDesignArtifacts !== undefined
+          ? { requireDesignArtifacts: body.requireDesignArtifacts }
+          : {}),
+        ...(body.productDesignSystemRevisionId
+          ? { productDesignSystemRevisionId: body.productDesignSystemRevisionId }
+          : {}),
+        ...(body.initiativeDesignPackageRevisionId
+          ? { initiativeDesignPackageRevisionId: body.initiativeDesignPackageRevisionId }
+          : {}),
+        ...(body.designBriefRef ? { designBriefRef: body.designBriefRef } : {}),
+        ...(body.architecturePolicyRef ? { architecturePolicyRef: body.architecturePolicyRef } : {})
+      });
+
+      return reply.code(result.reusedExisting ? 200 : 201).send(result);
+    }
+  );
+
+  app.get(
+    '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates',
+    async (request) => {
+      const { productId, initiativeId } = InitiativeParamsSchema.parse(request.params);
+      assertHeaderProductMatchesPath(request, productId);
+      const candidates = await options.getEpicCompilationCandidateUseCase.listCandidates({
+        productId,
+        initiativeId,
+        actor: request.actor!
+      });
+      return { candidates };
+    }
+  );
+
+  app.get(
+    '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId',
+    async (request) => {
+      const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(request.params);
+      assertHeaderProductMatchesPath(request, productId);
+      return options.getEpicCompilationCandidateUseCase.getCandidateDetail({
+        productId,
+        initiativeId,
+        candidateId,
+        actor: request.actor!
+      });
+    }
+  );
+
+  app.post(
+    '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/refresh-resume',
+    async (request) => {
+      const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(request.params);
+      assertHeaderProductMatchesPath(request, productId);
+      const body = RefreshAndResumeEpicCompilationRequestDtoSchema.parse(request.body ?? {});
+      return options.refreshAndResumeEpicCompilationUseCase.execute({
+        productId,
+        initiativeId,
+        candidateId,
+        actor: request.actor!,
+        rationale: body.rationale,
+        ...(body.repositoryId ? { repositoryId: body.repositoryId } : {}),
+        ...(body.seedVerificationSummary
+          ? { seedVerificationSummary: body.seedVerificationSummary }
+          : {}),
+        ...(body.transitionGreenfieldToRegistered !== undefined
+          ? { transitionGreenfieldToRegistered: body.transitionGreenfieldToRegistered }
+          : {}),
+        ...(body.pauseForBootstrapEvidence !== undefined
+          ? { pauseForBootstrapEvidence: body.pauseForBootstrapEvidence }
+          : {}),
+        ...(body.approvedBaselineId ? { approvedBaselineId: body.approvedBaselineId } : {}),
+        ...(body.designBranchMode ? { designBranchMode: body.designBranchMode } : {}),
+        ...(body.requireDesignArtifacts !== undefined
+          ? { requireDesignArtifacts: body.requireDesignArtifacts }
+          : {}),
+        ...(body.productDesignSystemRevisionId
+          ? { productDesignSystemRevisionId: body.productDesignSystemRevisionId }
+          : {}),
+        ...(body.initiativeDesignPackageRevisionId
+          ? { initiativeDesignPackageRevisionId: body.initiativeDesignPackageRevisionId }
+          : {}),
+        ...(body.designBriefRef ? { designBriefRef: body.designBriefRef } : {}),
+        ...(body.architecturePolicyRef
+          ? { architecturePolicyRef: body.architecturePolicyRef }
+          : {}),
+        ...(body.decisionRef ? { decisionRef: body.decisionRef } : {})
+      });
+    }
+  );
+
+  app.post(
+    '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/cancel',
+    async (request) => {
+      const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(request.params);
+      assertHeaderProductMatchesPath(request, productId);
+      const body = CancelEpicCompilationRequestDtoSchema.parse(request.body ?? {});
+      return options.cancelEpicCompilationUseCase.execute({
+        productId,
+        initiativeId,
+        candidateId,
+        actor: request.actor!,
+        ...(body.reason ? { reason: body.reason } : {})
+      });
+    }
+  );
+
+  app.post(
+    '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/retry',
+    async (request) => {
+      const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(request.params);
+      assertHeaderProductMatchesPath(request, productId);
+      const body = RetryEpicCompilationRequestDtoSchema.parse(request.body ?? {});
+      return options.retryEpicCompilationUseCase.execute({
+        productId,
+        initiativeId,
+        candidateId,
+        actor: request.actor!,
+        rationale: body.rationale,
+        ...(body.decisionRef ? { decisionRef: body.decisionRef } : {})
+      });
+    }
+  );
+}

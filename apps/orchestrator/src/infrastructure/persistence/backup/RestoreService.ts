@@ -157,6 +157,8 @@ export class RestoreService {
       await tx.exec(`
         DELETE FROM backlog_export_history;
         DELETE FROM backlog_export_mappings;
+        DELETE FROM epic_compilation_stage_outputs;
+        DELETE FROM epic_compilation_candidates;
         DELETE FROM initiative_roadmap_selections;
         DELETE FROM roadmap_approval_audit_records;
         DELETE FROM roadmap_conflicts;
@@ -2327,6 +2329,75 @@ export class RestoreService {
             row.selected_by_actor_type,
             row.selected_at,
             row.rationale ?? null
+          ]
+        );
+      }
+
+      // 43. epic_compilation_candidates (sort by candidate_version ASC so supersedes_candidate_id FK is satisfied)
+      const epicCompilationCandidates = [...(await loadRows('epic_compilation_candidates'))].sort(
+        (a, b) => Number(a.candidate_version) - Number(b.candidate_version)
+      );
+      for (const row of epicCompilationCandidates) {
+        await tx.query(
+          `INSERT INTO epic_compilation_candidates (
+             id, product_id, initiative_id, candidate_version, supersedes_candidate_id,
+             job_id, origin_kind, selection_id, target_mode, target_status,
+             lifecycle_status, approval_status, input_digest, candidate_digest,
+             active_attempt_id, created_by, created_at, updated_at, version, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9, $10,
+             $11, $12, $13, $14,
+             $15, $16, $17, $18, $19, $20::jsonb
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_version,
+            row.supersedes_candidate_id ?? null,
+            row.job_id,
+            row.origin_kind,
+            row.selection_id ?? null,
+            row.target_mode,
+            row.target_status,
+            row.lifecycle_status,
+            row.approval_status,
+            row.input_digest,
+            row.candidate_digest ?? null,
+            row.active_attempt_id ?? null,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.version,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 44. epic_compilation_stage_outputs
+      for (const row of await loadRows('epic_compilation_stage_outputs')) {
+        await tx.query(
+          `INSERT INTO epic_compilation_stage_outputs (
+             id, candidate_id, product_id, initiative_id, stage_key, stage_order,
+             stage_input_digest, output_digest, status, attempt_id, committed_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11, $12::jsonb
+           );`,
+          [
+            row.id,
+            row.candidate_id,
+            row.product_id,
+            row.initiative_id,
+            row.stage_key,
+            row.stage_order,
+            row.stage_input_digest,
+            row.output_digest,
+            row.status,
+            row.attempt_id,
+            row.committed_at,
+            jsonCol(row.payload_json)
           ]
         );
       }

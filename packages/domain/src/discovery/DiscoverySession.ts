@@ -152,6 +152,8 @@ export function mapJobStatusToDiscoverySessionStatus(
     case 'running':
       return 'active';
     case 'waiting-for-decision':
+    case 'waiting-for-design':
+    case 'waiting-for-bootstrap-evidence':
       return 'waiting-for-decision';
     case 'succeeded':
       return 'completed';
