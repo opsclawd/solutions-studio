@@ -131,7 +131,10 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
       await expect(page.getByTestId(`proposal-status-${proposalId}`)).toHaveText('ANSWERED');
     }
     if (approveCount > 0) {
-      await page.getByTestId('reconcile-discovery-decisions-btn').click();
+      const reconcileBtn = page.getByTestId('reconcile-discovery-decisions-btn');
+      await reconcileBtn.click();
+      await expect(reconcileBtn).toHaveText('Reconcile Decisions', { timeout: 15_000 });
+      await expect(reconcileBtn).toBeEnabled({ timeout: 15_000 });
     }
 
     // 6. Review & accept routine requirements in grouped Requirements tab
@@ -144,6 +147,7 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
         .getByTestId('group-accept-rationale')
         .fill('Routine candidate requirements accepted in grouped review');
       await acceptPendingGroupBtn.click();
+      await expect(acceptPendingGroupBtn).toHaveCount(0, { timeout: 15_000 });
     }
 
     // 7. Return to Readiness tab and explicitly freeze initial baseline
@@ -178,9 +182,11 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
 
     await page.getByTestId('view-by-requirement-btn').click();
     await page.getByTestId('group-by-reviewState').click();
-    if ((await page.getByTestId('accept-group-PENDING').count()) > 0) {
+    const acceptReopenedBtn = page.getByTestId('accept-group-PENDING');
+    if ((await acceptReopenedBtn.count()) > 0) {
       await page.getByTestId('group-accept-rationale').fill('Accepted reopened scope revisions');
-      await page.getByTestId('accept-group-PENDING').click();
+      await acceptReopenedBtn.click();
+      await expect(acceptReopenedBtn).toHaveCount(0, { timeout: 15_000 });
     }
 
     await page.getByTestId('tab-readiness-btn').click();
