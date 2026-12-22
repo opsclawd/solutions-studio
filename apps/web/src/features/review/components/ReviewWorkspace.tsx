@@ -231,6 +231,17 @@ export function ReviewWorkspace({
     }
   }, [isIntegratedMode, productId, initiativeId]);
 
+  React.useEffect(() => {
+    if (
+      isIntegratedMode &&
+      activeSessionId &&
+      (integratedTab === 'readiness' || integratedTab === 'byRequirement')
+    ) {
+      void loadDiscoveryState(activeSessionId);
+      void refresh();
+    }
+  }, [isIntegratedMode, integratedTab]);
+
   // Auto-poll while background job is queued or running
   React.useEffect(() => {
     const jobStatus = sessionDetail?.latestJob?.status;

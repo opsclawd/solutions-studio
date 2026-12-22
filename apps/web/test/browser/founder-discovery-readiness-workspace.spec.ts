@@ -171,16 +171,40 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
       .getByTestId('reopen-intent-input')
       .fill('Checkout approval workflow with post-MVP refund audit.');
     await page.getByTestId('reopen-rationale-input').fill('Add post-MVP refund audit');
-    await page.getByTestId('reopen-scope-submit').click();
+    const [reopenResponse] = await Promise.all([
+      page.waitForResponse(
+        (res) => res.url().includes('/reopen') && res.request().method() === 'POST'
+      ),
+      page.getByTestId('reopen-scope-submit').click()
+    ]);
+    expect(reopenResponse.ok()).toBe(true);
+    const reopenPayload = (await reopenResponse.json()) as { job?: { id?: string } };
+    const reopenedJobId = reopenPayload.job?.id;
+    expect(reopenedJobId).toBeTruthy();
 
-    await expect(page.getByTestId('job-status-badge')).toHaveText(
-      /succeeded|waiting-for-decision/,
-      {
-        timeout: 20_000
-      }
-    );
+    await expect(page.getByTestId('reopen-scope-submit')).toBeHidden({ timeout: 10_000 });
+    await expect
+      .poll(
+        async () => {
+          const detailRes = await request.get(
+            `http://127.0.0.1:4000/api/products/${productId}/discovery-sessions/${sessionId}`,
+            { headers: authHeaders }
+          );
+          const detail = (await detailRes.json()) as {
+            latestJob?: { id?: string; status?: string };
+          };
+          return detail.latestJob?.id === reopenedJobId ? detail.latestJob?.status : 'stale';
+        },
+        { timeout: 20_000 }
+      )
+      .toMatch(/^(succeeded|waiting-for-decision)$/);
 
-    await page.getByTestId('view-by-requirement-btn').click();
+    await Promise.all([
+      page.waitForResponse(
+        (res) => res.url().includes('/api/requirements/review-state') && res.status() === 200
+      ),
+      page.getByTestId('view-by-requirement-btn').click()
+    ]);
     await page.getByTestId('group-by-reviewState').click();
     const acceptReopenedBtn = page.getByTestId('accept-group-PENDING');
     if ((await acceptReopenedBtn.count()) > 0) {
@@ -190,7 +214,9 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
     }
 
     await page.getByTestId('tab-readiness-btn').click();
-    await expect(page.getByTestId('readiness-status-badge')).toHaveText(/READY/);
+    await expect(page.getByTestId('readiness-status-badge')).toHaveText(/READY/, {
+      timeout: 15_000
+    });
     await page
       .getByTestId('freeze-supersession-rationale')
       .fill('Supersedes initial baseline with refund audit');
