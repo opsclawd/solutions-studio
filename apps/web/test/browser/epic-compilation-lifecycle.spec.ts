@@ -54,11 +54,14 @@ test.describe('Epic Compilation Lifecycle Workspace', () => {
     await page.getByLabel('Resume Rationale').fill('Proceed without external design');
     await page.getByRole('button', { name: 'Refresh & Resume' }).click();
 
-    await expect(page.getByTestId('candidate-lifecycle-status')).toHaveText(
-      'compiled-planning-only',
-      { timeout: 10_000 }
+    await expect(page.getByTestId('candidate-lifecycle-status')).toHaveText('compiled-blocked', {
+      timeout: 10_000
+    });
+    await expect(page.getByTestId('candidate-readiness-status')).toHaveText('blocked');
+    await expect(page.getByTestId('epic-candidate-detail')).toContainText('MISSING_SCOPE_APPROVAL');
+    await expect(page.getByTestId('epic-candidate-detail')).toContainText(
+      'UNSEEDED_GREENFIELD_TARGET'
     );
-    await expect(page.getByTestId('candidate-readiness-status')).toHaveText('planning-only');
     await expect(page.getByTestId('stage-row-assemble-handoff-candidate')).toContainText(
       'completed'
     );

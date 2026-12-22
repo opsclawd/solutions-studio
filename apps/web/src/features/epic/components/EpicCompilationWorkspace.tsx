@@ -55,31 +55,52 @@ export function EpicCompilationWorkspace({
   const [designBranchMode, setDesignBranchMode] = useState<EpicDesignBranchModeDto>('no-design');
   const [rationale, setRationale] = useState('Operator refresh and resume');
 
-  const refreshList = useCallback(async () => {
-    if (!productId || !initiativeId) return;
-    setLoading(true);
-    setError(undefined);
-    try {
-      const res = await listEpicCompilationCandidates(productId, initiativeId);
-      setCandidates(res.candidates);
-      const targetId = selectedId ?? res.candidates[0]?.id;
-      if (targetId) {
-        setSelectedId(targetId);
-        const det = await getEpicCompilationCandidateDetail(productId, initiativeId, targetId);
-        setDetail(det);
-      } else {
-        setDetail(undefined);
+  const refreshList = useCallback(
+    async (overrideSelectedId?: string, options?: { readonly silent?: boolean }) => {
+      if (!productId || !initiativeId) return;
+      if (!options?.silent) {
+        setLoading(true);
+        setError(undefined);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load epic compilation candidates');
-    } finally {
-      setLoading(false);
-    }
-  }, [productId, initiativeId, selectedId]);
+      try {
+        const res = await listEpicCompilationCandidates(productId, initiativeId);
+        setCandidates(res.candidates);
+        const targetId = overrideSelectedId ?? selectedId ?? res.candidates[0]?.id;
+        if (targetId) {
+          setSelectedId(targetId);
+          const det = await getEpicCompilationCandidateDetail(productId, initiativeId, targetId);
+          setDetail(det);
+        } else {
+          setDetail(undefined);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load epic compilation candidates');
+      } finally {
+        if (!options?.silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [productId, initiativeId, selectedId]
+  );
 
   useEffect(() => {
     void refreshList();
   }, [refreshList]);
+
+  const isInFlight =
+    detail?.candidate.lifecycleStatus === 'queued' ||
+    detail?.candidate.lifecycleStatus === 'running' ||
+    detail?.job.status === 'queued' ||
+    detail?.job.status === 'running';
+
+  useEffect(() => {
+    if (!isInFlight) return;
+    const timer = setInterval(() => {
+      void refreshList(selectedId, { silent: true });
+    }, 400);
+    return () => clearInterval(timer);
+  }, [isInFlight, refreshList, selectedId]);
 
   async function handleStart(e: React.FormEvent) {
     e.preventDefault();
@@ -95,7 +116,7 @@ export function EpicCompilationWorkspace({
         designBranchMode
       });
       setSelectedId(res.candidate.id);
-      await refreshList();
+      await refreshList(res.candidate.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start epic compilation');
     } finally {
@@ -108,12 +129,18 @@ export function EpicCompilationWorkspace({
     setError(undefined);
     setLoading(true);
     try {
-      await refreshAndResumeEpicCompilation(productId, initiativeId, detail.candidate.id, {
-        rationale: rationale.trim() || 'Operator refresh',
-        ...(designBranchMode ? { designBranchMode } : {}),
-        ...(repositoryId.trim() ? { repositoryId: repositoryId.trim() } : {})
-      });
-      await refreshList();
+      const res = await refreshAndResumeEpicCompilation(
+        productId,
+        initiativeId,
+        detail.candidate.id,
+        {
+          rationale: rationale.trim() || 'Operator refresh',
+          ...(designBranchMode ? { designBranchMode } : {}),
+          ...(repositoryId.trim() ? { repositoryId: repositoryId.trim() } : {})
+        }
+      );
+      setSelectedId(res.candidate.id);
+      await refreshList(res.candidate.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to refresh and resume');
     } finally {
@@ -126,10 +153,11 @@ export function EpicCompilationWorkspace({
     setError(undefined);
     setLoading(true);
     try {
-      await retryEpicCompilation(productId, initiativeId, detail.candidate.id, {
+      const res = await retryEpicCompilation(productId, initiativeId, detail.candidate.id, {
         rationale: rationale.trim() || 'Operator retry'
       });
-      await refreshList();
+      setSelectedId(res.candidate.id);
+      await refreshList(res.candidate.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to retry');
     } finally {
