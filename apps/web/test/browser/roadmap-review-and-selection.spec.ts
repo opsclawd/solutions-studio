@@ -80,11 +80,12 @@ test.describe('Founder Roadmap Review, Approval, and Initiative Selection (#138)
     );
 
     const acceptButtons = page.locator('[data-testid^="accept-feature-"]');
+    await expect(acceptButtons.first()).toBeVisible({ timeout: 10_000 });
     const featureCount = await acceptButtons.count();
     expect(featureCount).toBeGreaterThan(0);
     for (let i = 0; i < featureCount; i++) {
       await acceptButtons.first().click();
-      await page.waitForTimeout(150);
+      await expect(acceptButtons).toHaveCount(featureCount - i - 1, { timeout: 10_000 });
     }
 
     // 4. Priorities & Goals -> run prioritization -> modify priority -> generate roadmap

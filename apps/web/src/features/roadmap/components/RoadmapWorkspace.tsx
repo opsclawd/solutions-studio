@@ -225,9 +225,9 @@ export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
       });
       const extractRes = await startFeatureExtraction(productId, {});
       await pollJobUntilDone(productId, extractRes.jobId);
-      setSuccessMessage('Wish list imported and feature inventory extracted.');
       setWishContent('');
       await refreshAll();
+      setSuccessMessage('Wish list imported and feature inventory extracted.');
     } catch (err) {
       setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err));
     } finally {
@@ -285,8 +285,8 @@ export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
     try {
       const res = await startPrioritization(productId, {});
       await pollJobUntilDone(productId, res.jobId);
-      setSuccessMessage('Feature prioritization completed.');
       await refreshAll();
+      setSuccessMessage('Feature prioritization completed.');
     } catch (err) {
       setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err));
     } finally {
@@ -319,8 +319,8 @@ export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
         })),
         changeSummary: 'Founder priority order adjustment'
       });
-      setSuccessMessage('Priority order updated.');
       await refreshAll();
+      setSuccessMessage('Priority order updated.');
     } catch (err) {
       setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err));
     } finally {
@@ -352,9 +352,9 @@ export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
     try {
       const res = await startRoadmapGeneration(productId, {});
       await pollJobUntilDone(productId, res.jobId);
-      setSuccessMessage('Proposed roadmap generated (AI advisory).');
-      setActiveTab('roadmap');
       await refreshAll();
+      setActiveTab('roadmap');
+      setSuccessMessage('Proposed roadmap generated (AI advisory).');
     } catch (err) {
       setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err));
     } finally {
@@ -386,8 +386,8 @@ export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
         expectedVersion: roadmap.version
       });
       setEditingRevision(undefined);
-      setSuccessMessage('Saved new immutable founder-revised roadmap revision.');
       await refreshAll();
+      setSuccessMessage('Saved new immutable founder-revised roadmap revision.');
     } catch (err) {
       setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err));
     } finally {
@@ -407,8 +407,8 @@ export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
         changeSummary: `Founder approved revision ${rev.revisionNumber}`
       });
       setApprovalRationale('');
-      setSuccessMessage('Roadmap revision approved and recorded in audit log.');
       await refreshAll();
+      setSuccessMessage('Roadmap revision approved and recorded in audit log.');
     } catch (err) {
       setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err));
     } finally {
@@ -441,10 +441,10 @@ export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
       setSelectingEpic(undefined);
       setSelectionName('');
       setSelectionRationale('');
+      await refreshAll();
       setSuccessMessage(
         `Scoped initiative '${res.initiative.name}' pinned to roadmap revision #${activeRevision.revisionNumber}.`
       );
-      await refreshAll();
     } catch (err) {
       setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err));
     } finally {
