@@ -1,4 +1,36 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
+
+function seedActiveRepository(productId: string, repoId: string, repositorySlug: string): void {
+  const repoDir = path.resolve(
+    __dirname,
+    '../../../orchestrator/.review-fixture-store/registered-repositories'
+  );
+  mkdirSync(repoDir, { recursive: true });
+  const nowIso = new Date().toISOString();
+  writeFileSync(
+    path.join(repoDir, `${repoId}.json`),
+    JSON.stringify(
+      {
+        id: repoId,
+        productId,
+        provider: 'github',
+        repositorySlug,
+        defaultBranch: 'main',
+        visibility: 'private',
+        accessMode: 'read-only',
+        status: 'ACTIVE',
+        registeredAt: nowIso,
+        registeredBy: 'lead-reviewer',
+        lastVerifiedAt: nowIso,
+        lastVerifiedCommitSha: '1111111111111111111111111111111111111111'
+      },
+      null,
+      2
+    )
+  );
+}
 
 test.describe('Founder Roadmap Review, Approval, and Initiative Selection (#138)', () => {
   test('imports wish list, modifies priorities, edits & approves exact roadmap, selects epic, and preserves selection on later edits', async ({
@@ -8,17 +40,24 @@ test.describe('Founder Roadmap Review, Approval, and Initiative Selection (#138)
     const productName = `Roadmap Studio ${suffix}`;
     const productSlug = `roadmap-studio-${suffix}`;
 
-    // 1. Create Product & Register Active Repository
+    // 1. Create Product & Seed Active Repository (test server keeps GITHUB_ALLOWED_REPOS fail-closed)
     await page.goto('/');
     const createForm = page.getByTestId('create-product-form');
     await createForm.locator('input').nth(0).fill(productName);
     await createForm.locator('input').nth(1).fill(productSlug);
-    await createForm.getByRole('button', { name: 'Create Product' }).click();
+    const [createProdRes] = await Promise.all([
+      page.waitForResponse(
+        (res) => res.url().endsWith('/api/products') && res.request().method() === 'POST'
+      ),
+      createForm.getByRole('button', { name: 'Create Product' }).click()
+    ]);
+    expect(createProdRes.ok()).toBe(true);
+    const createdProd = (await createProdRes.json()) as { id: string };
     await expect(page.getByTestId('selected-product-name')).toHaveText(productName);
 
-    const regRepoForm = page.getByTestId('register-repository-form');
-    await regRepoForm.locator('input').nth(0).fill(`org/roadmap-${suffix}`);
-    await regRepoForm.getByRole('button', { name: 'Register Repository' }).click();
+    seedActiveRepository(createdProd.id, `repo-roadmap-${suffix}`, `org/roadmap-${suffix}`);
+    await page.reload();
+    await page.getByRole('button', { name: productName }).click();
     await expect(page.getByTestId('repository-list')).toContainText(`org/roadmap-${suffix}`);
 
     // 2. Open Roadmap workspace
@@ -115,12 +154,19 @@ test.describe('Founder Roadmap Review, Approval, and Initiative Selection (#138)
     const createForm = page.getByTestId('create-product-form');
     await createForm.locator('input').nth(0).fill(productName);
     await createForm.locator('input').nth(1).fill(productSlug);
-    await createForm.getByRole('button', { name: 'Create Product' }).click();
+    const [createProdRes] = await Promise.all([
+      page.waitForResponse(
+        (res) => res.url().endsWith('/api/products') && res.request().method() === 'POST'
+      ),
+      createForm.getByRole('button', { name: 'Create Product' }).click()
+    ]);
+    expect(createProdRes.ok()).toBe(true);
+    const createdProd = (await createProdRes.json()) as { id: string };
     await expect(page.getByTestId('selected-product-name')).toHaveText(productName);
 
-    const regRepoForm = page.getByTestId('register-repository-form');
-    await regRepoForm.locator('input').nth(0).fill(`org/direct-${suffix}`);
-    await regRepoForm.getByRole('button', { name: 'Register Repository' }).click();
+    seedActiveRepository(createdProd.id, `repo-direct-${suffix}`, `org/direct-${suffix}`);
+    await page.reload();
+    await page.getByRole('button', { name: productName }).click();
     await expect(page.getByTestId('repository-list')).toContainText(`org/direct-${suffix}`);
 
     await page.getByTestId('open-direct-epic-modal').click();

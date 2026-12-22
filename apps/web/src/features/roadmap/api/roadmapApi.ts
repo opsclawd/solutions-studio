@@ -61,11 +61,19 @@ export async function startFeatureExtraction(
   productId: string,
   body: StartFeatureExtractionRequestDto = {}
 ): Promise<{ readonly jobId: string; readonly status: string }> {
-  return apiClient(`/api/products/${encodeURIComponent(productId)}/feature-inventory/extract`, {
+  const res = await apiClient<{
+    readonly job?: BackgroundJobDto;
+    readonly jobId?: string;
+    readonly status?: string;
+  }>(`/api/products/${encodeURIComponent(productId)}/feature-inventory/extract`, {
     method: 'POST',
     scope: { productId },
     body: JSON.stringify(body)
   });
+  return {
+    jobId: res.jobId ?? res.job?.id ?? '',
+    status: res.status ?? res.job?.status ?? 'queued'
+  };
 }
 
 export async function listFeatures(
@@ -90,7 +98,7 @@ export async function transitionFeatureLifecycle(
   body: TransitionFeatureLifecycleRequestDto
 ): Promise<{ readonly feature: FeatureInventoryWithRevisionsDto }> {
   return apiClient(
-    `/api/products/${encodeURIComponent(productId)}/feature-inventory/${encodeURIComponent(featureId)}/transition`,
+    `/api/products/${encodeURIComponent(productId)}/feature-inventory/${encodeURIComponent(featureId)}/lifecycle`,
     {
       method: 'POST',
       scope: { productId },
@@ -140,9 +148,13 @@ export async function listFeaturePriorities(
 export async function listDependencyEdges(
   productId: string
 ): Promise<{ readonly edges: readonly FeatureDependencyEdgeDto[] }> {
-  return apiClient(`/api/products/${encodeURIComponent(productId)}/prioritization/dependencies`, {
-    scope: { productId }
-  });
+  const res = await apiClient<{ readonly edges?: readonly FeatureDependencyEdgeDto[] }>(
+    `/api/products/${encodeURIComponent(productId)}/prioritization/dependency-graph`,
+    {
+      scope: { productId }
+    }
+  );
+  return { edges: res.edges ?? [] };
 }
 
 export async function overridePriorityOrder(
