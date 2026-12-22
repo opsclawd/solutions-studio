@@ -12,10 +12,13 @@ import type {
   CompileDiscoverySessionRequestDto,
   CompileDiscoverySessionResponseDto,
   DecisionQueueReadinessSummaryDto,
+  DiscoveryReadinessReportDto,
   DiscoverySessionDetailResponseDto,
   DiscoverySessionStatusDto,
   DiscoveryStalenessReportDto,
   FounderDecisionRecordDto,
+  FreezeDiscoveryBaselineRequestDto,
+  FreezeDiscoveryBaselineResponseDto,
   FreezeSuccessorBaselineRequestDto,
   FreezeSuccessorBaselineResponseDto,
   GenerateClarificationProposalsResponseDto,
@@ -29,6 +32,8 @@ import type {
   ReconcileDiscoverySessionResponseDto,
   RecordFounderDecisionRequestDto,
   RecordFounderDecisionResponseDto,
+  ReopenDiscoveryScopeRequestDto,
+  ReopenDiscoveryScopeResponseDto,
   ResumeBackgroundJobRequestDto,
   ReverseFounderDecisionRequestDto,
   ReverseFounderDecisionResponseDto,
@@ -333,6 +338,52 @@ export async function freezeSuccessorBaseline(
 ): Promise<FreezeSuccessorBaselineResponseDto> {
   return apiClient<FreezeSuccessorBaselineResponseDto>(
     `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/baselines/successor`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
+    }
+  );
+}
+
+export async function getDiscoveryReadiness(
+  productId: string,
+  sessionId: string,
+  options?: { readonly initiativeId?: string; readonly requireDesignArtifacts?: boolean }
+): Promise<DiscoveryReadinessReportDto> {
+  const qs = options?.requireDesignArtifacts ? '?requireDesignArtifacts=true' : '';
+  return apiClient<DiscoveryReadinessReportDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/readiness${qs}`,
+    {
+      scope: { productId, ...(options?.initiativeId ? { initiativeId: options.initiativeId } : {}) }
+    }
+  );
+}
+
+export async function freezeDiscoveryBaseline(
+  productId: string,
+  sessionId: string,
+  body: FreezeDiscoveryBaselineRequestDto,
+  initiativeId?: string
+): Promise<FreezeDiscoveryBaselineResponseDto> {
+  return apiClient<FreezeDiscoveryBaselineResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/baselines/freeze`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
+    }
+  );
+}
+
+export async function reopenDiscoveryScope(
+  productId: string,
+  sessionId: string,
+  body: ReopenDiscoveryScopeRequestDto,
+  initiativeId?: string
+): Promise<ReopenDiscoveryScopeResponseDto> {
+  return apiClient<ReopenDiscoveryScopeResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/reopen`,
     {
       method: 'POST',
       body: JSON.stringify(body),

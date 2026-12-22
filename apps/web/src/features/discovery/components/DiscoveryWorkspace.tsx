@@ -10,6 +10,7 @@ import type {
   ClarificationProposalDto,
   ContextManifestSummaryDto,
   DecisionQueueReadinessSummaryDto,
+  DiscoveryReadinessReportDto,
   DiscoveryReconciliationRunDto,
   DiscoverySessionDto,
   DiscoveryStalenessReportDto,
@@ -26,6 +27,7 @@ import {
   compileDiscoverySession,
   freezeSuccessorBaseline,
   generateDiscoveryProposals,
+  getDiscoveryReadiness,
   getDiscoverySession,
   listDiscoverySessions,
   reconcileDiscoverySession,
@@ -90,6 +92,9 @@ export function DiscoveryWorkspace({
     readonly DiscoveryReconciliationRunDto[]
   >([]);
   const [staleArtifacts, setStaleArtifacts] = useState<DiscoveryStalenessReportDto | undefined>(
+    undefined
+  );
+  const [readinessReport, setReadinessReport] = useState<DiscoveryReadinessReportDto | undefined>(
     undefined
   );
   const [reconciling, setReconciling] = useState(false);
@@ -158,6 +163,14 @@ export function DiscoveryWorkspace({
         setFounderDecisions(detail.founderDecisions ?? []);
         setReconciliationRuns(detail.reconciliationRuns ?? []);
         setStaleArtifacts(detail.staleArtifacts);
+        if (detail.session.scope.kind === 'initiative') {
+          const readiness = await getDiscoveryReadiness(productId, sessionId, {
+            initiativeId: detail.session.scope.initiativeId
+          }).catch(() => undefined);
+          setReadinessReport(readiness);
+        } else {
+          setReadinessReport(undefined);
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load discovery session detail');
       }
@@ -632,12 +645,31 @@ export function DiscoveryWorkspace({
                         Re-compile Candidates
                       </button>
                       <Link
-                        href={`/review?productId=${encodeURIComponent(productId)}&initiativeId=${encodeURIComponent(selectedSession.scope.initiativeId)}`}
+                        href={`/review?productId=${encodeURIComponent(productId)}&initiativeId=${encodeURIComponent(selectedSession.scope.initiativeId)}&sessionId=${encodeURIComponent(selectedSession.id)}`}
                         data-testid="open-review-workspace-link"
                         className="px-3 py-1.5 text-xs font-semibold border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50"
                       >
                         Open Review Workspace
                       </Link>
+                      {readinessReport && (
+                        <span
+                          data-testid="discovery-compact-readiness-badge"
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-full border ${
+                            readinessReport.status === 'ready'
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : readinessReport.status === 'ready-with-advisories'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : 'bg-red-50 text-red-800 border-red-200'
+                          }`}
+                        >
+                          Readiness:{' '}
+                          {readinessReport.status === 'ready'
+                            ? 'Ready'
+                            : readinessReport.status === 'ready-with-advisories'
+                              ? 'Ready (Advisories)'
+                              : 'Blocked'}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>

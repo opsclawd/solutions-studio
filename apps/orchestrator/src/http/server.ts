@@ -77,6 +77,11 @@ import type {
   ReconcileDiscoveryDecisionsUseCase
 } from '../application/use-cases/discovery/IterativeReconciliationUseCases.js';
 import type {
+  EvaluateDiscoveryReadinessUseCase,
+  FreezeDiscoveryBaselineUseCase,
+  ReopenDiscoveryScopeUseCase
+} from '../application/use-cases/discovery/DiscoveryReadinessUseCases.js';
+import type {
   CreateProductUseCase,
   ListProductsUseCase,
   GetProductUseCase,
@@ -250,6 +255,9 @@ export interface OrchestratorServerDependencies {
   readonly reconcileDiscoveryDecisionsUseCase?: ReconcileDiscoveryDecisionsUseCase;
   readonly evaluateDiscoveryStalenessUseCase?: EvaluateDiscoveryStalenessUseCase;
   readonly freezeSuccessorBaselineUseCase?: FreezeSuccessorBaselineUseCase;
+  readonly evaluateDiscoveryReadinessUseCase?: EvaluateDiscoveryReadinessUseCase;
+  readonly freezeDiscoveryBaselineUseCase?: FreezeDiscoveryBaselineUseCase;
+  readonly reopenDiscoveryScopeUseCase?: ReopenDiscoveryScopeUseCase;
   readonly listBackgroundJobsUseCase?: ListBackgroundJobsUseCase;
   readonly getBackgroundJobUseCase?: GetBackgroundJobUseCase;
   readonly cancelBackgroundJobUseCase?: CancelBackgroundJobUseCase;
@@ -889,6 +897,9 @@ export function buildServer(
       reconcileDiscoveryDecisionsUseCase: deps.reconcileDiscoveryDecisionsUseCase,
       evaluateDiscoveryStalenessUseCase: deps.evaluateDiscoveryStalenessUseCase,
       freezeSuccessorBaselineUseCase: deps.freezeSuccessorBaselineUseCase,
+      evaluateDiscoveryReadinessUseCase: deps.evaluateDiscoveryReadinessUseCase,
+      freezeDiscoveryBaselineUseCase: deps.freezeDiscoveryBaselineUseCase,
+      reopenDiscoveryScopeUseCase: deps.reopenDiscoveryScopeUseCase,
       authorizer: deps.authorizer
     });
   }

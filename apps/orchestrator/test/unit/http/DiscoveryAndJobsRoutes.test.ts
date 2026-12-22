@@ -512,4 +512,180 @@ describe('HTTP API: Discovery Sessions & Background Jobs', () => {
     expect(listDecisionsRes.statusCode).toBe(200);
     expect(listDecisionsRes.json().decisions).toHaveLength(3);
   });
+
+  it('evaluates readiness, fails closed on 409 blocked/stale or 403 non-human/viewer, freezes baseline, and reopens scope via HTTP', async () => {
+    const prodId = await createProduct('Readiness HTTP Prod', 'readiness-http-prod');
+    const initRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/initiatives`,
+      headers: FOUNDER_HEADERS,
+      payload: { name: 'Init R', slug: 'init-r' }
+    });
+    expect(initRes.statusCode).toBe(201);
+    const initiativeId = initRes.json().id as string;
+
+    // Activate initiative
+    const activateRes = await server.inject({
+      method: 'PATCH',
+      url: `/api/products/${prodId}/initiatives/${initiativeId}`,
+      headers: FOUNDER_HEADERS,
+      payload: { toState: 'ACTIVE' }
+    });
+    expect(activateRes.statusCode).toBe(200);
+
+    // Start discovery session
+    const startRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        initiativeId,
+        title: 'Readiness HTTP Session',
+        featureIntentSummary: 'Checkout approval workflow'
+      }
+    });
+    expect(startRes.statusCode).toBe(201);
+    const sessionId = startRes.json().session.id as string;
+
+    // 1. GET readiness while job is queued -> 200 with isReady=false
+    const blockedReadinessRes = await server.inject({
+      method: 'GET',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/readiness`,
+      headers: VIEWER_HEADERS
+    });
+    expect(blockedReadinessRes.statusCode).toBe(200);
+    const blockedReadiness = blockedReadinessRes.json();
+    expect(blockedReadiness.isReady).toBe(false);
+    expect(
+      blockedReadiness.blockers.some(
+        (b: { ruleId: string }) => b.ruleId === 'no-in-flight-discovery-job'
+      )
+    ).toBe(true);
+
+    // 2. Freeze while blocked -> 409 DISCOVERY_READINESS_BLOCKED
+    const blockedFreezeRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/baselines/freeze`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        expectedReadinessDigest: blockedReadiness.readinessInputDigest,
+        confirmExactBaselineInput: true
+      }
+    });
+    expect(blockedFreezeRes.statusCode).toBe(409);
+    expect(blockedFreezeRes.json().code).toBe('DISCOVERY_READINESS_BLOCKED');
+
+    // 3. Freeze with stale digest -> 409 STALE_DISCOVERY_READINESS
+    const staleFreezeRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/baselines/freeze`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        expectedReadinessDigest: '0'.repeat(64),
+        confirmExactBaselineInput: true
+      }
+    });
+    expect(staleFreezeRes.statusCode).toBe(409);
+    expect(staleFreezeRes.json().code).toBe('STALE_DISCOVERY_READINESS');
+
+    // 4. Freeze by viewer (lacks baseline:create) -> 403
+    const viewerFreezeRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/baselines/freeze`,
+      headers: VIEWER_HEADERS,
+      payload: {
+        expectedReadinessDigest: blockedReadiness.readinessInputDigest,
+        confirmExactBaselineInput: true
+      }
+    });
+    expect(viewerFreezeRes.statusCode).toBe(403);
+
+    // 5. Freeze by non-human actor via /api/baselines -> 403
+    const agentBaselineRes = await server.inject({
+      method: 'POST',
+      url: '/api/baselines',
+      headers: {
+        authorization: 'Bearer test:agent',
+        'x-product-id': prodId,
+        'x-initiative-id': initiativeId
+      },
+      payload: {
+        requirementRevisions: ['REQ-1-r1']
+      }
+    });
+    expect(agentBaselineRes.statusCode).toBe(403);
+
+    // 6. Run job to completion, accept compiled requirement, verify readiness passes and freeze succeeds
+    await composed.backgroundJobWorker.runOnce();
+
+    const reqsRes = await server.inject({
+      method: 'GET',
+      url: `/api/requirements/review-state?productId=${prodId}&initiativeId=${initiativeId}`,
+      headers: VIEWER_HEADERS
+    });
+    expect(reqsRes.statusCode).toBe(200);
+    const reqItems = (reqsRes.json().requirementRevisions ?? []) as Array<{
+      id: string;
+      resolutionState?: string;
+    }>;
+    expect(reqItems.length).toBeGreaterThan(0);
+
+    for (const item of reqItems) {
+      let targetRevId = item.id;
+      if (item.resolutionState && item.resolutionState !== 'CLEAR') {
+        const resolveRes = await server.inject({
+          method: 'POST',
+          url: `/api/requirements/${item.id}/resolve`,
+          headers: { ...FOUNDER_HEADERS, 'x-product-id': prodId, 'x-initiative-id': initiativeId },
+          payload: { rationale: 'Resolved in HTTP readiness test' }
+        });
+        expect(resolveRes.statusCode).toBe(200);
+        targetRevId =
+          resolveRes.json().requirementRevision?.id ?? resolveRes.json().id ?? targetRevId;
+      }
+      const acceptRes = await server.inject({
+        method: 'POST',
+        url: `/api/requirements/${targetRevId}/accept`,
+        headers: { ...FOUNDER_HEADERS, 'x-product-id': prodId, 'x-initiative-id': initiativeId },
+        payload: { rationale: 'Accepted in HTTP readiness test' }
+      });
+      expect(acceptRes.statusCode).toBe(200);
+    }
+
+    const readyRes = await server.inject({
+      method: 'GET',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/readiness`,
+      headers: FOUNDER_HEADERS
+    });
+    expect(readyRes.statusCode).toBe(200);
+    const readyReport = readyRes.json();
+    expect(readyReport.blockers).toEqual([]);
+    expect(readyReport.isReady).toBe(true);
+
+    const freezeRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/baselines/freeze`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        expectedReadinessDigest: readyReport.readinessInputDigest,
+        confirmExactBaselineInput: true
+      }
+    });
+    expect(freezeRes.statusCode).toBe(201);
+    const frozenBaselineId = freezeRes.json().baseline.id as string;
+
+    // 7. Reopen scope -> 202 with previousBaselineId
+    const reopenRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${prodId}/discovery-sessions/${sessionId}/reopen`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        rationale: 'Add post-MVP refund rule',
+        featureIntent: 'Checkout approval workflow with refund policy',
+        idempotencyKey: 'reopen-http-1'
+      }
+    });
+    expect(reopenRes.statusCode).toBe(202);
+    expect(reopenRes.json().previousBaselineId).toBe(frozenBaselineId);
+  });
 });

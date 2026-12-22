@@ -169,6 +169,11 @@ import {
   FreezeSuccessorBaselineUseCase,
   ReconcileDiscoveryDecisionsUseCase
 } from '../application/use-cases/discovery/IterativeReconciliationUseCases.js';
+import {
+  EvaluateDiscoveryReadinessUseCase,
+  FreezeDiscoveryBaselineUseCase,
+  ReopenDiscoveryScopeUseCase
+} from '../application/use-cases/discovery/DiscoveryReadinessUseCases.js';
 import { AnalyzeDiscoveryGapsUseCase } from '../application/use-cases/AnalyzeDiscoveryGapsUseCase.js';
 import { GenerateClarificationProposalsUseCase } from '../application/use-cases/GenerateClarificationProposalsUseCase.js';
 import { buildServer } from './server.js';
@@ -308,6 +313,9 @@ export interface ComposedHttpServer {
   readonly reconcileDiscoveryDecisionsUseCase: ReconcileDiscoveryDecisionsUseCase;
   readonly evaluateDiscoveryStalenessUseCase: EvaluateDiscoveryStalenessUseCase;
   readonly freezeSuccessorBaselineUseCase: FreezeSuccessorBaselineUseCase;
+  readonly evaluateDiscoveryReadinessUseCase: EvaluateDiscoveryReadinessUseCase;
+  readonly freezeDiscoveryBaselineUseCase: FreezeDiscoveryBaselineUseCase;
+  readonly reopenDiscoveryScopeUseCase: ReopenDiscoveryScopeUseCase;
   readonly listBackgroundJobsUseCase: ListBackgroundJobsUseCase;
   readonly getBackgroundJobUseCase: GetBackgroundJobUseCase;
   readonly cancelBackgroundJobUseCase: CancelBackgroundJobUseCase;
@@ -826,6 +834,25 @@ export function composeOrchestratorHttpServer(
     createRequirementsBaselineUseCase: baselineUseCase,
     evaluateDiscoveryStalenessUseCase
   });
+  const evaluateDiscoveryReadinessUseCase = new EvaluateDiscoveryReadinessUseCase({
+    requirementsRepository: repository,
+    jobRepository,
+    authorizationPolicy: authorizer
+  });
+  const freezeDiscoveryBaselineUseCase = new FreezeDiscoveryBaselineUseCase({
+    requirementsRepository: repository,
+    jobRepository,
+    evaluateDiscoveryReadinessUseCase,
+    createRequirementsBaselineUseCase: baselineUseCase,
+    evaluateDiscoveryStalenessUseCase,
+    authorizationPolicy: authorizer
+  });
+  const reopenDiscoveryScopeUseCase = new ReopenDiscoveryScopeUseCase({
+    requirementsRepository: repository,
+    jobRepository,
+    compileDiscoverySessionUseCase,
+    authorizationPolicy: authorizer
+  });
   const listBackgroundJobsUseCase = new ListBackgroundJobsUseCase(discoveryUseCaseDeps);
   const getBackgroundJobUseCase = new GetBackgroundJobUseCase(discoveryUseCaseDeps);
   const cancelBackgroundJobUseCase = new CancelBackgroundJobUseCase(discoveryUseCaseDeps);
@@ -933,6 +960,9 @@ export function composeOrchestratorHttpServer(
       reconcileDiscoveryDecisionsUseCase,
       evaluateDiscoveryStalenessUseCase,
       freezeSuccessorBaselineUseCase,
+      evaluateDiscoveryReadinessUseCase,
+      freezeDiscoveryBaselineUseCase,
+      reopenDiscoveryScopeUseCase,
       listBackgroundJobsUseCase,
       getBackgroundJobUseCase,
       cancelBackgroundJobUseCase,
@@ -1029,6 +1059,9 @@ export function composeOrchestratorHttpServer(
     reconcileDiscoveryDecisionsUseCase,
     evaluateDiscoveryStalenessUseCase,
     freezeSuccessorBaselineUseCase,
+    evaluateDiscoveryReadinessUseCase,
+    freezeDiscoveryBaselineUseCase,
+    reopenDiscoveryScopeUseCase,
     listBackgroundJobsUseCase,
     getBackgroundJobUseCase,
     cancelBackgroundJobUseCase,

@@ -1,10 +1,19 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import type { CandidateFindingDto } from '@solutions-studio/contracts';
 import type { FindingDisposition } from '@solutions-studio/domain';
 import type { RevisionRequirementIndex } from '../lineage/revisionRequirementIndex';
 import { FindingItem } from './FindingItem';
+
+export type FindingsFilterMode = 'all' | 'blockers' | 'advisories' | 'design';
+
+function isDesignDerivedFindingDto(finding: CandidateFindingDto): boolean {
+  if (finding.type === 'design-conflict' || finding.type === 'design-interaction-ambiguity') {
+    return true;
+  }
+  return finding.evidence.some((e) => e.locator.startsWith('design:'));
+}
 
 export interface AllFindingsPanelProps {
   allFindings: readonly CandidateFindingDto[];
@@ -29,6 +38,23 @@ export function AllFindingsPanel({
   onNavigateToProjection,
   onNavigateToRequirement
 }: AllFindingsPanelProps) {
+  const [filterMode, setFilterMode] = useState<FindingsFilterMode>('all');
+
+  const matchesFilter = useMemo(() => {
+    return (finding: CandidateFindingDto): boolean => {
+      if (filterMode === 'blockers') {
+        return (finding.severity ?? 'blocker') === 'blocker';
+      }
+      if (filterMode === 'advisories') {
+        return finding.severity === 'advisory';
+      }
+      if (filterMode === 'design') {
+        return isDesignDerivedFindingDto(finding);
+      }
+      return true;
+    };
+  }, [filterMode]);
+
   if (allFindings.length === 0) {
     return (
       <div
@@ -40,26 +66,82 @@ export function AllFindingsPanel({
     );
   }
 
+  const blockerCount = allFindings.filter((f) => (f.severity ?? 'blocker') === 'blocker').length;
+  const advisoryCount = allFindings.filter((f) => f.severity === 'advisory').length;
+  const designCount = allFindings.filter(isDesignDerivedFindingDto).length;
+
   // Group findings: attached by requirementId vs unattached
-  const unattached = lineageIndex.unresolvedFindings;
-  const attachedEntries = Array.from(lineageIndex.findingsByRequirementId.entries());
+  const unattached = lineageIndex.unresolvedFindings.filter(matchesFilter);
+  const attachedEntries = Array.from(lineageIndex.findingsByRequirementId.entries())
+    .map(([reqId, findings]) => [reqId, findings.filter(matchesFilter)] as const)
+    .filter(([, findings]) => findings.length > 0);
 
   return (
     <div data-testid="all-findings-panel" className="space-y-6">
-      <div className="flex items-center justify-between pb-3 border-b border-gray-200">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-200">
         <div>
           <h2 className="text-lg font-bold text-gray-900">All Workspace Findings</h2>
           <p className="text-xs text-gray-500">
-            Repository-wide findings, including requirements-linked issues and unattached
-            discoveries.
+            Repository-wide findings, including material blockers, advisory warnings, and
+            design-derived behavioral findings.
           </p>
         </div>
-        <span
-          data-testid="all-findings-count"
-          className="bg-gray-100 text-gray-800 text-xs font-semibold px-2.5 py-1 rounded"
-        >
-          {allFindings.length} Total Finding{allFindings.length === 1 ? '' : 's'}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="findings-filter-all"
+            onClick={() => setFilterMode('all')}
+            className={`px-2.5 py-1 rounded text-xs font-semibold ${
+              filterMode === 'all'
+                ? 'bg-gray-900 text-white'
+                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+            }`}
+          >
+            All ({allFindings.length})
+          </button>
+          <button
+            type="button"
+            data-testid="findings-filter-blockers"
+            onClick={() => setFilterMode('blockers')}
+            className={`px-2.5 py-1 rounded text-xs font-semibold ${
+              filterMode === 'blockers'
+                ? 'bg-red-700 text-white'
+                : 'bg-red-50 text-red-800 hover:bg-red-100'
+            }`}
+          >
+            Material Blockers ({blockerCount})
+          </button>
+          <button
+            type="button"
+            data-testid="findings-filter-advisories"
+            onClick={() => setFilterMode('advisories')}
+            className={`px-2.5 py-1 rounded text-xs font-semibold ${
+              filterMode === 'advisories'
+                ? 'bg-amber-600 text-white'
+                : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+            }`}
+          >
+            Advisory Warnings ({advisoryCount})
+          </button>
+          <button
+            type="button"
+            data-testid="findings-filter-design"
+            onClick={() => setFilterMode('design')}
+            className={`px-2.5 py-1 rounded text-xs font-semibold ${
+              filterMode === 'design'
+                ? 'bg-indigo-700 text-white'
+                : 'bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+            }`}
+          >
+            Design-Derived ({designCount})
+          </button>
+          <span
+            data-testid="all-findings-count"
+            className="bg-gray-100 text-gray-800 text-xs font-semibold px-2.5 py-1 rounded"
+          >
+            {allFindings.length} Total Finding{allFindings.length === 1 ? '' : 's'}
+          </span>
+        </div>
       </div>
 
       {/* Unattached Findings Section */}

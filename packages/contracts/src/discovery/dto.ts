@@ -50,7 +50,21 @@ import type {
   ReconcileDiscoverySessionRequestDtoSchema,
   ReconcileDiscoverySessionResponseDtoSchema,
   FreezeSuccessorBaselineRequestDtoSchema,
-  FreezeSuccessorBaselineResponseDtoSchema
+  FreezeSuccessorBaselineResponseDtoSchema,
+  DiscoveryReadinessBlockerDtoSchema,
+  DiscoveryReadinessAdvisoryDtoSchema,
+  AcceptedAssumptionSummaryDtoSchema,
+  DesignSourceSummaryDtoSchema,
+  DesignReviewSummaryDtoSchema,
+  DiscoveryInputReferencesDtoSchema,
+  ActiveFounderDecisionRefDtoSchema,
+  LatestFrozenBaselineRefDtoSchema,
+  DiscoveryApprovalReferencesDtoSchema,
+  DiscoveryReadinessReportDtoSchema,
+  FreezeDiscoveryBaselineRequestDtoSchema,
+  FreezeDiscoveryBaselineResponseDtoSchema,
+  ReopenDiscoveryScopeRequestDtoSchema,
+  ReopenDiscoveryScopeResponseDtoSchema
 } from './schemas.js';
 
 export type ConfirmedDesignObservationInputDto = z.infer<
@@ -150,3 +164,21 @@ export type BulkDecisionPreviewResponseDto = z.infer<typeof BulkDecisionPreviewR
 export type BulkApproveDecisionsRequestDto = z.infer<typeof BulkApproveDecisionsRequestDtoSchema>;
 export type BulkApproveDecisionsResponseDto = z.infer<typeof BulkApproveDecisionsResponseDtoSchema>;
 export type ListFounderDecisionsResponseDto = z.infer<typeof ListFounderDecisionsResponseDtoSchema>;
+export type DiscoveryReadinessBlockerDto = z.infer<typeof DiscoveryReadinessBlockerDtoSchema>;
+export type DiscoveryReadinessAdvisoryDto = z.infer<typeof DiscoveryReadinessAdvisoryDtoSchema>;
+export type AcceptedAssumptionSummaryDto = z.infer<typeof AcceptedAssumptionSummaryDtoSchema>;
+export type DesignSourceSummaryDto = z.infer<typeof DesignSourceSummaryDtoSchema>;
+export type DesignReviewSummaryDto = z.infer<typeof DesignReviewSummaryDtoSchema>;
+export type DiscoveryInputReferencesDto = z.infer<typeof DiscoveryInputReferencesDtoSchema>;
+export type ActiveFounderDecisionRefDto = z.infer<typeof ActiveFounderDecisionRefDtoSchema>;
+export type LatestFrozenBaselineRefDto = z.infer<typeof LatestFrozenBaselineRefDtoSchema>;
+export type DiscoveryApprovalReferencesDto = z.infer<typeof DiscoveryApprovalReferencesDtoSchema>;
+export type DiscoveryReadinessReportDto = z.infer<typeof DiscoveryReadinessReportDtoSchema>;
+export type FreezeDiscoveryBaselineRequestDto = z.infer<
+  typeof FreezeDiscoveryBaselineRequestDtoSchema
+>;
+export type FreezeDiscoveryBaselineResponseDto = z.infer<
+  typeof FreezeDiscoveryBaselineResponseDtoSchema
+>;
+export type ReopenDiscoveryScopeRequestDto = z.infer<typeof ReopenDiscoveryScopeRequestDtoSchema>;
+export type ReopenDiscoveryScopeResponseDto = z.infer<typeof ReopenDiscoveryScopeResponseDtoSchema>;
