@@ -79,6 +79,37 @@ export const JobCompilationConfigDtoSchema = z.object({
   confirmedDesignObservations: z.array(ConfirmedDesignObservationDtoSchema).optional()
 });
 
+export const JobRoadmapConfigDtoSchema = z.discriminatedUnion('operation', [
+  z.object({
+    operation: z.literal('feature-inventory-extraction'),
+    sourceIds: z.array(NonEmptyIdSchema).optional(),
+    excludedSourceIds: z.array(NonEmptyIdSchema).optional(),
+    selectedSourceRevisionIds: z.record(NonEmptyIdSchema, NonEmptyIdSchema).optional(),
+    maxChunkBytes: z.number().int().min(1000).max(100_000).optional(),
+    forceReextract: z.boolean().optional()
+  }),
+  z.object({
+    operation: z.literal('capability-backlog-alignment'),
+    repositoryId: NonEmptyIdSchema.optional(),
+    repositorySnapshotId: NonEmptyIdSchema.optional(),
+    featureIds: z.array(NonEmptyIdSchema).max(200).optional(),
+    forceRealign: z.boolean().optional()
+  }),
+  z.object({
+    operation: z.literal('feature-priority-and-dependency-proposal'),
+    goalIds: z.array(NonEmptyIdSchema).max(100).optional(),
+    featureIds: z.array(NonEmptyIdSchema).max(200).optional(),
+    forceRepropose: z.boolean().optional()
+  }),
+  z.object({
+    operation: z.literal('roadmap-generation'),
+    featureIds: z.array(NonEmptyIdSchema).max(300).optional(),
+    repositoryIds: z.array(NonEmptyIdSchema).max(50).optional(),
+    forceRegenerate: z.boolean().optional(),
+    targetWaveCount: z.number().int().min(1).max(12).optional()
+  })
+]);
+
 export const JobInputManifestDtoSchema = z.object({
   operationType: JobKindSchema,
   scope: PlanningScopeDtoSchema,
@@ -88,7 +119,8 @@ export const JobInputManifestDtoSchema = z.object({
   inputDigest: Sha256DtoSchema,
   parametersSummary: z.string().max(MAX_JOB_PARAMETERS_SUMMARY_LENGTH),
   modelRuntime: JobModelRuntimeDtoSchema.optional(),
-  compilationConfig: JobCompilationConfigDtoSchema.optional()
+  compilationConfig: JobCompilationConfigDtoSchema.optional(),
+  roadmapConfig: JobRoadmapConfigDtoSchema.optional()
 });
 
 export const JobResultReferenceDtoSchema = z.object({

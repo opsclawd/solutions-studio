@@ -2,12 +2,14 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import type {
   InitiativeDto,
   ProductDetailDto,
   ProductDto,
   RegisteredRepositoryDto
 } from '@solutions-studio/contracts';
+import { DirectEpicModal } from '../../roadmap/components/DirectEpicModal';
 import {
   archiveInitiative,
   archiveProduct,
@@ -37,7 +39,9 @@ function toSlug(value: string): string {
 }
 
 export function ProductsWorkspace() {
+  const router = useRouter();
   const [products, setProducts] = useState<readonly ProductDto[]>([]);
+  const [showDirectEpicModal, setShowDirectEpicModal] = useState(false);
   const [selectedDetail, setSelectedDetail] = useState<ProductDetailDto | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -459,7 +463,24 @@ export function ProductsWorkspace() {
                       <p className="text-sm text-gray-700 mt-2">{selectedProduct.description}</p>
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Link
+                      href={`/roadmap?productId=${encodeURIComponent(selectedProduct.id)}`}
+                      data-testid="open-product-roadmap"
+                      className="px-3 py-1.5 bg-purple-600 text-white text-xs font-semibold rounded-lg hover:bg-purple-700 inline-block"
+                    >
+                      Open Roadmap
+                    </Link>
+                    {!isProductReadOnly && (
+                      <button
+                        type="button"
+                        data-testid="open-direct-epic-modal"
+                        onClick={() => setShowDirectEpicModal(true)}
+                        className="px-3 py-1.5 bg-amber-600 text-white text-xs font-semibold rounded-lg hover:bg-amber-700 inline-block"
+                      >
+                        Direct One-Off Epic
+                      </button>
+                    )}
                     <Link
                       href={`/discovery?productId=${encodeURIComponent(selectedProduct.id)}`}
                       data-testid="open-product-discovery"
@@ -853,6 +874,19 @@ export function ProductsWorkspace() {
           )}
         </section>
       </main>
+      {showDirectEpicModal && selectedProduct && (
+        <DirectEpicModal
+          productId={selectedProduct.id}
+          repositories={repositories}
+          onClose={() => setShowDirectEpicModal(false)}
+          onCreated={(res) => {
+            setShowDirectEpicModal(false);
+            router.push(
+              `/discovery?productId=${encodeURIComponent(selectedProduct.id)}&initiativeId=${encodeURIComponent(res.initiative.id)}`
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

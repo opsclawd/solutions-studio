@@ -157,6 +157,32 @@ export class RestoreService {
       await tx.exec(`
         DELETE FROM backlog_export_history;
         DELETE FROM backlog_export_mappings;
+        DELETE FROM initiative_roadmap_selections;
+        DELETE FROM roadmap_approval_audit_records;
+        DELETE FROM roadmap_conflicts;
+        DELETE FROM roadmap_cross_repo_flags;
+        DELETE FROM roadmap_unassigned_features;
+        DELETE FROM roadmap_epic_dependencies;
+        DELETE FROM roadmap_epic_feature_mappings;
+        DELETE FROM roadmap_epics;
+        DELETE FROM roadmap_revisions;
+        DELETE FROM product_roadmaps;
+        DELETE FROM roadmap_generation_runs;
+        DELETE FROM priority_conflict_records;
+        DELETE FROM feature_dependency_edge_revisions;
+        DELETE FROM feature_dependency_edges;
+        DELETE FROM feature_priority_revisions;
+        DELETE FROM feature_priority_records;
+        DELETE FROM priority_proposal_runs;
+        DELETE FROM product_business_goals;
+        DELETE FROM feature_tracker_overlap_links;
+        DELETE FROM feature_alignment_revisions;
+        DELETE FROM feature_alignment_records;
+        DELETE FROM capability_alignment_runs;
+        DELETE FROM feature_overlap_candidates;
+        DELETE FROM feature_revisions;
+        DELETE FROM feature_inventory_items;
+        DELETE FROM feature_extraction_runs;
         DELETE FROM governance_approvals;
         DELETE FROM validation_runs;
         DELETE FROM evaluation_runs;
@@ -746,7 +772,7 @@ export class RestoreService {
              id, version, product_id, initiative_id, session_id,
              context_manifest_id, context_manifest_hash, input_digest, group_key,
              status, authority_class, requires_founder_decision,
-             finding_ids, finding_stable_keys, affected_requirement_revision_ids,
+             finding_ids, affected_feature_ids, finding_stable_keys, affected_requirement_revision_ids,
              affected_scope_summary, question, why_material, alternatives,
              recommended_alternative_id, recommendation_rationale, recommendation_tradeoffs,
              recommendation_status, evidence, established_facts, explicit_assumptions,
@@ -760,22 +786,22 @@ export class RestoreService {
              $1, $2, $3, $4, $5,
              $6, $7, $8, $9,
              $10, $11, $12,
-             $13, $14, $15,
-             $16, $17, $18, $19,
-             $20, $21, $22,
-             $23, $24, $25, $26,
-             $27, $28, $29,
-             $30, $31, $32,
-             $33, $34, $35,
-             $36, $37, $38, $39,
-             $40, $41,
-             $42, $43, $44
+             $13, $14, $15, $16,
+             $17, $18, $19, $20,
+             $21, $22, $23,
+             $24, $25, $26, $27,
+             $28, $29, $30,
+             $31, $32, $33,
+             $34, $35, $36,
+             $37, $38, $39, $40,
+             $41, $42,
+             $43, $44, $45
            );`,
           [
             row.id,
             row.version ?? 1,
             row.product_id,
-            row.initiative_id,
+            row.initiative_id ?? null,
             row.session_id ?? null,
             row.context_manifest_id ?? null,
             row.context_manifest_hash ?? null,
@@ -785,6 +811,7 @@ export class RestoreService {
             row.authority_class,
             row.requires_founder_decision,
             jsonCol(row.finding_ids),
+            jsonCol(row.affected_feature_ids ?? []),
             row.finding_stable_keys !== null && row.finding_stable_keys !== undefined
               ? jsonCol(row.finding_stable_keys)
               : null,
@@ -835,7 +862,7 @@ export class RestoreService {
              action, authority_class, selected_alternative_id,
              decision_content, rationale,
              actor_id, actor_name, actor_type, decided_at,
-             finding_ids, affected_requirement_revision_ids,
+             finding_ids, affected_feature_ids, affected_requirement_revision_ids,
              evidence, design_references, recorded_assumptions, is_accepted_assumption,
              bulk_batch_id, founder_evidence_source_id, founder_evidence_source_revision_id,
              founder_evidence_ref
@@ -847,10 +874,10 @@ export class RestoreService {
              $13, $14, $15,
              $16, $17,
              $18, $19, $20, $21,
-             $22, $23,
-             $24, $25, $26, $27,
-             $28, $29, $30,
-             $31
+             $22, $23, $24,
+             $25, $26, $27, $28,
+             $29, $30, $31,
+             $32
            );`,
           [
             row.id,
@@ -861,7 +888,7 @@ export class RestoreService {
             row.proposal_version_after,
             row.proposal_input_digest,
             row.product_id,
-            row.initiative_id,
+            row.initiative_id ?? null,
             row.session_id ?? null,
             row.context_manifest_id ?? null,
             row.context_manifest_hash ?? null,
@@ -875,6 +902,7 @@ export class RestoreService {
             row.actor_type,
             row.decided_at,
             jsonCol(row.finding_ids),
+            jsonCol(row.affected_feature_ids ?? []),
             jsonCol(row.affected_requirement_revision_ids),
             jsonCol(row.evidence),
             jsonCol(row.design_references),
@@ -1300,6 +1328,1007 @@ export class RestoreService {
             row.id
           ]);
         }
+      }
+
+      // 17. feature_extraction_runs
+      for (const row of await loadRows('feature_extraction_runs')) {
+        await tx.query(
+          `INSERT INTO feature_extraction_runs (
+             id, product_id, background_job_id, context_manifest_id, context_manifest_hash,
+             input_digest, status, chunk_count, processed_chunks,
+             omission_disclosures_json, incomplete_evidence_warnings_json, summary_json,
+             model_runtime_json, extractor_version, prompt_version,
+             created_by, created_at, updated_at, completed_at, error_message
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12,
+             $13, $14, $15,
+             $16, $17, $18, $19, $20
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.background_job_id,
+            row.context_manifest_id,
+            row.context_manifest_hash,
+            row.input_digest,
+            row.status,
+            row.chunk_count,
+            row.processed_chunks,
+            row.omission_disclosures_json,
+            row.incomplete_evidence_warnings_json,
+            row.summary_json,
+            row.model_runtime_json ?? null,
+            row.extractor_version,
+            row.prompt_version,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.completed_at ?? null,
+            row.error_message ?? null
+          ]
+        );
+      }
+
+      // 18. feature_inventory_items
+      for (const row of await loadRows('feature_inventory_items')) {
+        await tx.query(
+          `INSERT INTO feature_inventory_items (
+             id, product_id, stable_key, active_revision_id, pending_revision_id,
+             latest_revision_number, lifecycle_state, authority,
+             approved_by, approved_by_name, approved_at, approved_revision_id,
+             archived, archived_at, archived_by, archive_rationale,
+             version, created_by, created_at, updated_by, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8,
+             $9, $10, $11, $12,
+             $13, $14, $15, $16,
+             $17, $18, $19, $20, $21
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.stable_key,
+            row.active_revision_id,
+            row.pending_revision_id ?? null,
+            row.latest_revision_number,
+            row.lifecycle_state,
+            row.authority,
+            row.approved_by ?? null,
+            row.approved_by_name ?? null,
+            row.approved_at ?? null,
+            row.approved_revision_id ?? null,
+            row.archived ?? false,
+            row.archived_at ?? null,
+            row.archived_by ?? null,
+            row.archive_rationale ?? null,
+            row.version ?? 1,
+            row.created_by,
+            row.created_at,
+            row.updated_by,
+            row.updated_at
+          ]
+        );
+      }
+
+      // 19. feature_revisions
+      for (const row of await loadRows('feature_revisions')) {
+        await tx.query(
+          `INSERT INTO feature_revisions (
+             id, feature_id, product_id, revision_number, supersedes_revision_id,
+             revision_origin, authority, title, concise_outcome,
+             target_users_json, proposed_group, source_priority_json,
+             confidence, unknowns_json, evidence_json,
+             extraction_run_id, context_manifest_id, content_digest,
+             created_by, created_by_actor_type, created_at, change_summary
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12,
+             $13, $14, $15,
+             $16, $17, $18,
+             $19, $20, $21, $22
+           );`,
+          [
+            row.id,
+            row.feature_id,
+            row.product_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.revision_origin,
+            row.authority,
+            row.title,
+            row.concise_outcome,
+            row.target_users_json,
+            row.proposed_group ?? null,
+            row.source_priority_json ?? null,
+            row.confidence,
+            row.unknowns_json,
+            row.evidence_json,
+            row.extraction_run_id ?? null,
+            row.context_manifest_id ?? null,
+            row.content_digest,
+            row.created_by,
+            row.created_by_actor_type,
+            row.created_at,
+            row.change_summary ?? null
+          ]
+        );
+      }
+
+      // 20. feature_overlap_candidates
+      for (const row of await loadRows('feature_overlap_candidates')) {
+        await tx.query(
+          `INSERT INTO feature_overlap_candidates (
+             id, product_id, source_feature_id, target_feature_id,
+             relationship_kind, status, detection_source, similarity_score,
+             rationale, evidence_json, extraction_run_id, detected_at,
+             resolved_by, resolved_at, resolution_rationale
+           ) VALUES (
+             $1, $2, $3, $4,
+             $5, $6, $7, $8,
+             $9, $10, $11, $12,
+             $13, $14, $15
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.source_feature_id,
+            row.target_feature_id,
+            row.relationship_kind,
+            row.status,
+            row.detection_source,
+            row.similarity_score ?? null,
+            row.rationale,
+            row.evidence_json,
+            row.extraction_run_id ?? null,
+            row.detected_at,
+            row.resolved_by ?? null,
+            row.resolved_at ?? null,
+            row.resolution_rationale ?? null
+          ]
+        );
+      }
+
+      // 21. capability_alignment_runs
+      for (const row of await loadRows('capability_alignment_runs')) {
+        await tx.query(
+          `INSERT INTO capability_alignment_runs (
+             id, product_id, background_job_id,
+             requested_repository_id, requested_repository_snapshot_id, requested_feature_ids_json, force_realign,
+             resolved_repository_id, resolved_repository_snapshot_id, snapshot_availability,
+             input_digest, status, summary_json, model_metadata_json, uncertainty_disclosures_json,
+             created_by, created_at, updated_at, completed_at, error_message
+           ) VALUES (
+             $1, $2, $3,
+             $4, $5, $6, $7,
+             $8, $9, $10,
+             $11, $12, $13, $14, $15,
+             $16, $17, $18, $19, $20
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.background_job_id,
+            row.requested_repository_id ?? null,
+            row.requested_repository_snapshot_id ?? null,
+            row.requested_feature_ids_json ?? null,
+            row.force_realign,
+            row.resolved_repository_id ?? null,
+            row.resolved_repository_snapshot_id ?? null,
+            row.snapshot_availability,
+            row.input_digest,
+            row.status,
+            row.summary_json,
+            row.model_metadata_json,
+            row.uncertainty_disclosures_json,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.completed_at ?? null,
+            row.error_message ?? null
+          ]
+        );
+      }
+
+      // 22. feature_alignment_records
+      for (const row of await loadRows('feature_alignment_records')) {
+        await tx.query(
+          `INSERT INTO feature_alignment_records (
+             id, product_id, feature_id, repository_key, repository_id,
+             active_revision_id, pending_revision_id, latest_revision_number, authority,
+             approved_by, approved_by_name, approved_at, approved_revision_id,
+             version, created_by, created_at, updated_by, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12, $13,
+             $14, $15, $16, $17, $18
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.feature_id,
+            row.repository_key,
+            row.repository_id ?? null,
+            row.active_revision_id,
+            row.pending_revision_id ?? null,
+            row.latest_revision_number,
+            row.authority,
+            row.approved_by ?? null,
+            row.approved_by_name ?? null,
+            row.approved_at ?? null,
+            row.approved_revision_id ?? null,
+            row.version,
+            row.created_by,
+            row.created_at,
+            row.updated_by,
+            row.updated_at
+          ]
+        );
+      }
+
+      // 23. feature_alignment_revisions
+      for (const row of await loadRows('feature_alignment_revisions')) {
+        await tx.query(
+          `INSERT INTO feature_alignment_revisions (
+             id, alignment_id, feature_id, product_id, revision_number, supersedes_revision_id,
+             revision_origin, authority, classification, confidence, rationale, gaps_json,
+             suggested_delta, uncertainty_reasons_json, citations_json, disagreements_json,
+             aligned_feature_revision_id, aligned_feature_content_digest,
+             repository_id, repository_snapshot_id, pinned_commit_sha,
+             pinned_issues_snapshot_hash, pinned_pull_requests_snapshot_hash,
+             snapshot_availability, alignment_run_id, content_digest,
+             created_by, created_by_actor_type, created_at, change_summary
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11, $12,
+             $13, $14, $15, $16,
+             $17, $18,
+             $19, $20, $21,
+             $22, $23,
+             $24, $25, $26,
+             $27, $28, $29, $30
+           );`,
+          [
+            row.id,
+            row.alignment_id,
+            row.feature_id,
+            row.product_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.revision_origin,
+            row.authority,
+            row.classification,
+            row.confidence,
+            row.rationale,
+            row.gaps_json,
+            row.suggested_delta ?? null,
+            row.uncertainty_reasons_json,
+            row.citations_json,
+            row.disagreements_json,
+            row.aligned_feature_revision_id,
+            row.aligned_feature_content_digest,
+            row.repository_id ?? null,
+            row.repository_snapshot_id ?? null,
+            row.pinned_commit_sha ?? null,
+            row.pinned_issues_snapshot_hash ?? null,
+            row.pinned_pull_requests_snapshot_hash ?? null,
+            row.snapshot_availability,
+            row.alignment_run_id ?? null,
+            row.content_digest,
+            row.created_by,
+            row.created_by_actor_type,
+            row.created_at,
+            row.change_summary ?? null
+          ]
+        );
+      }
+
+      // 24. feature_tracker_overlap_links
+      for (const row of await loadRows('feature_tracker_overlap_links')) {
+        await tx.query(
+          `INSERT INTO feature_tracker_overlap_links (
+             id, product_id, feature_id, repository_id, alignment_id, alignment_run_id,
+             tracker_kind, tracker_number, tracker_title, tracker_state, tracker_url,
+             tracker_snapshot_hash, relationship_kind, detection_source, similarity_score,
+             ambiguous, rationale, status, resolved_by, resolved_at, resolution_rationale,
+             version, created_at, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11,
+             $12, $13, $14, $15,
+             $16, $17, $18, $19, $20, $21,
+             $22, $23, $24
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.feature_id,
+            row.repository_id,
+            row.alignment_id,
+            row.alignment_run_id ?? null,
+            row.tracker_kind,
+            row.tracker_number,
+            row.tracker_title,
+            row.tracker_state,
+            row.tracker_url,
+            row.tracker_snapshot_hash ?? null,
+            row.relationship_kind,
+            row.detection_source,
+            row.similarity_score,
+            row.ambiguous,
+            row.rationale,
+            row.status,
+            row.resolved_by ?? null,
+            row.resolved_at ?? null,
+            row.resolution_rationale ?? null,
+            row.version,
+            row.created_at,
+            row.updated_at
+          ]
+        );
+      }
+
+      // 25. product_business_goals
+      for (const row of await loadRows('product_business_goals')) {
+        await tx.query(
+          `INSERT INTO product_business_goals (
+             id, product_id, title, description, target_outcome, importance, rank,
+             explicit_constraints_json, source_evidence_ref_json, lifecycle_state,
+             version, created_by, created_at, updated_by, updated_at,
+             archived_at, archived_by, archive_rationale
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6, $7,
+             $8, $9, $10,
+             $11, $12, $13, $14, $15,
+             $16, $17, $18
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.title,
+            row.description,
+            row.target_outcome,
+            row.importance,
+            row.rank,
+            jsonCol(row.explicit_constraints_json ?? []),
+            row.source_evidence_ref_json !== null && row.source_evidence_ref_json !== undefined
+              ? jsonCol(row.source_evidence_ref_json)
+              : null,
+            row.lifecycle_state,
+            row.version,
+            row.created_by,
+            row.created_at,
+            row.updated_by,
+            row.updated_at,
+            row.archived_at ?? null,
+            row.archived_by ?? null,
+            row.archive_rationale ?? null
+          ]
+        );
+      }
+
+      // 26. priority_proposal_runs
+      for (const row of await loadRows('priority_proposal_runs')) {
+        await tx.query(
+          `INSERT INTO priority_proposal_runs (
+             id, product_id, background_job_id, context_manifest_id, context_manifest_hash,
+             pinned_goal_ids_json, pinned_feature_revision_map_json, pinned_alignment_run_id,
+             input_digest, status, summary, model_provider, model_id,
+             omission_disclosures_json, missing_evidence_disclosures_json,
+             emitted_proposal_ids_json, graph_digest,
+             created_by, created_at, updated_at, completed_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8,
+             $9, $10, $11, $12, $13,
+             $14, $15,
+             $16, $17,
+             $18, $19, $20, $21
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.background_job_id ?? null,
+            row.context_manifest_id,
+            row.context_manifest_hash,
+            jsonCol(row.pinned_goal_ids_json ?? []),
+            jsonCol(row.pinned_feature_revision_map_json ?? {}),
+            row.pinned_alignment_run_id ?? null,
+            row.input_digest,
+            row.status,
+            row.summary,
+            row.model_provider ?? null,
+            row.model_id ?? null,
+            jsonCol(row.omission_disclosures_json ?? []),
+            jsonCol(row.missing_evidence_disclosures_json ?? []),
+            jsonCol(row.emitted_proposal_ids_json ?? []),
+            row.graph_digest ?? null,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.completed_at ?? null
+          ]
+        );
+      }
+
+      // 27. feature_priority_records
+      for (const row of await loadRows('feature_priority_records')) {
+        await tx.query(
+          `INSERT INTO feature_priority_records (
+             id, product_id, feature_id, active_revision_id, pending_revision_id,
+             latest_ai_revision_id, latest_revision_number, authority,
+             approved_by, approved_by_name, approved_at, approved_revision_id,
+             version, created_by, created_at, updated_by, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8,
+             $9, $10, $11, $12,
+             $13, $14, $15, $16, $17
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.feature_id,
+            row.active_revision_id,
+            row.pending_revision_id ?? null,
+            row.latest_ai_revision_id ?? null,
+            row.latest_revision_number,
+            row.authority,
+            row.approved_by ?? null,
+            row.approved_by_name ?? null,
+            row.approved_at ?? null,
+            row.approved_revision_id ?? null,
+            row.version,
+            row.created_by,
+            row.created_at,
+            row.updated_by,
+            row.updated_at
+          ]
+        );
+      }
+
+      // 28. feature_priority_revisions
+      for (const row of await loadRows('feature_priority_revisions')) {
+        await tx.query(
+          `INSERT INTO feature_priority_revisions (
+             id, priority_id, feature_id, product_id, revision_number, supersedes_revision_id,
+             revision_origin, authority, priority_tier, proposed_rank,
+             qualitative_effort, uncertainty_level, confidence, rationale,
+             scoring_dimensions_json, missing_evidence_json, explicit_assumptions_json,
+             source_priority_snapshot_json, pinned_feature_revision_id, pinned_feature_content_digest,
+             pinned_alignment_revision_id, context_manifest_id, proposal_run_id,
+             content_digest, created_by, created_by_actor_type, created_at, change_summary
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13, $14,
+             $15, $16, $17,
+             $18, $19, $20,
+             $21, $22, $23,
+             $24, $25, $26, $27, $28
+           );`,
+          [
+            row.id,
+            row.priority_id,
+            row.feature_id,
+            row.product_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.revision_origin,
+            row.authority,
+            row.priority_tier,
+            row.proposed_rank ?? null,
+            row.qualitative_effort,
+            row.uncertainty_level,
+            row.confidence,
+            row.rationale,
+            jsonCol(row.scoring_dimensions_json),
+            jsonCol(row.missing_evidence_json ?? []),
+            jsonCol(row.explicit_assumptions_json ?? []),
+            row.source_priority_snapshot_json !== null &&
+            row.source_priority_snapshot_json !== undefined
+              ? jsonCol(row.source_priority_snapshot_json)
+              : null,
+            row.pinned_feature_revision_id,
+            row.pinned_feature_content_digest,
+            row.pinned_alignment_revision_id ?? null,
+            row.context_manifest_id ?? null,
+            row.proposal_run_id ?? null,
+            row.content_digest,
+            row.created_by,
+            row.created_by_actor_type,
+            row.created_at,
+            row.change_summary ?? null
+          ]
+        );
+      }
+
+      // 29. feature_dependency_edges
+      for (const row of await loadRows('feature_dependency_edges')) {
+        await tx.query(
+          `INSERT INTO feature_dependency_edges (
+             id, product_id, prerequisite_feature_id, dependent_feature_id, edge_type,
+             status, authority, active_revision_id, latest_revision_number,
+             approved_by, approved_at, version, created_by, created_at, updated_by, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12, $13, $14, $15, $16
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.prerequisite_feature_id,
+            row.dependent_feature_id,
+            row.edge_type,
+            row.status,
+            row.authority,
+            row.active_revision_id,
+            row.latest_revision_number,
+            row.approved_by ?? null,
+            row.approved_at ?? null,
+            row.version,
+            row.created_by,
+            row.created_at,
+            row.updated_by,
+            row.updated_at
+          ]
+        );
+      }
+
+      // 30. feature_dependency_edge_revisions
+      for (const row of await loadRows('feature_dependency_edge_revisions')) {
+        await tx.query(
+          `INSERT INTO feature_dependency_edge_revisions (
+             id, edge_id, product_id, revision_number, supersedes_revision_id,
+             revision_origin, authority, status, edge_type, rationale,
+             evidence_json, missing_evidence_json, confidence, proposal_run_id,
+             content_digest, created_by, created_by_actor_type, created_at, change_summary
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9, $10,
+             $11, $12, $13, $14,
+             $15, $16, $17, $18, $19
+           );`,
+          [
+            row.id,
+            row.edge_id,
+            row.product_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.revision_origin,
+            row.authority,
+            row.status,
+            row.edge_type,
+            row.rationale,
+            jsonCol(row.evidence_json ?? []),
+            jsonCol(row.missing_evidence_json ?? []),
+            row.confidence,
+            row.proposal_run_id ?? null,
+            row.content_digest,
+            row.created_by,
+            row.created_by_actor_type,
+            row.created_at,
+            row.change_summary ?? null
+          ]
+        );
+      }
+
+      // 31. priority_conflict_records
+      for (const row of await loadRows('priority_conflict_records')) {
+        await tx.query(
+          `INSERT INTO priority_conflict_records (
+             id, product_id, proposal_run_id, conflict_kind, status,
+             affected_feature_ids_json, affected_edge_ids_json, cycle_path_json,
+             title, rationale, remediation_options_json, linked_decision_proposal_id,
+             resolution_notes, resolved_by, resolved_at,
+             version, created_by, created_at, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8,
+             $9, $10, $11, $12,
+             $13, $14, $15,
+             $16, $17, $18, $19
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.proposal_run_id ?? null,
+            row.conflict_kind,
+            row.status,
+            jsonCol(row.affected_feature_ids_json ?? []),
+            jsonCol(row.affected_edge_ids_json ?? []),
+            row.cycle_path_json !== null && row.cycle_path_json !== undefined
+              ? jsonCol(row.cycle_path_json)
+              : null,
+            row.title,
+            row.rationale,
+            jsonCol(row.remediation_options_json ?? []),
+            row.linked_decision_proposal_id ?? null,
+            row.resolution_notes ?? null,
+            row.resolved_by ?? null,
+            row.resolved_at ?? null,
+            row.version,
+            row.created_by,
+            row.created_at,
+            row.updated_at
+          ]
+        );
+      }
+
+      // 32. roadmap_generation_runs
+      for (const row of await loadRows('roadmap_generation_runs')) {
+        await tx.query(
+          `INSERT INTO roadmap_generation_runs (
+             id, product_id, background_job_id, context_manifest_id, context_manifest_hash,
+             pinned_feature_revision_map_json, pinned_priority_revision_map_json,
+             pinned_dependency_edge_revision_map_json, pinned_alignment_run_ids_json,
+             pinned_alignment_revision_map_json, pinned_goal_ids_json,
+             pinned_repository_ids_json, pinned_existing_initiative_ids_json,
+             input_digest, status, summary, model_provider, model_id,
+             omission_disclosures_json, missing_evidence_disclosures_json,
+             emitted_proposal_ids_json, produced_revision_id,
+             created_by, created_at, updated_at, completed_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12, $13,
+             $14, $15, $16, $17, $18,
+             $19, $20, $21, $22,
+             $23, $24, $25, $26
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.background_job_id ?? null,
+            row.context_manifest_id,
+            row.context_manifest_hash,
+            jsonCol(row.pinned_feature_revision_map_json ?? {}),
+            jsonCol(row.pinned_priority_revision_map_json ?? {}),
+            jsonCol(row.pinned_dependency_edge_revision_map_json ?? {}),
+            jsonCol(row.pinned_alignment_run_ids_json ?? []),
+            jsonCol(row.pinned_alignment_revision_map_json ?? {}),
+            jsonCol(row.pinned_goal_ids_json ?? []),
+            jsonCol(row.pinned_repository_ids_json ?? []),
+            jsonCol(row.pinned_existing_initiative_ids_json ?? []),
+            row.input_digest,
+            row.status,
+            row.summary,
+            row.model_provider ?? null,
+            row.model_id ?? null,
+            jsonCol(row.omission_disclosures_json ?? []),
+            jsonCol(row.missing_evidence_disclosures_json ?? []),
+            jsonCol(row.emitted_proposal_ids_json ?? []),
+            row.produced_revision_id ?? null,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.completed_at ?? null
+          ]
+        );
+      }
+
+      // 33. product_roadmaps
+      for (const row of await loadRows('product_roadmaps')) {
+        await tx.query(
+          `INSERT INTO product_roadmaps (
+             id, product_id, active_revision_id, approved_revision_id, pending_revision_id,
+             latest_ai_revision_id, latest_revision_number, authority,
+             approved_by, approved_by_name, approved_at, version,
+             created_by, created_at, updated_by, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8,
+             $9, $10, $11, $12,
+             $13, $14, $15, $16
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.active_revision_id,
+            row.approved_revision_id ?? null,
+            row.pending_revision_id ?? null,
+            row.latest_ai_revision_id ?? null,
+            row.latest_revision_number,
+            row.authority,
+            row.approved_by ?? null,
+            row.approved_by_name ?? null,
+            row.approved_at ?? null,
+            row.version,
+            row.created_by,
+            row.created_at,
+            row.updated_by,
+            row.updated_at
+          ]
+        );
+      }
+
+      // 34. roadmap_revisions (sort parent revisions before child revisions)
+      const roadmapRevisionRows = [...(await loadRows('roadmap_revisions'))].sort(
+        (a, b) => Number(a.revision_number) - Number(b.revision_number)
+      );
+      for (const row of roadmapRevisionRows) {
+        await tx.query(
+          `INSERT INTO roadmap_revisions (
+             id, roadmap_id, product_id, revision_number, supersedes_revision_id,
+             revision_origin, authority, generation_run_id,
+             context_manifest_id, context_manifest_hash,
+             input_digest, content_digest, graph_digest,
+             pinned_priority_revision_map_json, pinned_dependency_edge_revision_map_json,
+             pinned_alignment_revision_map_json, coverage_summary_json,
+             created_by, created_by_actor_type, created_at, change_summary
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8,
+             $9, $10,
+             $11, $12, $13,
+             $14, $15,
+             $16, $17,
+             $18, $19, $20, $21
+           );`,
+          [
+            row.id,
+            row.roadmap_id,
+            row.product_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.revision_origin,
+            row.authority,
+            row.generation_run_id ?? null,
+            row.context_manifest_id ?? null,
+            row.context_manifest_hash ?? null,
+            row.input_digest,
+            row.content_digest,
+            row.graph_digest,
+            jsonCol(row.pinned_priority_revision_map_json ?? {}),
+            jsonCol(row.pinned_dependency_edge_revision_map_json ?? {}),
+            row.pinned_alignment_revision_map_json !== null &&
+            row.pinned_alignment_revision_map_json !== undefined
+              ? jsonCol(row.pinned_alignment_revision_map_json)
+              : null,
+            jsonCol(row.coverage_summary_json ?? {}),
+            row.created_by,
+            row.created_by_actor_type,
+            row.created_at,
+            row.change_summary ?? null
+          ]
+        );
+      }
+
+      // 35. roadmap_epics
+      for (const row of await loadRows('roadmap_epics')) {
+        await tx.query(
+          `INSERT INTO roadmap_epics (
+             id, revision_id, product_id, initiative_id, initiative_binding,
+             epic_key, title, outcome, rationale, epic_kind, executability,
+             target_repository_id, target_repository_slug,
+             sequence_order, release_wave, risk_level, risk_summary,
+             source_evidence_refs_json
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9, $10, $11,
+             $12, $13,
+             $14, $15, $16, $17,
+             $18
+           );`,
+          [
+            row.id,
+            row.revision_id,
+            row.product_id,
+            row.initiative_id,
+            row.initiative_binding,
+            row.epic_key,
+            row.title,
+            row.outcome,
+            row.rationale,
+            row.epic_kind,
+            row.executability,
+            row.target_repository_id ?? null,
+            row.target_repository_slug ?? null,
+            row.sequence_order,
+            row.release_wave,
+            row.risk_level,
+            row.risk_summary,
+            jsonCol(row.source_evidence_refs_json ?? [])
+          ]
+        );
+      }
+
+      // 36. roadmap_epic_feature_mappings
+      for (const row of await loadRows('roadmap_epic_feature_mappings')) {
+        await tx.query(
+          `INSERT INTO roadmap_epic_feature_mappings (
+             id, revision_id, epic_id, product_id,
+             feature_id, feature_revision_id, feature_content_digest,
+             role_in_epic, rationale
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
+          [
+            row.id,
+            row.revision_id,
+            row.epic_id,
+            row.product_id,
+            row.feature_id,
+            row.feature_revision_id,
+            row.feature_content_digest,
+            row.role_in_epic,
+            row.rationale
+          ]
+        );
+      }
+
+      // 37. roadmap_epic_dependencies
+      for (const row of await loadRows('roadmap_epic_dependencies')) {
+        await tx.query(
+          `INSERT INTO roadmap_epic_dependencies (
+             id, revision_id, product_id, prerequisite_epic_id, dependent_epic_id,
+             kind, is_cross_repository, can_share_execution_batch, rationale,
+             derived_from_feature_edge_ids_json, derived_from_feature_edge_revision_ids_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
+          [
+            row.id,
+            row.revision_id,
+            row.product_id,
+            row.prerequisite_epic_id,
+            row.dependent_epic_id,
+            row.kind,
+            row.is_cross_repository,
+            row.can_share_execution_batch,
+            row.rationale,
+            jsonCol(row.derived_from_feature_edge_ids_json ?? []),
+            jsonCol(row.derived_from_feature_edge_revision_ids_json ?? [])
+          ]
+        );
+      }
+
+      // 38. roadmap_unassigned_features
+      for (const row of await loadRows('roadmap_unassigned_features')) {
+        await tx.query(
+          `INSERT INTO roadmap_unassigned_features (
+             id, revision_id, product_id, feature_id, feature_revision_id,
+             feature_content_digest, reason_kind, rationale, blocking_conflict_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
+          [
+            row.id,
+            row.revision_id,
+            row.product_id,
+            row.feature_id,
+            row.feature_revision_id,
+            row.feature_content_digest,
+            row.reason_kind,
+            row.rationale,
+            row.blocking_conflict_id ?? null
+          ]
+        );
+      }
+
+      // 39. roadmap_cross_repo_flags
+      for (const row of await loadRows('roadmap_cross_repo_flags')) {
+        await tx.query(
+          `INSERT INTO roadmap_cross_repo_flags (
+             id, revision_id, product_id, kind, feature_id,
+             epic_ids_json, repository_ids_json, summary, remediation_guidance
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
+          [
+            row.id,
+            row.revision_id,
+            row.product_id,
+            row.kind,
+            row.feature_id ?? null,
+            jsonCol(row.epic_ids_json ?? []),
+            jsonCol(row.repository_ids_json ?? []),
+            row.summary,
+            row.remediation_guidance
+          ]
+        );
+      }
+
+      // 40. roadmap_conflicts
+      for (const row of await loadRows('roadmap_conflicts')) {
+        await tx.query(
+          `INSERT INTO roadmap_conflicts (
+             id, revision_id, product_id, kind, severity, message,
+             affected_epic_ids_json, affected_feature_ids_json, affected_edge_ids_json,
+             cycle_path_json, remediation_options_json, clarification_proposal_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);`,
+          [
+            row.id,
+            row.revision_id,
+            row.product_id,
+            row.kind,
+            row.severity,
+            row.message,
+            jsonCol(row.affected_epic_ids_json ?? []),
+            jsonCol(row.affected_feature_ids_json ?? []),
+            jsonCol(row.affected_edge_ids_json ?? []),
+            row.cycle_path_json !== null && row.cycle_path_json !== undefined
+              ? jsonCol(row.cycle_path_json)
+              : null,
+            jsonCol(row.remediation_options_json ?? []),
+            row.clarification_proposal_id ?? null
+          ]
+        );
+      }
+
+      // 41. roadmap_approval_audit_records
+      for (const row of await loadRows('roadmap_approval_audit_records')) {
+        await tx.query(
+          `INSERT INTO roadmap_approval_audit_records (
+             id, product_id, roadmap_id, source_revision_id, approved_revision_id,
+             revision_number, input_digest, content_digest, graph_digest,
+             approved_by, approved_by_name, actor_type, approved_at, rationale,
+             staleness_checked_at, blocking_conflict_count, executable_epic_count, deferred_feature_count
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);`,
+          [
+            row.id,
+            row.product_id,
+            row.roadmap_id,
+            row.source_revision_id,
+            row.approved_revision_id,
+            row.revision_number,
+            row.input_digest,
+            row.content_digest,
+            row.graph_digest,
+            row.approved_by,
+            row.approved_by_name ?? null,
+            row.actor_type,
+            row.approved_at,
+            row.rationale ?? null,
+            row.staleness_checked_at,
+            row.blocking_conflict_count,
+            row.executable_epic_count,
+            row.deferred_feature_count
+          ]
+        );
+      }
+
+      // 42. initiative_roadmap_selections
+      for (const row of await loadRows('initiative_roadmap_selections')) {
+        await tx.query(
+          `INSERT INTO initiative_roadmap_selections (
+             id, product_id, initiative_id, origin_kind, target_repository_id, target_repository_slug,
+             roadmap_id, roadmap_revision_id, roadmap_revision_number, roadmap_content_digest,
+             roadmap_graph_digest, roadmap_approval_audit_id, roadmap_epic_id, roadmap_epic_key,
+             roadmap_epic_title, roadmap_epic_outcome, founder_intent_summary,
+             pinned_feature_refs_json, selected_by, selected_by_name, selected_by_actor_type,
+             selected_at, rationale
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13, $14,
+             $15, $16, $17,
+             $18, $19, $20, $21,
+             $22, $23
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.origin_kind,
+            row.target_repository_id,
+            row.target_repository_slug,
+            row.roadmap_id ?? null,
+            row.roadmap_revision_id ?? null,
+            row.roadmap_revision_number ?? null,
+            row.roadmap_content_digest ?? null,
+            row.roadmap_graph_digest ?? null,
+            row.roadmap_approval_audit_id ?? null,
+            row.roadmap_epic_id ?? null,
+            row.roadmap_epic_key ?? null,
+            row.roadmap_epic_title ?? null,
+            row.roadmap_epic_outcome ?? null,
+            row.founder_intent_summary ?? null,
+            jsonCol(row.pinned_feature_refs_json ?? []),
+            row.selected_by,
+            row.selected_by_name ?? null,
+            row.selected_by_actor_type,
+            row.selected_at,
+            row.rationale ?? null
+          ]
+        );
       }
     });
 

@@ -141,6 +141,92 @@ import { PostgresBackgroundJobRepository } from '../infrastructure/persistence/p
 import { FilesystemBackgroundJobRepository } from '../infrastructure/persistence/filesystem/FilesystemBackgroundJobRepository.js';
 import { DiscoveryCompilationStagePipeline } from '../application/jobs/DiscoveryCompilationStagePipeline.js';
 import { BackgroundJobWorker } from '../application/jobs/BackgroundJobWorker.js';
+import { FeatureInventoryExtractionStagePipeline } from '../application/jobs/FeatureInventoryExtractionStagePipeline.js';
+import { CapabilityBacklogAlignmentStagePipeline } from '../application/jobs/CapabilityBacklogAlignmentStagePipeline.js';
+import { FeaturePrioritizationStagePipeline } from '../application/jobs/FeaturePrioritizationStagePipeline.js';
+import { RoadmapPlanningStagePipeline } from '../application/jobs/RoadmapPlanningStagePipeline.js';
+import type { IRoadmapRepository } from '../application/ports/persistence/IRoadmapRepository.js';
+import { PostgresRoadmapRepository } from '../infrastructure/persistence/postgres/PostgresRoadmapRepository.js';
+import { FilesystemRoadmapRepository } from '../infrastructure/persistence/filesystem/FilesystemRoadmapRepository.js';
+import { RoadmapGenerationStagePipeline } from '../application/jobs/RoadmapGenerationStagePipeline.js';
+import {
+  ApproveRoadmapRevisionUseCase,
+  GetProductRoadmapUseCase,
+  GetRoadmapEpicGraphUseCase,
+  GetRoadmapGenerationRunUseCase,
+  GetRoadmapRevisionUseCase,
+  ListRoadmapGenerationRunsUseCase,
+  ListRoadmapRevisionsUseCase,
+  StartRoadmapGenerationUseCase
+} from '../application/use-cases/roadmap/RoadmapGenerationUseCases.js';
+import {
+  CreateDirectEpicInitiativeUseCase,
+  EditRoadmapRevisionUseCase,
+  EvaluateRoadmapStalenessUseCase,
+  GetInitiativeSelectionUseCase,
+  ListRoadmapApprovalAuditsUseCase,
+  ListRoadmapInitiativeSelectionsUseCase,
+  SelectRoadmapEpicInitiativeUseCase
+} from '../application/use-cases/roadmap/RoadmapReviewUseCases.js';
+import type { IFeaturePrioritizationRepository } from '../application/ports/persistence/IFeaturePrioritizationRepository.js';
+import { PostgresFeaturePrioritizationRepository } from '../infrastructure/persistence/postgres/PostgresFeaturePrioritizationRepository.js';
+import { FilesystemFeaturePrioritizationRepository } from '../infrastructure/persistence/filesystem/FilesystemFeaturePrioritizationRepository.js';
+import {
+  ArchiveBusinessGoalUseCase,
+  CreateBusinessGoalUseCase,
+  DeferFeaturePriorityUseCase,
+  GetFeatureDependencyGraphUseCase,
+  GetFeaturePriorityUseCase,
+  GetPriorityProposalRunUseCase,
+  ListBusinessGoalsUseCase,
+  ListFeaturePrioritiesUseCase,
+  ListFeaturePriorityRevisionsUseCase,
+  ListPriorityConflictsUseCase,
+  ListPriorityProposalRunsUseCase,
+  ListProductDecisionProposalsUseCase,
+  ListProductFounderDecisionsUseCase,
+  ManageFeatureDependencyEdgeUseCase,
+  OverrideFeaturePriorityOrderUseCase,
+  RecordProductFounderDecisionUseCase,
+  ResolvePriorityConflictUseCase,
+  ReviewFeaturePriorityUseCase,
+  StartFeaturePrioritizationUseCase,
+  UpdateBusinessGoalUseCase
+} from '../application/use-cases/roadmap/FeaturePrioritizationUseCases.js';
+import type { IFeatureInventoryRepository } from '../application/ports/persistence/IFeatureInventoryRepository.js';
+import { PostgresFeatureInventoryRepository } from '../infrastructure/persistence/postgres/PostgresFeatureInventoryRepository.js';
+import { FilesystemFeatureInventoryRepository } from '../infrastructure/persistence/filesystem/FilesystemFeatureInventoryRepository.js';
+import type { ICapabilityAlignmentRepository } from '../application/ports/persistence/ICapabilityAlignmentRepository.js';
+import { PostgresCapabilityAlignmentRepository } from '../infrastructure/persistence/postgres/PostgresCapabilityAlignmentRepository.js';
+import { FilesystemCapabilityAlignmentRepository } from '../infrastructure/persistence/filesystem/FilesystemCapabilityAlignmentRepository.js';
+import {
+  GetCapabilityAlignmentRunUseCase,
+  GetFeatureAlignmentUseCase,
+  ListCapabilityAlignmentRunsUseCase,
+  ListFeatureAlignmentRevisionsUseCase,
+  ListFeatureAlignmentsUseCase,
+  ListTrackerOverlapsUseCase,
+  ResolveTrackerOverlapUseCase,
+  ReviewFeatureAlignmentUseCase,
+  StartCapabilityAlignmentUseCase
+} from '../application/use-cases/roadmap/CapabilityAlignmentUseCases.js';
+import {
+  GetFeatureExtractionRunUseCase,
+  ListFeatureExtractionRunsUseCase,
+  StartFeatureInventoryExtractionUseCase
+} from '../application/use-cases/roadmap/FeatureInventoryExtractionUseCases.js';
+import {
+  ArchiveFeatureUseCase,
+  CreateManualFeatureUseCase,
+  EditFeatureUseCase,
+  GetFeatureUseCase,
+  ListFeatureOverlapsUseCase,
+  ListFeatureRevisionsUseCase,
+  ListFeaturesUseCase,
+  ResolveFeatureEvidenceUseCase,
+  ResolveFeatureOverlapUseCase,
+  TransitionFeatureLifecycleUseCase
+} from '../application/use-cases/roadmap/FeatureInventoryUseCases.js';
 import type { IJobStagePipeline } from '../application/jobs/IJobStagePipeline.js';
 import type { JobKind } from '@solutions-studio/domain';
 import {
@@ -254,6 +340,21 @@ export interface ComposedHttpServer {
   readonly repository: IRequirementsRepository;
   readonly provider: ProviderType;
   readonly model?: string;
+  readonly startRoadmapGenerationUseCase: StartRoadmapGenerationUseCase;
+  readonly listRoadmapGenerationRunsUseCase: ListRoadmapGenerationRunsUseCase;
+  readonly getRoadmapGenerationRunUseCase: GetRoadmapGenerationRunUseCase;
+  readonly getProductRoadmapUseCase: GetProductRoadmapUseCase;
+  readonly listRoadmapRevisionsUseCase: ListRoadmapRevisionsUseCase;
+  readonly getRoadmapRevisionUseCase: GetRoadmapRevisionUseCase;
+  readonly getRoadmapEpicGraphUseCase: GetRoadmapEpicGraphUseCase;
+  readonly approveRoadmapRevisionUseCase: ApproveRoadmapRevisionUseCase;
+  readonly evaluateRoadmapStalenessUseCase: EvaluateRoadmapStalenessUseCase;
+  readonly editRoadmapRevisionUseCase: EditRoadmapRevisionUseCase;
+  readonly listRoadmapApprovalAuditsUseCase: ListRoadmapApprovalAuditsUseCase;
+  readonly selectRoadmapEpicInitiativeUseCase: SelectRoadmapEpicInitiativeUseCase;
+  readonly listRoadmapInitiativeSelectionsUseCase: ListRoadmapInitiativeSelectionsUseCase;
+  readonly getInitiativeSelectionUseCase: GetInitiativeSelectionUseCase;
+  readonly createDirectEpicInitiativeUseCase: CreateDirectEpicInitiativeUseCase;
   readonly generationGateway: IGenerationGateway;
   readonly linterGateway: IMermaidLinterGateway;
   readonly prototypeValidatorGateway: IPrototypeValidatorGateway;
@@ -746,6 +847,22 @@ export function composeOrchestratorHttpServer(
       ? new PostgresBackgroundJobRepository(dbClient)
       : new FilesystemBackgroundJobRepository(storeDir));
 
+  const featureInventoryRepository: IFeatureInventoryRepository = dbClient
+    ? new PostgresFeatureInventoryRepository(dbClient)
+    : new FilesystemFeatureInventoryRepository(storeDir);
+
+  const capabilityAlignmentRepository: ICapabilityAlignmentRepository = dbClient
+    ? new PostgresCapabilityAlignmentRepository(dbClient)
+    : new FilesystemCapabilityAlignmentRepository(storeDir);
+
+  const featurePrioritizationRepository: IFeaturePrioritizationRepository = dbClient
+    ? new PostgresFeaturePrioritizationRepository(dbClient)
+    : new FilesystemFeaturePrioritizationRepository(storeDir);
+
+  const roadmapRepository: IRoadmapRepository = dbClient
+    ? new PostgresRoadmapRepository(dbClient)
+    : new FilesystemRoadmapRepository(storeDir);
+
   const analyzeDiscoveryGapsUseCase = new AnalyzeDiscoveryGapsUseCase(
     repository,
     generationGateway
@@ -782,15 +899,343 @@ export function composeOrchestratorHttpServer(
     generateClarificationProposalsUseCase,
     reconcileDiscoveryDecisionsUseCase
   );
+  const featureInventoryPipeline = new FeatureInventoryExtractionStagePipeline(
+    repository,
+    featureInventoryRepository,
+    assembleProductContextUseCase,
+    generationGateway
+  );
+  const capabilityAlignmentPipeline = new CapabilityBacklogAlignmentStagePipeline(
+    repository,
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    generationGateway
+  );
+  const featurePrioritizationPipeline = new FeaturePrioritizationStagePipeline(
+    repository,
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    featurePrioritizationRepository,
+    generationGateway
+  );
+  const roadmapGenerationPipeline = new RoadmapGenerationStagePipeline(
+    repository,
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    featurePrioritizationRepository,
+    roadmapRepository,
+    generationGateway
+  );
+  const roadmapPlanningPipeline = new RoadmapPlanningStagePipeline(
+    featureInventoryPipeline,
+    capabilityAlignmentPipeline,
+    featurePrioritizationPipeline,
+    roadmapGenerationPipeline
+  );
   const backgroundJobWorker = new BackgroundJobWorker({
     jobRepository,
     pipelines: new Map<JobKind, IJobStagePipeline>([
       ['discovery', discoveryPipeline],
-      ['requirements-compile', discoveryPipeline]
+      ['requirements-compile', discoveryPipeline],
+      ['roadmap-planning', roadmapPlanningPipeline]
     ]),
     operationalLogger,
     telemetryRegistry
   });
+
+  const startFeatureExtractionUseCase = new StartFeatureInventoryExtractionUseCase(
+    repository,
+    jobRepository,
+    authorizer,
+    () => backgroundJobWorker.nudge()
+  );
+  const listFeatureExtractionRunsUseCase = new ListFeatureExtractionRunsUseCase(
+    repository,
+    featureInventoryRepository,
+    authorizer
+  );
+  const getFeatureExtractionRunUseCase = new GetFeatureExtractionRunUseCase(
+    repository,
+    featureInventoryRepository,
+    authorizer
+  );
+  const listFeaturesUseCase = new ListFeaturesUseCase(
+    repository,
+    featureInventoryRepository,
+    authorizer
+  );
+  const getFeatureUseCase = new GetFeatureUseCase(
+    repository,
+    featureInventoryRepository,
+    authorizer
+  );
+  const listFeatureRevisionsUseCase = new ListFeatureRevisionsUseCase(
+    featureInventoryRepository,
+    authorizer
+  );
+  const createManualFeatureUseCase = new CreateManualFeatureUseCase(
+    repository,
+    featureInventoryRepository,
+    authorizer
+  );
+  const editFeatureUseCase = new EditFeatureUseCase(featureInventoryRepository, authorizer);
+  const transitionFeatureLifecycleUseCase = new TransitionFeatureLifecycleUseCase(
+    featureInventoryRepository,
+    authorizer
+  );
+  const archiveFeatureUseCase = new ArchiveFeatureUseCase(featureInventoryRepository, authorizer);
+  const resolveFeatureEvidenceUseCase = new ResolveFeatureEvidenceUseCase(
+    repository,
+    featureInventoryRepository,
+    authorizer
+  );
+  const listFeatureOverlapsUseCase = new ListFeatureOverlapsUseCase(
+    featureInventoryRepository,
+    authorizer
+  );
+  const resolveFeatureOverlapUseCase = new ResolveFeatureOverlapUseCase(
+    featureInventoryRepository,
+    authorizer
+  );
+
+  const startCapabilityAlignmentUseCase = new StartCapabilityAlignmentUseCase(
+    repository,
+    featureInventoryRepository,
+    jobRepository,
+    authorizer,
+    () => backgroundJobWorker.nudge()
+  );
+  const listCapabilityAlignmentRunsUseCase = new ListCapabilityAlignmentRunsUseCase(
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const getCapabilityAlignmentRunUseCase = new GetCapabilityAlignmentRunUseCase(
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const listFeatureAlignmentsUseCase = new ListFeatureAlignmentsUseCase(
+    repository,
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const getFeatureAlignmentUseCase = new GetFeatureAlignmentUseCase(
+    repository,
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const listFeatureAlignmentRevisionsUseCase = new ListFeatureAlignmentRevisionsUseCase(
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const reviewFeatureAlignmentUseCase = new ReviewFeatureAlignmentUseCase(
+    repository,
+    featureInventoryRepository,
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const listTrackerOverlapsUseCase = new ListTrackerOverlapsUseCase(
+    capabilityAlignmentRepository,
+    authorizer
+  );
+  const resolveTrackerOverlapUseCase = new ResolveTrackerOverlapUseCase(
+    repository,
+    capabilityAlignmentRepository,
+    authorizer
+  );
+
+  const createBusinessGoalUseCase = new CreateBusinessGoalUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const listBusinessGoalsUseCase = new ListBusinessGoalsUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const updateBusinessGoalUseCase = new UpdateBusinessGoalUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const archiveBusinessGoalUseCase = new ArchiveBusinessGoalUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const startFeaturePrioritizationUseCase = new StartFeaturePrioritizationUseCase(
+    repository,
+    jobRepository,
+    authorizer
+  );
+  const listPriorityProposalRunsUseCase = new ListPriorityProposalRunsUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const getPriorityProposalRunUseCase = new GetPriorityProposalRunUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const listFeaturePrioritiesUseCase = new ListFeaturePrioritiesUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const getFeaturePriorityUseCase = new GetFeaturePriorityUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const listFeaturePriorityRevisionsUseCase = new ListFeaturePriorityRevisionsUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const reviewFeaturePriorityUseCase = new ReviewFeaturePriorityUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const overrideFeaturePriorityOrderUseCase = new OverrideFeaturePriorityOrderUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const deferFeaturePriorityUseCase = new DeferFeaturePriorityUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const getFeatureDependencyGraphUseCase = new GetFeatureDependencyGraphUseCase(
+    repository,
+    featureInventoryRepository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const manageFeatureDependencyEdgeUseCase = new ManageFeatureDependencyEdgeUseCase(
+    repository,
+    featureInventoryRepository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const listPriorityConflictsUseCase = new ListPriorityConflictsUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const resolvePriorityConflictUseCase = new ResolvePriorityConflictUseCase(
+    repository,
+    featurePrioritizationRepository,
+    authorizer
+  );
+  const listProductDecisionProposalsUseCase = new ListProductDecisionProposalsUseCase(
+    repository,
+    authorizer
+  );
+  const recordProductFounderDecisionUseCase = new RecordProductFounderDecisionUseCase(
+    repository,
+    authorizer
+  );
+  const listProductFounderDecisionsUseCase = new ListProductFounderDecisionsUseCase(
+    repository,
+    authorizer
+  );
+
+  const startRoadmapGenerationUseCase = new StartRoadmapGenerationUseCase(
+    repository,
+    featureInventoryRepository,
+    jobRepository,
+    authorizer
+  );
+  const listRoadmapGenerationRunsUseCase = new ListRoadmapGenerationRunsUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const getRoadmapGenerationRunUseCase = new GetRoadmapGenerationRunUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const getProductRoadmapUseCase = new GetProductRoadmapUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const listRoadmapRevisionsUseCase = new ListRoadmapRevisionsUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const getRoadmapRevisionUseCase = new GetRoadmapRevisionUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const getRoadmapEpicGraphUseCase = new GetRoadmapEpicGraphUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const approveRoadmapRevisionUseCase = new ApproveRoadmapRevisionUseCase(
+    repository,
+    roadmapRepository,
+    authorizer,
+    featureInventoryRepository,
+    featurePrioritizationRepository,
+    capabilityAlignmentRepository
+  );
+  const evaluateRoadmapStalenessUseCase = new EvaluateRoadmapStalenessUseCase(
+    repository,
+    featureInventoryRepository,
+    featurePrioritizationRepository,
+    capabilityAlignmentRepository,
+    roadmapRepository,
+    authorizer
+  );
+  const editRoadmapRevisionUseCase = new EditRoadmapRevisionUseCase(
+    repository,
+    featureInventoryRepository,
+    featurePrioritizationRepository,
+    capabilityAlignmentRepository,
+    roadmapRepository,
+    authorizer
+  );
+  const listRoadmapApprovalAuditsUseCase = new ListRoadmapApprovalAuditsUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const selectRoadmapEpicInitiativeUseCase = new SelectRoadmapEpicInitiativeUseCase(
+    repository,
+    featureInventoryRepository,
+    featurePrioritizationRepository,
+    capabilityAlignmentRepository,
+    roadmapRepository,
+    authorizer
+  );
+  const listRoadmapInitiativeSelectionsUseCase = new ListRoadmapInitiativeSelectionsUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const getInitiativeSelectionUseCase = new GetInitiativeSelectionUseCase(
+    repository,
+    roadmapRepository,
+    authorizer
+  );
+  const createDirectEpicInitiativeUseCase = new CreateDirectEpicInitiativeUseCase(
+    repository,
+    featureInventoryRepository,
+    roadmapRepository,
+    createSourceUseCase,
+    authorizer
+  );
 
   const discoveryUseCaseDeps = {
     jobRepository,
@@ -963,6 +1408,63 @@ export function composeOrchestratorHttpServer(
       evaluateDiscoveryReadinessUseCase,
       freezeDiscoveryBaselineUseCase,
       reopenDiscoveryScopeUseCase,
+      startFeatureExtractionUseCase,
+      listFeatureExtractionRunsUseCase,
+      getFeatureExtractionRunUseCase,
+      listFeaturesUseCase,
+      getFeatureUseCase,
+      listFeatureRevisionsUseCase,
+      createManualFeatureUseCase,
+      editFeatureUseCase,
+      transitionFeatureLifecycleUseCase,
+      archiveFeatureUseCase,
+      resolveFeatureEvidenceUseCase,
+      listFeatureOverlapsUseCase,
+      resolveFeatureOverlapUseCase,
+      startCapabilityAlignmentUseCase,
+      listCapabilityAlignmentRunsUseCase,
+      getCapabilityAlignmentRunUseCase,
+      listFeatureAlignmentsUseCase,
+      getFeatureAlignmentUseCase,
+      listFeatureAlignmentRevisionsUseCase,
+      reviewFeatureAlignmentUseCase,
+      listTrackerOverlapsUseCase,
+      resolveTrackerOverlapUseCase,
+      createBusinessGoalUseCase,
+      listBusinessGoalsUseCase,
+      updateBusinessGoalUseCase,
+      archiveBusinessGoalUseCase,
+      startFeaturePrioritizationUseCase,
+      listPriorityProposalRunsUseCase,
+      getPriorityProposalRunUseCase,
+      listFeaturePrioritiesUseCase,
+      getFeaturePriorityUseCase,
+      listFeaturePriorityRevisionsUseCase,
+      reviewFeaturePriorityUseCase,
+      overrideFeaturePriorityOrderUseCase,
+      deferFeaturePriorityUseCase,
+      getFeatureDependencyGraphUseCase,
+      manageFeatureDependencyEdgeUseCase,
+      listPriorityConflictsUseCase,
+      resolvePriorityConflictUseCase,
+      listProductDecisionProposalsUseCase,
+      recordProductFounderDecisionUseCase,
+      listProductFounderDecisionsUseCase,
+      startRoadmapGenerationUseCase,
+      listRoadmapGenerationRunsUseCase,
+      getRoadmapGenerationRunUseCase,
+      getProductRoadmapUseCase,
+      listRoadmapRevisionsUseCase,
+      getRoadmapRevisionUseCase,
+      getRoadmapEpicGraphUseCase,
+      approveRoadmapRevisionUseCase,
+      evaluateRoadmapStalenessUseCase,
+      editRoadmapRevisionUseCase,
+      listRoadmapApprovalAuditsUseCase,
+      selectRoadmapEpicInitiativeUseCase,
+      listRoadmapInitiativeSelectionsUseCase,
+      getInitiativeSelectionUseCase,
+      createDirectEpicInitiativeUseCase,
       listBackgroundJobsUseCase,
       getBackgroundJobUseCase,
       cancelBackgroundJobUseCase,
@@ -1065,7 +1567,22 @@ export function composeOrchestratorHttpServer(
     listBackgroundJobsUseCase,
     getBackgroundJobUseCase,
     cancelBackgroundJobUseCase,
-    resumeBackgroundJobUseCase
+    resumeBackgroundJobUseCase,
+    startRoadmapGenerationUseCase,
+    listRoadmapGenerationRunsUseCase,
+    getRoadmapGenerationRunUseCase,
+    getProductRoadmapUseCase,
+    listRoadmapRevisionsUseCase,
+    getRoadmapRevisionUseCase,
+    getRoadmapEpicGraphUseCase,
+    approveRoadmapRevisionUseCase,
+    evaluateRoadmapStalenessUseCase,
+    editRoadmapRevisionUseCase,
+    listRoadmapApprovalAuditsUseCase,
+    selectRoadmapEpicInitiativeUseCase,
+    listRoadmapInitiativeSelectionsUseCase,
+    getInitiativeSelectionUseCase,
+    createDirectEpicInitiativeUseCase
   };
 }
 

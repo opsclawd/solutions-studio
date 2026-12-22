@@ -160,6 +160,8 @@ import {
   type ContextManifestId,
   createProductScope,
   createInitiativeScope,
+  type FeatureId,
+  createFeatureId,
   type DesignArtifact,
   type DesignArtifactId,
   type DesignArtifactLifecycleState,
@@ -7001,7 +7003,7 @@ export class PostgresRequirementsRepository
     id: string;
     version: number;
     product_id: string;
-    initiative_id: string;
+    initiative_id: string | null;
     session_id: string | null;
     context_manifest_id: string | null;
     context_manifest_hash: string | null;
@@ -7011,6 +7013,7 @@ export class PostgresRequirementsRepository
     authority_class: string;
     requires_founder_decision: boolean;
     finding_ids: unknown;
+    affected_feature_ids?: unknown;
     finding_stable_keys: unknown;
     affected_requirement_revision_ids: unknown;
     affected_scope_summary: string;
@@ -7043,10 +7046,16 @@ export class PostgresRequirementsRepository
     created_at: string | Date;
     updated_at: string | Date;
   }): ClarificationProposal {
+    const affectedFeatureIds =
+      row.affected_feature_ids !== undefined && row.affected_feature_ids !== null
+        ? this.parseJsonValue<FeatureId[]>(row.affected_feature_ids).map((f) => createFeatureId(f))
+        : [];
     return createClarificationProposal({
       id: createClarificationProposalId(row.id),
       version: Number(row.version),
-      scope: createInitiativeScope(row.product_id, row.initiative_id),
+      scope: row.initiative_id
+        ? createInitiativeScope(row.product_id, row.initiative_id)
+        : createProductScope(row.product_id),
       ...(row.session_id ? { sessionId: createDiscoverySessionId(row.session_id) } : {}),
       ...(row.context_manifest_id && row.context_manifest_hash
         ? {
@@ -7060,6 +7069,7 @@ export class PostgresRequirementsRepository
       authorityClass: row.authority_class as ProposalAuthorityClass,
       requiresFounderDecision: Boolean(row.requires_founder_decision),
       findingIds: this.parseJsonValue<FindingId[]>(row.finding_ids),
+      ...(affectedFeatureIds.length > 0 ? { affectedFeatureIds } : {}),
       ...(row.finding_stable_keys !== null
         ? { findingStableKeys: this.parseJsonValue<string[]>(row.finding_stable_keys) }
         : {}),
@@ -7188,7 +7198,7 @@ export class PostgresRequirementsRepository
         id, version, product_id, initiative_id, session_id,
         context_manifest_id, context_manifest_hash, input_digest, group_key,
         status, authority_class, requires_founder_decision,
-        finding_ids, finding_stable_keys, affected_requirement_revision_ids,
+        finding_ids, affected_feature_ids, finding_stable_keys, affected_requirement_revision_ids,
         affected_scope_summary, question, why_material, alternatives,
         recommended_alternative_id, recommendation_rationale, recommendation_tradeoffs,
         recommendation_status, evidence, established_facts, explicit_assumptions,
@@ -7202,22 +7212,22 @@ export class PostgresRequirementsRepository
         $1, $2, $3, $4, $5,
         $6, $7, $8, $9,
         $10, $11, $12,
-        $13::jsonb, $14::jsonb, $15::jsonb,
-        $16, $17, $18, $19::jsonb,
-        $20, $21, $22::jsonb,
-        $23, $24::jsonb, $25::jsonb, $26::jsonb,
-        $27, $28, $29::jsonb,
-        $30::jsonb, $31, $32,
-        $33, $34, $35,
-        $36, $37, $38, $39,
-        $40, $41,
-        $42, $43, $44
+        $13::jsonb, $14::jsonb, $15::jsonb, $16::jsonb,
+        $17, $18, $19, $20::jsonb,
+        $21, $22, $23::jsonb,
+        $24, $25::jsonb, $26::jsonb, $27::jsonb,
+        $28, $29, $30::jsonb,
+        $31::jsonb, $32, $33,
+        $34, $35, $36,
+        $37, $38, $39, $40,
+        $41, $42,
+        $43, $44, $45
       );`,
       [
         proposal.id,
         proposal.version,
         proposal.scope.productId,
-        proposal.scope.initiativeId,
+        proposal.scope.kind === 'initiative' ? proposal.scope.initiativeId : null,
         proposal.sessionId ?? null,
         proposal.contextManifestId ?? null,
         proposal.contextManifestHash ?? null,
@@ -7227,6 +7237,7 @@ export class PostgresRequirementsRepository
         proposal.authorityClass,
         proposal.requiresFounderDecision,
         JSON.stringify(proposal.findingIds),
+        JSON.stringify(proposal.affectedFeatureIds ?? []),
         proposal.findingStableKeys ? JSON.stringify(proposal.findingStableKeys) : null,
         JSON.stringify(proposal.affectedRequirementRevisionIds),
         proposal.affectedScopeSummary,
@@ -7284,9 +7295,13 @@ export class PostgresRequirementsRepository
       proposal.founderEvidenceSourceRevisionId ?? null,
       proposal.updatedAt,
       proposal.id,
-      proposal.scope.productId,
-      proposal.scope.initiativeId
+      proposal.scope.productId
     ];
+    let scopeWhere = ' AND initiative_id IS NULL';
+    if (proposal.scope.kind === 'initiative') {
+      params.push(proposal.scope.initiativeId);
+      scopeWhere = ` AND initiative_id = $${params.length}`;
+    }
     let whereExtra = '';
     if (expectedVersion !== undefined) {
       params.push(expectedVersion);
@@ -7310,7 +7325,7 @@ export class PostgresRequirementsRepository
            latest_decision_id = $13,
            founder_evidence_source_revision_id = $14,
            updated_at = $15
-       WHERE id = $16 AND product_id = $17 AND initiative_id = $18${whereExtra};`,
+       WHERE id = $16 AND product_id = $17${scopeWhere}${whereExtra};`,
       params
     );
     if ((result.rowCount ?? 0) === 0) {
@@ -7351,12 +7366,18 @@ export class PostgresRequirementsRepository
   }
 
   async listClarificationProposals(
-    scope: InitiativeScope,
+    scope: InitiativeScope | PlanningScope,
     options?: { readonly sessionId?: DiscoverySessionId; readonly includeHistory?: boolean }
   ): Promise<readonly ClarificationProposal[]> {
-    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
-    const params: unknown[] = [validatedScope.productId, validatedScope.initiativeId];
-    const clauses: string[] = ['product_id = $1', 'initiative_id = $2'];
+    const validatedScope = validatePlanningScope(scope);
+    const params: unknown[] = [validatedScope.productId];
+    const clauses: string[] = ['product_id = $1'];
+    if (validatedScope.kind === 'initiative') {
+      params.push(validatedScope.initiativeId);
+      clauses.push(`initiative_id = $${params.length}`);
+    } else {
+      clauses.push('initiative_id IS NULL');
+    }
 
     if (options?.sessionId !== undefined) {
       assertSafeIdentifier(options.sessionId, 'sessionId');
@@ -7488,7 +7509,7 @@ export class PostgresRequirementsRepository
     proposal_version_after: number;
     proposal_input_digest: string;
     product_id: string;
-    initiative_id: string;
+    initiative_id: string | null;
     session_id: string | null;
     context_manifest_id: string | null;
     context_manifest_hash: string | null;
@@ -7502,6 +7523,7 @@ export class PostgresRequirementsRepository
     actor_type: string;
     decided_at: string | Date;
     finding_ids: unknown;
+    affected_feature_ids?: unknown;
     affected_requirement_revision_ids: unknown;
     evidence: unknown;
     design_references: unknown;
@@ -7512,6 +7534,10 @@ export class PostgresRequirementsRepository
     founder_evidence_source_revision_id: string | null;
     founder_evidence_ref: unknown;
   }): FounderDecisionRecord {
+    const affectedFeatureIds =
+      row.affected_feature_ids !== undefined && row.affected_feature_ids !== null
+        ? this.parseJsonValue<FeatureId[]>(row.affected_feature_ids).map((f) => createFeatureId(f))
+        : [];
     return createFounderDecisionRecord({
       id: createFounderDecisionId(row.id),
       decisionRevision: Number(row.decision_revision),
@@ -7522,7 +7548,9 @@ export class PostgresRequirementsRepository
       proposalVersionBefore: Number(row.proposal_version_before),
       proposalVersionAfter: Number(row.proposal_version_after),
       proposalInputDigest: row.proposal_input_digest,
-      scope: createInitiativeScope(row.product_id, row.initiative_id),
+      scope: row.initiative_id
+        ? createInitiativeScope(row.product_id, row.initiative_id)
+        : createProductScope(row.product_id),
       ...(row.session_id ? { sessionId: createDiscoverySessionId(row.session_id) } : {}),
       ...(row.context_manifest_id && row.context_manifest_hash
         ? {
@@ -7542,6 +7570,7 @@ export class PostgresRequirementsRepository
       actorType: row.actor_type as 'human',
       decidedAt: this.toIsoTimestamp(row.decided_at),
       findingIds: this.parseJsonValue<FindingId[]>(row.finding_ids),
+      ...(affectedFeatureIds.length > 0 ? { affectedFeatureIds } : {}),
       affectedRequirementRevisionIds: this.parseJsonValue<RequirementRevisionId[]>(
         row.affected_requirement_revision_ids
       ),
@@ -7574,6 +7603,27 @@ export class PostgresRequirementsRepository
     assertSafeIdentifier(proposal.id, 'clarificationProposalId');
     assertSafeIdentifier(decision.id, 'founderDecisionId');
 
+    const updateParams: unknown[] = [
+      proposal.version,
+      proposal.status,
+      proposal.selectedAlternativeId ?? null,
+      proposal.modifiedDecisionContent ?? null,
+      proposal.decisionRationale ?? null,
+      proposal.answeredBy ?? null,
+      proposal.answeredAt ?? null,
+      proposal.latestDecisionId ?? null,
+      proposal.founderEvidenceSourceRevisionId ?? null,
+      proposal.updatedAt,
+      proposal.id,
+      proposal.scope.productId,
+      expectedProposalVersion
+    ];
+    let scopeClause = 'AND initiative_id IS NULL';
+    if (proposal.scope.kind === 'initiative') {
+      updateParams.push(proposal.scope.initiativeId);
+      scopeClause = `AND initiative_id = $${updateParams.length}`;
+    }
+
     const updateRes = await tx.query(
       `UPDATE clarification_proposals
        SET version = $1,
@@ -7586,30 +7636,21 @@ export class PostgresRequirementsRepository
            latest_decision_id = $8,
            founder_evidence_source_revision_id = $9,
            updated_at = $10
-       WHERE id = $11 AND product_id = $12 AND initiative_id = $13 AND version = $14;`,
-      [
-        proposal.version,
-        proposal.status,
-        proposal.selectedAlternativeId ?? null,
-        proposal.modifiedDecisionContent ?? null,
-        proposal.decisionRationale ?? null,
-        proposal.answeredBy ?? null,
-        proposal.answeredAt ?? null,
-        proposal.latestDecisionId ?? null,
-        proposal.founderEvidenceSourceRevisionId ?? null,
-        proposal.updatedAt,
-        proposal.id,
-        proposal.scope.productId,
-        proposal.scope.initiativeId,
-        expectedProposalVersion
-      ]
+       WHERE id = $11 AND product_id = $12 AND version = $13 ${scopeClause};`,
+      updateParams
     );
 
     if ((updateRes.rowCount ?? 0) === 0) {
-      const existingRes = await tx.query<{ version: number }>(
-        `SELECT version FROM clarification_proposals WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`,
-        [proposal.id, proposal.scope.productId, proposal.scope.initiativeId]
-      );
+      const existingRes =
+        proposal.scope.kind === 'initiative'
+          ? await tx.query<{ version: number }>(
+              `SELECT version FROM clarification_proposals WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`,
+              [proposal.id, proposal.scope.productId, proposal.scope.initiativeId]
+            )
+          : await tx.query<{ version: number }>(
+              `SELECT version FROM clarification_proposals WHERE id = $1 AND product_id = $2 AND initiative_id IS NULL;`,
+              [proposal.id, proposal.scope.productId]
+            );
       if (existingRes.rows.length > 0) {
         throw new OptimisticConcurrencyConflictError(
           `ClarificationProposal '${proposal.id}' version conflict: expected ${expectedProposalVersion}, actual ${existingRes.rows[0].version}`
@@ -7627,7 +7668,7 @@ export class PostgresRequirementsRepository
         action, authority_class, selected_alternative_id,
         decision_content, rationale,
         actor_id, actor_name, actor_type, decided_at,
-        finding_ids, affected_requirement_revision_ids,
+        finding_ids, affected_feature_ids, affected_requirement_revision_ids,
         evidence, design_references, recorded_assumptions, is_accepted_assumption,
         bulk_batch_id, founder_evidence_source_id, founder_evidence_source_revision_id, founder_evidence_ref
       ) VALUES (
@@ -7638,9 +7679,9 @@ export class PostgresRequirementsRepository
         $13, $14, $15,
         $16, $17,
         $18, $19, $20, $21,
-        $22::jsonb, $23::jsonb,
-        $24::jsonb, $25::jsonb, $26::jsonb, $27,
-        $28, $29, $30, $31::jsonb
+        $22::jsonb, $23::jsonb, $24::jsonb,
+        $25::jsonb, $26::jsonb, $27::jsonb, $28,
+        $29, $30, $31, $32::jsonb
       );`,
       [
         decision.id,
@@ -7651,7 +7692,7 @@ export class PostgresRequirementsRepository
         decision.proposalVersionAfter,
         decision.proposalInputDigest,
         decision.scope.productId,
-        decision.scope.initiativeId,
+        decision.scope.kind === 'initiative' ? decision.scope.initiativeId : null,
         decision.sessionId ?? null,
         decision.contextManifestId ?? null,
         decision.contextManifestHash ?? null,
@@ -7665,6 +7706,7 @@ export class PostgresRequirementsRepository
         decision.actorType,
         decision.decidedAt,
         JSON.stringify(decision.findingIds),
+        JSON.stringify(decision.affectedFeatureIds ?? []),
         JSON.stringify(decision.affectedRequirementRevisionIds),
         JSON.stringify(decision.evidence),
         JSON.stringify(decision.designReferences),
@@ -7766,16 +7808,22 @@ export class PostgresRequirementsRepository
   }
 
   async listFounderDecisionRecords(
-    scope: InitiativeScope,
+    scope: InitiativeScope | PlanningScope,
     options?: {
       readonly sessionId?: DiscoverySessionId;
       readonly proposalId?: ClarificationProposalId;
       readonly bulkBatchId?: DecisionBulkBatchId;
     }
   ): Promise<readonly FounderDecisionRecord[]> {
-    const validatedScope = validatePlanningScope(scope) as InitiativeScope;
-    const params: unknown[] = [validatedScope.productId, validatedScope.initiativeId];
-    const clauses: string[] = ['product_id = $1', 'initiative_id = $2'];
+    const validatedScope = validatePlanningScope(scope);
+    const params: unknown[] = [validatedScope.productId];
+    const clauses: string[] = ['product_id = $1'];
+    if (validatedScope.kind === 'initiative') {
+      params.push(validatedScope.initiativeId);
+      clauses.push(`initiative_id = $${params.length}`);
+    } else {
+      clauses.push('initiative_id IS NULL');
+    }
 
     if (options?.sessionId !== undefined) {
       assertSafeIdentifier(options.sessionId, 'sessionId');

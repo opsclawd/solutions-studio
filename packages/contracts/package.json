@@ -50,6 +50,11 @@
       "types": "./src/discovery/index.ts",
       "import": "./dist/src/discovery/index.js",
       "default": "./dist/src/discovery/index.js"
+    },
+    "./roadmap": {
+      "types": "./src/roadmap/index.ts",
+      "import": "./dist/src/roadmap/index.js",
+      "default": "./dist/src/roadmap/index.js"
     }
   },
   "scripts": {

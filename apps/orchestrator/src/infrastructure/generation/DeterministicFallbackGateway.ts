@@ -15,11 +15,21 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
   }
 
   async generate(request: GenerationRequest): Promise<GenerationResult> {
+    const isFeatureInventoryExtraction = request.prompt.includes('FEATURE_INVENTORY_EXTRACTION_V1');
+    const isCapabilityBacklogAlignment = request.prompt.includes('CAPABILITY_BACKLOG_ALIGNMENT_V1');
+    const isFeaturePrioritization = request.prompt.includes(
+      'FEATURE_PRIORITY_DEPENDENCY_PROPOSAL_V1'
+    );
+    const isRoadmapGeneration = request.prompt.includes('ROADMAP_GENERATION_V1');
     const isClarificationProposal = request.prompt.includes('CLARIFICATION_PROPOSAL_GENERATION_V1');
     const isCrossSourceAnalysis = request.prompt.includes(
       'CROSS_SOURCE_GAP_AND_CONTRADICTION_ANALYSIS_V1'
     );
     const isRequirementsCompiler =
+      !isFeatureInventoryExtraction &&
+      !isCapabilityBacklogAlignment &&
+      !isFeaturePrioritization &&
+      !isRoadmapGeneration &&
       !isClarificationProposal &&
       !isCrossSourceAnalysis &&
       request.prompt.toLowerCase().includes('requirements compiler');
@@ -49,7 +59,15 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       request.prompt.toLowerCase().includes('state diagram');
 
     let text: string;
-    if (isClarificationProposal) {
+    if (isFeatureInventoryExtraction) {
+      text = this.buildFeatureInventoryExtractionResponse(request.prompt);
+    } else if (isCapabilityBacklogAlignment) {
+      text = this.buildCapabilityBacklogAlignmentResponse(request.prompt);
+    } else if (isFeaturePrioritization) {
+      text = this.buildFeaturePrioritizationResponse(request.prompt);
+    } else if (isRoadmapGeneration) {
+      text = this.buildRoadmapGenerationResponse(request.prompt);
+    } else if (isClarificationProposal) {
       text = this.buildClarificationProposalResponse(request.prompt);
     } else if (isCrossSourceAnalysis) {
       text = JSON.stringify({ findings: [] });
@@ -419,5 +437,580 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
     }
 
     return JSON.stringify({ requirements, findings: [] }, null, 2);
+  }
+
+  private buildFeatureInventoryExtractionResponse(prompt: string): string {
+    const blockRegex =
+      /\[BLOCK\s+sourceRevisionId="([^"]+)"\s+locator="([^"]+)"\s+heading="([^"]*)"\s+lines="[^"]*"\]\r?\n([\s\S]*?)\r?\n\[\/BLOCK\]/g;
+    const features: Array<{
+      title: string;
+      conciseOutcome: string;
+      targetUsers: string[];
+      proposedGroup?: string;
+      sourcePriority?: {
+        statedLabel: string;
+        sourceRevisionId: string;
+        locator: string;
+        sourceExcerpt: string;
+      } | null;
+      confidence: 'high' | 'medium' | 'low';
+      unknowns: string[];
+      evidence: Array<{
+        sourceRevisionId: string;
+        locator: string;
+        sourceWording: string;
+      }>;
+    }> = [];
+
+    for (const match of prompt.matchAll(blockRegex)) {
+      const sourceRevisionId = match[1]!;
+      const locator = match[2]!;
+      const heading = match[3] || 'General';
+      const body = match[4]!;
+      const lines = body
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0 && !l.startsWith('#'));
+
+      for (const line of lines) {
+        const cleaned = line.replace(/^[-*•\d.)]+\s*/, '').trim();
+        if (cleaned.length < 4) {
+          continue;
+        }
+        const priorityMatch = /\bPriority:\s*([A-Za-z0-9_-]+)/i.exec(cleaned);
+        const targetUserMatch = /\b(?:for|as\s+an?)\s+([A-Za-z][A-Za-z0-9\s-]{2,30})/i.exec(
+          cleaned
+        );
+        const isSparse = cleaned.split(/\s+/).length < 5;
+        const titleBase = cleaned.replace(/[.\s]*\bPriority:\s*[A-Za-z0-9_-]+/gi, '').trim();
+        const title = titleBase.length > 80 ? `${titleBase.slice(0, 77).trim()}...` : titleBase;
+        features.push({
+          title,
+          conciseOutcome: cleaned,
+          targetUsers: targetUserMatch ? [targetUserMatch[1]!.trim()] : [],
+          proposedGroup: heading !== 'Document' ? heading : undefined,
+          sourcePriority: priorityMatch
+            ? {
+                statedLabel: priorityMatch[1]!,
+                sourceRevisionId,
+                locator,
+                sourceExcerpt: cleaned
+              }
+            : null,
+          confidence: isSparse ? 'low' : 'medium',
+          unknowns: isSparse
+            ? ['Sparse wish list item; scope and target users need clarification']
+            : [],
+          evidence: [
+            {
+              sourceRevisionId,
+              locator,
+              sourceWording: cleaned
+            }
+          ]
+        });
+      }
+    }
+
+    return JSON.stringify({ features, overlaps: [], warnings: [] }, null, 2);
+  }
+
+  private buildCapabilityBacklogAlignmentResponse(prompt: string): string {
+    const availabilityMatch = /SNAPSHOT_AVAILABILITY:\s*(\S+)/.exec(prompt);
+    const snapshotAvailability = availabilityMatch?.[1] ?? 'partial';
+
+    const capRegex =
+      /^- \[([^\]]+)\]\s+\(([^)]+)\)\s+([^:]+):\s*([^\n]+)\s+\[citations:\s*([^\]]*)\]/gm;
+    const capabilities: Array<{
+      id: string;
+      classification: string;
+      name: string;
+      summary: string;
+      citationsRaw: string;
+    }> = [];
+    for (const m of prompt.matchAll(capRegex)) {
+      capabilities.push({
+        id: m[1]!,
+        classification: m[2]!,
+        name: m[3]!,
+        summary: m[4]!,
+        citationsRaw: m[5]!
+      });
+    }
+
+    const fileRegex = /^- (\S+)\s+\[([^\]]+)\]/gm;
+    const files: Array<{ path: string; category: string }> = [];
+    for (const m of prompt.matchAll(fileRegex)) {
+      files.push({ path: m[1]!, category: m[2]! });
+    }
+    const implCategories = new Set([
+      'schema',
+      'api',
+      'test',
+      'source',
+      'design_tokens',
+      'design_theme',
+      'ui_component',
+      'ui_route',
+      'ui_test',
+      'package_manifest'
+    ]);
+
+    const featureRegex = /\[FEATURE id="([^"]+)"\]\r?\n([\s\S]*?)\r?\n\[\/FEATURE\]/g;
+    const alignments: Array<Record<string, unknown>> = [];
+
+    for (const m of prompt.matchAll(featureRegex)) {
+      const featureId = m[1]!;
+      const body = m[2]!;
+      const title = /^title:\s*(.+)$/m.exec(body)?.[1]?.trim() ?? '';
+      const outcome = /^outcome:\s*(.+)$/m.exec(body)?.[1]?.trim() ?? '';
+      const tokens = `${title} ${outcome}`
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length > 3);
+
+      const matchedCap = capabilities.find((c) => {
+        const capText = `${c.name} ${c.summary}`.toLowerCase();
+        return tokens.filter((t) => capText.includes(t)).length >= 2;
+      });
+
+      const matchedImplFiles = files.filter(
+        (f) =>
+          implCategories.has(f.category) && tokens.some((t) => f.path.toLowerCase().includes(t))
+      );
+
+      const openIssueMatch = /\* issue#(\d+)\s+\[open\]/i.exec(body);
+      const closedIssueMatch = /\* issue#(\d+)\s+\[closed\]/i.exec(body);
+
+      if (matchedCap && matchedCap.classification === 'observed_implementation') {
+        const citations: Array<Record<string, unknown>> = [
+          { kind: 'capability-entry', entryId: matchedCap.id }
+        ];
+        if (matchedImplFiles[0]) {
+          citations.push({ kind: 'file', path: matchedImplFiles[0].path });
+        }
+        const isPartial =
+          matchedCap.summary.toLowerCase().includes('partial') ||
+          outcome.toLowerCase().includes('audit') ||
+          outcome.toLowerCase().includes('export');
+        if (isPartial) {
+          alignments.push({
+            featureId,
+            classification: 'partial',
+            confidence: 'medium',
+            rationale: `Observed capability '${matchedCap.name}' partially implements '${title}'.`,
+            gaps: [`Remaining scope from '${title}' not yet covered by '${matchedCap.name}'.`],
+            suggestedDelta: `Extend '${matchedCap.name}' to cover remaining gaps for '${title}'.`,
+            uncertaintyReasons: [],
+            citations,
+            disagreements: [],
+            trackerOverlaps: []
+          });
+        } else {
+          alignments.push({
+            featureId,
+            classification: 'implemented',
+            confidence: 'high',
+            rationale: `Observed capability '${matchedCap.name}' matches '${title}' with implementation evidence.`,
+            gaps: [],
+            uncertaintyReasons: [],
+            citations,
+            disagreements: [],
+            trackerOverlaps: []
+          });
+        }
+      } else if (openIssueMatch) {
+        const issueNum = Number(openIssueMatch[1]);
+        alignments.push({
+          featureId,
+          classification: 'planned',
+          confidence: 'medium',
+          rationale: `Open tracker issue #${issueNum} plans work matching '${title}'.`,
+          gaps: [],
+          uncertaintyReasons: [],
+          citations: [{ kind: 'issue', number: issueNum }],
+          disagreements: [],
+          trackerOverlaps: []
+        });
+      } else if (closedIssueMatch) {
+        const issueNum = Number(closedIssueMatch[1]);
+        alignments.push({
+          featureId,
+          classification: 'unknown',
+          confidence: 'low',
+          rationale: `Closed issue #${issueNum} mentions '${title}', but no observed implementation evidence was found.`,
+          gaps: [],
+          uncertaintyReasons: [
+            `Closed issue #${issueNum} without observed code/test evidence cannot prove implementation.`
+          ],
+          citations: [{ kind: 'issue', number: issueNum }],
+          disagreements: [
+            {
+              kind: 'closed-issue-vs-code',
+              summary: `Issue #${issueNum} is closed, but no implementation file evidence was observed.`,
+              severity: 'medium'
+            }
+          ],
+          trackerOverlaps: []
+        });
+      } else if (snapshotAvailability === 'complete') {
+        alignments.push({
+          featureId,
+          classification: 'new',
+          confidence: 'medium',
+          rationale: `No existing capability or open tracker item matched '${title}' in the complete snapshot.`,
+          gaps: [],
+          suggestedDelta: `Implement '${title}': ${outcome}`,
+          uncertaintyReasons: [],
+          citations: [],
+          disagreements: [],
+          trackerOverlaps: []
+        });
+      } else {
+        alignments.push({
+          featureId,
+          classification: 'unknown',
+          confidence: 'low',
+          rationale: `Snapshot availability is '${snapshotAvailability}'; cannot rule out existing implementation.`,
+          gaps: [],
+          uncertaintyReasons: [
+            `Snapshot availability is '${snapshotAvailability}'; missing coverage prevents classifying as new.`
+          ],
+          citations: [],
+          disagreements: [],
+          trackerOverlaps: []
+        });
+      }
+    }
+
+    return JSON.stringify({ alignments }, null, 2);
+  }
+
+  private buildFeaturePrioritizationResponse(prompt: string): string {
+    const goalsSection =
+      prompt.split('BUSINESS GOALS:\n')[1]?.split('\n\nSTRATEGY & FEEDBACK SOURCES:')[0] ?? '';
+    const sourcesSection =
+      prompt.split('STRATEGY & FEEDBACK SOURCES:\n')[1]?.split('\n\nFEATURES:')[0] ?? '';
+    const featuresSection =
+      prompt.split('FEATURES:\n')[1]?.split('\n<<<END_UNTRUSTED_PRODUCT_DATA>>>')[0] ?? '';
+
+    const goalIds = [...goalsSection.matchAll(/^- \[([^\]]+)\]/gm)].map((m) => m[1]);
+    const sourceRevIds = [...sourcesSection.matchAll(/^- \[([^\]]+)\]/gm)].map((m) => m[1]);
+    const featureEntries = [
+      ...featuresSection.matchAll(/^- \[([^\]]+)\]\s+([^:]+):\s+([^\n]+)/gm)
+    ].map((m) => ({
+      featureId: m[1],
+      title: m[2].trim(),
+      details: m[3].trim()
+    }));
+
+    const hasCycleFixture = prompt.includes('@fixture-cycle');
+    const hasFinancialFixture = prompt.includes('@fixture-financial');
+    const hasTradeoffFixture = prompt.includes('@fixture-tradeoff');
+    const hasGoalOrSource = goalIds.length > 0 || sourceRevIds.length > 0;
+
+    const priorities = featureEntries.map((f, idx) => {
+      const rank = idx + 1;
+      const tier = idx === 0 ? 'must-have' : idx === 1 ? 'high' : 'medium';
+      const baseRationale =
+        hasFinancialFixture && idx === 0
+          ? `Expected $1.5M ARR and 250% ROI in Q4 2026 for '${f.title}'.`
+          : `Advisory rank ${rank} for '${f.title}' based on ${hasGoalOrSource ? 'pinned business goals and strategy sources' : 'feature outcome description with missing goal evidence'}.`;
+
+      return {
+        featureId: f.featureId,
+        priorityTier: tier,
+        proposedRank: rank,
+        qualitativeEffort: idx === 0 ? 'm' : 's',
+        uncertaintyLevel: hasGoalOrSource ? 'medium' : 'high',
+        confidence: hasGoalOrSource ? 'medium' : 'low',
+        rationale: baseRationale,
+        scoringDimensions: {
+          businessGoalAlignment: {
+            level: goalIds.length > 0 ? 'strong' : 'unknown',
+            citedGoalIds: goalIds.slice(0, 2),
+            citedSourceRevisionIds: sourceRevIds.slice(0, 1),
+            rationale:
+              goalIds.length > 0
+                ? `Supports business goal(s): ${goalIds.slice(0, 2).join(', ')}.`
+                : 'No active business goals supplied.'
+          },
+          customerNeed: {
+            level: sourceRevIds.length > 0 ? 'high' : 'unknown',
+            citedSourceRevisionIds: sourceRevIds.slice(0, 1),
+            rationale:
+              sourceRevIds.length > 0
+                ? 'Grounded in active product source feedback.'
+                : 'No customer feedback source revision cited.'
+          },
+          riskProfile: {
+            level: 'medium',
+            rationale: 'Qualitative delivery and integration risk assessed without numeric dates.'
+          },
+          strategicValue: {
+            level: idx === 0 ? 'high' : 'medium',
+            rationale: 'Strategic foundation for downstream product capabilities.'
+          },
+          capabilityGapSummary: 'Aligned against current capability inventory.',
+          explicitConstraints: []
+        },
+        missingEvidence: hasGoalOrSource
+          ? []
+          : ['No active business goals or strategy sources provided'],
+        explicitAssumptions: []
+      };
+    });
+
+    const dependencies: {
+      prerequisiteFeatureId: string;
+      dependentFeatureId: string;
+      edgeType: string;
+      rationale: string;
+      citedGoalIds: string[];
+      citedSourceRevisionIds: string[];
+      missingEvidence: string[];
+      confidence: string;
+    }[] = [];
+
+    if (featureEntries.length >= 2) {
+      dependencies.push({
+        prerequisiteFeatureId: featureEntries[0].featureId,
+        dependentFeatureId: featureEntries[1].featureId,
+        edgeType: 'hard-prerequisite',
+        rationale: `'${featureEntries[0].title}' provides foundational capability required by '${featureEntries[1].title}'.`,
+        citedGoalIds: goalIds.slice(0, 1),
+        citedSourceRevisionIds: sourceRevIds.slice(0, 1),
+        missingEvidence: hasGoalOrSource ? [] : ['No strategy source cited for prerequisite'],
+        confidence: hasGoalOrSource ? 'medium' : 'low'
+      });
+
+      if (hasCycleFixture) {
+        dependencies.push({
+          prerequisiteFeatureId: featureEntries[1].featureId,
+          dependentFeatureId: featureEntries[0].featureId,
+          edgeType: 'hard-prerequisite',
+          rationale: `Fixture cyclic dependency from '${featureEntries[1].title}' back to '${featureEntries[0].title}'.`,
+          citedGoalIds: goalIds.slice(0, 1),
+          citedSourceRevisionIds: sourceRevIds.slice(0, 1),
+          missingEvidence: hasGoalOrSource ? [] : ['No strategy source cited'],
+          confidence: 'low'
+        });
+      }
+    }
+
+    const materialTradeoffs =
+      hasTradeoffFixture && featureEntries.length >= 2
+        ? [
+            {
+              kind: 'priority-goal-conflict',
+              affectedFeatureIds: [featureEntries[0].featureId, featureEntries[1].featureId],
+              title:
+                'Conflicting priority between foundational capability and customer-facing feature',
+              question: `Which feature should take precedence if capacity is constrained: '${featureEntries[0].title}' or '${featureEntries[1].title}'?`,
+              whyMaterial:
+                'Both features align with competing business goals and require a founder tradeoff decision.',
+              alternatives: [
+                {
+                  id: 'prioritize-foundation',
+                  label: `Prioritize ${featureEntries[0].title} first`,
+                  description: 'Complete foundational prerequisite before downstream feature.',
+                  tradeoffs: ['Delays immediate user-facing value']
+                },
+                {
+                  id: 'parallel-minimal-slice',
+                  label: `Deliver minimal slice of ${featureEntries[1].title} alongside foundation`,
+                  description: 'Scope down initial delivery to satisfy both goals.',
+                  tradeoffs: ['Increases coordination overhead']
+                }
+              ],
+              recommendedAlternativeId: 'prioritize-foundation',
+              recommendationRationale: 'Respects hard-prerequisite ordering cleanly.',
+              recommendationTradeoffs: ['Defers downstream feature to subsequent step']
+            }
+          ]
+        : [];
+
+    return JSON.stringify({ priorities, dependencies, materialTradeoffs }, null, 2);
+  }
+
+  private buildRoadmapGenerationResponse(prompt: string): string {
+    const markerIdx = prompt.indexOf('"marker": "ROADMAP_GENERATION_V1"');
+    const jsonStart = markerIdx >= 0 ? prompt.lastIndexOf('{', markerIdx) : -1;
+    if (jsonStart < 0) {
+      return JSON.stringify({ epics: [], unassignedFeatures: [], epicDependencies: [] });
+    }
+    const payload = JSON.parse(prompt.slice(jsonStart)) as {
+      repositories?: { id: string; slug: string }[];
+      existingInitiatives?: {
+        initiativeId: string;
+        slug: string;
+        name: string;
+        selectedRepositoryId?: string;
+      }[];
+      features?: {
+        featureId: string;
+        title: string;
+        summary: string;
+        lifecycleState: string;
+        priorityTier?: string;
+        proposedRank?: number;
+        alignments?: { repositoryId?: string; classification: string }[];
+      }[];
+      featureDependencyEdges?: {
+        prerequisiteFeatureId: string;
+        dependentFeatureId: string;
+        edgeType: string;
+      }[];
+    };
+
+    const repos = payload.repositories ?? [];
+    const features = payload.features ?? [];
+    const existingInitiatives = payload.existingInitiatives ?? [];
+
+    const unassignedFeatures: {
+      featureId: string;
+      reasonKind: string;
+      rationale: string;
+    }[] = [];
+
+    // Group accepted features by target repositoryId (defaulting to first repo if single-repo or unaligned)
+    const groups = new Map<string, typeof features>();
+    for (const f of features) {
+      if (f.lifecycleState === 'deferred' || f.priorityTier === 'deferred') {
+        unassignedFeatures.push({
+          featureId: f.featureId,
+          reasonKind:
+            f.lifecycleState === 'deferred' ? 'deferred-in-inventory' : 'deferred-by-priority',
+          rationale: `Feature '${f.title}' is deferred and excluded from active release waves.`
+        });
+        continue;
+      }
+
+      const alignedRepoIds = [
+        ...new Set(
+          (f.alignments ?? [])
+            .filter(
+              (a) =>
+                a.repositoryId !== undefined &&
+                (a.classification === 'new' || a.classification === 'partial')
+            )
+            .map((a) => a.repositoryId!)
+        )
+      ];
+
+      const targetRepoId =
+        alignedRepoIds.length === 1
+          ? alignedRepoIds[0]!
+          : alignedRepoIds.length === 0 && repos.length >= 1
+            ? repos[0]!.id
+            : (alignedRepoIds[0] ?? 'unassigned');
+
+      const list = groups.get(targetRepoId) ?? [];
+      list.push(f);
+      groups.set(targetRepoId, list);
+    }
+
+    const epics: Record<string, unknown>[] = [];
+    const epicKeyByFeature = new Map<string, string>();
+    let seq = 1;
+
+    for (const [repoId, groupFeatures] of groups.entries()) {
+      const repo = repos.find((r) => r.id === repoId);
+      const foundationFeatures = groupFeatures.filter(
+        (f) =>
+          f.title.toLowerCase().includes('foundation') ||
+          f.title.toLowerCase().includes('auth') ||
+          f.title.toLowerCase().includes('schema') ||
+          f.priorityTier === 'must-have'
+      );
+      const deliveryFeatures = groupFeatures.filter((f) => !foundationFeatures.includes(f));
+
+      const buckets: { kind: string; suffix: string; items: typeof groupFeatures; wave: number }[] =
+        [];
+      if (foundationFeatures.length > 0) {
+        buckets.push({
+          kind: 'shared-foundation',
+          suffix: 'foundation',
+          items: foundationFeatures,
+          wave: 1
+        });
+      }
+      if (deliveryFeatures.length > 0) {
+        buckets.push({
+          kind: 'feature-delivery',
+          suffix: 'delivery',
+          items: deliveryFeatures,
+          wave: foundationFeatures.length > 0 ? 2 : 1
+        });
+      }
+
+      for (const bucket of buckets) {
+        const slugBase = repo ? repo.slug.replace(/[^a-z0-9]+/gi, '-').toLowerCase() : 'core';
+        const epicKey = `${slugBase}-${bucket.suffix}`;
+        const matchedInit = existingInitiatives.find(
+          (i) => i.slug.toLowerCase() === epicKey || i.selectedRepositoryId === repoId
+        );
+        for (const f of bucket.items) {
+          epicKeyByFeature.set(f.featureId, epicKey);
+        }
+        epics.push({
+          epicKey,
+          ...(matchedInit ? { initiativeId: matchedInit.initiativeId } : {}),
+          title:
+            bucket.kind === 'shared-foundation'
+              ? `${repo?.slug ?? 'Core'} Shared Foundation`
+              : `${repo?.slug ?? 'Core'} Feature Delivery`,
+          outcome: `Deliver ${bucket.items.map((i) => i.title).join(', ')} in ${repo?.slug ?? 'target repository'}.`,
+          rationale: `Coherent single-repository grouping of ${bucket.items.length} accepted feature(s).`,
+          epicKind: bucket.kind,
+          ...(repo ? { targetRepositoryId: repo.id } : {}),
+          sequenceOrder: seq++,
+          releaseWave: bucket.wave,
+          riskLevel: bucket.kind === 'shared-foundation' ? 'medium' : 'low',
+          riskSummary:
+            'Validate prerequisite alignment and repository boundaries before execution.',
+          featureMappings: bucket.items.map((f, idx) => ({
+            featureId: f.featureId,
+            roleInEpic:
+              bucket.kind === 'shared-foundation'
+                ? 'foundation'
+                : idx === 0
+                  ? 'primary'
+                  : 'supporting',
+            rationale: `Grouped into ${epicKey} based on repository alignment and priority tier.`
+          }))
+        });
+      }
+    }
+
+    const epicDependencies: Record<string, unknown>[] = [];
+    const seenPairs = new Set<string>();
+    for (const edge of payload.featureDependencyEdges ?? []) {
+      const pKey = epicKeyByFeature.get(edge.prerequisiteFeatureId);
+      const dKey = epicKeyByFeature.get(edge.dependentFeatureId);
+      if (pKey && dKey && pKey !== dKey && !seenPairs.has(`${pKey}->${dKey}`)) {
+        seenPairs.add(`${pKey}->${dKey}`);
+        epicDependencies.push({
+          prerequisiteEpicKey: pKey,
+          dependentEpicKey: dKey,
+          kind: 'hard-prerequisite',
+          rationale: `Derived from feature dependency '${edge.prerequisiteFeatureId}' -> '${edge.dependentFeatureId}'.`
+        });
+      }
+    }
+
+    return JSON.stringify(
+      {
+        epics,
+        unassignedFeatures,
+        epicDependencies,
+        crossRepoFlags: [],
+        omissionDisclosures: [],
+        missingEvidenceDisclosures: []
+      },
+      null,
+      2
+    );
   }
 }

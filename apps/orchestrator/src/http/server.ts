@@ -50,6 +50,80 @@ import { designArtifactsRoutes } from './routes/designArtifacts.js';
 import { contextManifestsRoutes } from './routes/contextManifests.js';
 import { discoverySessionsRoutes } from './routes/discoverySessions.js';
 import { backgroundJobsRoutes } from './routes/backgroundJobs.js';
+import { featureInventoryRoutes } from './routes/featureInventory.js';
+import { capabilityAlignmentRoutes } from './routes/capabilityAlignment.js';
+import { featurePrioritizationRoutes } from './routes/featurePrioritization.js';
+import { roadmapGenerationRoutes } from './routes/roadmapGeneration.js';
+import { roadmapReviewRoutes } from './routes/roadmapReview.js';
+import type {
+  ApproveRoadmapRevisionUseCase,
+  GetProductRoadmapUseCase,
+  GetRoadmapEpicGraphUseCase,
+  GetRoadmapGenerationRunUseCase,
+  GetRoadmapRevisionUseCase,
+  ListRoadmapGenerationRunsUseCase,
+  ListRoadmapRevisionsUseCase,
+  StartRoadmapGenerationUseCase
+} from '../application/use-cases/roadmap/RoadmapGenerationUseCases.js';
+import type {
+  CreateDirectEpicInitiativeUseCase,
+  EditRoadmapRevisionUseCase,
+  EvaluateRoadmapStalenessUseCase,
+  GetInitiativeSelectionUseCase,
+  ListRoadmapApprovalAuditsUseCase,
+  ListRoadmapInitiativeSelectionsUseCase,
+  SelectRoadmapEpicInitiativeUseCase
+} from '../application/use-cases/roadmap/RoadmapReviewUseCases.js';
+import type {
+  ArchiveBusinessGoalUseCase,
+  CreateBusinessGoalUseCase,
+  DeferFeaturePriorityUseCase,
+  GetFeatureDependencyGraphUseCase,
+  GetFeaturePriorityUseCase,
+  GetPriorityProposalRunUseCase,
+  ListBusinessGoalsUseCase,
+  ListFeaturePrioritiesUseCase,
+  ListFeaturePriorityRevisionsUseCase,
+  ListPriorityConflictsUseCase,
+  ListPriorityProposalRunsUseCase,
+  ListProductDecisionProposalsUseCase,
+  ListProductFounderDecisionsUseCase,
+  ManageFeatureDependencyEdgeUseCase,
+  OverrideFeaturePriorityOrderUseCase,
+  RecordProductFounderDecisionUseCase,
+  ResolvePriorityConflictUseCase,
+  ReviewFeaturePriorityUseCase,
+  StartFeaturePrioritizationUseCase,
+  UpdateBusinessGoalUseCase
+} from '../application/use-cases/roadmap/FeaturePrioritizationUseCases.js';
+import type {
+  GetCapabilityAlignmentRunUseCase,
+  GetFeatureAlignmentUseCase,
+  ListCapabilityAlignmentRunsUseCase,
+  ListFeatureAlignmentRevisionsUseCase,
+  ListFeatureAlignmentsUseCase,
+  ListTrackerOverlapsUseCase,
+  ResolveTrackerOverlapUseCase,
+  ReviewFeatureAlignmentUseCase,
+  StartCapabilityAlignmentUseCase
+} from '../application/use-cases/roadmap/CapabilityAlignmentUseCases.js';
+import type {
+  GetFeatureExtractionRunUseCase,
+  ListFeatureExtractionRunsUseCase,
+  StartFeatureInventoryExtractionUseCase
+} from '../application/use-cases/roadmap/FeatureInventoryExtractionUseCases.js';
+import type {
+  ArchiveFeatureUseCase,
+  CreateManualFeatureUseCase,
+  EditFeatureUseCase,
+  GetFeatureUseCase,
+  ListFeatureOverlapsUseCase,
+  ListFeatureRevisionsUseCase,
+  ListFeaturesUseCase,
+  ResolveFeatureEvidenceUseCase,
+  ResolveFeatureOverlapUseCase,
+  TransitionFeatureLifecycleUseCase
+} from '../application/use-cases/roadmap/FeatureInventoryUseCases.js';
 import type {
   CompileDiscoverySessionUseCase,
   StartDiscoverySessionUseCase,
@@ -262,6 +336,63 @@ export interface OrchestratorServerDependencies {
   readonly getBackgroundJobUseCase?: GetBackgroundJobUseCase;
   readonly cancelBackgroundJobUseCase?: CancelBackgroundJobUseCase;
   readonly resumeBackgroundJobUseCase?: ResumeBackgroundJobUseCase;
+  readonly startFeatureExtractionUseCase?: StartFeatureInventoryExtractionUseCase;
+  readonly listFeatureExtractionRunsUseCase?: ListFeatureExtractionRunsUseCase;
+  readonly getFeatureExtractionRunUseCase?: GetFeatureExtractionRunUseCase;
+  readonly listFeaturesUseCase?: ListFeaturesUseCase;
+  readonly getFeatureUseCase?: GetFeatureUseCase;
+  readonly listFeatureRevisionsUseCase?: ListFeatureRevisionsUseCase;
+  readonly createManualFeatureUseCase?: CreateManualFeatureUseCase;
+  readonly editFeatureUseCase?: EditFeatureUseCase;
+  readonly transitionFeatureLifecycleUseCase?: TransitionFeatureLifecycleUseCase;
+  readonly archiveFeatureUseCase?: ArchiveFeatureUseCase;
+  readonly resolveFeatureEvidenceUseCase?: ResolveFeatureEvidenceUseCase;
+  readonly listFeatureOverlapsUseCase?: ListFeatureOverlapsUseCase;
+  readonly resolveFeatureOverlapUseCase?: ResolveFeatureOverlapUseCase;
+  readonly startCapabilityAlignmentUseCase?: StartCapabilityAlignmentUseCase;
+  readonly listCapabilityAlignmentRunsUseCase?: ListCapabilityAlignmentRunsUseCase;
+  readonly getCapabilityAlignmentRunUseCase?: GetCapabilityAlignmentRunUseCase;
+  readonly listFeatureAlignmentsUseCase?: ListFeatureAlignmentsUseCase;
+  readonly getFeatureAlignmentUseCase?: GetFeatureAlignmentUseCase;
+  readonly listFeatureAlignmentRevisionsUseCase?: ListFeatureAlignmentRevisionsUseCase;
+  readonly reviewFeatureAlignmentUseCase?: ReviewFeatureAlignmentUseCase;
+  readonly listTrackerOverlapsUseCase?: ListTrackerOverlapsUseCase;
+  readonly resolveTrackerOverlapUseCase?: ResolveTrackerOverlapUseCase;
+  readonly createBusinessGoalUseCase?: CreateBusinessGoalUseCase;
+  readonly listBusinessGoalsUseCase?: ListBusinessGoalsUseCase;
+  readonly updateBusinessGoalUseCase?: UpdateBusinessGoalUseCase;
+  readonly archiveBusinessGoalUseCase?: ArchiveBusinessGoalUseCase;
+  readonly startFeaturePrioritizationUseCase?: StartFeaturePrioritizationUseCase;
+  readonly listPriorityProposalRunsUseCase?: ListPriorityProposalRunsUseCase;
+  readonly getPriorityProposalRunUseCase?: GetPriorityProposalRunUseCase;
+  readonly listFeaturePrioritiesUseCase?: ListFeaturePrioritiesUseCase;
+  readonly getFeaturePriorityUseCase?: GetFeaturePriorityUseCase;
+  readonly listFeaturePriorityRevisionsUseCase?: ListFeaturePriorityRevisionsUseCase;
+  readonly reviewFeaturePriorityUseCase?: ReviewFeaturePriorityUseCase;
+  readonly overrideFeaturePriorityOrderUseCase?: OverrideFeaturePriorityOrderUseCase;
+  readonly deferFeaturePriorityUseCase?: DeferFeaturePriorityUseCase;
+  readonly getFeatureDependencyGraphUseCase?: GetFeatureDependencyGraphUseCase;
+  readonly manageFeatureDependencyEdgeUseCase?: ManageFeatureDependencyEdgeUseCase;
+  readonly listPriorityConflictsUseCase?: ListPriorityConflictsUseCase;
+  readonly resolvePriorityConflictUseCase?: ResolvePriorityConflictUseCase;
+  readonly listProductDecisionProposalsUseCase?: ListProductDecisionProposalsUseCase;
+  readonly recordProductFounderDecisionUseCase?: RecordProductFounderDecisionUseCase;
+  readonly listProductFounderDecisionsUseCase?: ListProductFounderDecisionsUseCase;
+  readonly startRoadmapGenerationUseCase?: StartRoadmapGenerationUseCase;
+  readonly listRoadmapGenerationRunsUseCase?: ListRoadmapGenerationRunsUseCase;
+  readonly getRoadmapGenerationRunUseCase?: GetRoadmapGenerationRunUseCase;
+  readonly getProductRoadmapUseCase?: GetProductRoadmapUseCase;
+  readonly listRoadmapRevisionsUseCase?: ListRoadmapRevisionsUseCase;
+  readonly getRoadmapRevisionUseCase?: GetRoadmapRevisionUseCase;
+  readonly getRoadmapEpicGraphUseCase?: GetRoadmapEpicGraphUseCase;
+  readonly approveRoadmapRevisionUseCase?: ApproveRoadmapRevisionUseCase;
+  readonly evaluateRoadmapStalenessUseCase?: EvaluateRoadmapStalenessUseCase;
+  readonly editRoadmapRevisionUseCase?: EditRoadmapRevisionUseCase;
+  readonly listRoadmapApprovalAuditsUseCase?: ListRoadmapApprovalAuditsUseCase;
+  readonly selectRoadmapEpicInitiativeUseCase?: SelectRoadmapEpicInitiativeUseCase;
+  readonly listRoadmapInitiativeSelectionsUseCase?: ListRoadmapInitiativeSelectionsUseCase;
+  readonly getInitiativeSelectionUseCase?: GetInitiativeSelectionUseCase;
+  readonly createDirectEpicInitiativeUseCase?: CreateDirectEpicInitiativeUseCase;
 }
 
 export function buildServer(
@@ -916,6 +1047,150 @@ export function buildServer(
       cancelBackgroundJobUseCase: deps.cancelBackgroundJobUseCase,
       resumeBackgroundJobUseCase: deps.resumeBackgroundJobUseCase,
       authorizer: deps.authorizer
+    });
+  }
+
+  if (
+    deps.startFeatureExtractionUseCase &&
+    deps.listFeatureExtractionRunsUseCase &&
+    deps.getFeatureExtractionRunUseCase &&
+    deps.listFeaturesUseCase &&
+    deps.getFeatureUseCase &&
+    deps.listFeatureRevisionsUseCase &&
+    deps.createManualFeatureUseCase &&
+    deps.editFeatureUseCase &&
+    deps.transitionFeatureLifecycleUseCase &&
+    deps.archiveFeatureUseCase &&
+    deps.resolveFeatureEvidenceUseCase &&
+    deps.listFeatureOverlapsUseCase &&
+    deps.resolveFeatureOverlapUseCase
+  ) {
+    app.register(featureInventoryRoutes, {
+      startFeatureExtractionUseCase: deps.startFeatureExtractionUseCase,
+      listFeatureExtractionRunsUseCase: deps.listFeatureExtractionRunsUseCase,
+      getFeatureExtractionRunUseCase: deps.getFeatureExtractionRunUseCase,
+      listFeaturesUseCase: deps.listFeaturesUseCase,
+      getFeatureUseCase: deps.getFeatureUseCase,
+      listFeatureRevisionsUseCase: deps.listFeatureRevisionsUseCase,
+      createManualFeatureUseCase: deps.createManualFeatureUseCase,
+      editFeatureUseCase: deps.editFeatureUseCase,
+      transitionFeatureLifecycleUseCase: deps.transitionFeatureLifecycleUseCase,
+      archiveFeatureUseCase: deps.archiveFeatureUseCase,
+      resolveFeatureEvidenceUseCase: deps.resolveFeatureEvidenceUseCase,
+      listFeatureOverlapsUseCase: deps.listFeatureOverlapsUseCase,
+      resolveFeatureOverlapUseCase: deps.resolveFeatureOverlapUseCase
+    });
+  }
+
+  if (
+    deps.startCapabilityAlignmentUseCase &&
+    deps.listCapabilityAlignmentRunsUseCase &&
+    deps.getCapabilityAlignmentRunUseCase &&
+    deps.listFeatureAlignmentsUseCase &&
+    deps.getFeatureAlignmentUseCase &&
+    deps.listFeatureAlignmentRevisionsUseCase &&
+    deps.reviewFeatureAlignmentUseCase &&
+    deps.listTrackerOverlapsUseCase &&
+    deps.resolveTrackerOverlapUseCase
+  ) {
+    app.register(capabilityAlignmentRoutes, {
+      startCapabilityAlignmentUseCase: deps.startCapabilityAlignmentUseCase,
+      listCapabilityAlignmentRunsUseCase: deps.listCapabilityAlignmentRunsUseCase,
+      getCapabilityAlignmentRunUseCase: deps.getCapabilityAlignmentRunUseCase,
+      listFeatureAlignmentsUseCase: deps.listFeatureAlignmentsUseCase,
+      getFeatureAlignmentUseCase: deps.getFeatureAlignmentUseCase,
+      listFeatureAlignmentRevisionsUseCase: deps.listFeatureAlignmentRevisionsUseCase,
+      reviewFeatureAlignmentUseCase: deps.reviewFeatureAlignmentUseCase,
+      listTrackerOverlapsUseCase: deps.listTrackerOverlapsUseCase,
+      resolveTrackerOverlapUseCase: deps.resolveTrackerOverlapUseCase
+    });
+  }
+
+  if (
+    deps.createBusinessGoalUseCase &&
+    deps.listBusinessGoalsUseCase &&
+    deps.updateBusinessGoalUseCase &&
+    deps.archiveBusinessGoalUseCase &&
+    deps.startFeaturePrioritizationUseCase &&
+    deps.listPriorityProposalRunsUseCase &&
+    deps.getPriorityProposalRunUseCase &&
+    deps.listFeaturePrioritiesUseCase &&
+    deps.getFeaturePriorityUseCase &&
+    deps.listFeaturePriorityRevisionsUseCase &&
+    deps.reviewFeaturePriorityUseCase &&
+    deps.overrideFeaturePriorityOrderUseCase &&
+    deps.deferFeaturePriorityUseCase &&
+    deps.getFeatureDependencyGraphUseCase &&
+    deps.manageFeatureDependencyEdgeUseCase &&
+    deps.listPriorityConflictsUseCase &&
+    deps.resolvePriorityConflictUseCase &&
+    deps.listProductDecisionProposalsUseCase &&
+    deps.recordProductFounderDecisionUseCase &&
+    deps.listProductFounderDecisionsUseCase
+  ) {
+    app.register(featurePrioritizationRoutes, {
+      createBusinessGoalUseCase: deps.createBusinessGoalUseCase,
+      listBusinessGoalsUseCase: deps.listBusinessGoalsUseCase,
+      updateBusinessGoalUseCase: deps.updateBusinessGoalUseCase,
+      archiveBusinessGoalUseCase: deps.archiveBusinessGoalUseCase,
+      startFeaturePrioritizationUseCase: deps.startFeaturePrioritizationUseCase,
+      listPriorityProposalRunsUseCase: deps.listPriorityProposalRunsUseCase,
+      getPriorityProposalRunUseCase: deps.getPriorityProposalRunUseCase,
+      listFeaturePrioritiesUseCase: deps.listFeaturePrioritiesUseCase,
+      getFeaturePriorityUseCase: deps.getFeaturePriorityUseCase,
+      listFeaturePriorityRevisionsUseCase: deps.listFeaturePriorityRevisionsUseCase,
+      reviewFeaturePriorityUseCase: deps.reviewFeaturePriorityUseCase,
+      overrideFeaturePriorityOrderUseCase: deps.overrideFeaturePriorityOrderUseCase,
+      deferFeaturePriorityUseCase: deps.deferFeaturePriorityUseCase,
+      getFeatureDependencyGraphUseCase: deps.getFeatureDependencyGraphUseCase,
+      manageFeatureDependencyEdgeUseCase: deps.manageFeatureDependencyEdgeUseCase,
+      listPriorityConflictsUseCase: deps.listPriorityConflictsUseCase,
+      resolvePriorityConflictUseCase: deps.resolvePriorityConflictUseCase,
+      listProductDecisionProposalsUseCase: deps.listProductDecisionProposalsUseCase,
+      recordProductFounderDecisionUseCase: deps.recordProductFounderDecisionUseCase,
+      listProductFounderDecisionsUseCase: deps.listProductFounderDecisionsUseCase
+    });
+  }
+
+  if (
+    deps.startRoadmapGenerationUseCase &&
+    deps.listRoadmapGenerationRunsUseCase &&
+    deps.getRoadmapGenerationRunUseCase &&
+    deps.getProductRoadmapUseCase &&
+    deps.listRoadmapRevisionsUseCase &&
+    deps.getRoadmapRevisionUseCase &&
+    deps.getRoadmapEpicGraphUseCase &&
+    deps.approveRoadmapRevisionUseCase
+  ) {
+    app.register(roadmapGenerationRoutes, {
+      startRoadmapGenerationUseCase: deps.startRoadmapGenerationUseCase,
+      listRoadmapGenerationRunsUseCase: deps.listRoadmapGenerationRunsUseCase,
+      getRoadmapGenerationRunUseCase: deps.getRoadmapGenerationRunUseCase,
+      getProductRoadmapUseCase: deps.getProductRoadmapUseCase,
+      listRoadmapRevisionsUseCase: deps.listRoadmapRevisionsUseCase,
+      getRoadmapRevisionUseCase: deps.getRoadmapRevisionUseCase,
+      getRoadmapEpicGraphUseCase: deps.getRoadmapEpicGraphUseCase,
+      approveRoadmapRevisionUseCase: deps.approveRoadmapRevisionUseCase
+    });
+  }
+
+  if (
+    deps.evaluateRoadmapStalenessUseCase &&
+    deps.editRoadmapRevisionUseCase &&
+    deps.listRoadmapApprovalAuditsUseCase &&
+    deps.selectRoadmapEpicInitiativeUseCase &&
+    deps.listRoadmapInitiativeSelectionsUseCase &&
+    deps.getInitiativeSelectionUseCase &&
+    deps.createDirectEpicInitiativeUseCase
+  ) {
+    app.register(roadmapReviewRoutes, {
+      evaluateRoadmapStalenessUseCase: deps.evaluateRoadmapStalenessUseCase,
+      editRoadmapRevisionUseCase: deps.editRoadmapRevisionUseCase,
+      listRoadmapApprovalAuditsUseCase: deps.listRoadmapApprovalAuditsUseCase,
+      selectRoadmapEpicInitiativeUseCase: deps.selectRoadmapEpicInitiativeUseCase,
+      listRoadmapInitiativeSelectionsUseCase: deps.listRoadmapInitiativeSelectionsUseCase,
+      getInitiativeSelectionUseCase: deps.getInitiativeSelectionUseCase,
+      createDirectEpicInitiativeUseCase: deps.createDirectEpicInitiativeUseCase
     });
   }
 

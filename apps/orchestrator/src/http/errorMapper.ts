@@ -38,8 +38,80 @@ import {
   JobCancelledError,
   JobRetryBudgetExhaustedError,
   InvalidJobCheckpointError,
-  InvalidJobInputManifestError
+  InvalidJobInputManifestError,
+  InvalidFeatureInventoryError,
+  FeatureLifecycleTransitionError,
+  FeatureArchivedMutationError,
+  UngroundedSourcePriorityError,
+  InvalidFeatureOverlapError,
+  FeatureEvidenceScopeError,
+  InvalidFeatureAlignmentError,
+  UngroundedAlignmentClassificationError,
+  FabricatedAbsenceClassificationError,
+  InvalidTrackerOverlapError,
+  InvalidBusinessGoalError,
+  InvalidFeaturePriorityError,
+  UnsupportedFinancialOrScheduleClaimError,
+  UnknownDependencyNodeError,
+  SelfDependencyEdgeError,
+  DuplicateDependencyEdgeError,
+  FeatureDependencyCycleError,
+  IncompatiblePriorityOverrideError,
+  InvalidDependencyEdgeError,
+  InvalidRoadmapError,
+  InvalidRoadmapTargetRepositoryError,
+  CrossRepositoryBatchViolationError,
+  DroppedAcceptedFeaturesError,
+  DuplicateRoadmapFeatureMappingError,
+  UnknownRoadmapFeatureError,
+  RoadmapApprovalBlockedError,
+  RoadmapDependencyCycleError,
+  RoadmapRevisionImmutabilityError,
+  RoadmapSequenceInversionError,
+  StaleRoadmapRevisionError,
+  RoadmapRevisionNotApprovedError,
+  RoadmapEpicNotFoundError,
+  RoadmapEpicNotExecutableError,
+  InitiativeSelectionConflictError
 } from '@solutions-studio/domain';
+import {
+  BusinessGoalNotFoundError,
+  DependencyEdgeNotFoundError,
+  FeaturePriorityNotFoundError,
+  InvalidPrioritizationRequestError,
+  MalformedPrioritizationOutputError,
+  PriorityConflictNotFoundError,
+  PriorityProposalRunNotFoundError
+} from '../application/use-cases/roadmap/FeaturePrioritizationErrors.js';
+import {
+  EmptyAcceptedFeatureInventoryError,
+  InvalidRoadmapGenerationRequestError,
+  MalformedRoadmapGenerationOutputError,
+  RoadmapConcurrencyError,
+  RoadmapGenerationRunNotFoundError,
+  RoadmapNotFoundError,
+  RoadmapRevisionNotFoundError
+} from '../application/use-cases/roadmap/RoadmapGenerationErrors.js';
+import {
+  FeatureNotFoundError,
+  FeatureRevisionNotFoundError,
+  FeatureExtractionRunNotFoundError,
+  FeatureOverlapNotFoundError,
+  FeatureInventoryConcurrencyError,
+  MalformedFeatureExtractionOutputError,
+  EmptyFeatureExtractionSourcesError,
+  FeatureExtractionLimitExceededError
+} from '../application/use-cases/roadmap/FeatureInventoryErrors.js';
+import {
+  AmbiguousAlignmentRepositorySelectionError,
+  AmbiguousFeatureAlignmentSelectorError,
+  CapabilityAlignmentConcurrencyError,
+  CapabilityAlignmentRunNotFoundError,
+  FeatureAlignmentNotFoundError,
+  InvalidCapabilityAlignmentRequestError,
+  MalformedAlignmentOutputError,
+  TrackerOverlapNotFoundError
+} from '../application/use-cases/roadmap/CapabilityAlignmentErrors.js';
 import {
   DiscoverySessionNotFoundError,
   BackgroundJobNotFoundError
@@ -1215,6 +1287,136 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     };
   }
 
+  if (
+    error instanceof FeatureNotFoundError ||
+    error instanceof FeatureRevisionNotFoundError ||
+    error instanceof FeatureExtractionRunNotFoundError ||
+    error instanceof FeatureOverlapNotFoundError
+  ) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'FEATURE_INVENTORY_NOT_FOUND',
+        message: error.message
+      }
+    };
+  }
+
+  if (
+    error instanceof FeatureInventoryConcurrencyError ||
+    error instanceof FeatureLifecycleTransitionError ||
+    error instanceof FeatureArchivedMutationError
+  ) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'FEATURE_INVENTORY_CONFLICT',
+        message: error.message
+      }
+    };
+  }
+
+  if (
+    error instanceof InvalidFeatureInventoryError ||
+    error instanceof UngroundedSourcePriorityError ||
+    error instanceof InvalidFeatureOverlapError ||
+    error instanceof FeatureEvidenceScopeError
+  ) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'INVALID_FEATURE_INVENTORY',
+        message: error.message
+      }
+    };
+  }
+
+  if (
+    error instanceof EmptyFeatureExtractionSourcesError ||
+    error instanceof FeatureExtractionLimitExceededError
+  ) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'FEATURE_EXTRACTION_UNPROCESSABLE',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof MalformedFeatureExtractionOutputError) {
+    return {
+      statusCode: 502,
+      body: {
+        code: 'MALFORMED_FEATURE_EXTRACTION_OUTPUT',
+        message: error.message
+      }
+    };
+  }
+
+  if (
+    error instanceof CapabilityAlignmentRunNotFoundError ||
+    error instanceof FeatureAlignmentNotFoundError ||
+    error instanceof TrackerOverlapNotFoundError
+  ) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'CAPABILITY_ALIGNMENT_NOT_FOUND',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof CapabilityAlignmentConcurrencyError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'CAPABILITY_ALIGNMENT_CONFLICT',
+        message: error.message
+      }
+    };
+  }
+
+  if (
+    error instanceof InvalidFeatureAlignmentError ||
+    error instanceof InvalidTrackerOverlapError ||
+    error instanceof AmbiguousFeatureAlignmentSelectorError ||
+    error instanceof AmbiguousAlignmentRepositorySelectionError ||
+    error instanceof InvalidCapabilityAlignmentRequestError
+  ) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'INVALID_CAPABILITY_ALIGNMENT',
+        message: error.message
+      }
+    };
+  }
+
+  if (
+    error instanceof UngroundedAlignmentClassificationError ||
+    error instanceof FabricatedAbsenceClassificationError
+  ) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'ALIGNMENT_UNPROCESSABLE',
+        message: error.message
+      }
+    };
+  }
+
+  if (error instanceof MalformedAlignmentOutputError) {
+    return {
+      statusCode: 502,
+      body: {
+        code: 'MALFORMED_ALIGNMENT_OUTPUT',
+        message: error.message
+      }
+    };
+  }
+
   if (error instanceof IdempotencyConflictError) {
     return {
       statusCode: 409,
@@ -1742,6 +1944,211 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
         code: 'VALIDATION_ERROR',
         message: error.message
       }
+    };
+  }
+
+  if (error instanceof BusinessGoalNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'BUSINESS_GOAL_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof FeaturePriorityNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'FEATURE_PRIORITY_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof PriorityProposalRunNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'PRIORITY_PROPOSAL_RUN_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof DependencyEdgeNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'DEPENDENCY_EDGE_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof PriorityConflictNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'PRIORITY_CONFLICT_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof FeatureDependencyCycleError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'DEPENDENCY_CYCLE_DETECTED',
+        message: error.message,
+        details: { cycles: error.cycles }
+      }
+    };
+  }
+  if (
+    error instanceof UnknownDependencyNodeError ||
+    error instanceof SelfDependencyEdgeError ||
+    error instanceof DuplicateDependencyEdgeError ||
+    error instanceof InvalidDependencyEdgeError
+  ) {
+    return {
+      statusCode: 400,
+      body: { code: 'INVALID_DEPENDENCY_GRAPH', message: error.message }
+    };
+  }
+  if (error instanceof IncompatiblePriorityOverrideError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'INCOMPATIBLE_PRIORITY_OVERRIDE',
+        message: error.message,
+        details: { constraintViolations: error.constraintViolations }
+      }
+    };
+  }
+  if (error instanceof UnsupportedFinancialOrScheduleClaimError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'UNSUPPORTED_FINANCIAL_ASSUMPTION',
+        message: error.message,
+        details: { violations: error.violations }
+      }
+    };
+  }
+  if (
+    error instanceof InvalidBusinessGoalError ||
+    error instanceof InvalidFeaturePriorityError ||
+    error instanceof InvalidPrioritizationRequestError
+  ) {
+    return {
+      statusCode: 400,
+      body: { code: 'VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof MalformedPrioritizationOutputError) {
+    return {
+      statusCode: 502,
+      body: { code: 'MALFORMED_PRIORITIZATION_OUTPUT', message: error.message }
+    };
+  }
+  if (error instanceof RoadmapNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'ROADMAP_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof RoadmapRevisionNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'ROADMAP_REVISION_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof RoadmapGenerationRunNotFoundError) {
+    return {
+      statusCode: 404,
+      body: { code: 'ROADMAP_GENERATION_RUN_NOT_FOUND', message: error.message }
+    };
+  }
+  if (error instanceof EmptyAcceptedFeatureInventoryError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EMPTY_ACCEPTED_FEATURE_INVENTORY', message: error.message }
+    };
+  }
+  if (error instanceof RoadmapApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ROADMAP_APPROVAL_BLOCKED',
+        message: error.message,
+        details: {
+          blockingConflictIds: error.blockingConflictIds,
+          nonExecutableEpicIds: error.nonExecutableEpicIds
+        }
+      }
+    };
+  }
+  if (error instanceof StaleRoadmapRevisionError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'STALE_ROADMAP_REVISION',
+        message: error.message,
+        details: { reasons: error.reasons }
+      }
+    };
+  }
+  if (error instanceof RoadmapRevisionNotApprovedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ROADMAP_REVISION_NOT_APPROVED',
+        message: error.message,
+        details: { revisionId: error.revisionId }
+      }
+    };
+  }
+  if (error instanceof RoadmapEpicNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'ROADMAP_EPIC_NOT_FOUND',
+        message: error.message,
+        details: { revisionId: error.revisionId, epicId: error.epicId }
+      }
+    };
+  }
+  if (error instanceof RoadmapEpicNotExecutableError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ROADMAP_EPIC_NOT_EXECUTABLE',
+        message: error.message,
+        details: { epicId: error.epicId, executability: error.executability }
+      }
+    };
+  }
+  if (error instanceof InitiativeSelectionConflictError) {
+    return {
+      statusCode: 409,
+      body: { code: 'INITIATIVE_SELECTION_CONFLICT', message: error.message }
+    };
+  }
+  if (error instanceof RoadmapConcurrencyError) {
+    return {
+      statusCode: 409,
+      body: { code: 'CONCURRENCY_CONFLICT', message: error.message }
+    };
+  }
+  if (error instanceof CrossRepositoryBatchViolationError) {
+    return {
+      statusCode: 409,
+      body: { code: 'CROSS_REPO_BATCH_VIOLATION', message: error.message }
+    };
+  }
+  if (
+    error instanceof InvalidRoadmapError ||
+    error instanceof InvalidRoadmapTargetRepositoryError ||
+    error instanceof DroppedAcceptedFeaturesError ||
+    error instanceof DuplicateRoadmapFeatureMappingError ||
+    error instanceof UnknownRoadmapFeatureError ||
+    error instanceof RoadmapDependencyCycleError ||
+    error instanceof RoadmapSequenceInversionError ||
+    error instanceof RoadmapRevisionImmutabilityError ||
+    error instanceof InvalidRoadmapGenerationRequestError
+  ) {
+    return {
+      statusCode: 400,
+      body: { code: 'INVALID_ROADMAP', message: error.message }
+    };
+  }
+  if (error instanceof MalformedRoadmapGenerationOutputError) {
+    return {
+      statusCode: 502,
+      body: { code: 'MALFORMED_ROADMAP_GENERATION_OUTPUT', message: error.message }
     };
   }
 
