@@ -2,6 +2,9 @@ import type {
   ActorId,
   BackgroundJob,
   BackgroundJobId,
+  ConfirmedDesignObservation,
+  EpicBehavioralSpecRevision,
+  EpicBehavioralSpecRevisionId,
   EpicCompilationCandidate,
   EpicCompilationCandidateId,
   EpicCompilationInputManifest,
@@ -16,7 +19,8 @@ import type {
   JobAttemptId,
   JobInputManifest,
   JobResultReference,
-  ProductId
+  ProductId,
+  RequirementsBaselineId
 } from '@solutions-studio/domain';
 
 export interface CreateEpicCompilationCandidateAndJobInput {
@@ -160,4 +164,48 @@ export interface IEpicCompilationRepository {
     readonly readiness?: EpicCompilationReadinessReport;
     readonly now: Instant;
   }): Promise<EpicCompilationCandidate>;
+
+  updateCandidateBaselinePin(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly approvedBaselineId: RequirementsBaselineId;
+    readonly approvedBaselineDigest: string;
+    readonly now: Instant;
+  }): Promise<EpicCompilationCandidate>;
+
+  createBehavioralSpecRevision(
+    revision: EpicBehavioralSpecRevision
+  ): Promise<EpicBehavioralSpecRevision>;
+
+  getLatestBehavioralSpecRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicBehavioralSpecRevision | undefined>;
+
+  getBehavioralSpecRevision(
+    revisionId: EpicBehavioralSpecRevisionId,
+    productId: ProductId
+  ): Promise<EpicBehavioralSpecRevision | undefined>;
+
+  listBehavioralSpecRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicBehavioralSpecRevision[]>;
+
+  approveBehavioralSpecRevision(input: {
+    readonly revisionId: EpicBehavioralSpecRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicBehavioralSpecRevision;
+  }): Promise<EpicBehavioralSpecRevision>;
+
+  upsertCandidateConfirmedDesignObservations(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly observations: readonly ConfirmedDesignObservation[];
+  }): Promise<void>;
+
+  listCandidateConfirmedDesignObservations(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly ConfirmedDesignObservation[]>;
 }

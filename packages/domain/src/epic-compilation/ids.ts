@@ -6,6 +6,12 @@ export type EpicCompilationCandidateId = string & {
 export type EpicCompilationStageOutputId = string & {
   readonly __brand: 'EpicCompilationStageOutputId';
 };
+export type EpicBehavioralSpecId = string & {
+  readonly __brand: 'EpicBehavioralSpecId';
+};
+export type EpicBehavioralSpecRevisionId = string & {
+  readonly __brand: 'EpicBehavioralSpecRevisionId';
+};
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -33,4 +39,15 @@ export function createEpicCompilationStageOutputId(value: string): EpicCompilati
     value,
     'EpicCompilationStageOutputId'
   ) as EpicCompilationStageOutputId;
+}
+
+export function createEpicBehavioralSpecId(value: string): EpicBehavioralSpecId {
+  return assertValidEpicCompilationId(value, 'EpicBehavioralSpecId') as EpicBehavioralSpecId;
+}
+
+export function createEpicBehavioralSpecRevisionId(value: string): EpicBehavioralSpecRevisionId {
+  return assertValidEpicCompilationId(
+    value,
+    'EpicBehavioralSpecRevisionId'
+  ) as EpicBehavioralSpecRevisionId;
 }

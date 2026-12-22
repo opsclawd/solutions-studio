@@ -19,11 +19,17 @@ import {
   type RegisteredRepositoryId,
   type RequirementsBaselineId
 } from '@solutions-studio/domain';
+import type { IBackgroundJobRepository } from '../../ports/persistence/IBackgroundJobRepository.js';
+import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
 import type { GetEngineeringHandoffBundleUseCase } from '../GetEngineeringHandoffBundleUseCase.js';
 import { UnknownDesignArtifactRevisionError } from '../product/DesignArtifactErrors.js';
 import { UnknownRepositoryError } from '../product/RepositoryErrors.js';
 import { UnknownRequirementsBaselineError } from '../ReconciliationErrors.js';
+import {
+  evaluateBehavioralSpecLiveReports,
+  loadBehavioralSpecLiveInputs
+} from './resolveBehavioralSpecLiveState.js';
 
 export async function resolveExecutionTarget(input: {
   readonly requirementsRepo: IRequirementsRepository;
@@ -236,6 +242,8 @@ export async function resolveDesignBranchConfig(input: {
 export async function evaluateLiveCandidateReadiness(input: {
   readonly candidate: EpicCompilationCandidate;
   readonly requirementsRepo: IRequirementsRepository;
+  readonly epicCompilationRepo?: IEpicCompilationRepository;
+  readonly jobRepo?: IBackgroundJobRepository;
   readonly getEngineeringHandoffBundleUseCase?: GetEngineeringHandoffBundleUseCase;
   readonly now: Instant;
 }): Promise<EpicCompilationReadinessReport> {
@@ -369,6 +377,60 @@ export async function evaluateLiveCandidateReadiness(input: {
     }
   }
 
+  let behavioralSpecState:
+    | {
+        readonly exists: boolean;
+        readonly isApproved: boolean;
+        readonly isStale: boolean;
+        readonly staleReasons?: readonly string[];
+        readonly openFindingsCount?: number;
+        readonly unacceptedAssumptionsCount?: number;
+        readonly readinessBlockerMessages?: readonly string[];
+      }
+    | undefined;
+
+  if (input.epicCompilationRepo) {
+    const latestSpec = await input.epicCompilationRepo.getLatestBehavioralSpecRevision(
+      candidate.id,
+      candidate.productId
+    );
+    if (latestSpec) {
+      const liveSpecInputs = await loadBehavioralSpecLiveInputs({
+        candidate,
+        requirementsRepo,
+        ...(input.jobRepo ? { jobRepo: input.jobRepo } : {}),
+        epicCompilationRepo: input.epicCompilationRepo
+      });
+      const reports = evaluateBehavioralSpecLiveReports({
+        spec: latestSpec,
+        live: liveSpecInputs
+      });
+      if (
+        liveBaselineState &&
+        latestSpec.status === 'APPROVED' &&
+        latestSpec.baselineResolution.mode === 'successor-frozen' &&
+        latestSpec.baselineResolution.pinnedBaselineId &&
+        liveSpecInputs.latestBaseline?.id === latestSpec.baselineResolution.pinnedBaselineId
+      ) {
+        liveBaselineState = {
+          ...liveBaselineState,
+          hasNewerBaseline: false
+        };
+      }
+      behavioralSpecState = {
+        exists: true,
+        isApproved: latestSpec.status === 'APPROVED' && !reports.staleness.isStale,
+        isStale: reports.staleness.isStale,
+        staleReasons: reports.staleness.reasons.map((r) => r.message),
+        openFindingsCount: liveSpecInputs.findings.filter(isBlockingCandidateFinding).length,
+        unacceptedAssumptionsCount: latestSpec.assumptions.filter(
+          (a) => a.status !== 'accepted-by-founder'
+        ).length,
+        readinessBlockerMessages: reports.readiness.blockers.map((b) => b.message)
+      };
+    }
+  }
+
   return evaluateEpicCompilationReadiness({
     inputManifest: manifest,
     stages: candidate.stages,
@@ -377,6 +439,7 @@ export async function evaluateLiveCandidateReadiness(input: {
     ...(liveRepositoryState ? { liveRepositoryState } : {}),
     ...(staleDesignRevisionIds.length > 0 ? { staleDesignRevisionIds } : {}),
     ...(handoffBundleCheck ? { handoffBundleCheck } : {}),
+    ...(behavioralSpecState ? { behavioralSpecState } : {}),
     evaluatedAt: input.now
   });
 }

@@ -3,7 +3,10 @@ import {
   ActiveEpicCompilationJobExistsError,
   canResumeJob,
   computeCandidateDigest,
+  createEpicCompilationInputManifest,
   createEpicCompilationStageOutputId,
+  EpicBehavioralSpecApprovalBlockedError,
+  EpicBehavioralSpecNotFoundError,
   EpicCompilationCandidateNotFoundError,
   IdempotencyConflictError,
   InvalidJobStateTransitionError,
@@ -13,6 +16,9 @@ import {
   StaleJobAttemptError,
   type BackgroundJob,
   type BackgroundJobId,
+  type ConfirmedDesignObservation,
+  type EpicBehavioralSpecRevision,
+  type EpicBehavioralSpecRevisionId,
   type EpicCompilationCandidate,
   type EpicCompilationCandidateId,
   type EpicCompilationLifecycleStatus,
@@ -23,7 +29,8 @@ import {
   type Instant,
   type JobAttemptId,
   type JobResultReference,
-  type ProductId
+  type ProductId,
+  type RequirementsBaselineId
 } from '@solutions-studio/domain';
 import {
   BackgroundJobNotFoundError,
@@ -779,5 +786,243 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
       });
       return this.updateCandidateRow(client, next);
     });
+  }
+
+  async updateCandidateBaselinePin(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly approvedBaselineId: RequirementsBaselineId;
+    readonly approvedBaselineDigest: string;
+    readonly now: Instant;
+  }): Promise<EpicCompilationCandidate> {
+    return this.db.transaction(async (client) => {
+      const res = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_compilation_candidates
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [input.candidateId, input.productId]
+      );
+      if (res.rows.length === 0) {
+        throw new EpicCompilationCandidateNotFoundError(input.candidateId, input.productId);
+      }
+      const current = parsePayload<EpicCompilationCandidate>(res.rows[0].payload_json);
+      const nextManifest = createEpicCompilationInputManifest({
+        ...current.inputManifest,
+        approvedBaselineId: input.approvedBaselineId,
+        approvedBaselineDigest: input.approvedBaselineDigest
+      });
+      const candidateDigest = computeCandidateDigest({
+        inputManifest: nextManifest,
+        stages: current.stages,
+        readiness: current.readiness
+      });
+      const next: EpicCompilationCandidate = Object.freeze({
+        ...current,
+        inputManifest: nextManifest,
+        candidateDigest,
+        updatedAt: input.now,
+        version: current.version + 1
+      });
+      return this.updateCandidateRow(client, next);
+    });
+  }
+
+  async createBehavioralSpecRevision(
+    revision: EpicBehavioralSpecRevision
+  ): Promise<EpicBehavioralSpecRevision> {
+    return this.db.transaction(async (client) => {
+      if (revision.supersedesRevisionId) {
+        const prevRes = await client.query<PayloadRow>(
+          `SELECT payload_json FROM epic_behavioral_spec_revisions
+           WHERE id = $1 AND product_id = $2
+           FOR UPDATE`,
+          [revision.supersedesRevisionId, revision.productId]
+        );
+        if (prevRes.rows.length > 0) {
+          const prev = parsePayload<EpicBehavioralSpecRevision>(prevRes.rows[0].payload_json);
+          const superseded: EpicBehavioralSpecRevision = Object.freeze({
+            ...prev,
+            status: 'SUPERSEDED',
+            authorityClassification: 'superseded-specification',
+            updatedAt: revision.createdAt
+          });
+          await client.query(
+            `UPDATE epic_behavioral_spec_revisions
+             SET status = $1,
+                 authority_classification = $2,
+                 updated_at = $3,
+                 payload_json = $4::jsonb
+             WHERE id = $5 AND product_id = $6`,
+            [
+              superseded.status,
+              superseded.authorityClassification,
+              superseded.updatedAt,
+              JSON.stringify(superseded),
+              superseded.id,
+              superseded.productId
+            ]
+          );
+        }
+      }
+
+      await client.query(
+        `INSERT INTO epic_behavioral_spec_revisions (
+           id, spec_id, product_id, initiative_id, candidate_id, revision_number,
+           supersedes_revision_id, status, authority_classification, planning_mode,
+           ui_applicability, spec_input_digest, spec_content_digest,
+           created_by, created_at, updated_at, payload_json
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10,
+           $11, $12, $13,
+           $14, $15, $16, $17::jsonb
+         )`,
+        [
+          revision.id,
+          revision.specId,
+          revision.productId,
+          revision.initiativeId,
+          revision.candidateId,
+          revision.revisionNumber,
+          revision.supersedesRevisionId ?? null,
+          revision.status,
+          revision.authorityClassification,
+          revision.planningMode,
+          revision.uiContext.uiApplicability,
+          revision.specInputDigest,
+          revision.specContentDigest,
+          revision.createdBy,
+          revision.createdAt,
+          revision.updatedAt,
+          JSON.stringify(revision)
+        ]
+      );
+      return revision;
+    });
+  }
+
+  async getLatestBehavioralSpecRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicBehavioralSpecRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_behavioral_spec_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC
+       LIMIT 1`,
+      [candidateId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicBehavioralSpecRevision>(res.rows[0].payload_json);
+  }
+
+  async getBehavioralSpecRevision(
+    revisionId: EpicBehavioralSpecRevisionId,
+    productId: ProductId
+  ): Promise<EpicBehavioralSpecRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_behavioral_spec_revisions
+       WHERE id = $1 AND product_id = $2`,
+      [revisionId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicBehavioralSpecRevision>(res.rows[0].payload_json);
+  }
+
+  async listBehavioralSpecRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicBehavioralSpecRevision[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_behavioral_spec_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicBehavioralSpecRevision>(r.payload_json));
+  }
+
+  async approveBehavioralSpecRevision(input: {
+    readonly revisionId: EpicBehavioralSpecRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicBehavioralSpecRevision;
+  }): Promise<EpicBehavioralSpecRevision> {
+    return this.db.transaction(async (client) => {
+      const res = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_behavioral_spec_revisions
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [input.revisionId, input.productId]
+      );
+      if (res.rows.length === 0) {
+        throw new EpicBehavioralSpecNotFoundError(input.revisionId, input.productId);
+      }
+      const current = parsePayload<EpicBehavioralSpecRevision>(res.rows[0].payload_json);
+      if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
+        throw new EpicBehavioralSpecApprovalBlockedError(input.revisionId, [
+          `Specification revision in status '${current.status}' cannot be approved`
+        ]);
+      }
+      await client.query(
+        `UPDATE epic_behavioral_spec_revisions
+         SET status = $1,
+             authority_classification = $2,
+             spec_content_digest = $3,
+             updated_at = $4,
+             payload_json = $5::jsonb
+         WHERE id = $6 AND product_id = $7`,
+        [
+          input.updatedRevision.status,
+          input.updatedRevision.authorityClassification,
+          input.updatedRevision.specContentDigest,
+          input.updatedRevision.updatedAt,
+          JSON.stringify(input.updatedRevision),
+          input.revisionId,
+          input.productId
+        ]
+      );
+      return input.updatedRevision;
+    });
+  }
+
+  async upsertCandidateConfirmedDesignObservations(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly observations: readonly ConfirmedDesignObservation[];
+  }): Promise<void> {
+    if (input.observations.length === 0) return;
+    await this.db.transaction(async (client) => {
+      for (const obs of input.observations) {
+        await client.query(
+          `INSERT INTO epic_candidate_confirmed_observations (
+             candidate_id, observation_id, product_id, confirmed_at, payload_json
+           ) VALUES ($1, $2, $3, $4, $5::jsonb)
+           ON CONFLICT (candidate_id, observation_id)
+           DO UPDATE SET
+             confirmed_at = EXCLUDED.confirmed_at,
+             payload_json = EXCLUDED.payload_json`,
+          [
+            input.candidateId,
+            obs.observationId,
+            input.productId,
+            obs.confirmedAt,
+            JSON.stringify(obs)
+          ]
+        );
+      }
+    });
+  }
+
+  async listCandidateConfirmedDesignObservations(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly ConfirmedDesignObservation[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_candidate_confirmed_observations
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY confirmed_at ASC, observation_id ASC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<ConfirmedDesignObservation>(r.payload_json));
   }
 }

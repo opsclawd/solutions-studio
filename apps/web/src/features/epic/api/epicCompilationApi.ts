@@ -1,6 +1,11 @@
 import type {
+  ApproveEpicBehavioralSpecRequestDto,
+  ApproveEpicBehavioralSpecResponseDto,
   CancelEpicCompilationRequestDto,
+  CompileEpicBehavioralSpecRequestDto,
+  CompileEpicBehavioralSpecResponseDto,
   EpicCompilationCandidateDetailResponseDto,
+  GetEpicBehavioralSpecResponseDto,
   ListEpicCompilationCandidatesResponseDto,
   RefreshAndResumeEpicCompilationRequestDto,
   RetryEpicCompilationRequestDto,
@@ -91,6 +96,53 @@ export async function retryEpicCompilation(
 ): Promise<{ readonly candidate: EpicCompilationCandidateDetailResponseDto['candidate'] }> {
   return apiClient(
     `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/retry`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function getEpicBehavioralSpec(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<GetEpicBehavioralSpecResponseDto> {
+  return apiClient<GetEpicBehavioralSpecResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/behavioral-spec`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function compileEpicBehavioralSpec(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: CompileEpicBehavioralSpecRequestDto = {}
+): Promise<CompileEpicBehavioralSpecResponseDto> {
+  return apiClient<CompileEpicBehavioralSpecResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/behavioral-spec/compile`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function approveEpicBehavioralSpec(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  revisionId: string,
+  input: ApproveEpicBehavioralSpecRequestDto
+): Promise<ApproveEpicBehavioralSpecResponseDto> {
+  return apiClient<ApproveEpicBehavioralSpecResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/behavioral-spec/revisions/${encodeURIComponent(revisionId)}/approve`,
     {
       method: 'POST',
       body: JSON.stringify(input),

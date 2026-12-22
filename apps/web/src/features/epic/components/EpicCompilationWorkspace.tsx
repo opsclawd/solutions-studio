@@ -15,6 +15,7 @@ import {
   retryEpicCompilation,
   startEpicCompilation
 } from '../api/epicCompilationApi';
+import { BehavioralSpecPanel } from './BehavioralSpecPanel';
 
 export interface EpicCompilationWorkspaceProps {
   readonly productId?: string;
@@ -420,6 +421,18 @@ export function EpicCompilationWorkspace({
                 ))}
               </div>
             </div>
+
+            {productId && initiativeId && (
+              <BehavioralSpecPanel
+                productId={productId}
+                initiativeId={initiativeId}
+                candidateId={detail.candidate.id}
+                latestSpec={detail.latestBehavioralSpec}
+                readiness={detail.behavioralSpecReadiness}
+                staleness={detail.behavioralSpecStaleness}
+                onUpdated={() => refreshList(detail.candidate.id)}
+              />
+            )}
           </section>
         )}
 

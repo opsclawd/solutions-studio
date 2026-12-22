@@ -1,7 +1,32 @@
 import type { z } from 'zod';
 import type {
+  ApproveEpicBehavioralSpecRequestDtoSchema,
+  ApproveEpicBehavioralSpecResponseDtoSchema,
   ArchitecturePolicyRefDtoSchema,
+  AssumptionStatusSchema,
+  BaselineResolutionModeSchema,
+  BehavioralSpecApprovalRecordDtoSchema,
+  BehavioralSpecAssumptionDtoSchema,
+  BehavioralSpecAuthorityClassificationSchema,
+  BehavioralSpecBaselineResolutionDtoSchema,
+  BehavioralSpecPinnedInputsDtoSchema,
+  BehavioralSpecPlanningModeSchema,
+  BehavioralSpecReadinessBlockerCodeSchema,
+  BehavioralSpecReadinessBlockerDtoSchema,
+  BehavioralSpecSectionDtoSchema,
+  BehavioralSpecSectionKeySchema,
+  BehavioralSpecStalenessReasonDtoSchema,
+  BehavioralSpecStatusSchema,
+  BehavioralSpecTargetContextDtoSchema,
+  BehavioralSpecUiContextDtoSchema,
+  BehaviorChangeKindSchema,
   CancelEpicCompilationRequestDtoSchema,
+  ClauseAuthorityStatusSchema,
+  CompileEpicBehavioralSpecRequestDtoSchema,
+  CompileEpicBehavioralSpecResponseDtoSchema,
+  EpicBehavioralSpecReadinessReportDtoSchema,
+  EpicBehavioralSpecRevisionDtoSchema,
+  EpicBehavioralSpecStalenessReportDtoSchema,
   EpicCompilationApprovalStatusSchema,
   EpicCompilationBlockerCodeSchema,
   EpicCompilationCandidateDetailResponseDtoSchema,
@@ -17,14 +42,21 @@ import type {
   EpicCompilationTargetDtoSchema,
   EpicDesignBranchConfigDtoSchema,
   EpicDesignBranchModeSchema,
+  GetEpicBehavioralSpecResponseDtoSchema,
   GreenfieldSeedEvidenceRefDtoSchema,
   ListEpicCompilationCandidatesResponseDtoSchema,
+  NormativeSpecClauseDtoSchema,
   PinnedDecisionRevisionRefDtoSchema,
   PinnedSourceRevisionRefDtoSchema,
   RefreshAndResumeEpicCompilationRequestDtoSchema,
   RetryEpicCompilationRequestDtoSchema,
+  SpecDesignEvidenceRefDtoSchema,
+  SpecObservedRepoRefDtoSchema,
+  SpecUiBehavioralGapDtoSchema,
+  SpecUiInteractionDtoSchema,
   StartEpicCompilationRequestDtoSchema,
-  StartEpicCompilationResponseDtoSchema
+  StartEpicCompilationResponseDtoSchema,
+  UiBehavioralGapKindSchema
 } from './schemas.js';
 
 export type EpicCompilationStageKeyDto = z.infer<typeof EpicCompilationStageKeySchema>;
@@ -65,4 +97,61 @@ export type ListEpicCompilationCandidatesResponseDto = z.infer<
 >;
 export type EpicCompilationCandidateDetailResponseDto = z.infer<
   typeof EpicCompilationCandidateDetailResponseDtoSchema
+>;
+
+export type BehavioralSpecSectionKeyDto = z.infer<typeof BehavioralSpecSectionKeySchema>;
+export type BehavioralSpecStatusDto = z.infer<typeof BehavioralSpecStatusSchema>;
+export type BehavioralSpecAuthorityClassificationDto = z.infer<
+  typeof BehavioralSpecAuthorityClassificationSchema
+>;
+export type BehavioralSpecPlanningModeDto = z.infer<typeof BehavioralSpecPlanningModeSchema>;
+export type BehaviorChangeKindDto = z.infer<typeof BehaviorChangeKindSchema>;
+export type ClauseAuthorityStatusDto = z.infer<typeof ClauseAuthorityStatusSchema>;
+export type UiBehavioralGapKindDto = z.infer<typeof UiBehavioralGapKindSchema>;
+export type AssumptionStatusDto = z.infer<typeof AssumptionStatusSchema>;
+export type BaselineResolutionModeDto = z.infer<typeof BaselineResolutionModeSchema>;
+export type BehavioralSpecReadinessBlockerCodeDto = z.infer<
+  typeof BehavioralSpecReadinessBlockerCodeSchema
+>;
+export type SpecObservedRepoRefDto = z.infer<typeof SpecObservedRepoRefDtoSchema>;
+export type SpecDesignEvidenceRefDto = z.infer<typeof SpecDesignEvidenceRefDtoSchema>;
+export type NormativeSpecClauseDto = z.infer<typeof NormativeSpecClauseDtoSchema>;
+export type BehavioralSpecSectionDto = z.infer<typeof BehavioralSpecSectionDtoSchema>;
+export type SpecUiInteractionDto = z.infer<typeof SpecUiInteractionDtoSchema>;
+export type SpecUiBehavioralGapDto = z.infer<typeof SpecUiBehavioralGapDtoSchema>;
+export type BehavioralSpecUiContextDto = z.infer<typeof BehavioralSpecUiContextDtoSchema>;
+export type BehavioralSpecAssumptionDto = z.infer<typeof BehavioralSpecAssumptionDtoSchema>;
+export type BehavioralSpecBaselineResolutionDto = z.infer<
+  typeof BehavioralSpecBaselineResolutionDtoSchema
+>;
+export type BehavioralSpecTargetContextDto = z.infer<typeof BehavioralSpecTargetContextDtoSchema>;
+export type BehavioralSpecPinnedInputsDto = z.infer<typeof BehavioralSpecPinnedInputsDtoSchema>;
+export type BehavioralSpecApprovalRecordDto = z.infer<typeof BehavioralSpecApprovalRecordDtoSchema>;
+export type EpicBehavioralSpecRevisionDto = z.infer<typeof EpicBehavioralSpecRevisionDtoSchema>;
+export type BehavioralSpecReadinessBlockerDto = z.infer<
+  typeof BehavioralSpecReadinessBlockerDtoSchema
+>;
+export type EpicBehavioralSpecReadinessReportDto = z.infer<
+  typeof EpicBehavioralSpecReadinessReportDtoSchema
+>;
+export type BehavioralSpecStalenessReasonDto = z.infer<
+  typeof BehavioralSpecStalenessReasonDtoSchema
+>;
+export type EpicBehavioralSpecStalenessReportDto = z.infer<
+  typeof EpicBehavioralSpecStalenessReportDtoSchema
+>;
+export type CompileEpicBehavioralSpecRequestDto = z.infer<
+  typeof CompileEpicBehavioralSpecRequestDtoSchema
+>;
+export type CompileEpicBehavioralSpecResponseDto = z.infer<
+  typeof CompileEpicBehavioralSpecResponseDtoSchema
+>;
+export type ApproveEpicBehavioralSpecRequestDto = z.infer<
+  typeof ApproveEpicBehavioralSpecRequestDtoSchema
+>;
+export type ApproveEpicBehavioralSpecResponseDto = z.infer<
+  typeof ApproveEpicBehavioralSpecResponseDtoSchema
+>;
+export type GetEpicBehavioralSpecResponseDto = z.infer<
+  typeof GetEpicBehavioralSpecResponseDtoSchema
 >;

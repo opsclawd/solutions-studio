@@ -24,7 +24,11 @@ export const EPIC_COMPILATION_BLOCKER_CODES = [
   'WAITING_FOR_DECISION',
   'WAITING_FOR_BOOTSTRAP_EVIDENCE',
   'INCOMPLETE_STAGES',
-  'HANDOFF_BUNDLE_NOT_READY'
+  'HANDOFF_BUNDLE_NOT_READY',
+  'BEHAVIORAL_SPEC_UNRESOLVED_FINDINGS',
+  'BEHAVIORAL_SPEC_UNACCEPTED_ASSUMPTIONS',
+  'BEHAVIORAL_SPEC_STALE',
+  'BEHAVIORAL_SPEC_NOT_APPROVED'
 ] as const;
 export type EpicCompilationBlockerCode = (typeof EPIC_COMPILATION_BLOCKER_CODES)[number];
 
@@ -63,6 +67,15 @@ export interface EvaluateEpicCompilationReadinessInput {
   readonly handoffBundleCheck?: {
     readonly isHandoffReady: boolean;
     readonly reason?: string;
+  };
+  readonly behavioralSpecState?: {
+    readonly exists: boolean;
+    readonly isApproved: boolean;
+    readonly isStale: boolean;
+    readonly staleReasons?: readonly string[];
+    readonly openFindingsCount?: number;
+    readonly unacceptedAssumptionsCount?: number;
+    readonly readinessBlockerMessages?: readonly string[];
   };
   readonly evaluatedAt: Instant;
 }
@@ -262,6 +275,52 @@ export function evaluateEpicCompilationReadiness(
           'Engineering handoff bundle deterministic readiness checks failed'
       })
     );
+  }
+
+  // 7. Behavioral specification readiness & staleness
+  if (input.behavioralSpecState) {
+    const specState = input.behavioralSpecState;
+    if (specState.isStale) {
+      blockers.push(
+        Object.freeze({
+          code: 'BEHAVIORAL_SPEC_STALE',
+          message:
+            specState.staleReasons && specState.staleReasons.length > 0
+              ? `Epic behavioral specification is stale: ${specState.staleReasons.join('; ')}`
+              : 'Epic behavioral specification is stale and requires recompilation'
+        })
+      );
+    }
+    if ((specState.openFindingsCount ?? 0) > 0) {
+      blockers.push(
+        Object.freeze({
+          code: 'BEHAVIORAL_SPEC_UNRESOLVED_FINDINGS',
+          message: `Epic behavioral specification has ${specState.openFindingsCount} unresolved material finding(s)`
+        })
+      );
+    }
+    if ((specState.unacceptedAssumptionsCount ?? 0) > 0) {
+      blockers.push(
+        Object.freeze({
+          code: 'BEHAVIORAL_SPEC_UNACCEPTED_ASSUMPTIONS',
+          message: `Epic behavioral specification has ${specState.unacceptedAssumptionsCount} unaccepted assumption(s)`
+        })
+      );
+    }
+    if (!specState.exists || !specState.isApproved) {
+      const detail =
+        specState.readinessBlockerMessages && specState.readinessBlockerMessages.length > 0
+          ? `: ${specState.readinessBlockerMessages.join('; ')}`
+          : '';
+      blockers.push(
+        Object.freeze({
+          code: 'BEHAVIORAL_SPEC_NOT_APPROVED',
+          message: !specState.exists
+            ? 'Epic behavioral specification has not been compiled'
+            : `Epic behavioral specification is not approved${detail}`
+        })
+      );
+    }
   }
 
   for (const b of blockers) {
