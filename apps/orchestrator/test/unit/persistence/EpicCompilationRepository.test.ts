@@ -5,24 +5,34 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   BEHAVIORAL_SPEC_SECTION_KEYS,
   BEHAVIORAL_SPEC_SECTION_TITLES,
+  computeSelectiveStageInvalidation,
   createBackgroundJob,
+  createEpicArchitectureFoundationId,
+  createEpicArchitectureFoundationRevision,
+  createEpicArchitectureFoundationRevisionId,
   createEpicBehavioralSpecRevision,
   createEpicCompilationCandidate,
   createEpicCompilationInputManifest,
   createEpicCompilationTarget,
+  createGreenfieldSeedEvidence,
+  createGreenfieldSeedEvidenceId,
   createInitiative,
   createInitiativeId,
   createInstant,
   createJobInputManifest,
   createProduct,
   createProductId,
+  createVerifiedGreenfieldSeedEvidenceRef,
   evaluateEpicCompilationReadiness,
   type BehavioralSpecSection,
+  type EpicArchitectureFoundationRevision,
   type EpicBehavioralSpecRevision,
   type ProductId
 } from '@solutions-studio/domain';
 import { PGliteDatabaseClient } from '../../../src/infrastructure/persistence/postgres/PGliteDatabaseClient.js';
 import { InMemoryObjectStore } from '../../../src/infrastructure/persistence/object-store/InMemoryObjectStore.js';
+import { BackupService } from '../../../src/infrastructure/persistence/backup/BackupService.js';
+import { RestoreService } from '../../../src/infrastructure/persistence/backup/RestoreService.js';
 import { PostgresBackgroundJobRepository } from '../../../src/infrastructure/persistence/postgres/PostgresBackgroundJobRepository.js';
 import { PostgresEpicCompilationRepository } from '../../../src/infrastructure/persistence/postgres/PostgresEpicCompilationRepository.js';
 import { PostgresRequirementsRepository } from '../../../src/infrastructure/persistence/postgres/PostgresRequirementsRepository.js';
@@ -325,5 +335,548 @@ describe('EpicCompilationRepository behavioral spec persistence contract', () =>
     const jobRepo = new FilesystemBackgroundJobRepository(tmpDir);
     const repo = new FilesystemEpicCompilationRepository(tmpDir, jobRepo);
     await runContractTests(repo);
+  });
+
+  function makeFoundationRevision(
+    id: string,
+    revisionNumber: number,
+    supersedesRevisionId?: string
+  ): EpicArchitectureFoundationRevision {
+    return createEpicArchitectureFoundationRevision({
+      id: createEpicArchitectureFoundationRevisionId(id),
+      foundationId: createEpicArchitectureFoundationId('eaf-1'),
+      productId: 'prod-1',
+      initiativeId: 'init-1',
+      candidateId: 'cand-1',
+      revisionNumber,
+      ...(supersedesRevisionId
+        ? { supersedesRevisionId: createEpicArchitectureFoundationRevisionId(supersedesRevisionId) }
+        : {}),
+      status: 'READY_FOR_APPROVAL',
+      authorityClassification: 'proposed-foundation',
+      planningMode: 'greenfield-foundation',
+      modelingProfile: 'pragmatic-ddd-clean-architecture',
+      pinnedInputs: {
+        policyId: 'pol-1',
+        policyRevisionId: 'polrev-1',
+        policyRevisionNumber: 1,
+        policyDigest: SHA256_A,
+        effectivePolicyDigest: SHA256_B,
+        policyProfileKind: 'clean-architecture-pragmatic-ddd-modular-monolith',
+        appliedExceptionRefs: [],
+        approvedBaselineId: 'base-1' as never,
+        approvedBaselineDigest: SHA256_A,
+        pinnedSourceRevisions: [],
+        pinnedDecisionRevisions: [],
+        targetContext: {
+          targetMode: 'greenfield-planning-only',
+          targetStatus: 'prospective-unseeded',
+          architectureOrigin: 'greenfield',
+          prospectiveRepositorySlug: 'repo-green',
+          repoEvidenceState: 'declared-unseeded-empty'
+        }
+      },
+      rationaleSummary: 'Modular monolith for core billing.',
+      modelingSizingRationale: 'Pragmatic DDD fits multi-invariant billing.',
+      technologyChoices: [
+        {
+          choiceKey: 'lang-ts',
+          category: 'language',
+          selection: 'TypeScript',
+          rationale: 'Policy default',
+          materiality: 'advisory',
+          alignedWithPolicy: true,
+          requiresFounderApproval: false,
+          policyRuleKeys: ['dependency-direction']
+        }
+      ],
+      ubiquitousLanguage: [
+        {
+          term: 'Invoice',
+          definition: 'Billing document.',
+          contextKey: 'billing',
+          requirementRevisionIds: ['reqrev-1' as never]
+        }
+      ],
+      boundedContexts: [
+        {
+          contextKey: 'billing',
+          name: 'Billing',
+          responsibility: 'Manages invoices.',
+          ownership: 'Core',
+          requirementRevisionIds: ['reqrev-1' as never]
+        }
+      ],
+      interactionContracts: [],
+      domainModel: {
+        modelingStyle: 'pragmatic-ddd',
+        entities: [
+          {
+            name: 'Invoice',
+            contextKey: 'billing',
+            responsibility: 'Tracks invoice state.',
+            keyAttributes: ['id', 'status'],
+            requirementRevisionIds: ['reqrev-1' as never]
+          }
+        ],
+        valueObjects: [],
+        aggregates: [],
+        invariants: [
+          {
+            invariantId: 'inv-1',
+            contextKey: 'billing',
+            statement: 'Paid invoice cannot revert to draft.',
+            enforcementPoint: 'Invoice',
+            testableCondition: 'Throws DomainError.',
+            requirementRevisionIds: ['reqrev-1' as never]
+          }
+        ],
+        ownershipAndTransactionBoundaries: []
+      },
+      layerArchitecture: {
+        layers: [
+          {
+            layer: 'domain',
+            responsibilities: ['Pure domain logic'],
+            allowedDependencies: [],
+            forbiddenDependencies: ['infrastructure', 'presentation']
+          }
+        ],
+        applicationPorts: [],
+        compositionRoots: [],
+        packageModuleDirection: {
+          allowedDirections: ['presentation -> application -> domain'],
+          forbiddenDirections: ['domain -> infrastructure']
+        },
+        dependencyRestrictions: [
+          {
+            restrictionKey: 'domain-purity',
+            rule: 'Domain has no infrastructure imports.',
+            policyRuleKeys: ['dependency-direction'],
+            deterministicCheckable: true
+          }
+        ]
+      },
+      testStrategy: {
+        unit: ['Domain invariant tests'],
+        contract: ['Repository contract tests'],
+        integration: ['API tests'],
+        boundaryCheck: ['dependency-cruiser'],
+        adversarialAndRegression: ['Invalid state tests']
+      },
+      adrDrafts: [
+        {
+          adrKey: 'ADR-001',
+          title: 'Adopt modular monolith',
+          status: 'proposed',
+          context: 'Single deployable.',
+          decision: 'Modular monolith.',
+          consequences: ['Simple ops'],
+          materiality: 'material',
+          policyRuleKeys: ['dependency-direction'],
+          requirementRevisionIds: ['reqrev-1' as never],
+          requiresFounderApproval: true
+        }
+      ],
+      bootstrapSpecification: {
+        applicable: true,
+        onboardingGuideReference: 'docs/onboarding-a-repository.md',
+        planningOnlyDisclaimer: 'PLANNING-ONLY — NOT EXECUTION-READY',
+        checklistItems: [
+          {
+            stepId: 'op-step-1-workspace-lockfile',
+            order: 1,
+            title: 'Initialize workspace',
+            instructions: 'Run pnpm init and commit pnpm-lock.yaml.',
+            onboardingGuideSection: 'docs/onboarding-a-repository.md#workspace',
+            verificationExpectation: 'Lockfile committed.',
+            executionOwner: 'operator-manual-outside-studio',
+            executableInSdlcGraph: false
+          }
+        ],
+        evidenceLimitations: 'Snapshots observe committed files only.'
+      },
+      foundationWorkPlan: {
+        operatorPreAdmissionGate: {
+          checklistStepIds: ['op-step-1-workspace-lockfile'],
+          executableInSdlcGraph: false,
+          note: 'Manual operator steps only.'
+        },
+        executableFoundationStories: [
+          {
+            storyKey: 'story-1',
+            title: 'Implement billing domain',
+            intent: 'Build Invoice entity and invariants.',
+            boundedContextKey: 'billing',
+            layerScope: ['domain'],
+            prerequisites: [],
+            requiredPolicyRuleKeys: ['dependency-direction'],
+            requiredInvariantIds: ['inv-1'],
+            acceptanceCriteriaSeeds: ['Unit tests pass.'],
+            postSeedOnly: true
+          }
+        ]
+      },
+      createdBy: 'actor-1',
+      createdAt: NOW
+    });
+  }
+
+  function makeSeedEvidence(id: string, commitSha: string, snapshotId: string, recordedAt = NOW) {
+    return createGreenfieldSeedEvidence({
+      id: createGreenfieldSeedEvidenceId(id),
+      productId: 'prod-1',
+      initiativeId: 'init-1',
+      candidateId: 'cand-1',
+      observedFacts: {
+        repositoryId: 'repo-1',
+        repositorySlug: 'repo-green',
+        repositorySnapshotId: snapshotId,
+        commitSha,
+        manifestDigest: SHA256_A,
+        observedFiles: [
+          'package.json',
+          'pnpm-lock.yaml',
+          '.dependency-cruiser.cjs',
+          '.ai-orchestrator.json'
+        ],
+        observedLockfilePresent: true,
+        observedTestFilePresent: true,
+        observedBoundaryConfigPresent: true
+      },
+      gateRunEvidence: {
+        build: { command: 'pnpm build', passed: true, executedAt: NOW, summary: 'Build passed' },
+        lint: { command: 'pnpm lint', passed: true, executedAt: NOW, summary: 'Lint passed' },
+        typecheck: {
+          command: 'pnpm typecheck',
+          passed: true,
+          executedAt: NOW,
+          summary: 'Typecheck passed'
+        },
+        test: {
+          command: 'pnpm test',
+          passed: true,
+          executedAt: NOW,
+          summary: '3 tests passed',
+          executedTestCount: 3
+        },
+        boundaryCheck: {
+          command: 'pnpm boundaries',
+          passed: true,
+          executedAt: NOW,
+          summary: 'Boundaries passed'
+        },
+        boundaryViolationSmokeTest: {
+          deliberateViolationCommand: 'pnpm boundaries',
+          deliberateViolationFailedAsExpected: true,
+          restoredSeedPassed: true,
+          summary: 'Verified boundary violation failed then restored seed passed'
+        }
+      },
+      operatorAttestation: {
+        attestedBy: 'founder-1',
+        actorType: 'human',
+        attestedAt: NOW,
+        ciWorkflowConfigured: true,
+        ciRequiredCheckName: 'ci / verify',
+        branchProtectionConfigured: true,
+        requiredSdlcLabelsPresent: true,
+        cleanWorkingTreeVerified: true,
+        repositoryRegisteredInSdlc: true
+      },
+      evidenceLimitations: 'External CI/branch protection attested by operator.',
+      recordedAt
+    });
+  }
+
+  async function runFoundationAndSeedContractTests(
+    repo: IEpicCompilationRepository,
+    jobRepo: PostgresBackgroundJobRepository | FilesystemBackgroundJobRepository
+  ) {
+    const SHA1_A = 'a'.repeat(40);
+    const SHA1_B = 'b'.repeat(40);
+
+    await seedCandidate(repo);
+
+    // 1. Architecture foundation revisions: append-only history, supersession, approval, product isolation
+    const fRev1 = makeFoundationRevision('eafrev-1', 1);
+    await repo.createArchitectureFoundationRevision(fRev1);
+
+    const fRev2 = makeFoundationRevision('eafrev-2', 2, 'eafrev-1');
+    await repo.createArchitectureFoundationRevision(fRev2);
+
+    const fLatest = await repo.getLatestArchitectureFoundationRevision(
+      'cand-1' as never,
+      'prod-1' as ProductId
+    );
+    expect(fLatest?.id).toBe('eafrev-2');
+    expect(fLatest?.revisionNumber).toBe(2);
+
+    const fHistory = await repo.listArchitectureFoundationRevisions(
+      'cand-1' as never,
+      'prod-1' as ProductId
+    );
+    expect(fHistory.map((r) => r.id)).toEqual(['eafrev-2', 'eafrev-1']);
+    expect(fHistory[1]?.status).toBe('SUPERSEDED');
+
+    // Product isolation
+    expect(
+      await repo.getLatestArchitectureFoundationRevision(
+        'cand-1' as never,
+        'prod-other' as ProductId
+      )
+    ).toBeUndefined();
+    expect(
+      await repo.getArchitectureFoundationRevision('eafrev-2' as never, 'prod-other' as ProductId)
+    ).toBeUndefined();
+
+    // Approval & double-approval rejection
+    const approvedFRev2 = createEpicArchitectureFoundationRevision({
+      ...fRev2,
+      status: 'APPROVED',
+      authorityClassification: 'founder-approved-foundation',
+      approvalRecord: {
+        approvedBy: 'founder-1' as never,
+        actorType: 'human',
+        approvedAt: NOW,
+        rationale: 'Approved greenfield foundation',
+        pinnedFoundationContentDigest: fRev2.foundationContentDigest
+      }
+    });
+    await repo.approveArchitectureFoundationRevision({
+      revisionId: fRev2.id,
+      productId: 'prod-1' as ProductId,
+      updatedRevision: approvedFRev2
+    });
+    const fetchedApproved = await repo.getArchitectureFoundationRevision(
+      fRev2.id,
+      'prod-1' as ProductId
+    );
+    expect(fetchedApproved?.status).toBe('APPROVED');
+    expect(fetchedApproved?.approvalRecord?.rationale).toBe('Approved greenfield foundation');
+
+    await expect(
+      repo.approveArchitectureFoundationRevision({
+        revisionId: fRev2.id,
+        productId: 'prod-1' as ProductId,
+        updatedRevision: approvedFRev2
+      })
+    ).rejects.toThrow(/cannot be approved/);
+
+    // 2. GreenfieldSeedEvidence persistence + product isolation
+    const seed1 = makeSeedEvidence(
+      'gfseed-1',
+      SHA1_A,
+      'rsnap-1',
+      createInstant('2026-12-22T12:00:00.000Z')
+    );
+    const seed2 = makeSeedEvidence(
+      'gfseed-2',
+      SHA1_B,
+      'rsnap-2',
+      createInstant('2026-12-22T12:05:00.000Z')
+    );
+    await repo.recordGreenfieldSeedEvidence(seed1);
+    await repo.recordGreenfieldSeedEvidence(seed2);
+
+    const latestSeed = await repo.getLatestGreenfieldSeedEvidence({
+      candidateId: 'cand-1' as never,
+      productId: 'prod-1' as ProductId,
+      repositoryId: 'repo-1' as never
+    });
+    expect(latestSeed?.id).toBe('gfseed-2');
+    expect(latestSeed?.observedFacts.commitSha).toBe(SHA1_B);
+
+    const allSeeds = await repo.listGreenfieldSeedEvidence(
+      'cand-1' as never,
+      'prod-1' as ProductId
+    );
+    expect(allSeeds).toHaveLength(2);
+    expect(
+      await repo.listGreenfieldSeedEvidence('cand-1' as never, 'prod-other' as ProductId)
+    ).toHaveLength(0);
+
+    // 3. Greenfield-seeded target round-trip
+    const seededManifest = createEpicCompilationInputManifest({
+      productId: 'prod-1',
+      initiativeId: 'init-1',
+      originKind: 'direct-epic',
+      target: createEpicCompilationTarget({
+        mode: 'registered-execution',
+        targetStatus: 'pinned-verified',
+        architectureOrigin: 'greenfield-seeded',
+        repositoryId: 'repo-1' as never,
+        repositorySlug: 'repo-green',
+        commitSha: SHA1_B,
+        repositorySnapshotId: 'rsnap-2' as never,
+        repositorySnapshotManifestDigest: SHA256_A,
+        verifiedSeedEvidenceRef: createVerifiedGreenfieldSeedEvidenceRef({
+          seedEvidenceId: seed2.id,
+          seedEvidenceDigest: seed2.seedEvidenceDigest,
+          repositoryId: 'repo-1',
+          repositorySnapshotId: 'rsnap-2',
+          commitSha: SHA1_B,
+          manifestDigest: SHA256_A,
+          attestedBy: 'founder-1',
+          attestedAt: NOW,
+          verificationSummary: 'Seeded at commit b'
+        })
+      }),
+      approvedBaselineId: 'base-1' as never,
+      approvedBaselineDigest: SHA256_A,
+      pinnedSourceRevisions: [],
+      pinnedDecisionRevisions: [],
+      designBranch: { mode: 'no-design', required: false }
+    });
+    const claimed = await jobRepo.claimNextQueuedJob({
+      workerId: 'worker-test',
+      attemptId: 'att-1' as never,
+      now: NOW,
+      leaseExpiresAt: '2026-12-22T12:05:00.000Z' as never
+    });
+    expect(claimed?.id).toBe('job-1');
+    await jobRepo.transitionJobToWaiting({
+      waitingStatus: 'waiting-for-bootstrap-evidence',
+      jobId: 'job-1' as never,
+      productId: 'prod-1' as ProductId,
+      attemptId: 'att-1' as never,
+      workerId: 'worker-test',
+      now: NOW,
+      progress: {
+        currentStageKey: 'resolve-architecture-and-foundation',
+        currentStageLabel: 'Resolve Architecture & Foundation',
+        completedStages: 1,
+        totalStages: 7,
+        percent: 14,
+        message: 'Waiting for bootstrap evidence',
+        updatedAt: NOW
+      },
+      waitingReason: 'Waiting for seed evidence'
+    });
+
+    const candBefore = await repo.getCandidate('cand-1' as never, 'prod-1' as ProductId);
+    const inv = computeSelectiveStageInvalidation(
+      candBefore!.inputManifest.stageInputDigests,
+      seededManifest.stageInputDigests
+    );
+    const seededReadiness = evaluateEpicCompilationReadiness({
+      inputManifest: seededManifest,
+      evaluatedAt: NOW
+    });
+    await repo.applyRefreshAndSelectiveInvalidationAtomic({
+      candidateId: 'cand-1' as never,
+      productId: 'prod-1' as ProductId,
+      actorId: 'actor-1' as never,
+      nextManifest: seededManifest,
+      invalidatedStages: inv.invalidatedStages,
+      invalidationReasons: inv.invalidationReasons,
+      nextReadiness: seededReadiness,
+      updatedJobManifest: claimed!.inputManifest,
+      rationale: 'Reconcile greenfield seed evidence',
+      now: NOW
+    });
+    const loadedSeeded = await repo.getCandidate('cand-1' as never, 'prod-1' as ProductId);
+    expect(loadedSeeded?.inputManifest.target.mode).toBe('registered-execution');
+    if (loadedSeeded?.inputManifest.target.mode === 'registered-execution') {
+      expect(loadedSeeded.inputManifest.target.architectureOrigin).toBe('greenfield-seeded');
+      expect(loadedSeeded.inputManifest.target.verifiedSeedEvidenceRef?.seedEvidenceId).toBe(
+        seed2.id
+      );
+    }
+  }
+
+  it('satisfies architecture foundation & seed evidence persistence contract on Postgres (PGlite) with backup/restore', async () => {
+    const db = new PGliteDatabaseClient();
+    cleanups.push(() => db.close());
+    await new SchemaMigrationRunner({ db }).migrate();
+
+    const objectStore = new InMemoryObjectStore();
+    const reqRepo = new PostgresRequirementsRepository({ db, objectStore });
+    await reqRepo.saveProduct(
+      createProduct({
+        id: 'prod-1',
+        slug: 'prod-1',
+        name: 'Product 1',
+        createdBy: 'actor-1',
+        createdAt: NOW
+      })
+    );
+    await reqRepo.saveInitiative(
+      createInitiative({
+        id: 'init-1',
+        productId: 'prod-1',
+        slug: 'init-1',
+        name: 'Initiative 1',
+        createdBy: 'actor-1',
+        createdAt: NOW
+      })
+    );
+
+    const jobRepo = new PostgresBackgroundJobRepository(db);
+    const repo = new PostgresEpicCompilationRepository(db, jobRepo);
+    await runFoundationAndSeedContractTests(repo, jobRepo);
+
+    // Verify BackupService + RestoreService round-trip preserves foundation revisions, seed evidence, and greenfield-seeded target
+    const backupDir = await fs.mkdtemp(path.join(os.tmpdir(), 'epic-foundation-backup-'));
+    cleanups.push(() => fs.rm(backupDir, { recursive: true, force: true }));
+
+    const backupService = new BackupService({ db, objectStore, targetDir: backupDir });
+    await backupService.createBackup();
+
+    const restoreDb = new PGliteDatabaseClient();
+    cleanups.push(() => restoreDb.close());
+    await new SchemaMigrationRunner({ db: restoreDb }).migrate();
+    const restoreObjectStore = new InMemoryObjectStore();
+    const restoreRepo = new PostgresRequirementsRepository({
+      db: restoreDb,
+      objectStore: restoreObjectStore
+    });
+    const restoreService = new RestoreService({
+      db: restoreDb,
+      objectStore: restoreObjectStore,
+      backupDir,
+      repo: restoreRepo
+    });
+    await restoreService.restore();
+
+    const restoredRepo = new PostgresEpicCompilationRepository(
+      restoreDb,
+      new PostgresBackgroundJobRepository(restoreDb)
+    );
+    const restoredFoundations = await restoredRepo.listArchitectureFoundationRevisions(
+      'cand-1' as never,
+      'prod-1' as ProductId
+    );
+    expect(restoredFoundations.map((r) => r.id)).toEqual(['eafrev-2', 'eafrev-1']);
+    expect(restoredFoundations[0]?.status).toBe('APPROVED');
+
+    const restoredSeeds = await restoredRepo.listGreenfieldSeedEvidence(
+      'cand-1' as never,
+      'prod-1' as ProductId
+    );
+    expect(restoredSeeds).toHaveLength(2);
+
+    const restoredSeededCandidate = await restoredRepo.getCandidate(
+      'cand-1' as never,
+      'prod-1' as ProductId
+    );
+    expect(restoredSeededCandidate?.inputManifest.target.mode).toBe('registered-execution');
+    if (restoredSeededCandidate?.inputManifest.target.mode === 'registered-execution') {
+      expect(restoredSeededCandidate.inputManifest.target.architectureOrigin).toBe(
+        'greenfield-seeded'
+      );
+      expect(
+        restoredSeededCandidate.inputManifest.target.verifiedSeedEvidenceRef?.seedEvidenceId
+      ).toBe('gfseed-2');
+    }
+  });
+
+  it('satisfies architecture foundation & seed evidence persistence contract on Filesystem', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'epic-foundation-fs-'));
+    cleanups.push(() => fs.rm(tmpDir, { recursive: true, force: true }));
+
+    const jobRepo = new FilesystemBackgroundJobRepository(tmpDir);
+    const repo = new FilesystemEpicCompilationRepository(tmpDir, jobRepo);
+    await runFoundationAndSeedContractTests(repo, jobRepo);
   });
 });

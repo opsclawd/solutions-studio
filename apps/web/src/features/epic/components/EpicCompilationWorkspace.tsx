@@ -16,6 +16,7 @@ import {
   startEpicCompilation
 } from '../api/epicCompilationApi';
 import { BehavioralSpecPanel } from './BehavioralSpecPanel';
+import { ArchitectureFoundationPanel } from './ArchitectureFoundationPanel';
 
 export interface EpicCompilationWorkspaceProps {
   readonly productId?: string;
@@ -449,15 +450,28 @@ export function EpicCompilationWorkspace({
             </div>
 
             {productId && initiativeId && (
-              <BehavioralSpecPanel
-                productId={productId}
-                initiativeId={initiativeId}
-                candidateId={detail.candidate.id}
-                latestSpec={detail.latestBehavioralSpec}
-                readiness={detail.behavioralSpecReadiness}
-                staleness={detail.behavioralSpecStaleness}
-                onUpdated={() => refreshList(detail.candidate.id)}
-              />
+              <>
+                <BehavioralSpecPanel
+                  productId={productId}
+                  initiativeId={initiativeId}
+                  candidateId={detail.candidate.id}
+                  latestSpec={detail.latestBehavioralSpec}
+                  readiness={detail.behavioralSpecReadiness}
+                  staleness={detail.behavioralSpecStaleness}
+                  onUpdated={() => refreshList(detail.candidate.id)}
+                />
+                <ArchitectureFoundationPanel
+                  productId={productId}
+                  initiativeId={initiativeId}
+                  candidateId={detail.candidate.id}
+                  candidateReadiness={detail.candidate.readiness}
+                  latestFoundation={detail.latestArchitectureFoundation}
+                  readiness={detail.architectureFoundationReadiness}
+                  staleness={detail.architectureFoundationStaleness}
+                  latestSeedEvidence={detail.latestSeedEvidence}
+                  onUpdated={() => refreshList(detail.candidate.id)}
+                />
+              </>
             )}
           </section>
         )}

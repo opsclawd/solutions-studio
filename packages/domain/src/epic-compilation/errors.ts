@@ -71,3 +71,44 @@ export class EpicBehavioralSpecAuthorityViolationError extends DomainError {
     super(message);
   }
 }
+
+export class EpicArchitectureFoundationNotFoundError extends DomainError {
+  constructor(
+    public readonly identifier: string,
+    public readonly productId?: string
+  ) {
+    super(
+      `Epic architecture foundation '${identifier}' not found` +
+        (productId ? ` in product '${productId}'` : '')
+    );
+  }
+}
+
+export class EpicArchitectureFoundationValidationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class EpicArchitectureFoundationApprovalBlockedError extends DomainError {
+  constructor(
+    public readonly foundationRevisionId: string,
+    public readonly reasons: readonly string[]
+  ) {
+    super(
+      `Epic architecture foundation '${foundationRevisionId}' cannot be approved: ${reasons.join('; ')}`
+    );
+  }
+}
+
+export class EpicArchitectureFoundationAuthorityViolationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class InvalidGreenfieldSeedEvidenceError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}

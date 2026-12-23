@@ -143,11 +143,16 @@ import { PostgresEpicCompilationRepository } from '../infrastructure/persistence
 import { FilesystemEpicCompilationRepository } from '../infrastructure/persistence/filesystem/FilesystemEpicCompilationRepository.js';
 import { EpicCompilationStagePipeline } from '../application/jobs/EpicCompilationStagePipeline.js';
 import {
+  ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
   CancelEpicCompilationUseCase,
+  CompileEpicArchitectureFoundationUseCase,
   CompileEpicBehavioralSpecUseCase,
+  ExportEpicArchitectureFoundationMarkdownUseCase,
+  GetEpicArchitectureFoundationUseCase,
   GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
+  RecordGreenfieldSeedEvidenceUseCase,
   RefreshAndResumeEpicCompilationUseCase,
   RetryEpicCompilationUseCase,
   StartEpicCompilationUseCase
@@ -461,6 +466,11 @@ export interface ComposedHttpServer {
   readonly compileEpicBehavioralSpecUseCase: CompileEpicBehavioralSpecUseCase;
   readonly getEpicBehavioralSpecUseCase: GetEpicBehavioralSpecUseCase;
   readonly approveEpicBehavioralSpecUseCase: ApproveEpicBehavioralSpecUseCase;
+  readonly compileEpicArchitectureFoundationUseCase: CompileEpicArchitectureFoundationUseCase;
+  readonly getEpicArchitectureFoundationUseCase: GetEpicArchitectureFoundationUseCase;
+  readonly exportEpicArchitectureFoundationMarkdownUseCase: ExportEpicArchitectureFoundationMarkdownUseCase;
+  readonly approveEpicArchitectureFoundationUseCase: ApproveEpicArchitectureFoundationUseCase;
+  readonly recordGreenfieldSeedEvidenceUseCase: RecordGreenfieldSeedEvidenceUseCase;
   readonly architecturePolicyRepository: IArchitecturePolicyRepository;
   readonly listArchitecturePolicyProfilesUseCase: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase: ListArchitecturePoliciesUseCase;
@@ -1024,12 +1034,43 @@ export function composeOrchestratorHttpServer(
     baselineUseCase,
     authorizer
   );
+  const compileEpicArchitectureFoundationUseCase = new CompileEpicArchitectureFoundationUseCase(
+    repository,
+    epicCompilationRepository,
+    architecturePolicyRepository,
+    authorizer,
+    jobRepository
+  );
+  const getEpicArchitectureFoundationUseCase = new GetEpicArchitectureFoundationUseCase(
+    repository,
+    epicCompilationRepository,
+    authorizer,
+    architecturePolicyRepository,
+    jobRepository
+  );
+  const exportEpicArchitectureFoundationMarkdownUseCase =
+    new ExportEpicArchitectureFoundationMarkdownUseCase(epicCompilationRepository, authorizer);
+  const approveEpicArchitectureFoundationUseCase = new ApproveEpicArchitectureFoundationUseCase(
+    repository,
+    epicCompilationRepository,
+    authorizer,
+    architecturePolicyRepository,
+    jobRepository
+  );
+  const recordGreenfieldSeedEvidenceUseCase = new RecordGreenfieldSeedEvidenceUseCase(
+    repository,
+    epicCompilationRepository,
+    authorizer,
+    architecturePolicyRepository,
+    jobRepository
+  );
   const epicCompilationPipeline = new EpicCompilationStagePipeline({
     epicCompilationRepo: epicCompilationRepository,
     requirementsRepo: repository,
     architecturePolicyRepo: architecturePolicyRepository,
     jobRepo: jobRepository,
     compileEpicBehavioralSpecUseCase,
+    compileEpicArchitectureFoundationUseCase,
     getAuthorityBundleUseCase,
     getEngineeringHandoffBundleUseCase,
     getStoriesUseCase,
@@ -1664,6 +1705,11 @@ export function composeOrchestratorHttpServer(
       compileEpicBehavioralSpecUseCase,
       getEpicBehavioralSpecUseCase,
       approveEpicBehavioralSpecUseCase,
+      compileEpicArchitectureFoundationUseCase,
+      getEpicArchitectureFoundationUseCase,
+      exportEpicArchitectureFoundationMarkdownUseCase,
+      approveEpicArchitectureFoundationUseCase,
+      recordGreenfieldSeedEvidenceUseCase,
       listArchitecturePolicyProfilesUseCase,
       listArchitecturePoliciesUseCase,
       getArchitecturePolicyUseCase,
@@ -1800,6 +1846,11 @@ export function composeOrchestratorHttpServer(
     compileEpicBehavioralSpecUseCase,
     getEpicBehavioralSpecUseCase,
     approveEpicBehavioralSpecUseCase,
+    compileEpicArchitectureFoundationUseCase,
+    getEpicArchitectureFoundationUseCase,
+    exportEpicArchitectureFoundationMarkdownUseCase,
+    approveEpicArchitectureFoundationUseCase,
+    recordGreenfieldSeedEvidenceUseCase,
     architecturePolicyRepository,
     listArchitecturePolicyProfilesUseCase,
     listArchitecturePoliciesUseCase,

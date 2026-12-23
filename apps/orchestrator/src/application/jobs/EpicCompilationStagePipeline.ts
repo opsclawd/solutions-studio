@@ -19,8 +19,13 @@ import type { IArchitecturePolicyRepository } from '../ports/persistence/IArchit
 import type { IBackgroundJobRepository } from '../ports/persistence/IBackgroundJobRepository.js';
 import type { IEpicCompilationRepository } from '../ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
-import { computeArchitecturePolicyReadinessState } from '../use-cases/epic-compilation/resolveEpicCompilationInputs.js';
+import {
+  computeArchitectureFoundationReadinessState,
+  computeArchitecturePolicyReadinessState,
+  computeGreenfieldSeedReadinessState
+} from '../use-cases/epic-compilation/resolveEpicCompilationInputs.js';
 import type { CompileEpicBehavioralSpecUseCase } from '../use-cases/epic-compilation/CompileEpicBehavioralSpecUseCase.js';
+import type { CompileEpicArchitectureFoundationUseCase } from '../use-cases/epic-compilation/CompileEpicArchitectureFoundationUseCase.js';
 import {
   evaluateBehavioralSpecLiveReports,
   loadBehavioralSpecLiveInputs
@@ -46,6 +51,7 @@ export interface EpicCompilationStagePipelineDeps {
   readonly architecturePolicyRepo?: IArchitecturePolicyRepository;
   readonly jobRepo?: IBackgroundJobRepository;
   readonly compileEpicBehavioralSpecUseCase?: CompileEpicBehavioralSpecUseCase;
+  readonly compileEpicArchitectureFoundationUseCase?: CompileEpicArchitectureFoundationUseCase;
   readonly getAuthorityBundleUseCase: GetAuthorityBundleUseCase;
   readonly getEngineeringHandoffBundleUseCase: GetEngineeringHandoffBundleUseCase;
   readonly getStoriesUseCase: GetStoriesUseCase;
@@ -582,6 +588,114 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       }
     }
 
+    const foundationResultRefs: JobResultReference[] = [];
+    let foundationDigest: string | undefined;
+    let foundationSummary = '';
+
+    if (
+      target.mode === 'registered-execution' &&
+      target.architectureOrigin === 'greenfield-seeded' &&
+      target.verifiedSeedEvidenceRef
+    ) {
+      foundationResultRefs.push({
+        kind: 'greenfield-seed-evidence',
+        id: target.verifiedSeedEvidenceRef.seedEvidenceId,
+        digest: target.verifiedSeedEvidenceRef.seedEvidenceDigest,
+        label: target.repositorySlug
+      });
+    } else if (target.mode === 'greenfield-planning-only' && target.seedEvidenceRef) {
+      foundationResultRefs.push({
+        kind: 'greenfield-seed-evidence',
+        id: target.seedEvidenceRef.seedEvidenceId,
+        digest: target.seedEvidenceRef.seedEvidenceDigest,
+        label: target.prospectiveRepositorySlug
+      });
+    }
+
+    if (this.deps.compileEpicArchitectureFoundationUseCase) {
+      const pipelineActor = createAuthenticatedActor({
+        id: candidate.createdBy,
+        name: 'Epic Compilation Pipeline',
+        actorType: 'system',
+        capabilities: ['product:manage']
+      });
+      const compiledFoundation = await this.deps.compileEpicArchitectureFoundationUseCase.execute({
+        productId: candidate.productId,
+        initiativeId: candidate.initiativeId,
+        candidateId: candidate.id,
+        actor: pipelineActor
+      });
+      foundationDigest = compiledFoundation.foundationRevision.foundationContentDigest;
+      foundationResultRefs.push({
+        kind: 'epic-architecture-foundation',
+        id: compiledFoundation.foundationRevision.id,
+        digest: compiledFoundation.foundationRevision.foundationContentDigest,
+        revision: compiledFoundation.foundationRevision.revisionNumber,
+        label: compiledFoundation.foundationRevision.planningMode
+      });
+      foundationSummary = ` | Foundation rev ${compiledFoundation.foundationRevision.revisionNumber} (${compiledFoundation.foundationRevision.status})`;
+
+      if (compiledFoundation.foundationRevision.status === 'PENDING_DECISIONS') {
+        const now = nowInstant();
+        const waitingReason = `Architecture foundation '${compiledFoundation.foundationRevision.id}' has material policy conflicts or unknown repository evidence requiring founder decision`;
+        const outputDigest = sha256({
+          stageKey: stage.stageKey,
+          stageInputDigest,
+          foundationDigest,
+          waiting: 'waiting-for-decision'
+        });
+
+        await this.deps.epicCompilationRepo.commitStageOutputFenced({
+          stageOutputId: `ecso-${randomUUID()}` as never,
+          candidateId: candidate.id,
+          productId: candidate.productId,
+          initiativeId: candidate.initiativeId,
+          attemptId: context.attemptId,
+          stageKey: stage.stageKey as EpicCompilationStageKey,
+          stageOrder: stage.stageOrder,
+          stageInputDigest,
+          outputDigest,
+          status: 'waiting-for-decision',
+          resultRefs: foundationResultRefs,
+          summary: waitingReason,
+          now
+        });
+
+        const readiness = evaluateEpicCompilationReadiness({
+          inputManifest: candidate.inputManifest,
+          architectureFoundationState: {
+            exists: true,
+            isApproved: false,
+            isStale: compiledFoundation.staleness.isStale,
+            staleReasons: compiledFoundation.staleness.reasons.map((r) => r.message),
+            openConflictsCount:
+              compiledFoundation.foundationRevision.brownfieldDelta?.policyConflicts.filter(
+                (c) => c.resolutionStatus === 'open' && c.materiality === 'material'
+              ).length ?? 0,
+            readinessBlockerMessages: compiledFoundation.readiness.blockers
+          },
+          evaluatedAt: now
+        });
+
+        await this.deps.epicCompilationRepo.transitionCandidateWaitingFenced({
+          candidateId: candidate.id,
+          productId: candidate.productId,
+          attemptId: context.attemptId,
+          lifecycleStatus: 'waiting-for-decision',
+          readiness,
+          now
+        });
+
+        return {
+          kind: 'waiting-for-decision',
+          outputDigest,
+          waitingReason,
+          resultRefs: foundationResultRefs,
+          summary: waitingReason
+        };
+      }
+    }
+
     if (
       target.mode === 'greenfield-planning-only' &&
       candidate.inputManifest.pauseForBootstrapEvidence === true &&
@@ -592,6 +706,7 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       const outputDigest = sha256({
         stageKey: stage.stageKey,
         stageInputDigest,
+        foundationDigest: foundationDigest ?? null,
         waiting: 'waiting-for-bootstrap-evidence'
       });
 
@@ -606,7 +721,7 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
         stageInputDigest,
         outputDigest,
         status: 'waiting-for-bootstrap-evidence',
-        resultRefs: [],
+        resultRefs: foundationResultRefs,
         summary: waitingReason,
         now
       });
@@ -629,7 +744,7 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
         kind: 'waiting-for-bootstrap-evidence',
         outputDigest,
         waitingReason,
-        resultRefs: [],
+        resultRefs: foundationResultRefs,
         summary: waitingReason
       };
     }
@@ -639,20 +754,22 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       stageInputDigest,
       targetMode: target.mode,
       targetStatus: target.targetStatus,
-      architecturePolicyRef: candidate.inputManifest.architecturePolicyRef ?? null
+      architecturePolicyRef: candidate.inputManifest.architecturePolicyRef ?? null,
+      foundationDigest: foundationDigest ?? null
     });
 
     const summary =
-      target.mode === 'greenfield-planning-only'
+      (target.mode === 'greenfield-planning-only'
         ? `Resolved greenfield planning-only foundation for '${target.prospectiveRepositorySlug}' (${target.targetStatus})`
-        : `Resolved registered execution target '${target.repositorySlug}' (${target.targetStatus})`;
+        : `Resolved registered execution target '${target.repositorySlug}' (${target.targetStatus})`) +
+      foundationSummary;
 
     return this.commitCompletedStage({
       candidate,
       stage,
       stageInputDigest,
       outputDigest,
-      resultRefs: [],
+      resultRefs: foundationResultRefs,
       summary,
       context
     });
@@ -1060,6 +1177,24 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
         })
       : undefined;
 
+    const architectureFoundationState = await computeArchitectureFoundationReadinessState({
+      candidate: updatedCandidate,
+      epicCompilationRepo: this.deps.epicCompilationRepo,
+      requirementsRepo: this.deps.requirementsRepo,
+      ...(this.deps.architecturePolicyRepo
+        ? { architecturePolicyRepo: this.deps.architecturePolicyRepo }
+        : {}),
+      ...(this.deps.jobRepo ? { jobRepo: this.deps.jobRepo } : {}),
+      now
+    });
+
+    const greenfieldSeedState = await computeGreenfieldSeedReadinessState({
+      candidate: updatedCandidate,
+      target: updatedCandidate.inputManifest.target,
+      ...(liveRepositoryState ? { liveRepositoryState } : {}),
+      epicCompilationRepo: this.deps.epicCompilationRepo
+    });
+
     const readiness = evaluateEpicCompilationReadiness({
       inputManifest: updatedCandidate.inputManifest,
       stages: updatedCandidate.stages,
@@ -1075,6 +1210,8 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       ...(handoffBundleCheck ? { handoffBundleCheck } : {}),
       ...(behavioralSpecState ? { behavioralSpecState } : {}),
       ...(architecturePolicyState ? { architecturePolicyState } : {}),
+      ...(architectureFoundationState ? { architectureFoundationState } : {}),
+      ...(greenfieldSeedState ? { greenfieldSeedState } : {}),
       evaluatedAt: now
     });
 

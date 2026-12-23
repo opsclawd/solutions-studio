@@ -1,12 +1,20 @@
 import type {
+  ApproveEpicArchitectureFoundationRequestDto,
+  ApproveEpicArchitectureFoundationResponseDto,
   ApproveEpicBehavioralSpecRequestDto,
   ApproveEpicBehavioralSpecResponseDto,
+  ArchitectureFoundationExportBundleDto,
   CancelEpicCompilationRequestDto,
+  CompileEpicArchitectureFoundationRequestDto,
+  CompileEpicArchitectureFoundationResponseDto,
   CompileEpicBehavioralSpecRequestDto,
   CompileEpicBehavioralSpecResponseDto,
   EpicCompilationCandidateDetailResponseDto,
+  GetEpicArchitectureFoundationResponseDto,
   GetEpicBehavioralSpecResponseDto,
   ListEpicCompilationCandidatesResponseDto,
+  RecordGreenfieldSeedEvidenceRequestDto,
+  RecordGreenfieldSeedEvidenceResponseDto,
   RefreshAndResumeEpicCompilationRequestDto,
   RetryEpicCompilationRequestDto,
   StartEpicCompilationRequestDto,
@@ -143,6 +151,84 @@ export async function approveEpicBehavioralSpec(
 ): Promise<ApproveEpicBehavioralSpecResponseDto> {
   return apiClient<ApproveEpicBehavioralSpecResponseDto>(
     `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/behavioral-spec/revisions/${encodeURIComponent(revisionId)}/approve`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function getEpicArchitectureFoundation(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<GetEpicArchitectureFoundationResponseDto> {
+  return apiClient<GetEpicArchitectureFoundationResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/architecture-foundation`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function compileEpicArchitectureFoundation(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: CompileEpicArchitectureFoundationRequestDto = {}
+): Promise<CompileEpicArchitectureFoundationResponseDto> {
+  return apiClient<CompileEpicArchitectureFoundationResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/architecture-foundation/compile`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function exportEpicArchitectureFoundationMarkdown(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  revisionId: string
+): Promise<ArchitectureFoundationExportBundleDto> {
+  return apiClient<ArchitectureFoundationExportBundleDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/architecture-foundation/revisions/${encodeURIComponent(revisionId)}/export`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function approveEpicArchitectureFoundation(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  revisionId: string,
+  input: ApproveEpicArchitectureFoundationRequestDto
+): Promise<ApproveEpicArchitectureFoundationResponseDto> {
+  return apiClient<ApproveEpicArchitectureFoundationResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/architecture-foundation/revisions/${encodeURIComponent(revisionId)}/approve`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function recordGreenfieldSeedEvidence(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: RecordGreenfieldSeedEvidenceRequestDto
+): Promise<RecordGreenfieldSeedEvidenceResponseDto> {
+  return apiClient<RecordGreenfieldSeedEvidenceResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/seed-evidence`,
     {
       method: 'POST',
       body: JSON.stringify(input),

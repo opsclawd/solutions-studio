@@ -7,6 +7,8 @@ import {
   computeCandidateDigest,
   createEpicCompilationInputManifest,
   createEpicCompilationStageOutputId,
+  EpicArchitectureFoundationApprovalBlockedError,
+  EpicArchitectureFoundationNotFoundError,
   EpicBehavioralSpecApprovalBlockedError,
   EpicBehavioralSpecNotFoundError,
   EpicCompilationCandidateNotFoundError,
@@ -15,6 +17,8 @@ import {
   StaleJobAttemptError,
   type BackgroundJobId,
   type ConfirmedDesignObservation,
+  type EpicArchitectureFoundationRevision,
+  type EpicArchitectureFoundationRevisionId,
   type EpicBehavioralSpecRevision,
   type EpicBehavioralSpecRevisionId,
   type EpicCompilationCandidate,
@@ -23,10 +27,12 @@ import {
   type EpicCompilationReadinessReport,
   type EpicCompilationStageKey,
   type EpicCompilationStageOutputRecord,
+  type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
   type JobAttemptId,
   type ProductId,
+  type RegisteredRepositoryId,
   type RequirementsBaselineId
 } from '@solutions-studio/domain';
 import {
@@ -72,6 +78,8 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
   private readonly candidatesDir: string;
   private readonly outputsDir: string;
   private readonly behavioralSpecsDir: string;
+  private readonly architectureFoundationsDir: string;
+  private readonly seedEvidenceDir: string;
   private mutex: Promise<void> = Promise.resolve();
 
   constructor(
@@ -81,6 +89,38 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
     this.candidatesDir = path.join(baseDir, 'epic-compilation', 'candidates');
     this.outputsDir = path.join(baseDir, 'epic-compilation', 'stage-outputs');
     this.behavioralSpecsDir = path.join(baseDir, 'epic-compilation', 'behavioral-specs');
+    this.architectureFoundationsDir = path.join(
+      baseDir,
+      'epic-compilation',
+      'architecture-foundations'
+    );
+    this.seedEvidenceDir = path.join(baseDir, 'epic-compilation', 'seed-evidence');
+  }
+
+  private architectureFoundationFilePath(candidateId: string): string {
+    return path.join(this.architectureFoundationsDir, `${encodeURIComponent(candidateId)}.json`);
+  }
+
+  private seedEvidenceFilePath(candidateId: string): string {
+    return path.join(this.seedEvidenceDir, `${encodeURIComponent(candidateId)}.json`);
+  }
+
+  private async readAllArchitectureFoundations(): Promise<EpicArchitectureFoundationRevision[]> {
+    try {
+      const entries = await fs.readdir(this.architectureFoundationsDir);
+      const out: EpicArchitectureFoundationRevision[] = [];
+      for (const entry of entries) {
+        if (!entry.endsWith('.json')) continue;
+        const list = await readJson<EpicArchitectureFoundationRevision[]>(
+          path.join(this.architectureFoundationsDir, entry)
+        );
+        if (list) out.push(...list);
+      }
+      return out;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw err;
+    }
   }
 
   private behavioralSpecFilePath(candidateId: string): string {
@@ -671,5 +711,123 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
     return existing
       .filter((entry) => entry.productId === productId)
       .map((entry) => entry.observation);
+  }
+
+  async createArchitectureFoundationRevision(
+    revision: EpicArchitectureFoundationRevision
+  ): Promise<EpicArchitectureFoundationRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.architectureFoundationFilePath(revision.candidateId);
+      const existing = (await readJson<EpicArchitectureFoundationRevision[]>(filePath)) ?? [];
+      const updated = existing.map((item) => {
+        if (
+          revision.supersedesRevisionId &&
+          item.id === revision.supersedesRevisionId &&
+          item.productId === revision.productId
+        ) {
+          return Object.freeze({
+            ...item,
+            status: 'SUPERSEDED' as const,
+            authorityClassification: 'superseded-foundation' as const,
+            supersededByRevisionId: revision.id
+          });
+        }
+        return item;
+      });
+      updated.push(revision);
+      await writeJsonAtomic(filePath, updated);
+      return revision;
+    });
+  }
+
+  async getLatestArchitectureFoundationRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicArchitectureFoundationRevision | undefined> {
+    const items = await this.listArchitectureFoundationRevisions(candidateId, productId);
+    return items[0];
+  }
+
+  async getArchitectureFoundationRevision(
+    revisionId: EpicArchitectureFoundationRevisionId,
+    productId: ProductId
+  ): Promise<EpicArchitectureFoundationRevision | undefined> {
+    const all = await this.readAllArchitectureFoundations();
+    return all.find((item) => item.id === revisionId && item.productId === productId);
+  }
+
+  async listArchitectureFoundationRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicArchitectureFoundationRevision[]> {
+    const existing =
+      (await readJson<EpicArchitectureFoundationRevision[]>(
+        this.architectureFoundationFilePath(candidateId)
+      )) ?? [];
+    return existing
+      .filter((item) => item.productId === productId && item.candidateId === candidateId)
+      .sort((a, b) => b.revisionNumber - a.revisionNumber);
+  }
+
+  async approveArchitectureFoundationRevision(input: {
+    readonly revisionId: EpicArchitectureFoundationRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicArchitectureFoundationRevision;
+  }): Promise<EpicArchitectureFoundationRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.architectureFoundationFilePath(input.updatedRevision.candidateId);
+      const existing = (await readJson<EpicArchitectureFoundationRevision[]>(filePath)) ?? [];
+      const idx = existing.findIndex(
+        (item) => item.id === input.revisionId && item.productId === input.productId
+      );
+      if (idx === -1) {
+        throw new EpicArchitectureFoundationNotFoundError(input.revisionId, input.productId);
+      }
+      const current = existing[idx];
+      if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
+        throw new EpicArchitectureFoundationApprovalBlockedError(input.revisionId, [
+          `Foundation revision in status '${current.status}' cannot be approved`
+        ]);
+      }
+      const next = [...existing];
+      next[idx] = input.updatedRevision;
+      await writeJsonAtomic(filePath, next);
+      return input.updatedRevision;
+    });
+  }
+
+  async recordGreenfieldSeedEvidence(
+    evidence: GreenfieldSeedEvidence
+  ): Promise<GreenfieldSeedEvidence> {
+    return this.withMutex(async () => {
+      const filePath = this.seedEvidenceFilePath(evidence.candidateId);
+      const existing = (await readJson<GreenfieldSeedEvidence[]>(filePath)) ?? [];
+      existing.push(evidence);
+      await writeJsonAtomic(filePath, existing);
+      return evidence;
+    });
+  }
+
+  async getLatestGreenfieldSeedEvidence(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly repositoryId?: RegisteredRepositoryId;
+  }): Promise<GreenfieldSeedEvidence | undefined> {
+    const items = await this.listGreenfieldSeedEvidence(input.candidateId, input.productId);
+    if (input.repositoryId) {
+      return items.find((e) => e.observedFacts.repositoryId === input.repositoryId);
+    }
+    return items[0];
+  }
+
+  async listGreenfieldSeedEvidence(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly GreenfieldSeedEvidence[]> {
+    const existing =
+      (await readJson<GreenfieldSeedEvidence[]>(this.seedEvidenceFilePath(candidateId))) ?? [];
+    return existing
+      .filter((item) => item.productId === productId && item.candidateId === candidateId)
+      .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
   }
 }

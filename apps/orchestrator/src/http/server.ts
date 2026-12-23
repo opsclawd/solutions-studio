@@ -74,11 +74,16 @@ import type {
   RevokeArchitecturePolicyExceptionUseCase
 } from '../application/use-cases/architecture-policy/index.js';
 import type {
+  ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
   CancelEpicCompilationUseCase,
+  CompileEpicArchitectureFoundationUseCase,
   CompileEpicBehavioralSpecUseCase,
+  ExportEpicArchitectureFoundationMarkdownUseCase,
+  GetEpicArchitectureFoundationUseCase,
   GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
+  RecordGreenfieldSeedEvidenceUseCase,
   RefreshAndResumeEpicCompilationUseCase,
   RetryEpicCompilationUseCase,
   StartEpicCompilationUseCase
@@ -429,6 +434,11 @@ export interface OrchestratorServerDependencies {
   readonly compileEpicBehavioralSpecUseCase?: CompileEpicBehavioralSpecUseCase;
   readonly getEpicBehavioralSpecUseCase?: GetEpicBehavioralSpecUseCase;
   readonly approveEpicBehavioralSpecUseCase?: ApproveEpicBehavioralSpecUseCase;
+  readonly compileEpicArchitectureFoundationUseCase?: CompileEpicArchitectureFoundationUseCase;
+  readonly getEpicArchitectureFoundationUseCase?: GetEpicArchitectureFoundationUseCase;
+  readonly exportEpicArchitectureFoundationMarkdownUseCase?: ExportEpicArchitectureFoundationMarkdownUseCase;
+  readonly approveEpicArchitectureFoundationUseCase?: ApproveEpicArchitectureFoundationUseCase;
+  readonly recordGreenfieldSeedEvidenceUseCase?: RecordGreenfieldSeedEvidenceUseCase;
   readonly listArchitecturePolicyProfilesUseCase?: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase?: ListArchitecturePoliciesUseCase;
   readonly getArchitecturePolicyUseCase?: GetArchitecturePolicyUseCase;
@@ -1265,6 +1275,28 @@ export function buildServer(
         : {}),
       ...(deps.approveEpicBehavioralSpecUseCase
         ? { approveEpicBehavioralSpecUseCase: deps.approveEpicBehavioralSpecUseCase }
+        : {}),
+      ...(deps.compileEpicArchitectureFoundationUseCase
+        ? {
+            compileEpicArchitectureFoundationUseCase: deps.compileEpicArchitectureFoundationUseCase
+          }
+        : {}),
+      ...(deps.getEpicArchitectureFoundationUseCase
+        ? { getEpicArchitectureFoundationUseCase: deps.getEpicArchitectureFoundationUseCase }
+        : {}),
+      ...(deps.exportEpicArchitectureFoundationMarkdownUseCase
+        ? {
+            exportEpicArchitectureFoundationMarkdownUseCase:
+              deps.exportEpicArchitectureFoundationMarkdownUseCase
+          }
+        : {}),
+      ...(deps.approveEpicArchitectureFoundationUseCase
+        ? {
+            approveEpicArchitectureFoundationUseCase: deps.approveEpicArchitectureFoundationUseCase
+          }
+        : {}),
+      ...(deps.recordGreenfieldSeedEvidenceUseCase
+        ? { recordGreenfieldSeedEvidenceUseCase: deps.recordGreenfieldSeedEvidenceUseCase }
         : {})
     });
   }

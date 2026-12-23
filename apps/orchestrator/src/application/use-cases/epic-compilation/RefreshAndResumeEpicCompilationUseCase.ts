@@ -4,6 +4,7 @@ import {
   createEpicCompilationInputManifest,
   createEpicCompilationTarget,
   createGreenfieldSeedEvidenceRef,
+  createVerifiedGreenfieldSeedEvidenceRef,
   createInitiativeId,
   createJobInputManifest,
   createProductId,
@@ -13,7 +14,9 @@ import {
   EpicCompilationInvalidStateError,
   evaluateEpicCompilationReadiness,
   InvalidEpicCompilationTargetError,
+  InvalidGreenfieldSeedEvidenceError,
   now as nowInstant,
+  validateGreenfieldSeedEvidence,
   type ArchitecturePolicyRef,
   type AuthenticatedActor,
   type BackgroundJob,
@@ -95,7 +98,58 @@ export class RefreshAndResumeEpicCompilationUseCase {
     const now = nowInstant();
     const prevManifest = candidate.inputManifest;
 
-    // 1. Resolve target (including greenfield -> seeded/registered transition)
+    const buildGreenfieldSeededRegisteredTarget = (params: {
+      readonly repo: NonNullable<
+        Awaited<ReturnType<IRequirementsRepository['getRegisteredRepository']>>
+      >;
+      readonly latestSnapshot: Awaited<
+        ReturnType<IRequirementsRepository['getLatestRepositoryContextSnapshot']>
+      >;
+      readonly latestSeedEvidence: Awaited<
+        ReturnType<IEpicCompilationRepository['getLatestGreenfieldSeedEvidence']>
+      >;
+      readonly seedValidation: { readonly valid: boolean; readonly errors: readonly string[] };
+      readonly errorPrefix: string;
+    }) => {
+      const { repo, latestSnapshot, latestSeedEvidence, seedValidation, errorPrefix } = params;
+      if (
+        !latestSnapshot ||
+        repo.status !== 'ACTIVE' ||
+        repo.refreshStatus !== 'VERIFIED' ||
+        !latestSeedEvidence ||
+        !seedValidation.valid
+      ) {
+        throw new InvalidGreenfieldSeedEvidenceError(
+          `${errorPrefix}: ${seedValidation.errors.join('; ')}`
+        );
+      }
+      return createEpicCompilationTarget({
+        mode: 'registered-execution',
+        targetStatus: 'pinned-verified',
+        architectureOrigin: 'greenfield-seeded',
+        repositoryId: repo.id,
+        repositorySlug: repo.repositorySlug,
+        ...(repo.defaultBranch ? { branch: repo.defaultBranch } : {}),
+        commitSha: latestSnapshot.commitSha,
+        repositorySnapshotId: latestSnapshot.id,
+        repositorySnapshotManifestDigest: latestSnapshot.manifestDigest,
+        verifiedSeedEvidenceRef: createVerifiedGreenfieldSeedEvidenceRef({
+          seedEvidenceId: latestSeedEvidence.id,
+          seedEvidenceDigest: latestSeedEvidence.seedEvidenceDigest,
+          repositoryId: repo.id,
+          repositorySnapshotId: latestSnapshot.id,
+          commitSha: latestSnapshot.commitSha,
+          manifestDigest: latestSnapshot.manifestDigest,
+          attestedBy: latestSeedEvidence.operatorAttestation.attestedBy,
+          attestedAt: latestSeedEvidence.operatorAttestation.attestedAt,
+          verificationSummary:
+            input.seedVerificationSummary ??
+            `Seeded greenfield repository '${repo.repositorySlug}' at commit ${latestSnapshot.commitSha}`
+        })
+      });
+    };
+
+    // 1. Resolve target (including greenfield -> seeded/registered transition and seeded-greenfield refresh)
     let nextTarget = prevManifest.target;
     if (prevManifest.target.mode === 'greenfield-planning-only') {
       if (input.transitionGreenfieldToRegistered || input.repositoryId) {
@@ -115,26 +169,53 @@ export class RefreshAndResumeEpicCompilationUseCase {
           productId,
           repo.id
         );
+        const latestSeedEvidence = await this.epicCompilationRepo.getLatestGreenfieldSeedEvidence({
+          candidateId: candidate.id,
+          productId,
+          repositoryId: repo.id
+        });
+
+        const seedValidation =
+          latestSeedEvidence && latestSnapshot && repo.refreshStatus === 'VERIFIED'
+            ? validateGreenfieldSeedEvidence(latestSeedEvidence, {
+                repositoryId: repo.id,
+                repositorySnapshotId: latestSnapshot.id,
+                commitSha: latestSnapshot.commitSha,
+                manifestDigest: latestSnapshot.manifestDigest
+              })
+            : {
+                valid: false,
+                errors: ['Missing verified snapshot or persisted GreenfieldSeedEvidence']
+              };
+
         if (input.transitionGreenfieldToRegistered) {
-          nextTarget = await resolveExecutionTarget({
-            requirementsRepo: this.requirementsRepo,
-            productId,
-            targetMode: 'registered-execution',
-            repositoryId: repo.id
+          nextTarget = buildGreenfieldSeededRegisteredTarget({
+            repo,
+            latestSnapshot,
+            latestSeedEvidence,
+            seedValidation,
+            errorPrefix: `Cannot transition greenfield candidate '${candidateId}' to registered execution`
           });
-        } else if (latestSnapshot && repo.refreshStatus === 'VERIFIED') {
+        } else if (
+          latestSnapshot &&
+          repo.refreshStatus === 'VERIFIED' &&
+          latestSeedEvidence &&
+          seedValidation.valid
+        ) {
           nextTarget = createEpicCompilationTarget({
             mode: 'greenfield-planning-only',
             targetStatus: 'seeded-pending-revalidation',
             prospectiveRepositorySlug: prevManifest.target.prospectiveRepositorySlug,
             repositoryId: repo.id,
             seedEvidenceRef: createGreenfieldSeedEvidenceRef({
+              seedEvidenceId: latestSeedEvidence.id,
+              seedEvidenceDigest: latestSeedEvidence.seedEvidenceDigest,
               repositoryId: repo.id,
               repositorySnapshotId: latestSnapshot.id,
               commitSha: latestSnapshot.commitSha,
               manifestDigest: latestSnapshot.manifestDigest,
-              attestedBy: input.actor.id,
-              attestedAt: now,
+              attestedBy: latestSeedEvidence.operatorAttestation.attestedBy,
+              attestedAt: latestSeedEvidence.operatorAttestation.attestedAt,
               verificationSummary:
                 input.seedVerificationSummary ??
                 `Seeded repository '${repo.repositorySlug}' at commit ${latestSnapshot.commitSha}`
@@ -149,6 +230,43 @@ export class RefreshAndResumeEpicCompilationUseCase {
           });
         }
       }
+    } else if (prevManifest.target.architectureOrigin === 'greenfield-seeded') {
+      const repoId = input.repositoryId
+        ? createRegisteredRepositoryId(input.repositoryId)
+        : prevManifest.target.repositoryId;
+      const repo = await this.requirementsRepo.getRegisteredRepository(repoId, productId);
+      if (!repo) {
+        throw new UnknownRepositoryError(repoId);
+      }
+      const latestSnapshot = await this.requirementsRepo.getLatestRepositoryContextSnapshot(
+        productId,
+        repo.id
+      );
+      const latestSeedEvidence = await this.epicCompilationRepo.getLatestGreenfieldSeedEvidence({
+        candidateId: candidate.id,
+        productId,
+        repositoryId: repo.id
+      });
+      const seedValidation =
+        latestSeedEvidence && latestSnapshot && repo.refreshStatus === 'VERIFIED'
+          ? validateGreenfieldSeedEvidence(latestSeedEvidence, {
+              repositoryId: repo.id,
+              repositorySnapshotId: latestSnapshot.id,
+              commitSha: latestSnapshot.commitSha,
+              manifestDigest: latestSnapshot.manifestDigest
+            })
+          : {
+              valid: false,
+              errors: ['Missing verified snapshot or persisted GreenfieldSeedEvidence']
+            };
+
+      nextTarget = buildGreenfieldSeededRegisteredTarget({
+        repo,
+        latestSnapshot,
+        latestSeedEvidence,
+        seedValidation,
+        errorPrefix: `Cannot refresh seeded greenfield candidate '${candidateId}'`
+      });
     } else {
       const repoId = input.repositoryId
         ? createRegisteredRepositoryId(input.repositoryId)

@@ -2,19 +2,27 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { InvalidScopeError } from '@solutions-studio/domain';
 import {
+  ApproveEpicArchitectureFoundationRequestDtoSchema,
   ApproveEpicBehavioralSpecRequestDtoSchema,
   CancelEpicCompilationRequestDtoSchema,
+  CompileEpicArchitectureFoundationRequestDtoSchema,
   CompileEpicBehavioralSpecRequestDtoSchema,
+  RecordGreenfieldSeedEvidenceRequestDtoSchema,
   RefreshAndResumeEpicCompilationRequestDtoSchema,
   RetryEpicCompilationRequestDtoSchema,
   StartEpicCompilationRequestDtoSchema
 } from '@solutions-studio/contracts';
 import type {
+  ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
   CancelEpicCompilationUseCase,
+  CompileEpicArchitectureFoundationUseCase,
   CompileEpicBehavioralSpecUseCase,
+  ExportEpicArchitectureFoundationMarkdownUseCase,
+  GetEpicArchitectureFoundationUseCase,
   GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
+  RecordGreenfieldSeedEvidenceUseCase,
   RefreshAndResumeEpicCompilationUseCase,
   RetryEpicCompilationUseCase,
   StartEpicCompilationUseCase
@@ -29,6 +37,11 @@ export interface EpicCompilationRoutesOptions {
   readonly compileEpicBehavioralSpecUseCase?: CompileEpicBehavioralSpecUseCase;
   readonly getEpicBehavioralSpecUseCase?: GetEpicBehavioralSpecUseCase;
   readonly approveEpicBehavioralSpecUseCase?: ApproveEpicBehavioralSpecUseCase;
+  readonly compileEpicArchitectureFoundationUseCase?: CompileEpicArchitectureFoundationUseCase;
+  readonly getEpicArchitectureFoundationUseCase?: GetEpicArchitectureFoundationUseCase;
+  readonly exportEpicArchitectureFoundationMarkdownUseCase?: ExportEpicArchitectureFoundationMarkdownUseCase;
+  readonly approveEpicArchitectureFoundationUseCase?: ApproveEpicArchitectureFoundationUseCase;
+  readonly recordGreenfieldSeedEvidenceUseCase?: RecordGreenfieldSeedEvidenceUseCase;
 }
 
 const InitiativeParamsSchema = z.object({
@@ -290,6 +303,118 @@ export async function epicCompilationRoutes(
           rationale: body.rationale,
           actor: request.actor!
         });
+      }
+    );
+  }
+
+  if (
+    options.compileEpicArchitectureFoundationUseCase &&
+    options.getEpicArchitectureFoundationUseCase &&
+    options.exportEpicArchitectureFoundationMarkdownUseCase &&
+    options.approveEpicArchitectureFoundationUseCase
+  ) {
+    const compileFoundation = options.compileEpicArchitectureFoundationUseCase;
+    const getFoundation = options.getEpicArchitectureFoundationUseCase;
+    const exportFoundation = options.exportEpicArchitectureFoundationMarkdownUseCase;
+    const approveFoundation = options.approveEpicArchitectureFoundationUseCase;
+
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/architecture-foundation/compile',
+      async (request, reply) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = CompileEpicArchitectureFoundationRequestDtoSchema.parse(request.body ?? {});
+        const result = await compileFoundation.execute({
+          productId,
+          initiativeId,
+          candidateId,
+          actor: request.actor!,
+          ...(body.forceRecompile !== undefined ? { forceRecompile: body.forceRecompile } : {})
+        });
+        return reply.code(result.reusedExisting ? 200 : 201).send(result);
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/architecture-foundation',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        return getFoundation.execute({
+          productId,
+          initiativeId,
+          candidateId,
+          actor: request.actor!
+        });
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/architecture-foundation/revisions/:revisionId/export',
+      async (request) => {
+        const { productId, initiativeId, candidateId, revisionId } =
+          BehavioralSpecRevisionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, productId);
+        return exportFoundation.execute({
+          productId,
+          initiativeId,
+          candidateId,
+          revisionId,
+          actor: request.actor!
+        });
+      }
+    );
+
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/architecture-foundation/revisions/:revisionId/approve',
+      async (request) => {
+        const { productId, initiativeId, candidateId, revisionId } =
+          BehavioralSpecRevisionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, productId);
+        const body = ApproveEpicArchitectureFoundationRequestDtoSchema.parse(request.body ?? {});
+        return approveFoundation.execute({
+          productId,
+          initiativeId,
+          candidateId,
+          revisionId,
+          rationale: body.rationale,
+          actor: request.actor!
+        });
+      }
+    );
+  }
+
+  if (options.recordGreenfieldSeedEvidenceUseCase) {
+    const recordSeedEvidence = options.recordGreenfieldSeedEvidenceUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/seed-evidence',
+      async (request, reply) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = RecordGreenfieldSeedEvidenceRequestDtoSchema.parse(request.body ?? {});
+        const result = await recordSeedEvidence.execute({
+          productId,
+          initiativeId,
+          candidateId,
+          repositoryId: body.repositoryId,
+          gateRunEvidence: body.gateRunEvidence,
+          ciWorkflowConfigured: body.ciWorkflowConfigured,
+          ciRequiredCheckName: body.ciRequiredCheckName,
+          branchProtectionConfigured: body.branchProtectionConfigured,
+          requiredSdlcLabelsPresent: body.requiredSdlcLabelsPresent,
+          cleanWorkingTreeVerified: body.cleanWorkingTreeVerified,
+          repositoryRegisteredInSdlc: body.repositoryRegisteredInSdlc,
+          ...(body.notes ? { notes: body.notes } : {}),
+          ...(body.evidenceLimitations ? { evidenceLimitations: body.evidenceLimitations } : {}),
+          actor: request.actor!
+        });
+        return reply.code(201).send(result);
       }
     );
   }

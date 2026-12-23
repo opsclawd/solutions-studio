@@ -4,6 +4,9 @@ import type { RegisteredRepositoryId, RepositorySnapshotId } from '../product/id
 import { createRegisteredRepositoryId, createRepositorySnapshotId } from '../product/ids.js';
 import type { RegisteredRepository } from '../product/RegisteredRepository.js';
 import type { RepositoryContextSnapshot } from '../product/RepositoryContextSnapshot.js';
+import type { ArchitectureTargetMode } from '../architecture-policy/ArchitecturePolicy.js';
+import type { GreenfieldSeedEvidenceId } from './ids.js';
+import { createGreenfieldSeedEvidenceId } from './ids.js';
 import { InvalidEpicCompilationTargetError } from './errors.js';
 
 const SHA1_40_REGEX = /^[0-9a-f]{40}$/;
@@ -30,7 +33,24 @@ export const GREENFIELD_TARGET_STATUSES = [
 ] as const;
 export type GreenfieldTargetStatus = (typeof GREENFIELD_TARGET_STATUSES)[number];
 
+export const EPIC_ARCHITECTURE_ORIGINS = ['brownfield', 'greenfield-seeded'] as const;
+export type EpicArchitectureOrigin = (typeof EPIC_ARCHITECTURE_ORIGINS)[number];
+
 export interface GreenfieldSeedEvidenceRef {
+  readonly seedEvidenceId: GreenfieldSeedEvidenceId;
+  readonly seedEvidenceDigest: string;
+  readonly repositoryId: RegisteredRepositoryId;
+  readonly repositorySnapshotId: RepositorySnapshotId;
+  readonly commitSha: string;
+  readonly manifestDigest: string;
+  readonly attestedBy: ActorId;
+  readonly attestedAt: Instant;
+  readonly verificationSummary: string;
+}
+
+export interface VerifiedGreenfieldSeedEvidenceRef {
+  readonly seedEvidenceId: GreenfieldSeedEvidenceId;
+  readonly seedEvidenceDigest: string;
   readonly repositoryId: RegisteredRepositoryId;
   readonly repositorySnapshotId: RepositorySnapshotId;
   readonly commitSha: string;
@@ -43,12 +63,14 @@ export interface GreenfieldSeedEvidenceRef {
 export type RegisteredExecutionTarget = {
   readonly mode: 'registered-execution';
   readonly targetStatus: RegisteredTargetStatus;
+  readonly architectureOrigin?: EpicArchitectureOrigin;
   readonly repositoryId: RegisteredRepositoryId;
   readonly repositorySlug: string;
   readonly branch?: string;
   readonly commitSha?: string;
   readonly repositorySnapshotId?: RepositorySnapshotId;
   readonly repositorySnapshotManifestDigest?: string;
+  readonly verifiedSeedEvidenceRef?: VerifiedGreenfieldSeedEvidenceRef;
   readonly blockingReason?: string;
 };
 
@@ -91,6 +113,8 @@ export function validateProspectiveRepositorySlug(slug: string): string {
 }
 
 export function createGreenfieldSeedEvidenceRef(input: {
+  readonly seedEvidenceId: GreenfieldSeedEvidenceId | string;
+  readonly seedEvidenceDigest: string;
   readonly repositoryId: RegisteredRepositoryId | string;
   readonly repositorySnapshotId: RepositorySnapshotId | string;
   readonly commitSha: string;
@@ -111,6 +135,11 @@ export function createGreenfieldSeedEvidenceRef(input: {
     );
   }
   return Object.freeze({
+    seedEvidenceId: createGreenfieldSeedEvidenceId(input.seedEvidenceId),
+    seedEvidenceDigest: assertSha256(
+      input.seedEvidenceDigest,
+      'seedEvidenceRef.seedEvidenceDigest'
+    ),
     repositoryId: createRegisteredRepositoryId(input.repositoryId),
     repositorySnapshotId: createRepositorySnapshotId(input.repositorySnapshotId),
     commitSha: assertSha1(input.commitSha, 'seedEvidenceRef.commitSha'),
@@ -119,6 +148,32 @@ export function createGreenfieldSeedEvidenceRef(input: {
     attestedAt: input.attestedAt,
     verificationSummary: summary.slice(0, 400)
   });
+}
+
+export function createVerifiedGreenfieldSeedEvidenceRef(input: {
+  readonly seedEvidenceId: GreenfieldSeedEvidenceId | string;
+  readonly seedEvidenceDigest: string;
+  readonly repositoryId: RegisteredRepositoryId | string;
+  readonly repositorySnapshotId: RepositorySnapshotId | string;
+  readonly commitSha: string;
+  readonly manifestDigest: string;
+  readonly attestedBy: ActorId | string;
+  readonly attestedAt: Instant;
+  readonly verificationSummary: string;
+}): VerifiedGreenfieldSeedEvidenceRef {
+  return createGreenfieldSeedEvidenceRef(input);
+}
+
+/**
+ * Returns the architecture target mode ('greenfield' | 'brownfield') for policy
+ * applicability and planning mode selection, preserving 'greenfield' across
+ * transition from planning-only to greenfield-seeded registered execution.
+ */
+export function getTargetArchitectureMode(target: EpicCompilationTarget): ArchitectureTargetMode {
+  if (target.mode === 'greenfield-planning-only') {
+    return 'greenfield';
+  }
+  return target.architectureOrigin === 'greenfield-seeded' ? 'greenfield' : 'brownfield';
 }
 
 /**
@@ -133,6 +188,34 @@ export function createEpicCompilationTarget(target: EpicCompilationTarget): Epic
       throw new InvalidEpicCompilationTargetError('repositorySlug must be non-empty');
     }
 
+    const architectureOrigin = target.architectureOrigin;
+    if (
+      architectureOrigin !== undefined &&
+      !EPIC_ARCHITECTURE_ORIGINS.includes(architectureOrigin)
+    ) {
+      throw new InvalidEpicCompilationTargetError(
+        `Invalid architectureOrigin '${String(architectureOrigin)}'`
+      );
+    }
+
+    if (architectureOrigin === 'greenfield-seeded' && !target.verifiedSeedEvidenceRef) {
+      throw new InvalidEpicCompilationTargetError(
+        "registered-execution target with architectureOrigin 'greenfield-seeded' requires verifiedSeedEvidenceRef"
+      );
+    }
+    if (
+      architectureOrigin !== 'greenfield-seeded' &&
+      target.verifiedSeedEvidenceRef !== undefined
+    ) {
+      throw new InvalidEpicCompilationTargetError(
+        "registered-execution target without architectureOrigin 'greenfield-seeded' must not carry verifiedSeedEvidenceRef"
+      );
+    }
+
+    const verifiedSeedEvidenceRef = target.verifiedSeedEvidenceRef
+      ? createVerifiedGreenfieldSeedEvidenceRef(target.verifiedSeedEvidenceRef)
+      : undefined;
+
     if (target.targetStatus === 'pinned-verified') {
       if (
         !target.commitSha ||
@@ -143,24 +226,44 @@ export function createEpicCompilationTarget(target: EpicCompilationTarget): Epic
           'pinned-verified registered-execution target requires commitSha, repositorySnapshotId, and repositorySnapshotManifestDigest'
         );
       }
+      const commitSha = assertSha1(target.commitSha, 'commitSha');
+      const repositorySnapshotId = createRepositorySnapshotId(target.repositorySnapshotId);
+      const repositorySnapshotManifestDigest = assertSha256(
+        target.repositorySnapshotManifestDigest,
+        'repositorySnapshotManifestDigest'
+      );
+
+      if (verifiedSeedEvidenceRef) {
+        if (
+          verifiedSeedEvidenceRef.repositoryId !== repositoryId ||
+          verifiedSeedEvidenceRef.repositorySnapshotId !== repositorySnapshotId ||
+          verifiedSeedEvidenceRef.commitSha !== commitSha ||
+          verifiedSeedEvidenceRef.manifestDigest !== repositorySnapshotManifestDigest
+        ) {
+          throw new InvalidEpicCompilationTargetError(
+            'verifiedSeedEvidenceRef must match pinned-verified target repositoryId, repositorySnapshotId, commitSha, and repositorySnapshotManifestDigest'
+          );
+        }
+      }
+
       return Object.freeze({
         mode: 'registered-execution',
         targetStatus: 'pinned-verified',
+        ...(architectureOrigin ? { architectureOrigin } : {}),
         repositoryId,
         repositorySlug,
         ...(target.branch ? { branch: target.branch.trim() } : {}),
-        commitSha: assertSha1(target.commitSha, 'commitSha'),
-        repositorySnapshotId: createRepositorySnapshotId(target.repositorySnapshotId),
-        repositorySnapshotManifestDigest: assertSha256(
-          target.repositorySnapshotManifestDigest,
-          'repositorySnapshotManifestDigest'
-        )
+        commitSha,
+        repositorySnapshotId,
+        repositorySnapshotManifestDigest,
+        ...(verifiedSeedEvidenceRef ? { verifiedSeedEvidenceRef } : {})
       });
     }
 
     return Object.freeze({
       mode: 'registered-execution',
       targetStatus: target.targetStatus,
+      ...(architectureOrigin ? { architectureOrigin } : {}),
       repositoryId,
       repositorySlug,
       ...(target.branch ? { branch: target.branch.trim() } : {}),
@@ -176,6 +279,7 @@ export function createEpicCompilationTarget(target: EpicCompilationTarget): Epic
             )
           }
         : {}),
+      ...(verifiedSeedEvidenceRef ? { verifiedSeedEvidenceRef } : {}),
       ...(target.blockingReason ? { blockingReason: target.blockingReason.trim() } : {})
     });
   }
