@@ -18,6 +18,7 @@ import {
 import { BehavioralSpecPanel } from './BehavioralSpecPanel';
 import { ArchitectureFoundationPanel } from './ArchitectureFoundationPanel';
 import { SharedSolutionDesignPanel } from './SharedSolutionDesignPanel';
+import { DesignReconciliationPanel } from './DesignReconciliationPanel';
 
 export interface EpicCompilationWorkspaceProps {
   readonly productId?: string;
@@ -479,6 +480,16 @@ export function EpicCompilationWorkspace({
                   latestDesign={detail.latestSharedSolutionDesign}
                   readiness={detail.sharedSolutionDesignReadiness}
                   staleness={detail.sharedSolutionDesignStaleness}
+                  onUpdated={() => refreshList(detail.candidate.id)}
+                />
+                <DesignReconciliationPanel
+                  productId={productId}
+                  initiativeId={initiativeId}
+                  candidateId={detail.candidate.id}
+                  designBranch={detail.candidate.inputManifest.designBranch}
+                  latestDesignBrief={detail.latestDesignBrief}
+                  latestVisualIntentContract={detail.latestVisualIntentContract}
+                  liveReport={detail.visualIntentContractLiveReport}
                   onUpdated={() => refreshList(detail.candidate.id)}
                 />
               </>

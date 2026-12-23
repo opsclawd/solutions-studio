@@ -20,6 +20,7 @@ export class FixtureReplayPromptError extends Error {
 }
 
 export class FixtureReplayGenerationGateway implements IGenerationGateway {
+  readonly capabilities = Object.freeze({ supportsImageInput: false as const });
   private readonly registrations = new Map<string, FixtureReplayRegistration>();
   private readonly executedFixtures = new Set<string>();
 

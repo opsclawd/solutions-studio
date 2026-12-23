@@ -3,6 +3,7 @@ import {
   assertProductCanInitiateWork,
   createBackgroundJob,
   createBackgroundJobId,
+  createConfirmedDesignObservation,
   createEpicCompilationCandidate,
   createEpicCompilationCandidateId,
   createEpicCompilationInputManifest,
@@ -13,11 +14,13 @@ import {
   createRegisteredRepositoryId,
   createRequirementsBaselineId,
   EPIC_COMPILATION_STAGES,
+  EpicDesignBriefValidationError,
   evaluateEpicCompilationReadiness,
   now as nowInstant,
   type ArchitecturePolicyRef,
   type AuthenticatedActor,
   type BackgroundJob,
+  type ConfirmedDesignObservation,
   type EpicCompilationCandidate,
   type EpicDesignBranchMode,
   type InitiativeId,
@@ -38,6 +41,8 @@ import {
   resolveDesignBranchConfig,
   resolveExecutionTarget
 } from './resolveEpicCompilationInputs.js';
+import { computeConfirmedObservationsDigest } from './resolveVisualIntentContractLiveState.js';
+import type { ConfirmedDesignObservationInput } from './UpsertCandidateDesignObservationsUseCase.js';
 
 export interface StartEpicCompilationInput {
   readonly productId: string;
@@ -53,9 +58,12 @@ export interface StartEpicCompilationInput {
   readonly sessionId?: string;
   readonly designBranchMode?: EpicDesignBranchMode;
   readonly requireDesignArtifacts?: boolean;
+  readonly designApplicabilityRationale?: string;
   readonly productDesignSystemRevisionId?: string;
   readonly initiativeDesignPackageRevisionId?: string;
   readonly designBriefRef?: string;
+  readonly designBriefRevisionId?: string;
+  readonly confirmedDesignObservations?: readonly ConfirmedDesignObservationInput[];
   readonly architecturePolicyRef?: ArchitecturePolicyRef;
 }
 
@@ -131,13 +139,38 @@ export class StartEpicCompilationUseCase {
         : {})
     });
 
+    const initialObservations: ConfirmedDesignObservation[] = (
+      input.confirmedDesignObservations ?? []
+    ).map((o) => {
+      if (input.actor.actorType !== 'human') {
+        throw new EpicDesignBriefValidationError(
+          'Only an authenticated human actor may supply confirmedDesignObservations'
+        );
+      }
+      return createConfirmedDesignObservation({
+        observationId: o.observationId,
+        designArtifactId: o.designArtifactId,
+        designRevisionId: o.designRevisionId,
+        screenId: o.screenId,
+        ...(o.regionRef ? { regionRef: o.regionRef } : {}),
+        observedElement: o.observedElement,
+        ...(o.behavioralNote ? { behavioralNote: o.behavioralNote } : {}),
+        confirmedBy: input.actor.id,
+        confirmedAt: now
+      });
+    });
+
     const designBranch = await resolveDesignBranchConfig({
       requirementsRepo: this.requirementsRepo,
+      epicCompilationRepo: this.epicCompilationRepo,
       productId,
       initiativeId,
       mode: input.designBranchMode ?? 'no-design',
       ...(input.requireDesignArtifacts !== undefined
         ? { requireDesignArtifacts: input.requireDesignArtifacts }
+        : {}),
+      ...(input.designApplicabilityRationale
+        ? { applicabilityRationale: input.designApplicabilityRationale }
         : {}),
       ...(input.productDesignSystemRevisionId
         ? { productDesignSystemRevisionId: input.productDesignSystemRevisionId }
@@ -146,6 +179,15 @@ export class StartEpicCompilationUseCase {
         ? { initiativeDesignPackageRevisionId: input.initiativeDesignPackageRevisionId }
         : {}),
       ...(input.designBriefRef ? { designBriefRef: input.designBriefRef } : {}),
+      ...(input.designBriefRevisionId
+        ? { designBriefRevisionId: input.designBriefRevisionId }
+        : {}),
+      ...(initialObservations.length > 0
+        ? {
+            confirmedDesignObservationsDigest:
+              computeConfirmedObservationsDigest(initialObservations)
+          }
+        : {}),
       now
     });
 
@@ -263,6 +305,14 @@ export class StartEpicCompilationUseCase {
       candidate,
       job
     });
+
+    if (!result.reusedExisting && initialObservations.length > 0) {
+      await this.epicCompilationRepo.upsertCandidateConfirmedDesignObservations({
+        candidateId: result.candidate.id,
+        productId: result.candidate.productId,
+        observations: initialObservations
+      });
+    }
 
     if (!result.reusedExisting) {
       this.worker?.nudge();

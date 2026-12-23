@@ -12,6 +12,8 @@ import {
   EpicCompilationCandidateNotFoundError,
   EpicSharedSolutionDesignApprovalBlockedError,
   EpicSharedSolutionDesignNotFoundError,
+  EpicVisualIntentContractApprovalBlockedError,
+  EpicVisualIntentContractNotFoundError,
   IdempotencyConflictError,
   InvalidJobStateTransitionError,
   isActiveEpicCompilationLifecycleStatus,
@@ -31,8 +33,12 @@ import {
   type EpicCompilationReadinessReport,
   type EpicCompilationStageKey,
   type EpicCompilationStageOutputRecord,
+  type EpicDesignBriefRevision,
+  type EpicDesignBriefRevisionId,
   type EpicSharedSolutionDesignRevision,
   type EpicSharedSolutionDesignRevisionId,
+  type EpicVisualIntentContractRevision,
+  type EpicVisualIntentContractRevisionId,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -40,7 +46,11 @@ import {
   type JobResultReference,
   type ProductId,
   type RegisteredRepositoryId,
-  type RequirementsBaselineId
+  type RequirementsBaselineId,
+  type VisualInspectionRecord,
+  type VisualInspectionRecordId,
+  type VisualTransmissionConsent,
+  type VisualTransmissionConsentId
 } from '@solutions-studio/domain';
 import {
   BackgroundJobNotFoundError,
@@ -1409,6 +1419,323 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
           input.updatedRevision.status,
           input.updatedRevision.authorityClassification,
           input.updatedRevision.contentDigest,
+          JSON.stringify(input.updatedRevision),
+          input.revisionId,
+          input.productId
+        ]
+      );
+      return input.updatedRevision;
+    });
+  }
+
+  async createDesignBriefRevision(
+    revision: EpicDesignBriefRevision
+  ): Promise<EpicDesignBriefRevision> {
+    return this.db.transaction(async (client) => {
+      if (revision.supersedesRevisionId) {
+        const prevRes = await client.query<PayloadRow>(
+          `SELECT payload_json FROM epic_design_brief_revisions
+           WHERE id = $1 AND product_id = $2
+           FOR UPDATE`,
+          [revision.supersedesRevisionId, revision.productId]
+        );
+        if (prevRes.rows.length > 0) {
+          const prev = parsePayload<EpicDesignBriefRevision>(prevRes.rows[0].payload_json);
+          const superseded: EpicDesignBriefRevision = Object.freeze({
+            ...prev,
+            status: 'SUPERSEDED'
+          });
+          await client.query(
+            `UPDATE epic_design_brief_revisions
+             SET status = $1, payload_json = $2::jsonb
+             WHERE id = $3 AND product_id = $4`,
+            [superseded.status, JSON.stringify(superseded), superseded.id, superseded.productId]
+          );
+        }
+      }
+
+      await client.query(
+        `INSERT INTO epic_design_brief_revisions (
+           id, brief_id, product_id, initiative_id, candidate_id, revision_number,
+           supersedes_revision_id, status, input_digest, brief_content_digest,
+           created_by, created_at, payload_json
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10,
+           $11, $12, $13::jsonb
+         )`,
+        [
+          revision.id,
+          revision.briefId,
+          revision.productId,
+          revision.initiativeId,
+          revision.candidateId,
+          revision.revisionNumber,
+          revision.supersedesRevisionId ?? null,
+          revision.status,
+          revision.inputDigest,
+          revision.briefContentDigest,
+          revision.createdBy,
+          revision.createdAt,
+          JSON.stringify(revision)
+        ]
+      );
+      return revision;
+    });
+  }
+
+  async getLatestDesignBriefRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicDesignBriefRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_design_brief_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC
+       LIMIT 1`,
+      [candidateId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicDesignBriefRevision>(res.rows[0].payload_json);
+  }
+
+  async getDesignBriefRevision(
+    revisionId: EpicDesignBriefRevisionId,
+    productId: ProductId
+  ): Promise<EpicDesignBriefRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_design_brief_revisions
+       WHERE id = $1 AND product_id = $2`,
+      [revisionId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicDesignBriefRevision>(res.rows[0].payload_json);
+  }
+
+  async listDesignBriefRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicDesignBriefRevision[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_design_brief_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicDesignBriefRevision>(r.payload_json));
+  }
+
+  async recordVisualInspection(record: VisualInspectionRecord): Promise<VisualInspectionRecord> {
+    await this.db.query(
+      `INSERT INTO epic_visual_inspection_records (
+         id, product_id, initiative_id, candidate_id, design_revision_id,
+         provider_name, provider_mode, consent_record_id, consent_json,
+         created_by, created_at, payload_json
+       ) VALUES (
+         $1, $2, $3, $4, $5,
+         $6, $7, $8, $9::jsonb,
+         $10, $11, $12::jsonb
+       )`,
+      [
+        record.id,
+        record.productId,
+        record.initiativeId,
+        record.candidateId,
+        record.designRevisionId,
+        record.providerName,
+        record.providerMode,
+        record.consent.consentId,
+        JSON.stringify(record.consent),
+        record.createdBy,
+        record.createdAt,
+        JSON.stringify(record)
+      ]
+    );
+    return record;
+  }
+
+  async getVisualInspectionRecord(
+    recordId: VisualInspectionRecordId,
+    productId: ProductId
+  ): Promise<VisualInspectionRecord | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_visual_inspection_records
+       WHERE id = $1 AND product_id = $2`,
+      [recordId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<VisualInspectionRecord>(res.rows[0].payload_json);
+  }
+
+  async listVisualInspectionRecords(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly VisualInspectionRecord[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_visual_inspection_records
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY created_at DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<VisualInspectionRecord>(r.payload_json));
+  }
+
+  async findVisualTransmissionConsent(
+    consentId: VisualTransmissionConsentId,
+    productId: ProductId
+  ): Promise<VisualTransmissionConsent | undefined> {
+    const res = await this.db.query<{ consent_json: unknown }>(
+      `SELECT consent_json FROM epic_visual_inspection_records
+       WHERE consent_record_id = $1 AND product_id = $2
+       LIMIT 1`,
+      [consentId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<VisualTransmissionConsent>(res.rows[0].consent_json);
+  }
+
+  async createVisualIntentContractRevision(
+    revision: EpicVisualIntentContractRevision
+  ): Promise<EpicVisualIntentContractRevision> {
+    return this.db.transaction(async (client) => {
+      if (revision.supersedesRevisionId) {
+        const prevRes = await client.query<PayloadRow>(
+          `SELECT payload_json FROM epic_visual_intent_contract_revisions
+           WHERE id = $1 AND product_id = $2
+           FOR UPDATE`,
+          [revision.supersedesRevisionId, revision.productId]
+        );
+        if (prevRes.rows.length > 0) {
+          const prev = parsePayload<EpicVisualIntentContractRevision>(prevRes.rows[0].payload_json);
+          const superseded: EpicVisualIntentContractRevision = Object.freeze({
+            ...prev,
+            status: 'SUPERSEDED',
+            authorityClassification: 'superseded-visual-intent-contract'
+          });
+          await client.query(
+            `UPDATE epic_visual_intent_contract_revisions
+             SET status = $1, authority_classification = $2, payload_json = $3::jsonb
+             WHERE id = $4 AND product_id = $5`,
+            [
+              superseded.status,
+              superseded.authorityClassification,
+              JSON.stringify(superseded),
+              superseded.id,
+              superseded.productId
+            ]
+          );
+        }
+      }
+
+      await client.query(
+        `INSERT INTO epic_visual_intent_contract_revisions (
+           id, contract_id, product_id, initiative_id, candidate_id, revision_number,
+           supersedes_revision_id, status, authority_classification, applicability,
+           input_digest, screens_digest, contract_content_digest, downstream_bundle_digest,
+           created_by, created_at, payload_json
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10,
+           $11, $12, $13, $14,
+           $15, $16, $17::jsonb
+         )`,
+        [
+          revision.id,
+          revision.contractId,
+          revision.productId,
+          revision.initiativeId,
+          revision.candidateId,
+          revision.revisionNumber,
+          revision.supersedesRevisionId ?? null,
+          revision.status,
+          revision.authorityClassification,
+          revision.applicability,
+          revision.inputDigest,
+          revision.screensDigest,
+          revision.contractContentDigest,
+          revision.downstreamBundleDigest,
+          revision.createdBy,
+          revision.createdAt,
+          JSON.stringify(revision)
+        ]
+      );
+      return revision;
+    });
+  }
+
+  async getLatestVisualIntentContractRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicVisualIntentContractRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_visual_intent_contract_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC
+       LIMIT 1`,
+      [candidateId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicVisualIntentContractRevision>(res.rows[0].payload_json);
+  }
+
+  async getVisualIntentContractRevision(
+    revisionId: EpicVisualIntentContractRevisionId,
+    productId: ProductId
+  ): Promise<EpicVisualIntentContractRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_visual_intent_contract_revisions
+       WHERE id = $1 AND product_id = $2`,
+      [revisionId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicVisualIntentContractRevision>(res.rows[0].payload_json);
+  }
+
+  async listVisualIntentContractRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicVisualIntentContractRevision[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_visual_intent_contract_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicVisualIntentContractRevision>(r.payload_json));
+  }
+
+  async approveVisualIntentContractRevision(input: {
+    readonly revisionId: EpicVisualIntentContractRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicVisualIntentContractRevision;
+  }): Promise<EpicVisualIntentContractRevision> {
+    return this.db.transaction(async (client) => {
+      const res = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_visual_intent_contract_revisions
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [input.revisionId, input.productId]
+      );
+      if (res.rows.length === 0) {
+        throw new EpicVisualIntentContractNotFoundError(input.revisionId, input.productId);
+      }
+      const current = parsePayload<EpicVisualIntentContractRevision>(res.rows[0].payload_json);
+      if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
+        throw new EpicVisualIntentContractApprovalBlockedError(input.revisionId, [
+          `Visual intent contract revision in status '${current.status}' cannot be approved`
+        ]);
+      }
+      await client.query(
+        `UPDATE epic_visual_intent_contract_revisions
+         SET status = $1,
+             authority_classification = $2,
+             contract_content_digest = $3,
+             payload_json = $4::jsonb
+         WHERE id = $5 AND product_id = $6`,
+        [
+          input.updatedRevision.status,
+          input.updatedRevision.authorityClassification,
+          input.updatedRevision.contractContentDigest,
           JSON.stringify(input.updatedRevision),
           input.revisionId,
           input.productId

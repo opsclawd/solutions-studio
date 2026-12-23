@@ -81,6 +81,15 @@ import {
   EpicSharedSolutionDesignAuthorityViolationError,
   EpicSharedSolutionDesignNotFoundError,
   EpicSharedSolutionDesignValidationError,
+  EpicDesignBriefNotFoundError,
+  EpicDesignBriefValidationError,
+  EpicVisualIntentContractNotFoundError,
+  EpicVisualIntentContractValidationError,
+  EpicVisualIntentContractApprovalBlockedError,
+  EpicVisualIntentContractAuthorityViolationError,
+  VisualInspectionConsentRequiredError,
+  VisualInspectionUnsupportedProviderError,
+  VisualInspectionBoundsExceededError,
   EpicBehavioralSpecApprovalBlockedError,
   EpicBehavioralSpecAuthorityViolationError,
   EpicBehavioralSpecNotFoundError,
@@ -2307,6 +2316,81 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 403,
       body: { code: 'EPIC_SHARED_SOLUTION_DESIGN_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicDesignBriefNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_DESIGN_BRIEF_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicDesignBriefValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_DESIGN_BRIEF_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicVisualIntentContractNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_VISUAL_INTENT_CONTRACT_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicVisualIntentContractValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_VISUAL_INTENT_CONTRACT_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicVisualIntentContractApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_VISUAL_INTENT_CONTRACT_APPROVAL_BLOCKED',
+        message: error.message,
+        details: {
+          contractRevisionId: error.contractRevisionId,
+          reasons: error.reasons
+        }
+      }
+    };
+  }
+  if (error instanceof EpicVisualIntentContractAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_VISUAL_INTENT_CONTRACT_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof VisualInspectionConsentRequiredError) {
+    return {
+      statusCode: 403,
+      body: { code: 'VISUAL_INSPECTION_CONSENT_REQUIRED', message: error.message }
+    };
+  }
+  if (error instanceof VisualInspectionUnsupportedProviderError) {
+    return {
+      statusCode: 422,
+      body: { code: 'VISUAL_INSPECTION_UNSUPPORTED_PROVIDER', message: error.message }
+    };
+  }
+  if (error instanceof VisualInspectionBoundsExceededError) {
+    return {
+      statusCode: 422,
+      body: { code: 'VISUAL_INSPECTION_BOUNDS_EXCEEDED', message: error.message }
+    };
+  }
+  if (error instanceof FabricatedVisualObservationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'FABRICATED_VISUAL_OBSERVATION', message: error.message }
     };
   }
   if (error instanceof InvalidGreenfieldSeedEvidenceError) {

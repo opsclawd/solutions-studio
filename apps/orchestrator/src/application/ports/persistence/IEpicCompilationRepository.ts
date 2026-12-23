@@ -16,8 +16,12 @@ import type {
   EpicCompilationStageOutputId,
   EpicCompilationStageOutputRecord,
   EpicCompilationStageStatus,
+  EpicDesignBriefRevision,
+  EpicDesignBriefRevisionId,
   EpicSharedSolutionDesignRevision,
   EpicSharedSolutionDesignRevisionId,
+  EpicVisualIntentContractRevision,
+  EpicVisualIntentContractRevisionId,
   GreenfieldSeedEvidence,
   InitiativeId,
   Instant,
@@ -26,7 +30,11 @@ import type {
   JobResultReference,
   ProductId,
   RegisteredRepositoryId,
-  RequirementsBaselineId
+  RequirementsBaselineId,
+  VisualInspectionRecord,
+  VisualInspectionRecordId,
+  VisualTransmissionConsent,
+  VisualTransmissionConsentId
 } from '@solutions-studio/domain';
 
 export interface CreateEpicCompilationCandidateAndJobInput {
@@ -277,4 +285,63 @@ export interface IEpicCompilationRepository {
     readonly productId: ProductId;
     readonly updatedRevision: EpicSharedSolutionDesignRevision;
   }): Promise<EpicSharedSolutionDesignRevision>;
+
+  createDesignBriefRevision(revision: EpicDesignBriefRevision): Promise<EpicDesignBriefRevision>;
+
+  getLatestDesignBriefRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicDesignBriefRevision | undefined>;
+
+  getDesignBriefRevision(
+    revisionId: EpicDesignBriefRevisionId,
+    productId: ProductId
+  ): Promise<EpicDesignBriefRevision | undefined>;
+
+  listDesignBriefRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicDesignBriefRevision[]>;
+
+  recordVisualInspection(record: VisualInspectionRecord): Promise<VisualInspectionRecord>;
+
+  getVisualInspectionRecord(
+    recordId: VisualInspectionRecordId,
+    productId: ProductId
+  ): Promise<VisualInspectionRecord | undefined>;
+
+  listVisualInspectionRecords(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly VisualInspectionRecord[]>;
+
+  findVisualTransmissionConsent(
+    consentId: VisualTransmissionConsentId,
+    productId: ProductId
+  ): Promise<VisualTransmissionConsent | undefined>;
+
+  createVisualIntentContractRevision(
+    revision: EpicVisualIntentContractRevision
+  ): Promise<EpicVisualIntentContractRevision>;
+
+  getLatestVisualIntentContractRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicVisualIntentContractRevision | undefined>;
+
+  getVisualIntentContractRevision(
+    revisionId: EpicVisualIntentContractRevisionId,
+    productId: ProductId
+  ): Promise<EpicVisualIntentContractRevision | undefined>;
+
+  listVisualIntentContractRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicVisualIntentContractRevision[]>;
+
+  approveVisualIntentContractRevision(input: {
+    readonly revisionId: EpicVisualIntentContractRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicVisualIntentContractRevision;
+  }): Promise<EpicVisualIntentContractRevision>;
 }

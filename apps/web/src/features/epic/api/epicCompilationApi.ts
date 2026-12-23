@@ -25,7 +25,18 @@ import type {
   StartEpicCompilationRequestDto,
   StartEpicCompilationResponseDto,
   TransitionSharedSolutionDesignDecisionRequestDto,
-  TransitionSharedSolutionDesignDecisionResponseDto
+  TransitionSharedSolutionDesignDecisionResponseDto,
+  GenerateDesignBriefRequestDto,
+  GenerateDesignBriefResponseDto,
+  GetEpicDesignBriefResponseDto,
+  DesignBriefMarkdownResponseDto,
+  ReconcileEpicDesignRequestDto,
+  ReconcileEpicDesignResponseDto,
+  GetEpicVisualIntentContractResponseDto,
+  ApproveEpicVisualIntentContractRequestDto,
+  ApproveEpicVisualIntentContractResponseDto,
+  UpsertCandidateDesignObservationsRequestDto,
+  UpsertCandidateDesignObservationsResponseDto
 } from '@solutions-studio/contracts';
 import { apiClient } from '../../review/api/client';
 
@@ -301,6 +312,114 @@ export async function transitionSharedSolutionDesignDecision(
 ): Promise<TransitionSharedSolutionDesignDecisionResponseDto> {
   return apiClient<TransitionSharedSolutionDesignDecisionResponseDto>(
     `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/shared-solution-design/revisions/${encodeURIComponent(revisionId)}/decisions/${encodeURIComponent(decisionKey)}/transition`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function generateEpicDesignBrief(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: GenerateDesignBriefRequestDto = {}
+): Promise<GenerateDesignBriefResponseDto> {
+  return apiClient<GenerateDesignBriefResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/design-brief/generate`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function getEpicDesignBrief(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<GetEpicDesignBriefResponseDto> {
+  return apiClient<GetEpicDesignBriefResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/design-brief`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function exportEpicDesignBriefMarkdown(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  revisionId: string
+): Promise<DesignBriefMarkdownResponseDto> {
+  return apiClient<DesignBriefMarkdownResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/design-brief/${encodeURIComponent(revisionId)}/markdown`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function upsertCandidateDesignObservations(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: UpsertCandidateDesignObservationsRequestDto
+): Promise<UpsertCandidateDesignObservationsResponseDto> {
+  return apiClient<UpsertCandidateDesignObservationsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/design-observations`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function reconcileEpicDesign(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: ReconcileEpicDesignRequestDto = {}
+): Promise<ReconcileEpicDesignResponseDto> {
+  return apiClient<ReconcileEpicDesignResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/design-reconciliation/reconcile`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function getEpicVisualIntentContract(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<GetEpicVisualIntentContractResponseDto> {
+  return apiClient<GetEpicVisualIntentContractResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/visual-intent-contract`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function approveEpicVisualIntentContract(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  revisionId: string,
+  input: ApproveEpicVisualIntentContractRequestDto
+): Promise<ApproveEpicVisualIntentContractResponseDto> {
+  return apiClient<ApproveEpicVisualIntentContractResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/visual-intent-contract/${encodeURIComponent(revisionId)}/approve`,
     {
       method: 'POST',
       body: JSON.stringify(input),

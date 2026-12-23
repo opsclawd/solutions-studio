@@ -33,6 +33,10 @@ import type { IBackgroundJobRepository } from '../../ports/persistence/IBackgrou
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
 import type { GetEngineeringHandoffBundleUseCase } from '../GetEngineeringHandoffBundleUseCase.js';
+import {
+  computeConfirmedObservationsDigest,
+  resolveVisualIntentContractLiveState
+} from './resolveVisualIntentContractLiveState.js';
 import { UnknownDesignArtifactRevisionError } from '../product/DesignArtifactErrors.js';
 import { UnknownRepositoryError } from '../product/RepositoryErrors.js';
 import { UnknownRequirementsBaselineError } from '../ReconciliationErrors.js';
@@ -210,13 +214,18 @@ export async function resolveBaselineAndPinnedRefs(input: {
 
 export async function resolveDesignBranchConfig(input: {
   readonly requirementsRepo: IRequirementsRepository;
+  readonly epicCompilationRepo?: IEpicCompilationRepository;
+  readonly candidateId?: EpicCompilationCandidate['id'];
   readonly productId: ProductId;
   readonly initiativeId: InitiativeId;
   readonly mode: EpicDesignBranchMode;
   readonly requireDesignArtifacts?: boolean;
+  readonly applicabilityRationale?: string;
   readonly productDesignSystemRevisionId?: string;
   readonly initiativeDesignPackageRevisionId?: string;
   readonly designBriefRef?: string;
+  readonly designBriefRevisionId?: string;
+  readonly confirmedDesignObservationsDigest?: string;
   readonly now: Instant;
 }): Promise<EpicDesignBranchConfig> {
   const scope = {
@@ -251,9 +260,36 @@ export async function resolveDesignBranchConfig(input: {
     visualIntentStatus = rev.visualIntentStatus;
   }
 
+  let designBriefDigest: string | undefined;
+  if (input.designBriefRevisionId && input.epicCompilationRepo) {
+    const brief = await input.epicCompilationRepo.getDesignBriefRevision(
+      input.designBriefRevisionId as never,
+      input.productId
+    );
+    if (brief) {
+      designBriefDigest = brief.briefContentDigest;
+    }
+  }
+
+  let confirmedDesignObservationsDigest = input.confirmedDesignObservationsDigest;
+  if (!confirmedDesignObservationsDigest) {
+    if (input.epicCompilationRepo && input.candidateId) {
+      const obs = await input.epicCompilationRepo.listCandidateConfirmedDesignObservations(
+        input.candidateId,
+        input.productId
+      );
+      confirmedDesignObservationsDigest = computeConfirmedObservationsDigest(obs);
+    } else {
+      confirmedDesignObservationsDigest = computeConfirmedObservationsDigest([]);
+    }
+  }
+
   return {
     mode: input.mode,
     required: input.mode === 'no-design' ? false : Boolean(input.requireDesignArtifacts ?? true),
+    ...(input.applicabilityRationale?.trim()
+      ? { applicabilityRationale: input.applicabilityRationale.trim() }
+      : {}),
     ...(input.productDesignSystemRevisionId
       ? { productDesignSystemRevisionId: input.productDesignSystemRevisionId as never }
       : {}),
@@ -264,6 +300,11 @@ export async function resolveDesignBranchConfig(input: {
     ...(initiativeDesignPackageDigest ? { initiativeDesignPackageDigest } : {}),
     ...(visualIntentStatus ? { visualIntentStatus } : {}),
     ...(input.designBriefRef ? { designBriefRef: input.designBriefRef } : {}),
+    ...(input.designBriefRevisionId
+      ? { designBriefRevisionId: input.designBriefRevisionId as never }
+      : {}),
+    ...(designBriefDigest ? { designBriefDigest } : {}),
+    confirmedDesignObservationsDigest,
     ...(input.mode === 'design-brief-return' && !input.initiativeDesignPackageRevisionId
       ? { waitingSince: input.now }
       : {})
@@ -698,6 +739,17 @@ export async function evaluateLiveCandidateReadiness(input: {
       })
     : undefined;
 
+  const visualIntentContractState = input.epicCompilationRepo
+    ? await computeVisualIntentContractReadinessState({
+        candidate,
+        epicCompilationRepo: input.epicCompilationRepo,
+        requirementsRepo,
+        ...(input.architecturePolicyRepo
+          ? { architecturePolicyRepo: input.architecturePolicyRepo }
+          : {})
+      })
+    : undefined;
+
   return evaluateEpicCompilationReadiness({
     inputManifest: manifest,
     stages: candidate.stages,
@@ -711,8 +763,67 @@ export async function evaluateLiveCandidateReadiness(input: {
     ...(architectureFoundationState ? { architectureFoundationState } : {}),
     ...(greenfieldSeedState ? { greenfieldSeedState } : {}),
     ...(sharedSolutionDesignState ? { sharedSolutionDesignState } : {}),
+    ...(visualIntentContractState ? { visualIntentContractState } : {}),
     evaluatedAt: input.now
   });
+}
+
+export async function computeVisualIntentContractReadinessState(input: {
+  readonly candidate: EpicCompilationCandidate;
+  readonly epicCompilationRepo: IEpicCompilationRepository;
+  readonly requirementsRepo: IRequirementsRepository;
+  readonly architecturePolicyRepo?: IArchitecturePolicyRepository;
+}): Promise<
+  | {
+      readonly exists: boolean;
+      readonly isApproved: boolean;
+      readonly isStale: boolean;
+      readonly staleReasons?: readonly string[];
+      readonly openFindingsCount?: number;
+      readonly unverifiedVisualClaimsCount?: number;
+      readonly readinessBlockerMessages?: readonly string[];
+    }
+  | undefined
+> {
+  const { designBranch } = input.candidate.inputManifest;
+  if (
+    designBranch.mode === 'no-design' ||
+    (designBranch.mode === 'design-brief-return' && !designBranch.initiativeDesignPackageRevisionId)
+  ) {
+    return undefined;
+  }
+
+  const latest = await input.epicCompilationRepo.getLatestVisualIntentContractRevision(
+    input.candidate.id,
+    input.candidate.productId
+  );
+  if (!latest) {
+    return {
+      exists: false,
+      isApproved: false,
+      isStale: false
+    };
+  }
+
+  const liveState = await resolveVisualIntentContractLiveState({
+    candidate: input.candidate,
+    contract: latest,
+    requirementsRepo: input.requirementsRepo,
+    epicCompilationRepo: input.epicCompilationRepo,
+    ...(input.architecturePolicyRepo
+      ? { architecturePolicyRepo: input.architecturePolicyRepo }
+      : {})
+  });
+
+  return {
+    exists: true,
+    isApproved: latest.status === 'APPROVED' && !liveState.staleness.isStale,
+    isStale: liveState.staleness.isStale,
+    staleReasons: liveState.staleness.staleReasons,
+    openFindingsCount: liveState.liveInputs.openBlockingFindingsCount,
+    unverifiedVisualClaimsCount: latest.reconciliationSummary.unverifiedVisualClaims.length,
+    readinessBlockerMessages: liveState.readiness.blockerMessages
+  };
 }
 
 export async function computeArchitectureFoundationReadinessState(input: {
