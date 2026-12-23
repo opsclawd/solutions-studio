@@ -612,7 +612,11 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       });
     }
 
-    if (this.deps.compileEpicArchitectureFoundationUseCase) {
+    if (
+      this.deps.compileEpicArchitectureFoundationUseCase &&
+      candidate.inputManifest.approvedBaselineId &&
+      candidate.inputManifest.approvedBaselineDigest
+    ) {
       const pipelineActor = createAuthenticatedActor({
         id: candidate.createdBy,
         name: 'Epic Compilation Pipeline',

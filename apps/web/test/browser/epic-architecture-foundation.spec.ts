@@ -5,40 +5,39 @@ test.describe('Epic Architecture Foundation & Bootstrap Workspace (#182)', () =>
     page
   }) => {
     const suffix = Date.now().toString(36);
-    const productName = `Foundation Studio ${suffix}`;
-    const productSlug = `foundation-studio-${suffix}`;
-    const initiativeName = `Orders ${suffix}`;
+    const productId = 'PROD-FIXTURE';
+    const initiativeId = 'INIT-FIXTURE';
 
-    await page.goto('/');
-    const createForm = page.getByTestId('create-product-form');
-    await createForm.locator('input').nth(0).fill(productName);
-    await createForm.locator('input').nth(1).fill(productSlug);
-    await createForm.getByRole('button', { name: 'Create Product' }).click();
-    await expect(page.getByTestId('selected-product-name')).toHaveText(productName);
+    // Approve baseline product architecture policy on the seeded fixture product (which already has approved BASE-001)
+    const createPolicyRes = await page.request.post(
+      `http://127.0.0.1:4000/api/products/${productId}/architecture-policies`,
+      {
+        headers: {
+          'content-type': 'application/json',
+          'x-product-id': productId
+        },
+        data: {
+          slug: `foundation-policy-${suffix}`,
+          name: `Foundation Policy ${suffix}`,
+          profileKind: 'clean-architecture-pragmatic-ddd-modular-monolith'
+        }
+      }
+    );
+    expect(createPolicyRes.status()).toBe(201);
+    const createdPolicy = await createPolicyRes.json();
+    const approvePolicyRes = await page.request.post(
+      `http://127.0.0.1:4000/api/products/${productId}/architecture-policies/${createdPolicy.policy.id}/revisions/${createdPolicy.revision.id}/approve`,
+      {
+        headers: {
+          'content-type': 'application/json',
+          'x-product-id': productId
+        },
+        data: { rationale: 'Approved baseline policy for foundation browser test' }
+      }
+    );
+    expect(approvePolicyRes.status()).toBe(200);
 
-    // Approve baseline product architecture policy so stage 2 can compile foundation
-    const archPanel = page.getByTestId('architecture-policy-panel');
-    await expect(archPanel).toBeVisible();
-    await archPanel.getByRole('button', { name: 'Create Policy Draft' }).click();
-    await expect(archPanel.getByTestId('policy-revision-1')).toBeVisible();
-    await archPanel.getByLabel('Founder approval rationale').fill('Approved baseline policy');
-    await archPanel.getByRole('button', { name: 'Approve Revision' }).click();
-    await expect(archPanel.getByTestId('effective-policy-status')).toContainText('Effective: r1');
-
-    const initForm = page.getByTestId('create-initiative-form');
-    await initForm.locator('input').nth(0).fill(initiativeName);
-    await initForm.getByRole('button', { name: 'Create Initiative' }).click();
-    await expect(page.getByTestId('initiative-list')).toContainText(initiativeName);
-
-    const discoveryHref = await page
-      .getByTestId('initiative-list')
-      .getByRole('link', { name: 'Open Discovery' })
-      .first()
-      .getAttribute('href');
-    expect(discoveryHref).toBeTruthy();
-    const query = discoveryHref!.split('?')[1];
-
-    await page.goto(`/epic?${query}`);
+    await page.goto(`/epic?productId=${productId}&initiativeId=${initiativeId}`);
     await page.getByLabel('Target Mode').selectOption('greenfield-planning-only');
     await page.getByLabel('Prospective Repo Slug').fill(`orders-svc-${suffix}`);
     await page.getByLabel('Design Branch Mode').selectOption('no-design');
