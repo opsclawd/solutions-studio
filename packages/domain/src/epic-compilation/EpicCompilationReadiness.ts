@@ -38,7 +38,13 @@ export const EPIC_COMPILATION_BLOCKER_CODES = [
   'ARCHITECTURE_FOUNDATION_NOT_APPROVED',
   'ARCHITECTURE_FOUNDATION_STALE',
   'ARCHITECTURE_FOUNDATION_UNRESOLVED_CONFLICTS',
-  'GREENFIELD_SEED_EVIDENCE_UNVERIFIED'
+  'GREENFIELD_SEED_EVIDENCE_UNVERIFIED',
+  'SHARED_SOLUTION_DESIGN_MISSING',
+  'SHARED_SOLUTION_DESIGN_NOT_APPROVED',
+  'SHARED_SOLUTION_DESIGN_STALE',
+  'SHARED_SOLUTION_DESIGN_UNRESOLVED_CONFLICTS',
+  'SHARED_SOLUTION_DESIGN_UNACCEPTED_ASSUMPTIONS',
+  'SHARED_SOLUTION_DESIGN_INCOMPATIBLE_CONTRACTS'
 ] as const;
 export type EpicCompilationBlockerCode = (typeof EPIC_COMPILATION_BLOCKER_CODES)[number];
 
@@ -110,6 +116,16 @@ export interface EvaluateEpicCompilationReadinessInput {
     readonly required: boolean;
     readonly isVerified: boolean;
     readonly reason?: string;
+  };
+  readonly sharedSolutionDesignState?: {
+    readonly exists: boolean;
+    readonly isApproved: boolean;
+    readonly isStale: boolean;
+    readonly staleReasons?: readonly string[];
+    readonly openConflictsCount?: number;
+    readonly unacceptedAssumptionsCount?: number;
+    readonly incompatibleContractsCount?: number;
+    readonly readinessBlockerMessages?: readonly string[];
   };
   readonly evaluatedAt: Instant;
 }
@@ -472,6 +488,67 @@ export function evaluateEpicCompilationReadiness(
           'Greenfield repository seed evidence is missing, stale, or unverified'
       })
     );
+  }
+
+  // 11. Shared solution design readiness & staleness
+  if (input.sharedSolutionDesignState) {
+    const designState = input.sharedSolutionDesignState;
+    if (!designState.exists) {
+      blockers.push(
+        Object.freeze({
+          code: 'SHARED_SOLUTION_DESIGN_MISSING',
+          message: 'Shared solution design has not been compiled'
+        })
+      );
+    } else {
+      if (designState.isStale) {
+        blockers.push(
+          Object.freeze({
+            code: 'SHARED_SOLUTION_DESIGN_STALE',
+            message:
+              designState.staleReasons && designState.staleReasons.length > 0
+                ? `Shared solution design is stale: ${designState.staleReasons.join('; ')}`
+                : 'Shared solution design is stale and requires recompilation'
+          })
+        );
+      }
+      if ((designState.openConflictsCount ?? 0) > 0) {
+        blockers.push(
+          Object.freeze({
+            code: 'SHARED_SOLUTION_DESIGN_UNRESOLVED_CONFLICTS',
+            message: `Shared solution design has ${designState.openConflictsCount} unresolved material conflict(s)`
+          })
+        );
+      }
+      if ((designState.unacceptedAssumptionsCount ?? 0) > 0) {
+        blockers.push(
+          Object.freeze({
+            code: 'SHARED_SOLUTION_DESIGN_UNACCEPTED_ASSUMPTIONS',
+            message: `Shared solution design has ${designState.unacceptedAssumptionsCount} unverified material assumption(s)`
+          })
+        );
+      }
+      if ((designState.incompatibleContractsCount ?? 0) > 0) {
+        blockers.push(
+          Object.freeze({
+            code: 'SHARED_SOLUTION_DESIGN_INCOMPATIBLE_CONTRACTS',
+            message: `Shared solution design has ${designState.incompatibleContractsCount} incompatible or unauthorized breaking-change contract(s)`
+          })
+        );
+      }
+      if (!designState.isApproved) {
+        const detail =
+          designState.readinessBlockerMessages && designState.readinessBlockerMessages.length > 0
+            ? `: ${designState.readinessBlockerMessages.join('; ')}`
+            : '';
+        blockers.push(
+          Object.freeze({
+            code: 'SHARED_SOLUTION_DESIGN_NOT_APPROVED',
+            message: `Shared solution design is not approved${detail}`
+          })
+        );
+      }
+    }
   }
 
   for (const b of blockers) {

@@ -1,4 +1,7 @@
 import { DomainError, EmptyIdentifierError } from '../requirements/errors.js';
+import type { EngineeringDecisionId } from '../requirements/ids.js';
+import { createEngineeringDecisionId } from '../requirements/ids.js';
+import { sha256Hex } from '../roadmap/sha256.js';
 
 export type EpicCompilationCandidateId = string & {
   readonly __brand: 'EpicCompilationCandidateId';
@@ -20,6 +23,12 @@ export type EpicArchitectureFoundationRevisionId = string & {
 };
 export type GreenfieldSeedEvidenceId = string & {
   readonly __brand: 'GreenfieldSeedEvidenceId';
+};
+export type EpicSharedSolutionDesignId = string & {
+  readonly __brand: 'EpicSharedSolutionDesignId';
+};
+export type EpicSharedSolutionDesignRevisionId = string & {
+  readonly __brand: 'EpicSharedSolutionDesignRevisionId';
 };
 
 // eslint-disable-next-line no-control-regex
@@ -82,4 +91,30 @@ export function createGreenfieldSeedEvidenceId(value: string): GreenfieldSeedEvi
     value,
     'GreenfieldSeedEvidenceId'
   ) as GreenfieldSeedEvidenceId;
+}
+
+export function createEpicSharedSolutionDesignId(value: string): EpicSharedSolutionDesignId {
+  return assertValidEpicCompilationId(
+    value,
+    'EpicSharedSolutionDesignId'
+  ) as EpicSharedSolutionDesignId;
+}
+
+export function createEpicSharedSolutionDesignRevisionId(
+  value: string
+): EpicSharedSolutionDesignRevisionId {
+  return assertValidEpicCompilationId(
+    value,
+    'EpicSharedSolutionDesignRevisionId'
+  ) as EpicSharedSolutionDesignRevisionId;
+}
+
+export function deriveSharedSolutionDesignEngineeringDecisionId(
+  candidateId: EpicCompilationCandidateId | string,
+  decisionKey: string
+): EngineeringDecisionId {
+  const validCandidate = assertValidEpicCompilationId(candidateId, 'EpicCompilationCandidateId');
+  const validKey = assertValidEpicCompilationId(decisionKey, 'decisionKey');
+  const hash = sha256Hex(`shared-solution-design-decision:${validCandidate}:${validKey}`);
+  return createEngineeringDecisionId(`ssd-eng-${hash.slice(0, 24)}`);
 }

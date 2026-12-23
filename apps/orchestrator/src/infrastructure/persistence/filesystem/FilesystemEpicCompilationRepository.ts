@@ -12,6 +12,8 @@ import {
   EpicBehavioralSpecApprovalBlockedError,
   EpicBehavioralSpecNotFoundError,
   EpicCompilationCandidateNotFoundError,
+  EpicSharedSolutionDesignApprovalBlockedError,
+  EpicSharedSolutionDesignNotFoundError,
   IdempotencyConflictError,
   isActiveEpicCompilationLifecycleStatus,
   StaleJobAttemptError,
@@ -27,6 +29,8 @@ import {
   type EpicCompilationReadinessReport,
   type EpicCompilationStageKey,
   type EpicCompilationStageOutputRecord,
+  type EpicSharedSolutionDesignRevision,
+  type EpicSharedSolutionDesignRevisionId,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -79,6 +83,7 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
   private readonly outputsDir: string;
   private readonly behavioralSpecsDir: string;
   private readonly architectureFoundationsDir: string;
+  private readonly sharedSolutionDesignsDir: string;
   private readonly seedEvidenceDir: string;
   private mutex: Promise<void> = Promise.resolve();
 
@@ -94,11 +99,40 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       'epic-compilation',
       'architecture-foundations'
     );
+    this.sharedSolutionDesignsDir = path.join(
+      baseDir,
+      'epic-compilation',
+      'shared-solution-designs'
+    );
     this.seedEvidenceDir = path.join(baseDir, 'epic-compilation', 'seed-evidence');
   }
 
   private architectureFoundationFilePath(candidateId: string): string {
     return path.join(this.architectureFoundationsDir, `${encodeURIComponent(candidateId)}.json`);
+  }
+
+  private sharedSolutionDesignFilePath(candidateId: string): string {
+    return path.join(this.sharedSolutionDesignsDir, `${encodeURIComponent(candidateId)}.json`);
+  }
+
+  private async readAllSharedSolutionDesigns(): Promise<EpicSharedSolutionDesignRevision[]> {
+    try {
+      const entries = await fs.readdir(this.sharedSolutionDesignsDir);
+      const out: EpicSharedSolutionDesignRevision[] = [];
+      for (const entry of entries) {
+        if (!entry.endsWith('.json')) continue;
+        const list = await readJson<EpicSharedSolutionDesignRevision[]>(
+          path.join(this.sharedSolutionDesignsDir, entry)
+        );
+        if (list) out.push(...list);
+      }
+      return out;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        return [];
+      }
+      throw err;
+    }
   }
 
   private seedEvidenceFilePath(candidateId: string): string {
@@ -829,5 +863,88 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
     return existing
       .filter((item) => item.productId === productId && item.candidateId === candidateId)
       .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
+  }
+
+  async createSharedSolutionDesignRevision(
+    revision: EpicSharedSolutionDesignRevision
+  ): Promise<EpicSharedSolutionDesignRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.sharedSolutionDesignFilePath(revision.candidateId);
+      const existing = (await readJson<EpicSharedSolutionDesignRevision[]>(filePath)) ?? [];
+      const updated = existing.map((item) => {
+        if (
+          revision.supersedesRevisionId &&
+          item.id === revision.supersedesRevisionId &&
+          item.productId === revision.productId
+        ) {
+          return Object.freeze({
+            ...item,
+            status: 'SUPERSEDED' as const,
+            authorityClassification: 'superseded-shared-design' as const,
+            supersededByRevisionId: revision.id
+          });
+        }
+        return item;
+      });
+      updated.push(revision);
+      await writeJsonAtomic(filePath, updated);
+      return revision;
+    });
+  }
+
+  async getLatestSharedSolutionDesignRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicSharedSolutionDesignRevision | undefined> {
+    const items = await this.listSharedSolutionDesignRevisions(candidateId, productId);
+    return items[0];
+  }
+
+  async getSharedSolutionDesignRevision(
+    revisionId: EpicSharedSolutionDesignRevisionId,
+    productId: ProductId
+  ): Promise<EpicSharedSolutionDesignRevision | undefined> {
+    const all = await this.readAllSharedSolutionDesigns();
+    return all.find((item) => item.id === revisionId && item.productId === productId);
+  }
+
+  async listSharedSolutionDesignRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicSharedSolutionDesignRevision[]> {
+    const existing =
+      (await readJson<EpicSharedSolutionDesignRevision[]>(
+        this.sharedSolutionDesignFilePath(candidateId)
+      )) ?? [];
+    return existing
+      .filter((item) => item.productId === productId && item.candidateId === candidateId)
+      .sort((a, b) => b.revisionNumber - a.revisionNumber);
+  }
+
+  async approveSharedSolutionDesignRevision(input: {
+    readonly revisionId: EpicSharedSolutionDesignRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicSharedSolutionDesignRevision;
+  }): Promise<EpicSharedSolutionDesignRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.sharedSolutionDesignFilePath(input.updatedRevision.candidateId);
+      const existing = (await readJson<EpicSharedSolutionDesignRevision[]>(filePath)) ?? [];
+      const idx = existing.findIndex(
+        (item) => item.id === input.revisionId && item.productId === input.productId
+      );
+      if (idx === -1) {
+        throw new EpicSharedSolutionDesignNotFoundError(input.revisionId, input.productId);
+      }
+      const current = existing[idx];
+      if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
+        throw new EpicSharedSolutionDesignApprovalBlockedError(input.revisionId, [
+          `Shared solution design revision in status '${current.status}' cannot be approved`
+        ]);
+      }
+      const next = [...existing];
+      next[idx] = input.updatedRevision;
+      await writeJsonAtomic(filePath, next);
+      return input.updatedRevision;
+    });
   }
 }

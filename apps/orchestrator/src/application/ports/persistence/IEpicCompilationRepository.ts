@@ -16,6 +16,8 @@ import type {
   EpicCompilationStageOutputId,
   EpicCompilationStageOutputRecord,
   EpicCompilationStageStatus,
+  EpicSharedSolutionDesignRevision,
+  EpicSharedSolutionDesignRevisionId,
   GreenfieldSeedEvidence,
   InitiativeId,
   Instant,
@@ -250,4 +252,29 @@ export interface IEpicCompilationRepository {
     candidateId: EpicCompilationCandidateId,
     productId: ProductId
   ): Promise<readonly GreenfieldSeedEvidence[]>;
+
+  createSharedSolutionDesignRevision(
+    revision: EpicSharedSolutionDesignRevision
+  ): Promise<EpicSharedSolutionDesignRevision>;
+
+  getLatestSharedSolutionDesignRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicSharedSolutionDesignRevision | undefined>;
+
+  getSharedSolutionDesignRevision(
+    revisionId: EpicSharedSolutionDesignRevisionId,
+    productId: ProductId
+  ): Promise<EpicSharedSolutionDesignRevision | undefined>;
+
+  listSharedSolutionDesignRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicSharedSolutionDesignRevision[]>;
+
+  approveSharedSolutionDesignRevision(input: {
+    readonly revisionId: EpicSharedSolutionDesignRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicSharedSolutionDesignRevision;
+  }): Promise<EpicSharedSolutionDesignRevision>;
 }

@@ -68,6 +68,17 @@ import type {
   ApproveEpicArchitectureFoundationResponseDtoSchema,
   GetEpicArchitectureFoundationResponseDtoSchema,
   ArchitectureFoundationExportBundleDtoSchema,
+  CompileEpicSharedSolutionDesignRequestDtoSchema,
+  CompileEpicSharedSolutionDesignResponseDtoSchema,
+  GetEpicSharedSolutionDesignResponseDtoSchema,
+  ApproveEpicSharedSolutionDesignRequestDtoSchema,
+  ApproveEpicSharedSolutionDesignResponseDtoSchema,
+  TransitionSharedSolutionDesignDecisionRequestDtoSchema,
+  TransitionSharedSolutionDesignDecisionResponseDtoSchema,
+  EpicSharedSolutionDesignRevisionDtoSchema,
+  DownstreamStoryConstraintBundleDtoSchema,
+  SharedSolutionDesignReadinessReportDtoSchema,
+  SharedSolutionDesignStalenessReportDtoSchema,
   RecordGreenfieldSeedEvidenceRequestDtoSchema,
   RecordGreenfieldSeedEvidenceResponseDtoSchema
 } from './schemas.js';
@@ -204,4 +215,37 @@ export type RecordGreenfieldSeedEvidenceRequestDto = z.infer<
 >;
 export type RecordGreenfieldSeedEvidenceResponseDto = z.infer<
   typeof RecordGreenfieldSeedEvidenceResponseDtoSchema
+>;
+export type EpicSharedSolutionDesignRevisionDto = z.infer<
+  typeof EpicSharedSolutionDesignRevisionDtoSchema
+>;
+export type DownstreamStoryConstraintBundleDto = z.infer<
+  typeof DownstreamStoryConstraintBundleDtoSchema
+>;
+export type SharedSolutionDesignReadinessReportDto = z.infer<
+  typeof SharedSolutionDesignReadinessReportDtoSchema
+>;
+export type SharedSolutionDesignStalenessReportDto = z.infer<
+  typeof SharedSolutionDesignStalenessReportDtoSchema
+>;
+export type CompileEpicSharedSolutionDesignRequestDto = z.infer<
+  typeof CompileEpicSharedSolutionDesignRequestDtoSchema
+>;
+export type CompileEpicSharedSolutionDesignResponseDto = z.infer<
+  typeof CompileEpicSharedSolutionDesignResponseDtoSchema
+>;
+export type GetEpicSharedSolutionDesignResponseDto = z.infer<
+  typeof GetEpicSharedSolutionDesignResponseDtoSchema
+>;
+export type ApproveEpicSharedSolutionDesignRequestDto = z.infer<
+  typeof ApproveEpicSharedSolutionDesignRequestDtoSchema
+>;
+export type ApproveEpicSharedSolutionDesignResponseDto = z.infer<
+  typeof ApproveEpicSharedSolutionDesignResponseDtoSchema
+>;
+export type TransitionSharedSolutionDesignDecisionRequestDto = z.infer<
+  typeof TransitionSharedSolutionDesignDecisionRequestDtoSchema
+>;
+export type TransitionSharedSolutionDesignDecisionResponseDto = z.infer<
+  typeof TransitionSharedSolutionDesignDecisionResponseDtoSchema
 >;

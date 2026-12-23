@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   computeCandidateDigest,
   createAuthenticatedActor,
+  createEpicCompilationStageOutputId,
   EPIC_COMPILATION_STAGES,
   evaluateEpicCompilationReadiness,
   isBlockingCandidateFinding,
@@ -22,10 +23,12 @@ import type { IRequirementsRepository } from '../ports/persistence/IRequirements
 import {
   computeArchitectureFoundationReadinessState,
   computeArchitecturePolicyReadinessState,
-  computeGreenfieldSeedReadinessState
+  computeGreenfieldSeedReadinessState,
+  computeSharedSolutionDesignReadinessState
 } from '../use-cases/epic-compilation/resolveEpicCompilationInputs.js';
 import type { CompileEpicBehavioralSpecUseCase } from '../use-cases/epic-compilation/CompileEpicBehavioralSpecUseCase.js';
 import type { CompileEpicArchitectureFoundationUseCase } from '../use-cases/epic-compilation/CompileEpicArchitectureFoundationUseCase.js';
+import type { CompileEpicSharedSolutionDesignUseCase } from '../use-cases/epic-compilation/CompileEpicSharedSolutionDesignUseCase.js';
 import {
   evaluateBehavioralSpecLiveReports,
   loadBehavioralSpecLiveInputs
@@ -52,6 +55,7 @@ export interface EpicCompilationStagePipelineDeps {
   readonly jobRepo?: IBackgroundJobRepository;
   readonly compileEpicBehavioralSpecUseCase?: CompileEpicBehavioralSpecUseCase;
   readonly compileEpicArchitectureFoundationUseCase?: CompileEpicArchitectureFoundationUseCase;
+  readonly compileEpicSharedSolutionDesignUseCase?: CompileEpicSharedSolutionDesignUseCase;
   readonly getAuthorityBundleUseCase: GetAuthorityBundleUseCase;
   readonly getEngineeringHandoffBundleUseCase: GetEngineeringHandoffBundleUseCase;
   readonly getStoriesUseCase: GetStoriesUseCase;
@@ -883,6 +887,94 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
   ): Promise<JobStageOutcome> {
     const refs: JobResultReference[] = [];
     const baselineId = candidate.inputManifest.approvedBaselineId;
+    const isUnverifiedBrownfield =
+      candidate.inputManifest.target.mode === 'registered-execution' &&
+      (candidate.inputManifest.target.targetStatus === 'blocked-unknown' ||
+        candidate.inputManifest.target.targetStatus === 'blocked-stale');
+
+    if (this.deps.compileEpicSharedSolutionDesignUseCase && baselineId && !isUnverifiedBrownfield) {
+      await context.reportProgress('Compiling repository-aware shared solution design');
+      const latestFoundation =
+        await this.deps.epicCompilationRepo.getLatestArchitectureFoundationRevision(
+          candidate.id,
+          candidate.productId
+        );
+      if (latestFoundation) {
+        const systemActor = createAuthenticatedActor({
+          id: 'system-epic-compiler',
+          name: 'System Epic Compiler',
+          actorType: 'system',
+          capabilities: ['product:manage']
+        });
+        const compiled = await this.deps.compileEpicSharedSolutionDesignUseCase.execute({
+          productId: candidate.productId,
+          initiativeId: candidate.initiativeId,
+          candidateId: candidate.id,
+          actor: systemActor
+        });
+        refs.push({
+          kind: 'epic-shared-solution-design',
+          id: compiled.designRevision.id,
+          digest: compiled.designRevision.contentDigest,
+          revision: compiled.designRevision.revisionNumber
+        });
+
+        if (compiled.designRevision.status === 'PENDING_DECISIONS') {
+          const now = nowInstant();
+          const waitingReason = `Shared solution design requires decision resolution (${compiled.readiness.blockers.join('; ')})`;
+          const outputDigest = sha256({
+            stageKey: stage.stageKey,
+            stageInputDigest,
+            designRevisionId: compiled.designRevision.id,
+            status: compiled.designRevision.status
+          });
+          await this.deps.epicCompilationRepo.commitStageOutputFenced({
+            stageOutputId: createEpicCompilationStageOutputId(`stage-out-${randomUUID()}`),
+            candidateId: candidate.id,
+            productId: candidate.productId,
+            initiativeId: candidate.initiativeId,
+            attemptId: context.attemptId,
+            stageKey: stage.stageKey as EpicCompilationStageKey,
+            stageOrder: stage.stageOrder,
+            stageInputDigest,
+            outputDigest,
+            status: 'waiting-for-decision',
+            resultRefs: refs,
+            summary: waitingReason,
+            now
+          });
+          const readiness = evaluateEpicCompilationReadiness({
+            inputManifest: candidate.inputManifest,
+            sharedSolutionDesignState: {
+              exists: true,
+              isApproved: false,
+              isStale: compiled.staleness.isStale,
+              staleReasons: compiled.staleness.reasons,
+              openConflictsCount: compiled.readiness.openConflictCount,
+              unacceptedAssumptionsCount: compiled.readiness.unverifiedAssumptionCount,
+              incompatibleContractsCount: compiled.readiness.incompatibleContractCount,
+              readinessBlockerMessages: compiled.readiness.blockers
+            },
+            evaluatedAt: now
+          });
+          await this.deps.epicCompilationRepo.transitionCandidateWaitingFenced({
+            candidateId: candidate.id,
+            productId: candidate.productId,
+            attemptId: context.attemptId,
+            lifecycleStatus: 'waiting-for-decision',
+            readiness,
+            now
+          });
+          return {
+            kind: 'waiting-for-decision',
+            waitingReason,
+            summary: waitingReason,
+            outputDigest,
+            resultRefs: refs
+          };
+        }
+      }
+    }
 
     if (baselineId && this.deps.projectBaselineUseCase) {
       const existing = await this.deps.requirementsRepo.listProjectionRecords(baselineId, scope);
@@ -1199,6 +1291,16 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       epicCompilationRepo: this.deps.epicCompilationRepo
     });
 
+    const sharedSolutionDesignState = await computeSharedSolutionDesignReadinessState({
+      candidate: updatedCandidate,
+      epicCompilationRepo: this.deps.epicCompilationRepo,
+      requirementsRepo: this.deps.requirementsRepo,
+      ...(this.deps.architecturePolicyRepo
+        ? { architecturePolicyRepo: this.deps.architecturePolicyRepo }
+        : {}),
+      now
+    });
+
     const readiness = evaluateEpicCompilationReadiness({
       inputManifest: updatedCandidate.inputManifest,
       stages: updatedCandidate.stages,
@@ -1216,6 +1318,7 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       ...(architecturePolicyState ? { architecturePolicyState } : {}),
       ...(architectureFoundationState ? { architectureFoundationState } : {}),
       ...(greenfieldSeedState ? { greenfieldSeedState } : {}),
+      ...(sharedSolutionDesignState ? { sharedSolutionDesignState } : {}),
       evaluatedAt: now
     });
 

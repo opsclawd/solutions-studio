@@ -44,6 +44,11 @@ import {
   evaluateArchitectureFoundationLiveReports,
   loadArchitectureFoundationLiveInputs
 } from './resolveArchitectureFoundationLiveState.js';
+import {
+  computeEngineeringDecisionDigest,
+  evaluateSharedSolutionDesignLiveReports,
+  loadSharedSolutionDesignLiveInputs
+} from './resolveSharedSolutionDesignLiveState.js';
 
 export async function resolveExecutionTarget(input: {
   readonly requirementsRepo: IRequirementsRepository;
@@ -182,6 +187,18 @@ export async function resolveBaselineAndPinnedRefs(input: {
       digest: baselineDigest
     })
   );
+
+  const engineeringDecisions = await input.requirementsRepo.listEngineeringDecisions({
+    baselineId: baseline.id,
+    scope
+  });
+  for (const decision of engineeringDecisions) {
+    pinnedDecisions.push({
+      kind: 'engineering-decision',
+      id: decision.id,
+      digest: computeEngineeringDecisionDigest(decision)
+    });
+  }
 
   return {
     approvedBaselineId: baseline.id,
@@ -669,6 +686,18 @@ export async function evaluateLiveCandidateReadiness(input: {
     ...(input.epicCompilationRepo ? { epicCompilationRepo: input.epicCompilationRepo } : {})
   });
 
+  const sharedSolutionDesignState = input.epicCompilationRepo
+    ? await computeSharedSolutionDesignReadinessState({
+        candidate,
+        epicCompilationRepo: input.epicCompilationRepo,
+        requirementsRepo,
+        ...(input.architecturePolicyRepo
+          ? { architecturePolicyRepo: input.architecturePolicyRepo }
+          : {}),
+        now: input.now
+      })
+    : undefined;
+
   return evaluateEpicCompilationReadiness({
     inputManifest: manifest,
     stages: candidate.stages,
@@ -681,6 +710,7 @@ export async function evaluateLiveCandidateReadiness(input: {
     ...(architecturePolicyState ? { architecturePolicyState } : {}),
     ...(architectureFoundationState ? { architectureFoundationState } : {}),
     ...(greenfieldSeedState ? { greenfieldSeedState } : {}),
+    ...(sharedSolutionDesignState ? { sharedSolutionDesignState } : {}),
     evaluatedAt: input.now
   });
 }
@@ -739,6 +769,59 @@ export async function computeArchitectureFoundationReadinessState(input: {
     staleReasons: foundationReports.staleness.reasons.map((r) => r.message),
     openConflictsCount,
     readinessBlockerMessages: foundationReports.readiness.blockers
+  };
+}
+
+export async function computeSharedSolutionDesignReadinessState(input: {
+  readonly candidate: EpicCompilationCandidate;
+  readonly epicCompilationRepo: IEpicCompilationRepository;
+  readonly requirementsRepo: IRequirementsRepository;
+  readonly architecturePolicyRepo?: IArchitecturePolicyRepository;
+  readonly now: Instant;
+}): Promise<
+  | {
+      readonly exists: boolean;
+      readonly isApproved: boolean;
+      readonly isStale: boolean;
+      readonly staleReasons?: readonly string[];
+      readonly openConflictsCount?: number;
+      readonly unacceptedAssumptionsCount?: number;
+      readonly incompatibleContractsCount?: number;
+      readonly readinessBlockerMessages?: readonly string[];
+    }
+  | undefined
+> {
+  const latestDesign = await input.epicCompilationRepo.getLatestSharedSolutionDesignRevision(
+    input.candidate.id,
+    input.candidate.productId
+  );
+  if (!latestDesign) {
+    return undefined;
+  }
+
+  const live = await loadSharedSolutionDesignLiveInputs({
+    candidate: input.candidate,
+    requirementsRepo: input.requirementsRepo,
+    epicCompilationRepo: input.epicCompilationRepo,
+    ...(input.architecturePolicyRepo
+      ? { architecturePolicyRepo: input.architecturePolicyRepo }
+      : {}),
+    now: input.now
+  });
+  const reports = evaluateSharedSolutionDesignLiveReports({
+    revision: latestDesign,
+    live
+  });
+
+  return {
+    exists: true,
+    isApproved: latestDesign.status === 'APPROVED' && !reports.staleness.isStale,
+    isStale: reports.staleness.isStale,
+    staleReasons: reports.staleness.reasons,
+    openConflictsCount: reports.readiness.openConflictCount,
+    unacceptedAssumptionsCount: reports.readiness.unverifiedAssumptionCount,
+    incompatibleContractsCount: reports.readiness.incompatibleContractCount,
+    readinessBlockerMessages: reports.readiness.blockers
   };
 }
 

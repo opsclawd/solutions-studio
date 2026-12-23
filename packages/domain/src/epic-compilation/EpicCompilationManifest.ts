@@ -329,7 +329,9 @@ export function computeStageInputDigests(input: {
       approvedBaselineId: input.approvedBaselineId ?? null,
       approvedBaselineDigest: input.approvedBaselineDigest ?? null,
       pinnedSourceRevisions: input.pinnedSourceRevisions,
-      pinnedDecisionRevisions: input.pinnedDecisionRevisions,
+      pinnedDecisionRevisions: input.pinnedDecisionRevisions.filter(
+        (r) => r.kind !== 'engineering-decision'
+      ),
       upstream: [d0]
     })
   );

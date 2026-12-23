@@ -96,6 +96,7 @@ export const BACKUP_TABLES = [
   'epic_candidate_confirmed_observations',
   'epic_architecture_foundation_revisions',
   'epic_greenfield_seed_evidence',
+  'epic_shared_solution_design_revisions',
   'product_architecture_policies',
   'architecture_policy_revisions',
   'architecture_policy_exceptions',

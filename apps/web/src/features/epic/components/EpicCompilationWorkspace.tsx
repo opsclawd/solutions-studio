@@ -17,6 +17,7 @@ import {
 } from '../api/epicCompilationApi';
 import { BehavioralSpecPanel } from './BehavioralSpecPanel';
 import { ArchitectureFoundationPanel } from './ArchitectureFoundationPanel';
+import { SharedSolutionDesignPanel } from './SharedSolutionDesignPanel';
 
 export interface EpicCompilationWorkspaceProps {
   readonly productId?: string;
@@ -469,6 +470,15 @@ export function EpicCompilationWorkspace({
                   readiness={detail.architectureFoundationReadiness}
                   staleness={detail.architectureFoundationStaleness}
                   latestSeedEvidence={detail.latestSeedEvidence}
+                  onUpdated={() => refreshList(detail.candidate.id)}
+                />
+                <SharedSolutionDesignPanel
+                  productId={productId}
+                  initiativeId={initiativeId}
+                  candidateId={detail.candidate.id}
+                  latestDesign={detail.latestSharedSolutionDesign}
+                  readiness={detail.sharedSolutionDesignReadiness}
+                  staleness={detail.sharedSolutionDesignStaleness}
                   onUpdated={() => refreshList(detail.candidate.id)}
                 />
               </>

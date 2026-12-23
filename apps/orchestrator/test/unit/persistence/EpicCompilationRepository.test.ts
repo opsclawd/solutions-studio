@@ -14,6 +14,7 @@ import {
   createEpicCompilationCandidate,
   createEpicCompilationInputManifest,
   createEpicCompilationTarget,
+  createEpicSharedSolutionDesignRevision,
   createGreenfieldSeedEvidence,
   createGreenfieldSeedEvidenceId,
   createInitiative,
@@ -40,6 +41,7 @@ import { SchemaMigrationRunner } from '../../../src/infrastructure/persistence/p
 import { FilesystemBackgroundJobRepository } from '../../../src/infrastructure/persistence/filesystem/FilesystemBackgroundJobRepository.js';
 import { FilesystemEpicCompilationRepository } from '../../../src/infrastructure/persistence/filesystem/FilesystemEpicCompilationRepository.js';
 import type { IEpicCompilationRepository } from '../../../src/application/ports/persistence/IEpicCompilationRepository.js';
+import type { IBackgroundJobRepository } from '../../../src/application/ports/persistence/IBackgroundJobRepository.js';
 
 const NOW = createInstant('2026-12-22T12:00:00.000Z');
 const SHA256_A = '1'.repeat(64);
@@ -878,5 +880,263 @@ describe('EpicCompilationRepository behavioral spec persistence contract', () =>
     const jobRepo = new FilesystemBackgroundJobRepository(tmpDir);
     const repo = new FilesystemEpicCompilationRepository(tmpDir, jobRepo);
     await runFoundationAndSeedContractTests(repo, jobRepo);
+  });
+
+  async function runSharedSolutionDesignContractTests(
+    repo: IEpicCompilationRepository,
+    jobRepo: IBackgroundJobRepository
+  ) {
+    const manifest = createEpicCompilationInputManifest({
+      productId: createProductId('prod-1'),
+      initiativeId: createInitiativeId('init-1'),
+      originKind: 'roadmap-epic',
+      approvedBaselineId: 'base-1' as never,
+      approvedBaselineDigest: SHA256_A,
+      pinnedSourceRevisions: [],
+      pinnedDecisionRevisions: [],
+      target: createEpicCompilationTarget({
+        mode: 'greenfield-planning-only',
+        targetStatus: 'prospective-unseeded',
+        prospectiveRepositorySlug: 'acme-greenfield'
+      }),
+      designBranch: { mode: 'no-design', required: false }
+    });
+    const readiness = evaluateEpicCompilationReadiness({
+      inputManifest: manifest,
+      evaluatedAt: NOW
+    });
+    const job = createBackgroundJob({
+      id: 'job-ssd-1' as never,
+      kind: 'epic-compilation',
+      scope: {
+        kind: 'initiative',
+        productId: createProductId('prod-1'),
+        initiativeId: createInitiativeId('init-1')
+      },
+      inputManifest: createJobInputManifest({
+        operationType: 'epic-compilation',
+        scope: {
+          kind: 'initiative',
+          productId: createProductId('prod-1'),
+          initiativeId: createInitiativeId('init-1')
+        },
+        inputDigest: manifest.inputDigest,
+        parametersSummary: 'Test SSD',
+        epicCompilationConfig: {
+          candidateId: 'cand-1',
+          targetMode: 'greenfield-planning-only',
+          designBranchMode: 'no-design'
+        }
+      }),
+      totalStages: 7,
+      createdBy: 'actor-1' as never,
+      createdAt: NOW
+    });
+    const candidate = createEpicCompilationCandidate({
+      id: 'cand-1',
+      productId: 'prod-1',
+      initiativeId: 'init-1',
+      candidateVersion: 1,
+      jobId: job.id,
+      inputManifest: manifest,
+      readiness,
+      createdBy: 'actor-1',
+      createdAt: NOW
+    });
+    await repo.createCandidateAndJobAtomic({ candidate, job });
+    await expect(jobRepo.getJob(job.id, 'prod-1' as ProductId)).resolves.toBeDefined();
+
+    const makeSsdParams = (revisionNumber: number, supersedesRevisionId?: string) => ({
+      id: `ssdrev-${revisionNumber}`,
+      designId: 'ssd-1',
+      productId: 'prod-1',
+      initiativeId: 'init-1',
+      candidateId: 'cand-1',
+      revisionNumber,
+      ...(supersedesRevisionId ? { supersedesRevisionId } : {}),
+      status: 'READY_FOR_APPROVAL' as const,
+      pinnedInputs: {
+        approvedBaselineId: 'base-1' as never,
+        approvedBaselineDigest: SHA256_A,
+        policyId: 'pol-1',
+        policyRevisionId: 'pol-rev-1',
+        policyRevisionNumber: 1,
+        policyDigest: SHA256_A,
+        effectivePolicyDigest: SHA256_B,
+        policyProfileKind: 'lightweight-layered' as const,
+        appliedExceptionRefs: [],
+        architectureFoundationRevisionId: 'eaf-rev-1' as never,
+        architectureFoundationContentDigest: SHA256_A,
+        architectureFoundationPlanningMode: 'greenfield-foundation' as const,
+        architectureFoundationModelingProfile: 'lightweight-crud-layered' as const,
+        pinnedEngineeringDecisions: [],
+        pinnedPolicyConstraints: [],
+        pinnedSourceRevisions: [],
+        targetContext: {
+          kind: 'declared-unseeded-empty' as const,
+          prospectiveRepositorySlug: 'acme-greenfield'
+        },
+        pinnedDesignArtifacts: {}
+      },
+      rationaleSummary: `Shared solution design rev ${revisionNumber}`,
+      sharedBoundaries: [
+        {
+          boundaryKey: 'core',
+          name: 'Core',
+          responsibility: 'Core rules',
+          dependencyDirectionRules: ['Core is independent'],
+          allowedCrossContextContracts: [],
+          portsAndCompositionRoots: [],
+          applicableInvariants: [],
+          policyRuleKeys: [],
+          observedRepoRefs: [],
+          rationale: 'Lightweight'
+        }
+      ],
+      integrationContracts: [],
+      migrationConstraints: [],
+      securityConstraints: [],
+      uiDesignConstraints: {
+        applicable: false,
+        notApplicableRationale: 'Backend only',
+        implementationOwner: 'target-repository' as const,
+        observedTokensAndThemes: [],
+        observedComponentLibraries: [],
+        observedRoutes: [],
+        observedAccessibilityAndTestSignals: [],
+        surfacedDesignContradictions: [],
+        externalReferenceArtifacts: [],
+        divergences: []
+      },
+      designDecisions: [],
+      assumptions: [],
+      architectureConflicts: [],
+      untrustedEvidenceCitations: [],
+      deferredToSdlc: ['File layout'],
+      createdAt: NOW,
+      createdBy: 'actor-1'
+    });
+
+    const rev1 = createEpicSharedSolutionDesignRevision(makeSsdParams(1));
+    await repo.createSharedSolutionDesignRevision(rev1);
+
+    const rev2 = createEpicSharedSolutionDesignRevision(makeSsdParams(2, rev1.id));
+    await repo.createSharedSolutionDesignRevision(rev2);
+
+    const list = await repo.listSharedSolutionDesignRevisions(
+      'cand-1' as never,
+      'prod-1' as ProductId
+    );
+    expect(list.map((r) => r.id)).toEqual(['ssdrev-2', 'ssdrev-1']);
+    expect(list[1]?.status).toBe('SUPERSEDED');
+    expect(list[1]?.supersededByRevisionId).toBe('ssdrev-2');
+
+    // Cross-product isolation
+    expect(
+      await repo.getLatestSharedSolutionDesignRevision('cand-1' as never, 'prod-other' as ProductId)
+    ).toBeUndefined();
+
+    const approved = createEpicSharedSolutionDesignRevision({
+      ...makeSsdParams(2, rev1.id),
+      status: 'APPROVED',
+      authorityClassification: 'founder-approved-shared-design',
+      approvalRecord: {
+        approvedBy: 'human-1',
+        actorType: 'human',
+        approvedAt: NOW,
+        rationale: 'Founder approved',
+        pinnedContentDigest: rev2.contentDigest
+      }
+    });
+    await repo.approveSharedSolutionDesignRevision({
+      revisionId: rev2.id,
+      productId: 'prod-1' as ProductId,
+      updatedRevision: approved
+    });
+
+    const fetched = await repo.getSharedSolutionDesignRevision(rev2.id, 'prod-1' as ProductId);
+    expect(fetched?.status).toBe('APPROVED');
+
+    await expect(
+      repo.approveSharedSolutionDesignRevision({
+        revisionId: rev2.id,
+        productId: 'prod-1' as ProductId,
+        updatedRevision: approved
+      })
+    ).rejects.toThrow(/cannot be approved/);
+  }
+
+  it('satisfies shared solution design persistence contract + backup/restore on Postgres (PGlite)', async () => {
+    const db = new PGliteDatabaseClient();
+    cleanups.push(() => db.close());
+    await new SchemaMigrationRunner({ db }).migrate();
+
+    const objectStore = new InMemoryObjectStore();
+    const reqRepo = new PostgresRequirementsRepository({ db, objectStore });
+    await reqRepo.saveProduct(
+      createProduct({
+        id: 'prod-1',
+        slug: 'prod-1',
+        name: 'Product 1',
+        createdBy: 'actor-1',
+        createdAt: NOW
+      })
+    );
+    await reqRepo.saveInitiative(
+      createInitiative({
+        id: 'init-1',
+        productId: 'prod-1',
+        slug: 'init-1',
+        name: 'Initiative 1',
+        createdBy: 'actor-1',
+        createdAt: NOW
+      })
+    );
+
+    const jobRepo = new PostgresBackgroundJobRepository(db);
+    const repo = new PostgresEpicCompilationRepository(db, jobRepo);
+    await runSharedSolutionDesignContractTests(repo, jobRepo);
+
+    const backupDir = await fs.mkdtemp(path.join(os.tmpdir(), 'epic-ssd-backup-'));
+    cleanups.push(() => fs.rm(backupDir, { recursive: true, force: true }));
+
+    const backupService = new BackupService({ db, objectStore, targetDir: backupDir });
+    await backupService.createBackup();
+
+    const restoreDb = new PGliteDatabaseClient();
+    cleanups.push(() => restoreDb.close());
+    await new SchemaMigrationRunner({ db: restoreDb }).migrate();
+    const restoreObjectStore = new InMemoryObjectStore();
+    const restoreRepo = new PostgresRequirementsRepository({
+      db: restoreDb,
+      objectStore: restoreObjectStore
+    });
+    const restoreService = new RestoreService({
+      db: restoreDb,
+      objectStore: restoreObjectStore,
+      backupDir,
+      repo: restoreRepo
+    });
+    await restoreService.restore();
+
+    const restoredRepo = new PostgresEpicCompilationRepository(
+      restoreDb,
+      new PostgresBackgroundJobRepository(restoreDb)
+    );
+    const restored = await restoredRepo.listSharedSolutionDesignRevisions(
+      'cand-1' as never,
+      'prod-1' as ProductId
+    );
+    expect(restored.map((r) => r.id)).toEqual(['ssdrev-2', 'ssdrev-1']);
+    expect(restored[0]?.status).toBe('APPROVED');
+  });
+
+  it('satisfies shared solution design persistence contract on Filesystem', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'epic-ssd-fs-'));
+    cleanups.push(() => fs.rm(tmpDir, { recursive: true, force: true }));
+
+    const jobRepo = new FilesystemBackgroundJobRepository(tmpDir);
+    const repo = new FilesystemEpicCompilationRepository(tmpDir, jobRepo);
+    await runSharedSolutionDesignContractTests(repo, jobRepo);
   });
 });

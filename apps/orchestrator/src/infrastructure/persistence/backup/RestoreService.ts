@@ -159,6 +159,7 @@ export class RestoreService {
         DELETE FROM architecture_policy_exceptions;
         DELETE FROM architecture_policy_revisions;
         DELETE FROM product_architecture_policies;
+        DELETE FROM epic_shared_solution_design_revisions;
         DELETE FROM epic_greenfield_seed_evidence;
         DELETE FROM epic_architecture_foundation_revisions;
         DELETE FROM backlog_export_history;
@@ -2662,6 +2663,46 @@ export class RestoreService {
             row.request_digest,
             jsonCol(row.response_json),
             row.created_at
+          ]
+        );
+      }
+      // 49. epic_shared_solution_design_revisions (sort by revision_number ASC so supersedes_revision_id FK is satisfied)
+      const sharedSolutionDesignRevisions = [
+        ...(await loadRows('epic_shared_solution_design_revisions'))
+      ].sort((a, b) => Number(a.revision_number) - Number(b.revision_number));
+      for (const row of sharedSolutionDesignRevisions) {
+        await tx.query(
+          `INSERT INTO epic_shared_solution_design_revisions (
+             id, design_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, authority_classification,
+             design_input_digest, contracts_digest, ui_constraints_digest,
+             downstream_bundle_digest, design_content_digest,
+             created_by, created_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9,
+             $10, $11, $12,
+             $13, $14,
+             $15, $16, $17::jsonb
+           );`,
+          [
+            row.id,
+            row.design_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.authority_classification,
+            row.design_input_digest,
+            row.contracts_digest,
+            row.ui_constraints_digest,
+            row.downstream_bundle_digest,
+            row.design_content_digest,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
           ]
         );
       }
