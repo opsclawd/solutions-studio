@@ -224,3 +224,38 @@ export class FabricatedVisualObservationError extends DomainError {
     super(message);
   }
 }
+
+export class EpicConditionalArtifactPlanNotFoundError extends DomainError {
+  constructor(
+    public readonly identifier: string,
+    public readonly productId?: string
+  ) {
+    super(
+      `Epic conditional artifact plan '${identifier}' not found` +
+        (productId ? ` in product '${productId}'` : '')
+    );
+  }
+}
+
+export class EpicConditionalArtifactPlanValidationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class EpicConditionalArtifactPlanApprovalBlockedError extends DomainError {
+  constructor(
+    public readonly planRevisionId: string,
+    public readonly reasons: readonly string[]
+  ) {
+    super(
+      `Epic conditional artifact plan '${planRevisionId}' cannot be approved: ${reasons.join('; ')}`
+    );
+  }
+}
+
+export class EpicConditionalArtifactPlanAuthorityViolationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}

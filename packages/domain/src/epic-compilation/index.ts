@@ -15,3 +15,5 @@ export * from './EpicDesignBrief.js';
 export * from './EpicDesignBriefMarkdown.js';
 export * from './EpicVisualIntentContract.js';
 export * from './EpicVisualIntentContractValidator.js';
+export * from './EpicConditionalArtifactPlan.js';
+export * from './EpicConditionalArtifactPlanValidator.js';

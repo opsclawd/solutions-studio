@@ -144,13 +144,16 @@ import { FilesystemEpicCompilationRepository } from '../infrastructure/persisten
 import { EpicCompilationStagePipeline } from '../application/jobs/EpicCompilationStagePipeline.js';
 import {
   AcceptSharedSolutionDesignDecisionUseCase,
+  ApplyArtifactApplicabilityOverrideUseCase,
   ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
+  ApproveEpicConditionalArtifactPlanUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
   ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
   CompileEpicArchitectureFoundationUseCase,
   CompileEpicBehavioralSpecUseCase,
+  CompileEpicConditionalArtifactsUseCase,
   CompileEpicSharedSolutionDesignUseCase,
   ExportEpicArchitectureFoundationMarkdownUseCase,
   ExportEpicDesignBriefMarkdownUseCase,
@@ -158,6 +161,7 @@ import {
   GetEpicArchitectureFoundationUseCase,
   GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
+  GetEpicConditionalArtifactPlanUseCase,
   GetEpicDesignBriefUseCase,
   GetEpicSharedSolutionDesignUseCase,
   GetEpicVisualIntentContractUseCase,
@@ -493,6 +497,10 @@ export interface ComposedHttpServer {
   readonly getEpicVisualIntentContractUseCase: GetEpicVisualIntentContractUseCase;
   readonly approveEpicVisualIntentContractUseCase: ApproveEpicVisualIntentContractUseCase;
   readonly upsertCandidateDesignObservationsUseCase: UpsertCandidateDesignObservationsUseCase;
+  readonly compileEpicConditionalArtifactsUseCase: CompileEpicConditionalArtifactsUseCase;
+  readonly getEpicConditionalArtifactPlanUseCase: GetEpicConditionalArtifactPlanUseCase;
+  readonly applyArtifactApplicabilityOverrideUseCase: ApplyArtifactApplicabilityOverrideUseCase;
+  readonly approveEpicConditionalArtifactPlanUseCase: ApproveEpicConditionalArtifactPlanUseCase;
   readonly architecturePolicyRepository: IArchitecturePolicyRepository;
   readonly listArchitecturePolicyProfilesUseCase: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase: ListArchitecturePoliciesUseCase;
@@ -1140,6 +1148,28 @@ export function composeOrchestratorHttpServer(
   const upsertCandidateDesignObservationsUseCase = new UpsertCandidateDesignObservationsUseCase(
     epicCompilationRepository
   );
+  const compileEpicConditionalArtifactsUseCase = new CompileEpicConditionalArtifactsUseCase(
+    epicCompilationRepository,
+    repository,
+    projectBaselineUseCase,
+    authorizer,
+    recordDiscoveryUseCase,
+    gherkinValidatorGateway
+  );
+  const getEpicConditionalArtifactPlanUseCase = new GetEpicConditionalArtifactPlanUseCase(
+    epicCompilationRepository,
+    repository
+  );
+  const applyArtifactApplicabilityOverrideUseCase = new ApplyArtifactApplicabilityOverrideUseCase(
+    epicCompilationRepository,
+    compileEpicConditionalArtifactsUseCase,
+    authorizer
+  );
+  const approveEpicConditionalArtifactPlanUseCase = new ApproveEpicConditionalArtifactPlanUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer
+  );
   const epicCompilationPipeline = new EpicCompilationStagePipeline({
     epicCompilationRepo: epicCompilationRepository,
     requirementsRepo: repository,
@@ -1148,6 +1178,7 @@ export function composeOrchestratorHttpServer(
     compileEpicBehavioralSpecUseCase,
     compileEpicArchitectureFoundationUseCase,
     compileEpicSharedSolutionDesignUseCase,
+    compileEpicConditionalArtifactsUseCase,
     generateEpicDesignBriefUseCase,
     reconcileEpicDesignUseCase,
     getAuthorityBundleUseCase,
@@ -1800,6 +1831,10 @@ export function composeOrchestratorHttpServer(
       getEpicVisualIntentContractUseCase,
       approveEpicVisualIntentContractUseCase,
       upsertCandidateDesignObservationsUseCase,
+      compileEpicConditionalArtifactsUseCase,
+      getEpicConditionalArtifactPlanUseCase,
+      applyArtifactApplicabilityOverrideUseCase,
+      approveEpicConditionalArtifactPlanUseCase,
       listArchitecturePolicyProfilesUseCase,
       listArchitecturePoliciesUseCase,
       getArchitecturePolicyUseCase,
@@ -1952,6 +1987,10 @@ export function composeOrchestratorHttpServer(
     getEpicVisualIntentContractUseCase,
     approveEpicVisualIntentContractUseCase,
     upsertCandidateDesignObservationsUseCase,
+    compileEpicConditionalArtifactsUseCase,
+    getEpicConditionalArtifactPlanUseCase,
+    applyArtifactApplicabilityOverrideUseCase,
+    approveEpicConditionalArtifactPlanUseCase,
     architecturePolicyRepository,
     listArchitecturePolicyProfilesUseCase,
     listArchitecturePoliciesUseCase,

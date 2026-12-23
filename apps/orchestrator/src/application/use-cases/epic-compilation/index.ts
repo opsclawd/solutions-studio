@@ -27,3 +27,8 @@ export * from './GetEpicVisualIntentContractUseCase.js';
 export * from './ApproveEpicVisualIntentContractUseCase.js';
 export * from './UpsertCandidateDesignObservationsUseCase.js';
 export * from './resolveSharedSolutionDesignLiveState.js';
+export * from './resolveConditionalArtifactPlanLiveState.js';
+export * from './CompileEpicConditionalArtifactsUseCase.js';
+export * from './ApplyArtifactApplicabilityOverrideUseCase.js';
+export * from './GetEpicConditionalArtifactPlanUseCase.js';
+export * from './ApproveEpicConditionalArtifactPlanUseCase.js';

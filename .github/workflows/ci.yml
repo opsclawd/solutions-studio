@@ -9,6 +9,8 @@ jobs:
   test:
     name: Build, Unit & Browser Test Suite
     runs-on: ubuntu-latest
+    env:
+      PUPPETEER_CONFIG_PATH: ${{ github.workspace }}/.github/puppeteer-config.json
 
     steps:
       - name: Checkout repository

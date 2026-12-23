@@ -49,7 +49,14 @@ export const EPIC_COMPILATION_BLOCKER_CODES = [
   'VISUAL_INTENT_CONTRACT_NOT_APPROVED',
   'VISUAL_INTENT_CONTRACT_STALE',
   'VISUAL_INTENT_CONTRACT_UNRESOLVED_FINDINGS',
-  'VISUAL_INTENT_UNVERIFIED_VISUAL_CLAIMS'
+  'VISUAL_INTENT_UNVERIFIED_VISUAL_CLAIMS',
+  'CONDITIONAL_ARTIFACTS_MISSING',
+  'CONDITIONAL_ARTIFACTS_NOT_APPROVED',
+  'CONDITIONAL_ARTIFACTS_STALE',
+  'CONDITIONAL_ARTIFACTS_VALIDATION_FAILED',
+  'CONDITIONAL_ARTIFACTS_CONFLICT',
+  'CONDITIONAL_ARTIFACTS_UNRESOLVED_DISCOVERIES',
+  'CONDITIONAL_ARTIFACTS_EXTERNAL_DESIGN_INVALID'
 ] as const;
 export type EpicCompilationBlockerCode = (typeof EPIC_COMPILATION_BLOCKER_CODES)[number];
 
@@ -139,6 +146,17 @@ export interface EvaluateEpicCompilationReadinessInput {
     readonly staleReasons?: readonly string[];
     readonly openFindingsCount?: number;
     readonly unverifiedVisualClaimsCount?: number;
+    readonly readinessBlockerMessages?: readonly string[];
+  };
+  readonly conditionalArtifactPlanState?: {
+    readonly exists: boolean;
+    readonly isApproved: boolean;
+    readonly isStale: boolean;
+    readonly staleReasons?: readonly string[];
+    readonly validationFailureCount?: number;
+    readonly conflictCount?: number;
+    readonly unresolvedDiscoveryCount?: number;
+    readonly externalDesignInvalidCount?: number;
     readonly readinessBlockerMessages?: readonly string[];
   };
   readonly evaluatedAt: Instant;
@@ -617,6 +635,75 @@ export function evaluateEpicCompilationReadiness(
           Object.freeze({
             code: 'VISUAL_INTENT_CONTRACT_NOT_APPROVED',
             message: `Visual intent contract is not approved${detail}`
+          })
+        );
+      }
+    }
+  }
+
+  // 13. Conditional validated artifacts plan readiness & staleness
+  if (input.conditionalArtifactPlanState) {
+    const planState = input.conditionalArtifactPlanState;
+    if (!planState.exists) {
+      blockers.push(
+        Object.freeze({
+          code: 'CONDITIONAL_ARTIFACTS_MISSING',
+          message: 'Conditional artifact plan has not been compiled'
+        })
+      );
+    } else {
+      if (planState.isStale) {
+        blockers.push(
+          Object.freeze({
+            code: 'CONDITIONAL_ARTIFACTS_STALE',
+            message:
+              planState.staleReasons && planState.staleReasons.length > 0
+                ? `Conditional artifact plan is stale: ${planState.staleReasons.join('; ')}`
+                : 'Conditional artifact plan is stale and requires recompilation'
+          })
+        );
+      }
+      if ((planState.validationFailureCount ?? 0) > 0) {
+        blockers.push(
+          Object.freeze({
+            code: 'CONDITIONAL_ARTIFACTS_VALIDATION_FAILED',
+            message: `Conditional artifact plan has ${planState.validationFailureCount} artifact validation failure(s)`
+          })
+        );
+      }
+      if ((planState.conflictCount ?? 0) > 0) {
+        blockers.push(
+          Object.freeze({
+            code: 'CONDITIONAL_ARTIFACTS_CONFLICT',
+            message: `Conditional artifact plan has ${planState.conflictCount} cross-artifact or contract conflict(s)`
+          })
+        );
+      }
+      if ((planState.unresolvedDiscoveryCount ?? 0) > 0) {
+        blockers.push(
+          Object.freeze({
+            code: 'CONDITIONAL_ARTIFACTS_UNRESOLVED_DISCOVERIES',
+            message: `Conditional artifact plan has ${planState.unresolvedDiscoveryCount} unresolved discovery/discoveries in the decision queue`
+          })
+        );
+      }
+      if ((planState.externalDesignInvalidCount ?? 0) > 0) {
+        blockers.push(
+          Object.freeze({
+            code: 'CONDITIONAL_ARTIFACTS_EXTERNAL_DESIGN_INVALID',
+            message: `Conditional artifact plan has ${planState.externalDesignInvalidCount} invalid or unapproved external design reference(s)`
+          })
+        );
+      }
+      if (!planState.isApproved) {
+        const detail =
+          planState.readinessBlockerMessages && planState.readinessBlockerMessages.length > 0
+            ? `: ${planState.readinessBlockerMessages.join('; ')}`
+            : '';
+        blockers.push(
+          Object.freeze({
+            code: 'CONDITIONAL_ARTIFACTS_NOT_APPROVED',
+            message: `Conditional artifact plan is not approved${detail}`
           })
         );
       }

@@ -15,6 +15,7 @@ import {
   type EpicBehavioralSpecStalenessReport,
   type EpicCompilationCandidate,
   type EpicCompilationStageKey,
+  type EpicConditionalArtifactPlanRevision,
   type EpicDesignBriefRevision,
   type EpicSharedSolutionDesignRevision,
   type EpicVisualIntentContractRevision,
@@ -44,6 +45,7 @@ import {
   loadSharedSolutionDesignLiveInputs
 } from './resolveSharedSolutionDesignLiveState.js';
 import { resolveVisualIntentContractLiveState } from './resolveVisualIntentContractLiveState.js';
+import { resolveConditionalArtifactPlanLiveState } from './resolveConditionalArtifactPlanLiveState.js';
 import { evaluateLiveCandidateReadiness } from './resolveEpicCompilationInputs.js';
 
 export interface EpicCompilationCandidateDetail {
@@ -70,6 +72,18 @@ export interface EpicCompilationCandidateDetail {
     readonly staleReasons: readonly string[];
     readonly openFindingsCount: number;
     readonly unverifiedVisualClaimsCount: number;
+    readonly readinessBlockerMessages: readonly string[];
+  };
+  readonly latestConditionalArtifactPlan?: EpicConditionalArtifactPlanRevision;
+  readonly conditionalArtifactPlanLiveReport?: {
+    readonly exists: boolean;
+    readonly isApproved: boolean;
+    readonly isStale: boolean;
+    readonly staleReasons: readonly string[];
+    readonly validationFailureCount: number;
+    readonly conflictCount: number;
+    readonly unresolvedDiscoveryCount: number;
+    readonly externalDesignInvalidCount: number;
     readonly readinessBlockerMessages: readonly string[];
   };
 }
@@ -225,10 +239,12 @@ export class GetEpicCompilationCandidateUseCase {
       }
     }
 
-    const [latestDesignBrief, latestVisualContract] = await Promise.all([
-      this.epicCompilationRepo.getLatestDesignBriefRevision(candidate.id, productId),
-      this.epicCompilationRepo.getLatestVisualIntentContractRevision(candidate.id, productId)
-    ]);
+    const [latestDesignBrief, latestVisualContract, latestConditionalArtifactPlan] =
+      await Promise.all([
+        this.epicCompilationRepo.getLatestDesignBriefRevision(candidate.id, productId),
+        this.epicCompilationRepo.getLatestVisualIntentContractRevision(candidate.id, productId),
+        this.epicCompilationRepo.getLatestConditionalArtifactPlanRevision(candidate.id, productId)
+      ]);
     let displayedLatestVisualContract = latestVisualContract;
     let visualIntentContractLiveReport: EpicCompilationCandidateDetail['visualIntentContractLiveReport'];
     if (latestVisualContract) {
@@ -259,6 +275,34 @@ export class GetEpicCompilationCandidateUseCase {
       };
     }
 
+    let displayedLatestConditionalArtifactPlan = latestConditionalArtifactPlan;
+    let conditionalArtifactPlanLiveReport: EpicCompilationCandidateDetail['conditionalArtifactPlanLiveReport'];
+    if (latestConditionalArtifactPlan) {
+      const cState = await resolveConditionalArtifactPlanLiveState({
+        candidate,
+        plan: latestConditionalArtifactPlan,
+        requirementsRepo: this.requirementsRepo,
+        epicCompilationRepo: this.epicCompilationRepo
+      });
+      if (cState.staleness.isStale && latestConditionalArtifactPlan.status !== 'SUPERSEDED') {
+        displayedLatestConditionalArtifactPlan = Object.freeze({
+          ...latestConditionalArtifactPlan,
+          status: 'STALE' as const
+        });
+      }
+      conditionalArtifactPlanLiveReport = {
+        exists: true,
+        isApproved: displayedLatestConditionalArtifactPlan!.status === 'APPROVED',
+        isStale: cState.staleness.isStale,
+        staleReasons: cState.staleness.reasons,
+        validationFailureCount: cState.readiness.validationFailureCount,
+        conflictCount: cState.readiness.conflictCount,
+        unresolvedDiscoveryCount: cState.readiness.unresolvedDiscoveryCount,
+        externalDesignInvalidCount: cState.readiness.externalDesignInvalidCount,
+        readinessBlockerMessages: cState.readiness.blockers
+      };
+    }
+
     const invalidatedStages = candidate.stages
       .filter((s) => s.status === 'invalidated')
       .map((s) => s.stageKey);
@@ -269,7 +313,8 @@ export class GetEpicCompilationCandidateUseCase {
         b.code === 'INVALID_OR_STALE_POLICY_EXCEPTION' ||
         b.code === 'INAPPLICABLE_ARCHITECTURE_POLICY' ||
         b.code === 'ARCHITECTURE_FOUNDATION_STALE' ||
-        b.code === 'SHARED_SOLUTION_DESIGN_STALE'
+        b.code === 'SHARED_SOLUTION_DESIGN_STALE' ||
+        b.code === 'CONDITIONAL_ARTIFACTS_STALE'
     );
     const projectedApprovalStatus =
       candidate.approvalStatus === 'approved' && policyStaleBlockers.length > 0
@@ -306,7 +351,11 @@ export class GetEpicCompilationCandidateUseCase {
       ...(displayedLatestVisualContract
         ? { latestVisualIntentContract: displayedLatestVisualContract }
         : {}),
-      ...(visualIntentContractLiveReport ? { visualIntentContractLiveReport } : {})
+      ...(visualIntentContractLiveReport ? { visualIntentContractLiveReport } : {}),
+      ...(displayedLatestConditionalArtifactPlan
+        ? { latestConditionalArtifactPlan: displayedLatestConditionalArtifactPlan }
+        : {}),
+      ...(conditionalArtifactPlanLiveReport ? { conditionalArtifactPlanLiveReport } : {})
     };
   }
 }

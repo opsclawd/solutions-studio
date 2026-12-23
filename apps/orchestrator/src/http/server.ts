@@ -75,13 +75,16 @@ import type {
 } from '../application/use-cases/architecture-policy/index.js';
 import type {
   AcceptSharedSolutionDesignDecisionUseCase,
+  ApplyArtifactApplicabilityOverrideUseCase,
   ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
+  ApproveEpicConditionalArtifactPlanUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
   ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
   CompileEpicArchitectureFoundationUseCase,
   CompileEpicBehavioralSpecUseCase,
+  CompileEpicConditionalArtifactsUseCase,
   CompileEpicSharedSolutionDesignUseCase,
   ExportEpicArchitectureFoundationMarkdownUseCase,
   ExportEpicDesignBriefMarkdownUseCase,
@@ -89,6 +92,7 @@ import type {
   GetEpicArchitectureFoundationUseCase,
   GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
+  GetEpicConditionalArtifactPlanUseCase,
   GetEpicDesignBriefUseCase,
   GetEpicSharedSolutionDesignUseCase,
   GetEpicVisualIntentContractUseCase,
@@ -461,6 +465,10 @@ export interface OrchestratorServerDependencies {
   readonly getEpicVisualIntentContractUseCase?: GetEpicVisualIntentContractUseCase;
   readonly approveEpicVisualIntentContractUseCase?: ApproveEpicVisualIntentContractUseCase;
   readonly upsertCandidateDesignObservationsUseCase?: UpsertCandidateDesignObservationsUseCase;
+  readonly compileEpicConditionalArtifactsUseCase?: CompileEpicConditionalArtifactsUseCase;
+  readonly getEpicConditionalArtifactPlanUseCase?: GetEpicConditionalArtifactPlanUseCase;
+  readonly applyArtifactApplicabilityOverrideUseCase?: ApplyArtifactApplicabilityOverrideUseCase;
+  readonly approveEpicConditionalArtifactPlanUseCase?: ApproveEpicConditionalArtifactPlanUseCase;
   readonly listArchitecturePolicyProfilesUseCase?: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase?: ListArchitecturePoliciesUseCase;
   readonly getArchitecturePolicyUseCase?: GetArchitecturePolicyUseCase;
@@ -1362,6 +1370,28 @@ export function buildServer(
       ...(deps.upsertCandidateDesignObservationsUseCase
         ? {
             upsertCandidateDesignObservationsUseCase: deps.upsertCandidateDesignObservationsUseCase
+          }
+        : {}),
+      ...(deps.compileEpicConditionalArtifactsUseCase
+        ? {
+            compileEpicConditionalArtifactsUseCase: deps.compileEpicConditionalArtifactsUseCase
+          }
+        : {}),
+      ...(deps.getEpicConditionalArtifactPlanUseCase
+        ? {
+            getEpicConditionalArtifactPlanUseCase: deps.getEpicConditionalArtifactPlanUseCase
+          }
+        : {}),
+      ...(deps.applyArtifactApplicabilityOverrideUseCase
+        ? {
+            applyArtifactApplicabilityOverrideUseCase:
+              deps.applyArtifactApplicabilityOverrideUseCase
+          }
+        : {}),
+      ...(deps.approveEpicConditionalArtifactPlanUseCase
+        ? {
+            approveEpicConditionalArtifactPlanUseCase:
+              deps.approveEpicConditionalArtifactPlanUseCase
           }
         : {})
     });

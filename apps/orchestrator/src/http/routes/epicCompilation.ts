@@ -2,19 +2,24 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   createEpicCompilationCandidateId,
+  createEpicConditionalArtifactPlanRevisionId,
   createEpicDesignBriefRevisionId,
   createEpicVisualIntentContractRevisionId,
+  createInitiativeId,
   createProductId,
   InvalidScopeError
 } from '@solutions-studio/domain';
 import {
+  ApplyArtifactApplicabilityOverrideRequestDtoSchema,
   ApproveEpicArchitectureFoundationRequestDtoSchema,
   ApproveEpicBehavioralSpecRequestDtoSchema,
+  ApproveEpicConditionalArtifactPlanRequestDtoSchema,
   ApproveEpicSharedSolutionDesignRequestDtoSchema,
   ApproveEpicVisualIntentContractRequestDtoSchema,
   CancelEpicCompilationRequestDtoSchema,
   CompileEpicArchitectureFoundationRequestDtoSchema,
   CompileEpicBehavioralSpecRequestDtoSchema,
+  CompileEpicConditionalArtifactsRequestDtoSchema,
   CompileEpicSharedSolutionDesignRequestDtoSchema,
   GenerateDesignBriefRequestDtoSchema,
   ReconcileEpicDesignRequestDtoSchema,
@@ -27,13 +32,16 @@ import {
 } from '@solutions-studio/contracts';
 import type {
   AcceptSharedSolutionDesignDecisionUseCase,
+  ApplyArtifactApplicabilityOverrideUseCase,
   ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
+  ApproveEpicConditionalArtifactPlanUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
   ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
   CompileEpicArchitectureFoundationUseCase,
   CompileEpicBehavioralSpecUseCase,
+  CompileEpicConditionalArtifactsUseCase,
   CompileEpicSharedSolutionDesignUseCase,
   ExportEpicArchitectureFoundationMarkdownUseCase,
   ExportEpicDesignBriefMarkdownUseCase,
@@ -41,6 +49,7 @@ import type {
   GetEpicArchitectureFoundationUseCase,
   GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
+  GetEpicConditionalArtifactPlanUseCase,
   GetEpicDesignBriefUseCase,
   GetEpicSharedSolutionDesignUseCase,
   GetEpicVisualIntentContractUseCase,
@@ -77,6 +86,10 @@ export interface EpicCompilationRoutesOptions {
   readonly getEpicVisualIntentContractUseCase?: GetEpicVisualIntentContractUseCase;
   readonly approveEpicVisualIntentContractUseCase?: ApproveEpicVisualIntentContractUseCase;
   readonly upsertCandidateDesignObservationsUseCase?: UpsertCandidateDesignObservationsUseCase;
+  readonly compileEpicConditionalArtifactsUseCase?: CompileEpicConditionalArtifactsUseCase;
+  readonly getEpicConditionalArtifactPlanUseCase?: GetEpicConditionalArtifactPlanUseCase;
+  readonly applyArtifactApplicabilityOverrideUseCase?: ApplyArtifactApplicabilityOverrideUseCase;
+  readonly approveEpicConditionalArtifactPlanUseCase?: ApproveEpicConditionalArtifactPlanUseCase;
 }
 
 const InitiativeParamsSchema = z.object({
@@ -707,6 +720,113 @@ export async function epicCompilationRoutes(
           actor: request.actor!,
           rationale: body.rationale,
           scopeBoundaryAck: body.scopeBoundaryAck
+        });
+      }
+    );
+  }
+
+  if (options.compileEpicConditionalArtifactsUseCase) {
+    const compileArtifacts = options.compileEpicConditionalArtifactsUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/conditional-artifacts/compile',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = CompileEpicConditionalArtifactsRequestDtoSchema.parse(request.body ?? {});
+        return compileArtifacts.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!,
+          ...(body.forceRecompile !== undefined ? { forceRecompile: body.forceRecompile } : {})
+        });
+      }
+    );
+  }
+
+  if (options.getEpicConditionalArtifactPlanUseCase) {
+    const getPlan = options.getEpicConditionalArtifactPlanUseCase;
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/conditional-artifacts',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        return getPlan.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId)
+        });
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/conditional-artifacts/revisions',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const result = await getPlan.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId)
+        });
+        return { revisions: result.revisions };
+      }
+    );
+  }
+
+  if (options.applyArtifactApplicabilityOverrideUseCase) {
+    const applyOverride = options.applyArtifactApplicabilityOverrideUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/conditional-artifacts/overrides',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = ApplyArtifactApplicabilityOverrideRequestDtoSchema.parse(request.body ?? {});
+        const result = await applyOverride.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!,
+          overrides: [
+            {
+              artifactKind: body.artifactKind,
+              decision: body.decision,
+              rationale: body.rationale
+            }
+          ]
+        });
+        return {
+          planRevision: result.planRevision,
+          liveReport: result.liveReport,
+          hydratedArtifacts: result.hydratedArtifacts
+        };
+      }
+    );
+  }
+
+  if (options.approveEpicConditionalArtifactPlanUseCase) {
+    const approvePlan = options.approveEpicConditionalArtifactPlanUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/conditional-artifacts/revisions/:revisionId/approve',
+      async (request) => {
+        const { productId, initiativeId, candidateId, revisionId } =
+          BehavioralSpecRevisionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, productId);
+        ApproveEpicConditionalArtifactPlanRequestDtoSchema.parse(request.body ?? {});
+        return approvePlan.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          revisionId: createEpicConditionalArtifactPlanRevisionId(revisionId),
+          actor: request.actor!
         });
       }
     );

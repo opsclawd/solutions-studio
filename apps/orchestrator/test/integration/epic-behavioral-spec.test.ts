@@ -295,6 +295,23 @@ describe('Epic behavioral specification integration (#140)', () => {
     });
     expect(designApproveRes.statusCode).toBe(200);
 
+    // Compile and approve conditional artifact plan so greenfield candidate reaches planning-only
+    const capCompileRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${started.candidate.id}/conditional-artifacts/compile`,
+      headers: FOUNDER_HEADERS,
+      payload: {}
+    });
+    expect(capCompileRes.statusCode).toBe(200);
+    const compiledCap = capCompileRes.json();
+    const capApproveRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${started.candidate.id}/conditional-artifacts/revisions/${compiledCap.planRevision.id}/approve`,
+      headers: FOUNDER_HEADERS,
+      payload: { rationale: 'Approved greenfield conditional artifact plan' }
+    });
+    expect(capApproveRes.statusCode).toBe(200);
+
     // Run compilation worker to complete all stages for the greenfield candidate
     await backgroundJobWorker.runOnce();
 

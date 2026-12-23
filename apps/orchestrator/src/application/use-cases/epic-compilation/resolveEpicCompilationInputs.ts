@@ -37,6 +37,7 @@ import {
   computeConfirmedObservationsDigest,
   resolveVisualIntentContractLiveState
 } from './resolveVisualIntentContractLiveState.js';
+import { resolveConditionalArtifactPlanLiveState } from './resolveConditionalArtifactPlanLiveState.js';
 import { UnknownDesignArtifactRevisionError } from '../product/DesignArtifactErrors.js';
 import { UnknownRepositoryError } from '../product/RepositoryErrors.js';
 import { UnknownRequirementsBaselineError } from '../ReconciliationErrors.js';
@@ -750,6 +751,14 @@ export async function evaluateLiveCandidateReadiness(input: {
       })
     : undefined;
 
+  const conditionalArtifactPlanState = input.epicCompilationRepo
+    ? await computeConditionalArtifactPlanReadinessState({
+        candidate,
+        epicCompilationRepo: input.epicCompilationRepo,
+        requirementsRepo
+      })
+    : undefined;
+
   return evaluateEpicCompilationReadiness({
     inputManifest: manifest,
     stages: candidate.stages,
@@ -764,8 +773,55 @@ export async function evaluateLiveCandidateReadiness(input: {
     ...(greenfieldSeedState ? { greenfieldSeedState } : {}),
     ...(sharedSolutionDesignState ? { sharedSolutionDesignState } : {}),
     ...(visualIntentContractState ? { visualIntentContractState } : {}),
+    ...(conditionalArtifactPlanState ? { conditionalArtifactPlanState } : {}),
     evaluatedAt: input.now
   });
+}
+
+export async function computeConditionalArtifactPlanReadinessState(input: {
+  readonly candidate: EpicCompilationCandidate;
+  readonly epicCompilationRepo: IEpicCompilationRepository;
+  readonly requirementsRepo: IRequirementsRepository;
+}): Promise<
+  | {
+      readonly exists: boolean;
+      readonly isApproved: boolean;
+      readonly isStale: boolean;
+      readonly staleReasons?: readonly string[];
+      readonly validationFailureCount?: number;
+      readonly conflictCount?: number;
+      readonly unresolvedDiscoveryCount?: number;
+      readonly externalDesignInvalidCount?: number;
+      readonly readinessBlockerMessages?: readonly string[];
+    }
+  | undefined
+> {
+  const latest = await input.epicCompilationRepo.getLatestConditionalArtifactPlanRevision(
+    input.candidate.id,
+    input.candidate.productId
+  );
+  if (!latest) {
+    return undefined;
+  }
+
+  const liveState = await resolveConditionalArtifactPlanLiveState({
+    candidate: input.candidate,
+    plan: latest,
+    requirementsRepo: input.requirementsRepo,
+    epicCompilationRepo: input.epicCompilationRepo
+  });
+
+  return {
+    exists: true,
+    isApproved: latest.status === 'APPROVED' && !liveState.staleness.isStale,
+    isStale: liveState.staleness.isStale,
+    staleReasons: liveState.staleness.reasons,
+    validationFailureCount: liveState.readiness.validationFailureCount,
+    conflictCount: liveState.readiness.conflictCount,
+    unresolvedDiscoveryCount: liveState.readiness.unresolvedDiscoveryCount,
+    externalDesignInvalidCount: liveState.readiness.externalDesignInvalidCount,
+    readinessBlockerMessages: liveState.readiness.blockers
+  };
 }
 
 export async function computeVisualIntentContractReadinessState(input: {

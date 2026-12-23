@@ -16,6 +16,8 @@ import {
   EpicSharedSolutionDesignNotFoundError,
   EpicVisualIntentContractApprovalBlockedError,
   EpicVisualIntentContractNotFoundError,
+  EpicConditionalArtifactPlanApprovalBlockedError,
+  EpicConditionalArtifactPlanNotFoundError,
   IdempotencyConflictError,
   isActiveEpicCompilationLifecycleStatus,
   StaleJobAttemptError,
@@ -37,6 +39,8 @@ import {
   type EpicSharedSolutionDesignRevisionId,
   type EpicVisualIntentContractRevision,
   type EpicVisualIntentContractRevisionId,
+  type EpicConditionalArtifactPlanRevision,
+  type EpicConditionalArtifactPlanRevisionId,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -122,11 +126,17 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       'epic-compilation',
       'visual-intent-contracts'
     );
+    this.conditionalArtifactPlansDir = path.join(
+      baseDir,
+      'epic-compilation',
+      'conditional-artifact-plans'
+    );
   }
 
   private readonly designBriefsDir: string;
   private readonly visualInspectionsDir: string;
   private readonly visualIntentContractsDir: string;
+  private readonly conditionalArtifactPlansDir: string;
 
   private designBriefFilePath(candidateId: string): string {
     return path.join(this.designBriefsDir, `${encodeURIComponent(candidateId)}.json`);
@@ -138,6 +148,10 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
 
   private visualIntentContractFilePath(candidateId: string): string {
     return path.join(this.visualIntentContractsDir, `${encodeURIComponent(candidateId)}.json`);
+  }
+
+  private conditionalArtifactPlanFilePath(candidateId: string): string {
+    return path.join(this.conditionalArtifactPlansDir, `${encodeURIComponent(candidateId)}.json`);
   }
 
   private async readAllFromDir<T>(dir: string): Promise<T[]> {
@@ -1165,6 +1179,104 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       }
       const next = [...existing];
       next[idx] = input.updatedRevision;
+      await writeJsonAtomic(filePath, next);
+      return input.updatedRevision;
+    });
+  }
+
+  async createConditionalArtifactPlanRevision(
+    revision: EpicConditionalArtifactPlanRevision
+  ): Promise<EpicConditionalArtifactPlanRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.conditionalArtifactPlanFilePath(revision.candidateId);
+      const existing = (await readJson<EpicConditionalArtifactPlanRevision[]>(filePath)) ?? [];
+      const updated = existing.map((item) => {
+        if (
+          revision.supersedesRevisionId &&
+          item.id === revision.supersedesRevisionId &&
+          item.productId === revision.productId &&
+          item.status !== 'APPROVED'
+        ) {
+          return Object.freeze({
+            ...item,
+            status: 'SUPERSEDED' as const,
+            authorityClassification: 'superseded-artifact-plan' as const
+          });
+        }
+        return item;
+      });
+      updated.push(revision);
+      await writeJsonAtomic(filePath, updated);
+      return revision;
+    });
+  }
+
+  async getLatestConditionalArtifactPlanRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicConditionalArtifactPlanRevision | undefined> {
+    const items = await this.listConditionalArtifactPlanRevisions(candidateId, productId);
+    return items[0];
+  }
+
+  async getConditionalArtifactPlanRevision(
+    revisionId: EpicConditionalArtifactPlanRevisionId,
+    productId: ProductId
+  ): Promise<EpicConditionalArtifactPlanRevision | undefined> {
+    const all = await this.readAllFromDir<EpicConditionalArtifactPlanRevision>(
+      this.conditionalArtifactPlansDir
+    );
+    return all.find((item) => item.id === revisionId && item.productId === productId);
+  }
+
+  async listConditionalArtifactPlanRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicConditionalArtifactPlanRevision[]> {
+    const existing =
+      (await readJson<EpicConditionalArtifactPlanRevision[]>(
+        this.conditionalArtifactPlanFilePath(candidateId)
+      )) ?? [];
+    return existing
+      .filter((item) => item.productId === productId && item.candidateId === candidateId)
+      .sort((a, b) => b.revisionNumber - a.revisionNumber);
+  }
+
+  async approveConditionalArtifactPlanRevision(input: {
+    readonly revisionId: EpicConditionalArtifactPlanRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicConditionalArtifactPlanRevision;
+  }): Promise<EpicConditionalArtifactPlanRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.conditionalArtifactPlanFilePath(input.updatedRevision.candidateId);
+      const existing = (await readJson<EpicConditionalArtifactPlanRevision[]>(filePath)) ?? [];
+      const idx = existing.findIndex(
+        (item) => item.id === input.revisionId && item.productId === input.productId
+      );
+      if (idx === -1) {
+        throw new EpicConditionalArtifactPlanNotFoundError(input.revisionId, input.productId);
+      }
+      const current = existing[idx];
+      if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
+        throw new EpicConditionalArtifactPlanApprovalBlockedError(input.revisionId, [
+          `Conditional artifact plan revision in status '${current.status}' cannot be approved`
+        ]);
+      }
+      const next = existing.map((item, i) => {
+        if (i === idx) return input.updatedRevision;
+        if (
+          item.productId === input.productId &&
+          item.candidateId === current.candidateId &&
+          item.status === 'APPROVED'
+        ) {
+          return Object.freeze({
+            ...item,
+            status: 'SUPERSEDED' as const,
+            authorityClassification: 'superseded-artifact-plan' as const
+          });
+        }
+        return item;
+      });
       await writeJsonAtomic(filePath, next);
       return input.updatedRevision;
     });

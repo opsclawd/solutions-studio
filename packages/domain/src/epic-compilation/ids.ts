@@ -48,6 +48,12 @@ export type VisualInspectionRecordId = string & {
 export type VisualTransmissionConsentId = string & {
   readonly __brand: 'VisualTransmissionConsentId';
 };
+export type EpicConditionalArtifactPlanId = string & {
+  readonly __brand: 'EpicConditionalArtifactPlanId';
+};
+export type EpicConditionalArtifactPlanRevisionId = string & {
+  readonly __brand: 'EpicConditionalArtifactPlanRevisionId';
+};
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -166,6 +172,22 @@ export function createVisualTransmissionConsentId(value: string): VisualTransmis
     value,
     'VisualTransmissionConsentId'
   ) as VisualTransmissionConsentId;
+}
+
+export function createEpicConditionalArtifactPlanId(value: string): EpicConditionalArtifactPlanId {
+  return assertValidEpicCompilationId(
+    value,
+    'EpicConditionalArtifactPlanId'
+  ) as EpicConditionalArtifactPlanId;
+}
+
+export function createEpicConditionalArtifactPlanRevisionId(
+  value: string
+): EpicConditionalArtifactPlanRevisionId {
+  return assertValidEpicCompilationId(
+    value,
+    'EpicConditionalArtifactPlanRevisionId'
+  ) as EpicConditionalArtifactPlanRevisionId;
 }
 
 export function deriveSharedSolutionDesignEngineeringDecisionId(

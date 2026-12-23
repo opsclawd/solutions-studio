@@ -22,6 +22,8 @@ import type {
   EpicSharedSolutionDesignRevisionId,
   EpicVisualIntentContractRevision,
   EpicVisualIntentContractRevisionId,
+  EpicConditionalArtifactPlanRevision,
+  EpicConditionalArtifactPlanRevisionId,
   GreenfieldSeedEvidence,
   InitiativeId,
   Instant,
@@ -344,4 +346,29 @@ export interface IEpicCompilationRepository {
     readonly productId: ProductId;
     readonly updatedRevision: EpicVisualIntentContractRevision;
   }): Promise<EpicVisualIntentContractRevision>;
+
+  createConditionalArtifactPlanRevision(
+    revision: EpicConditionalArtifactPlanRevision
+  ): Promise<EpicConditionalArtifactPlanRevision>;
+
+  getLatestConditionalArtifactPlanRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicConditionalArtifactPlanRevision | undefined>;
+
+  getConditionalArtifactPlanRevision(
+    revisionId: EpicConditionalArtifactPlanRevisionId,
+    productId: ProductId
+  ): Promise<EpicConditionalArtifactPlanRevision | undefined>;
+
+  listConditionalArtifactPlanRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicConditionalArtifactPlanRevision[]>;
+
+  approveConditionalArtifactPlanRevision(input: {
+    readonly revisionId: EpicConditionalArtifactPlanRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicConditionalArtifactPlanRevision;
+  }): Promise<EpicConditionalArtifactPlanRevision>;
 }
