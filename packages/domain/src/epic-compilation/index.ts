@@ -9,3 +9,5 @@ export * from './EpicBehavioralSpecValidator.js';
 export * from './EpicArchitectureFoundation.js';
 export * from './EpicArchitectureFoundationValidator.js';
 export * from './EpicArchitectureFoundationMarkdown.js';
+export * from './EpicSharedSolutionDesign.js';
+export * from './EpicSharedSolutionDesignValidator.js';

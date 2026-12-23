@@ -13,3 +13,8 @@ export * from './ExportEpicArchitectureFoundationMarkdownUseCase.js';
 export * from './ApproveEpicArchitectureFoundationUseCase.js';
 export * from './RecordGreenfieldSeedEvidenceUseCase.js';
 export * from './resolveArchitectureFoundationLiveState.js';
+export * from './CompileEpicSharedSolutionDesignUseCase.js';
+export * from './GetEpicSharedSolutionDesignUseCase.js';
+export * from './ApproveEpicSharedSolutionDesignUseCase.js';
+export * from './AcceptSharedSolutionDesignDecisionUseCase.js';
+export * from './resolveSharedSolutionDesignLiveState.js';

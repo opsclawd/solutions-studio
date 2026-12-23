@@ -112,3 +112,38 @@ export class InvalidGreenfieldSeedEvidenceError extends DomainError {
     super(message);
   }
 }
+
+export class EpicSharedSolutionDesignNotFoundError extends DomainError {
+  constructor(
+    public readonly identifier: string,
+    public readonly productId?: string
+  ) {
+    super(
+      `Epic shared solution design '${identifier}' not found` +
+        (productId ? ` in product '${productId}'` : '')
+    );
+  }
+}
+
+export class EpicSharedSolutionDesignValidationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class EpicSharedSolutionDesignApprovalBlockedError extends DomainError {
+  constructor(
+    public readonly designRevisionId: string,
+    public readonly reasons: readonly string[]
+  ) {
+    super(
+      `Epic shared solution design '${designRevisionId}' cannot be approved: ${reasons.join('; ')}`
+    );
+  }
+}
+
+export class EpicSharedSolutionDesignAuthorityViolationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}

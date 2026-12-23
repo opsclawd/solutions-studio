@@ -3,22 +3,29 @@ import type {
   ApproveEpicArchitectureFoundationResponseDto,
   ApproveEpicBehavioralSpecRequestDto,
   ApproveEpicBehavioralSpecResponseDto,
+  ApproveEpicSharedSolutionDesignRequestDto,
+  ApproveEpicSharedSolutionDesignResponseDto,
   ArchitectureFoundationExportBundleDto,
   CancelEpicCompilationRequestDto,
   CompileEpicArchitectureFoundationRequestDto,
   CompileEpicArchitectureFoundationResponseDto,
   CompileEpicBehavioralSpecRequestDto,
   CompileEpicBehavioralSpecResponseDto,
+  CompileEpicSharedSolutionDesignRequestDto,
+  CompileEpicSharedSolutionDesignResponseDto,
   EpicCompilationCandidateDetailResponseDto,
   GetEpicArchitectureFoundationResponseDto,
   GetEpicBehavioralSpecResponseDto,
+  GetEpicSharedSolutionDesignResponseDto,
   ListEpicCompilationCandidatesResponseDto,
   RecordGreenfieldSeedEvidenceRequestDto,
   RecordGreenfieldSeedEvidenceResponseDto,
   RefreshAndResumeEpicCompilationRequestDto,
   RetryEpicCompilationRequestDto,
   StartEpicCompilationRequestDto,
-  StartEpicCompilationResponseDto
+  StartEpicCompilationResponseDto,
+  TransitionSharedSolutionDesignDecisionRequestDto,
+  TransitionSharedSolutionDesignDecisionResponseDto
 } from '@solutions-studio/contracts';
 import { apiClient } from '../../review/api/client';
 
@@ -229,6 +236,71 @@ export async function recordGreenfieldSeedEvidence(
 ): Promise<RecordGreenfieldSeedEvidenceResponseDto> {
   return apiClient<RecordGreenfieldSeedEvidenceResponseDto>(
     `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/seed-evidence`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function getEpicSharedSolutionDesign(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<GetEpicSharedSolutionDesignResponseDto> {
+  return apiClient<GetEpicSharedSolutionDesignResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/shared-solution-design`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function compileEpicSharedSolutionDesign(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: CompileEpicSharedSolutionDesignRequestDto = {}
+): Promise<CompileEpicSharedSolutionDesignResponseDto> {
+  return apiClient<CompileEpicSharedSolutionDesignResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/shared-solution-design/compile`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function approveEpicSharedSolutionDesign(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  revisionId: string,
+  input: ApproveEpicSharedSolutionDesignRequestDto
+): Promise<ApproveEpicSharedSolutionDesignResponseDto> {
+  return apiClient<ApproveEpicSharedSolutionDesignResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/shared-solution-design/revisions/${encodeURIComponent(revisionId)}/approve`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function transitionSharedSolutionDesignDecision(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  revisionId: string,
+  decisionKey: string,
+  input: TransitionSharedSolutionDesignDecisionRequestDto
+): Promise<TransitionSharedSolutionDesignDecisionResponseDto> {
+  return apiClient<TransitionSharedSolutionDesignDecisionResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/shared-solution-design/revisions/${encodeURIComponent(revisionId)}/decisions/${encodeURIComponent(decisionKey)}/transition`,
     {
       method: 'POST',
       body: JSON.stringify(input),

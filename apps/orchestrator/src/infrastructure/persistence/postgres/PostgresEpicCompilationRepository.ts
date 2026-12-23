@@ -10,6 +10,8 @@ import {
   EpicBehavioralSpecApprovalBlockedError,
   EpicBehavioralSpecNotFoundError,
   EpicCompilationCandidateNotFoundError,
+  EpicSharedSolutionDesignApprovalBlockedError,
+  EpicSharedSolutionDesignNotFoundError,
   IdempotencyConflictError,
   InvalidJobStateTransitionError,
   isActiveEpicCompilationLifecycleStatus,
@@ -29,6 +31,8 @@ import {
   type EpicCompilationReadinessReport,
   type EpicCompilationStageKey,
   type EpicCompilationStageOutputRecord,
+  type EpicSharedSolutionDesignRevision,
+  type EpicSharedSolutionDesignRevisionId,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -1256,5 +1260,161 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
       [candidateId, productId]
     );
     return res.rows.map((r) => parsePayload<GreenfieldSeedEvidence>(r.payload_json));
+  }
+
+  async createSharedSolutionDesignRevision(
+    revision: EpicSharedSolutionDesignRevision
+  ): Promise<EpicSharedSolutionDesignRevision> {
+    return this.db.transaction(async (client) => {
+      if (revision.supersedesRevisionId) {
+        const prevRes = await client.query<PayloadRow>(
+          `SELECT payload_json FROM epic_shared_solution_design_revisions
+           WHERE id = $1 AND product_id = $2
+           FOR UPDATE`,
+          [revision.supersedesRevisionId, revision.productId]
+        );
+        if (prevRes.rows.length > 0) {
+          const prev = parsePayload<EpicSharedSolutionDesignRevision>(prevRes.rows[0].payload_json);
+          const superseded: EpicSharedSolutionDesignRevision = Object.freeze({
+            ...prev,
+            status: 'SUPERSEDED',
+            authorityClassification: 'superseded-shared-design',
+            supersededByRevisionId: revision.id
+          });
+          await client.query(
+            `UPDATE epic_shared_solution_design_revisions
+             SET status = $1,
+                 authority_classification = $2,
+                 payload_json = $3::jsonb
+             WHERE id = $4 AND product_id = $5`,
+            [
+              superseded.status,
+              superseded.authorityClassification,
+              JSON.stringify(superseded),
+              superseded.id,
+              superseded.productId
+            ]
+          );
+        }
+      }
+
+      await client.query(
+        `INSERT INTO epic_shared_solution_design_revisions (
+           id, design_id, product_id, initiative_id, candidate_id, revision_number,
+           supersedes_revision_id, status, authority_classification,
+           design_input_digest, contracts_digest, ui_constraints_digest,
+           downstream_bundle_digest, design_content_digest,
+           created_by, created_at, payload_json
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9,
+           $10, $11, $12,
+           $13, $14,
+           $15, $16, $17::jsonb
+         )`,
+        [
+          revision.id,
+          revision.designId,
+          revision.productId,
+          revision.initiativeId,
+          revision.candidateId,
+          revision.revisionNumber,
+          revision.supersedesRevisionId ?? null,
+          revision.status,
+          revision.authorityClassification,
+          revision.inputDigest,
+          revision.contractsDigest,
+          revision.uiConstraintsDigest,
+          revision.downstreamConstraintBundleDigest,
+          revision.contentDigest,
+          revision.createdBy,
+          revision.createdAt,
+          JSON.stringify(revision)
+        ]
+      );
+      return revision;
+    });
+  }
+
+  async getLatestSharedSolutionDesignRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicSharedSolutionDesignRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_shared_solution_design_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC
+       LIMIT 1`,
+      [candidateId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicSharedSolutionDesignRevision>(res.rows[0].payload_json);
+  }
+
+  async getSharedSolutionDesignRevision(
+    revisionId: EpicSharedSolutionDesignRevisionId,
+    productId: ProductId
+  ): Promise<EpicSharedSolutionDesignRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_shared_solution_design_revisions
+       WHERE id = $1 AND product_id = $2`,
+      [revisionId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicSharedSolutionDesignRevision>(res.rows[0].payload_json);
+  }
+
+  async listSharedSolutionDesignRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicSharedSolutionDesignRevision[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_shared_solution_design_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicSharedSolutionDesignRevision>(r.payload_json));
+  }
+
+  async approveSharedSolutionDesignRevision(input: {
+    readonly revisionId: EpicSharedSolutionDesignRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicSharedSolutionDesignRevision;
+  }): Promise<EpicSharedSolutionDesignRevision> {
+    return this.db.transaction(async (client) => {
+      const res = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_shared_solution_design_revisions
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [input.revisionId, input.productId]
+      );
+      if (res.rows.length === 0) {
+        throw new EpicSharedSolutionDesignNotFoundError(input.revisionId, input.productId);
+      }
+      const current = parsePayload<EpicSharedSolutionDesignRevision>(res.rows[0].payload_json);
+      if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
+        throw new EpicSharedSolutionDesignApprovalBlockedError(input.revisionId, [
+          `Shared solution design revision in status '${current.status}' cannot be approved`
+        ]);
+      }
+      await client.query(
+        `UPDATE epic_shared_solution_design_revisions
+         SET status = $1,
+             authority_classification = $2,
+             design_content_digest = $3,
+             payload_json = $4::jsonb
+         WHERE id = $5 AND product_id = $6`,
+        [
+          input.updatedRevision.status,
+          input.updatedRevision.authorityClassification,
+          input.updatedRevision.contentDigest,
+          JSON.stringify(input.updatedRevision),
+          input.revisionId,
+          input.productId
+        ]
+      );
+      return input.updatedRevision;
+    });
   }
 }

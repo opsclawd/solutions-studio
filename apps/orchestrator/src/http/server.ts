@@ -74,15 +74,19 @@ import type {
   RevokeArchitecturePolicyExceptionUseCase
 } from '../application/use-cases/architecture-policy/index.js';
 import type {
+  AcceptSharedSolutionDesignDecisionUseCase,
   ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
+  ApproveEpicSharedSolutionDesignUseCase,
   CancelEpicCompilationUseCase,
   CompileEpicArchitectureFoundationUseCase,
   CompileEpicBehavioralSpecUseCase,
+  CompileEpicSharedSolutionDesignUseCase,
   ExportEpicArchitectureFoundationMarkdownUseCase,
   GetEpicArchitectureFoundationUseCase,
   GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
+  GetEpicSharedSolutionDesignUseCase,
   RecordGreenfieldSeedEvidenceUseCase,
   RefreshAndResumeEpicCompilationUseCase,
   RetryEpicCompilationUseCase,
@@ -439,6 +443,10 @@ export interface OrchestratorServerDependencies {
   readonly exportEpicArchitectureFoundationMarkdownUseCase?: ExportEpicArchitectureFoundationMarkdownUseCase;
   readonly approveEpicArchitectureFoundationUseCase?: ApproveEpicArchitectureFoundationUseCase;
   readonly recordGreenfieldSeedEvidenceUseCase?: RecordGreenfieldSeedEvidenceUseCase;
+  readonly compileEpicSharedSolutionDesignUseCase?: CompileEpicSharedSolutionDesignUseCase;
+  readonly getEpicSharedSolutionDesignUseCase?: GetEpicSharedSolutionDesignUseCase;
+  readonly approveEpicSharedSolutionDesignUseCase?: ApproveEpicSharedSolutionDesignUseCase;
+  readonly acceptSharedSolutionDesignDecisionUseCase?: AcceptSharedSolutionDesignDecisionUseCase;
   readonly listArchitecturePolicyProfilesUseCase?: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase?: ListArchitecturePoliciesUseCase;
   readonly getArchitecturePolicyUseCase?: GetArchitecturePolicyUseCase;
@@ -1297,6 +1305,25 @@ export function buildServer(
         : {}),
       ...(deps.recordGreenfieldSeedEvidenceUseCase
         ? { recordGreenfieldSeedEvidenceUseCase: deps.recordGreenfieldSeedEvidenceUseCase }
+        : {}),
+      ...(deps.compileEpicSharedSolutionDesignUseCase
+        ? {
+            compileEpicSharedSolutionDesignUseCase: deps.compileEpicSharedSolutionDesignUseCase
+          }
+        : {}),
+      ...(deps.getEpicSharedSolutionDesignUseCase
+        ? { getEpicSharedSolutionDesignUseCase: deps.getEpicSharedSolutionDesignUseCase }
+        : {}),
+      ...(deps.approveEpicSharedSolutionDesignUseCase
+        ? {
+            approveEpicSharedSolutionDesignUseCase: deps.approveEpicSharedSolutionDesignUseCase
+          }
+        : {}),
+      ...(deps.acceptSharedSolutionDesignDecisionUseCase
+        ? {
+            acceptSharedSolutionDesignDecisionUseCase:
+              deps.acceptSharedSolutionDesignDecisionUseCase
+          }
         : {})
     });
   }

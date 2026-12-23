@@ -77,6 +77,10 @@ import {
   EpicArchitectureFoundationAuthorityViolationError,
   EpicArchitectureFoundationNotFoundError,
   EpicArchitectureFoundationValidationError,
+  EpicSharedSolutionDesignApprovalBlockedError,
+  EpicSharedSolutionDesignAuthorityViolationError,
+  EpicSharedSolutionDesignNotFoundError,
+  EpicSharedSolutionDesignValidationError,
   EpicBehavioralSpecApprovalBlockedError,
   EpicBehavioralSpecAuthorityViolationError,
   EpicBehavioralSpecNotFoundError,
@@ -2268,6 +2272,41 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 403,
       body: { code: 'EPIC_ARCHITECTURE_FOUNDATION_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicSharedSolutionDesignNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_SHARED_SOLUTION_DESIGN_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicSharedSolutionDesignValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_SHARED_SOLUTION_DESIGN_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicSharedSolutionDesignApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_SHARED_SOLUTION_DESIGN_APPROVAL_BLOCKED',
+        message: error.message,
+        details: {
+          designRevisionId: error.designRevisionId,
+          reasons: error.reasons
+        }
+      }
+    };
+  }
+  if (error instanceof EpicSharedSolutionDesignAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_SHARED_SOLUTION_DESIGN_AUTHORITY_VIOLATION', message: error.message }
     };
   }
   if (error instanceof InvalidGreenfieldSeedEvidenceError) {

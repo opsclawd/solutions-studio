@@ -15,7 +15,10 @@ import {
   type EpicBehavioralSpecStalenessReport,
   type EpicCompilationCandidate,
   type EpicCompilationStageKey,
-  type GreenfieldSeedEvidence
+  type EpicSharedSolutionDesignRevision,
+  type GreenfieldSeedEvidence,
+  type SharedSolutionDesignReadinessReport,
+  type SharedSolutionDesignStalenessReport
 } from '@solutions-studio/domain';
 import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
 import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
@@ -34,6 +37,10 @@ import {
   evaluateArchitectureFoundationLiveReports,
   loadArchitectureFoundationLiveInputs
 } from './resolveArchitectureFoundationLiveState.js';
+import {
+  evaluateSharedSolutionDesignLiveReports,
+  loadSharedSolutionDesignLiveInputs
+} from './resolveSharedSolutionDesignLiveState.js';
 import { evaluateLiveCandidateReadiness } from './resolveEpicCompilationInputs.js';
 
 export interface EpicCompilationCandidateDetail {
@@ -48,6 +55,9 @@ export interface EpicCompilationCandidateDetail {
   readonly architectureFoundationReadiness?: ArchitectureFoundationReadinessReport;
   readonly architectureFoundationStaleness?: ArchitectureFoundationStalenessReport;
   readonly latestSeedEvidence?: GreenfieldSeedEvidence;
+  readonly latestSharedSolutionDesign?: EpicSharedSolutionDesignRevision;
+  readonly sharedSolutionDesignReadiness?: SharedSolutionDesignReadinessReport;
+  readonly sharedSolutionDesignStaleness?: SharedSolutionDesignStalenessReport;
 }
 
 export class GetEpicCompilationCandidateUseCase {
@@ -170,6 +180,37 @@ export class GetEpicCompilationCandidateUseCase {
         : {})
     });
 
+    const latestDesign = await this.epicCompilationRepo.getLatestSharedSolutionDesignRevision(
+      candidate.id,
+      productId
+    );
+    let sharedSolutionDesignReadiness: SharedSolutionDesignReadinessReport | undefined;
+    let sharedSolutionDesignStaleness: SharedSolutionDesignStalenessReport | undefined;
+    let displayedLatestDesign: EpicSharedSolutionDesignRevision | undefined = latestDesign;
+    if (latestDesign) {
+      const liveDesignInputs = await loadSharedSolutionDesignLiveInputs({
+        candidate,
+        requirementsRepo: this.requirementsRepo,
+        epicCompilationRepo: this.epicCompilationRepo,
+        ...(this.architecturePolicyRepo
+          ? { architecturePolicyRepo: this.architecturePolicyRepo }
+          : {}),
+        now: nowInstant()
+      });
+      const dReports = evaluateSharedSolutionDesignLiveReports({
+        revision: latestDesign,
+        live: liveDesignInputs
+      });
+      sharedSolutionDesignReadiness = dReports.readiness;
+      sharedSolutionDesignStaleness = dReports.staleness;
+      if (dReports.staleness.isStale && latestDesign.status !== 'SUPERSEDED') {
+        displayedLatestDesign = Object.freeze({
+          ...latestDesign,
+          status: 'STALE' as const
+        });
+      }
+    }
+
     const invalidatedStages = candidate.stages
       .filter((s) => s.status === 'invalidated')
       .map((s) => s.stageKey);
@@ -179,7 +220,8 @@ export class GetEpicCompilationCandidateUseCase {
         b.code === 'STALE_ARCHITECTURE_POLICY' ||
         b.code === 'INVALID_OR_STALE_POLICY_EXCEPTION' ||
         b.code === 'INAPPLICABLE_ARCHITECTURE_POLICY' ||
-        b.code === 'ARCHITECTURE_FOUNDATION_STALE'
+        b.code === 'ARCHITECTURE_FOUNDATION_STALE' ||
+        b.code === 'SHARED_SOLUTION_DESIGN_STALE'
     );
     const projectedApprovalStatus =
       candidate.approvalStatus === 'approved' && policyStaleBlockers.length > 0
@@ -208,7 +250,10 @@ export class GetEpicCompilationCandidateUseCase {
         : {}),
       ...(architectureFoundationReadiness ? { architectureFoundationReadiness } : {}),
       ...(architectureFoundationStaleness ? { architectureFoundationStaleness } : {}),
-      ...(latestSeedEvidence ? { latestSeedEvidence } : {})
+      ...(latestSeedEvidence ? { latestSeedEvidence } : {}),
+      ...(displayedLatestDesign ? { latestSharedSolutionDesign: displayedLatestDesign } : {}),
+      ...(sharedSolutionDesignReadiness ? { sharedSolutionDesignReadiness } : {}),
+      ...(sharedSolutionDesignStaleness ? { sharedSolutionDesignStaleness } : {})
     };
   }
 }
