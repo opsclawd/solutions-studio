@@ -18,7 +18,7 @@ import {
   createStoryId,
   isValidInstant
 } from '../requirements/ids.js';
-import type { Story } from '../requirements/Story.js';
+import type { Story, StoryPrerequisiteLink } from '../requirements/Story.js';
 import type { InitiativeId, ProductId, RepositorySnapshotId } from '../product/ids.js';
 import { createInitiativeId, createProductId, createRepositorySnapshotId } from '../product/ids.js';
 import { isLegacyScope, validatePlanningScope } from '../product/Scope.js';
@@ -181,6 +181,7 @@ export interface EpicStorySliceSpec {
   readonly requirementRevisionIds: readonly RequirementRevisionId[];
   readonly prerequisiteSliceKeys: readonly string[];
   readonly prerequisiteStoryIds: readonly StoryId[];
+  readonly prerequisiteLinks?: readonly StoryPrerequisiteLink[];
   readonly independentVerificationSummary: string;
   readonly architectureTraceability?: StoryArchitectureTraceability;
   readonly sharedDesignRefs?: StorySharedDesignRefs;
@@ -207,6 +208,13 @@ export interface EpicDecompositionPlan {
   readonly uncoveredRequirements: readonly UncoveredRequirementReport[];
   readonly excludedOperatorSeedTaskIds: readonly string[];
   readonly splitDecisions: readonly SliceSplitDecision[];
+  readonly executionOrder?: readonly StoryId[];
+}
+
+export interface PromotedStorySnapshot {
+  readonly storyId: StoryId;
+  readonly version: number;
+  readonly normativeContentHash: string;
 }
 
 export interface StagedCompiledStory {
@@ -217,6 +225,7 @@ export interface StagedCompiledStory {
   readonly status: StagedStoryStatus;
   readonly story?: Story;
   readonly contentHash?: string;
+  readonly normativeContentHash?: string;
   readonly provider?: string;
   readonly model?: string;
   readonly attemptCount: number;
@@ -280,6 +289,8 @@ export interface EpicStorySetRevision {
   readonly authorityClassification: StorySetAuthorityClassification;
   readonly promotionStatus: StorySetPromotionStatus;
   readonly promotedStoryIds: readonly StoryId[];
+  readonly promotedStorySnapshots?: readonly PromotedStorySnapshot[];
+  readonly executionOrder?: readonly StoryId[];
   readonly pinnedInputs: StorySetPinnedInputs;
   readonly storySetInputDigest: string;
   readonly decompositionPlan: EpicDecompositionPlan;
@@ -308,6 +319,8 @@ export interface CreateEpicStorySetRevisionParams {
   readonly authorityClassification?: StorySetAuthorityClassification;
   readonly promotionStatus?: StorySetPromotionStatus;
   readonly promotedStoryIds?: readonly (StoryId | string)[];
+  readonly promotedStorySnapshots?: readonly PromotedStorySnapshot[];
+  readonly executionOrder?: readonly (StoryId | string)[];
   readonly pinnedInputs: StorySetPinnedInputs;
   readonly decompositionPlan: EpicDecompositionPlan;
   readonly stagedStories: readonly StagedCompiledStory[];
@@ -732,6 +745,14 @@ function canonicalizeStagedStory(staged: StagedCompiledStory): StagedCompiledSto
     ...(staged.contentHash
       ? { contentHash: assertSha256(staged.contentHash, 'stagedStory.contentHash') }
       : {}),
+    ...(staged.normativeContentHash
+      ? {
+          normativeContentHash: assertSha256(
+            staged.normativeContentHash,
+            'stagedStory.normativeContentHash'
+          )
+        }
+      : {}),
     ...(staged.provider ? { provider: staged.provider.trim() } : {}),
     ...(staged.model ? { model: staged.model.trim() } : {}),
     attemptCount: staged.attemptCount,
@@ -1002,6 +1023,25 @@ export function createEpicStorySetRevision(
     }
   }
 
+  const promotedStorySnapshots = params.promotedStorySnapshots
+    ? Object.freeze(
+        params.promotedStorySnapshots.map((s) =>
+          Object.freeze({
+            storyId: createStoryId(s.storyId),
+            version: s.version,
+            normativeContentHash: assertSha256(
+              s.normativeContentHash,
+              'promotedStorySnapshot.normativeContentHash'
+            )
+          })
+        )
+      )
+    : undefined;
+
+  const executionOrder = params.executionOrder
+    ? Object.freeze(params.executionOrder.map((id) => createStoryId(id)))
+    : undefined;
+
   return Object.freeze({
     id,
     storySetId,
@@ -1019,6 +1059,8 @@ export function createEpicStorySetRevision(
     authorityClassification,
     promotionStatus,
     promotedStoryIds,
+    ...(promotedStorySnapshots ? { promotedStorySnapshots } : {}),
+    ...(executionOrder ? { executionOrder } : {}),
     pinnedInputs,
     storySetInputDigest,
     decompositionPlan,

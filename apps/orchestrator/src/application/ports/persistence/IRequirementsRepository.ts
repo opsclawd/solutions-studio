@@ -29,6 +29,8 @@ import type {
   RequirementReconciliationAction,
   StoryId,
   StoryNarrative,
+  StoryRichSpecification,
+  PromotedStorySnapshot,
   GherkinScenario,
   ValidationRunRecord,
   ValidationRunId,
@@ -247,6 +249,20 @@ export interface StoryRecord {
   readonly createdAt: Instant;
   readonly dependencies?: readonly StoryId[];
   readonly version?: number;
+  readonly richSpecification?: StoryRichSpecification;
+  readonly normativeContentHash?: string;
+  readonly scope?: InitiativeScope;
+}
+
+export interface StoryRevisionRecord {
+  readonly id: string;
+  readonly storyId: StoryId;
+  readonly version: number;
+  readonly normativeContentHash?: string;
+  readonly snapshot: StoryRecord;
+  readonly editedBy?: ActorId;
+  readonly editRationale?: string;
+  readonly createdAt: Instant;
   readonly scope?: InitiativeScope;
 }
 
@@ -266,6 +282,7 @@ export interface PromoteStorySetAtomicInput {
 
 export interface PromoteStorySetAtomicResult {
   readonly promotedStoryIds: readonly StoryId[];
+  readonly promotedStorySnapshots?: readonly PromotedStorySnapshot[];
   readonly createdCount: number;
   readonly updatedCount: number;
   readonly noopCount: number;
@@ -561,6 +578,11 @@ export interface IRequirementsRepository {
     projection: ProjectionRecord,
     options?: { expectedStoryVersion?: number; expectedProjectionVersion?: number }
   ): Promise<void>;
+  saveStoryRevision?(revision: StoryRevisionRecord): Promise<void>;
+  listStoryRevisions?(
+    storyId: StoryId,
+    scope?: InitiativeScope
+  ): Promise<readonly StoryRevisionRecord[]>;
   promoteStorySetAtomic(params: PromoteStorySetAtomicInput): Promise<PromoteStorySetAtomicResult>;
   getStory(id: StoryId, scope?: InitiativeScope): Promise<StoryRecord | undefined>;
   listStories(

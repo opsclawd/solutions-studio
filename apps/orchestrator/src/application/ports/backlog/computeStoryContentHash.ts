@@ -14,6 +14,8 @@ export interface StoryExportProjectionParams {
   > & {
     readonly baselineId?: string;
     readonly policyConstraintRevisionIds?: readonly string[];
+    readonly richSpecification?: Story['richSpecification'];
+    readonly normativeContentHash?: string;
   };
   readonly baselineId?: string;
   readonly engineeringDecisionIds?: readonly string[];
@@ -105,11 +107,42 @@ function isFullProjectionParams(
  */
 export function computeStoryContentHash(
   input: ComputeStoryContentHashInput,
-  options?: { readonly version?: 1 | 2 }
+  options?: { readonly version?: 1 | 2 | 3 }
 ): string {
   const version = options?.version ?? 2;
   if (isFullProjectionParams(input)) {
     const story = input.story;
+
+    if (version === 3) {
+      const canonicalV3 = {
+        version: 3,
+        storyId: story.id,
+        title: story.title,
+        narrative: {
+          role: story.narrative.role,
+          feature: story.narrative.feature,
+          benefit: story.narrative.benefit
+        },
+        acceptanceCriteria: [...story.acceptanceCriteria],
+        scenarios: story.scenarios.map((sc) => ({
+          title: sc.title,
+          steps: sc.steps.map((st) => ({ keyword: st.keyword, text: st.text }))
+        })),
+        gherkinText: story.gherkinText,
+        requirementRevisionIds: [...story.requirementRevisionIds].sort(),
+        policyConstraintRevisionIds: [...(story.policyConstraintRevisionIds ?? [])].sort(),
+        normativeContentHash: story.normativeContentHash ?? null,
+        richSpecification: story.richSpecification ?? null,
+        prerequisites: [...(input.prerequisites ?? [])]
+          .map((p) => ({
+            storyId: p.storyId,
+            externalWorkItemId: p.externalWorkItemId,
+            title: p.title
+          }))
+          .sort((a, b) => a.storyId.localeCompare(b.storyId))
+      };
+      return createHash('sha256').update(JSON.stringify(canonicalV3)).digest('hex');
+    }
 
     if (version === 1) {
       const canonicalV1: CanonicalStoryExportProjectionV1 = {
@@ -200,6 +233,8 @@ export function matchesStoryContentHash(params: {
   > & {
     readonly baselineId?: string;
     readonly policyConstraintRevisionIds?: readonly string[];
+    readonly richSpecification?: Story['richSpecification'];
+    readonly normativeContentHash?: string;
   };
   readonly mappingBaselineId?: string;
   readonly currentBaselineId?: string;
@@ -211,6 +246,16 @@ export function matchesStoryContentHash(params: {
   }[];
 }): boolean {
   const version = params.mappingHashVersion ?? 1;
+  if (version === 3) {
+    const v3Hash = computeStoryContentHash(
+      {
+        story: params.currentStory,
+        prerequisites: params.prerequisites
+      },
+      { version: 3 }
+    );
+    return v3Hash.toLowerCase() === params.mappingHash.toLowerCase();
+  }
   if (version === 1) {
     const v1Hash = computeStoryContentHash(
       {

@@ -18,6 +18,16 @@ import {
 } from './CandidateFinding.js';
 import type { EngineeringDecision } from './EngineeringDecision.js';
 import { detectCycles, findCyclicStoryIds, findCycleForStory } from './StoryDependencyGraph.js';
+import type {
+  ArchitecturePolicyException,
+  ArchitecturePolicyRevision
+} from '../architecture-policy/index.js';
+import type { EpicArchitectureFoundationRevision } from '../epic-compilation/EpicArchitectureFoundation.js';
+import type { EpicVisualIntentContractRevision } from '../epic-compilation/EpicVisualIntentContract.js';
+import {
+  isNonExecutableDependencyId,
+  validateStoryRichSpecification
+} from './StoryAcceptanceCriteriaValidator.js';
 
 export const STORY_READINESS_RULE_IDS = [
   'baseline-exists',
@@ -29,7 +39,11 @@ export const STORY_READINESS_RULE_IDS = [
   'engineering-decisions-accepted-or-deferred',
   'sql-projection-valid',
   'openapi-projection-valid',
-  'story-dependencies-exist'
+  'story-dependencies-exist',
+  'rich-acceptance-criteria-complete',
+  'architecture-ac-valid',
+  'visual-ac-valid',
+  'story-dependencies-executable-and-justified'
 ] as const;
 
 export type StoryReadinessRuleId = (typeof STORY_READINESS_RULE_IDS)[number];
@@ -48,6 +62,11 @@ export interface StoryReadinessPolicy {
   readonly requireOpenApiProjection?: boolean;
   readonly allowDeferredEngineeringDecisions?: boolean;
   readonly blockingFindingTypes?: readonly FindingType[];
+  readonly requireRichAcceptanceCriteria?: boolean;
+  readonly requireArchitectureAc?: boolean;
+  readonly requireVisualAcForUi?: boolean;
+  readonly requireDependencyRationale?: boolean;
+  readonly nonExecutableDependencyIds?: readonly string[];
 }
 
 export interface StoryReadinessEvaluationContext {
@@ -71,6 +90,13 @@ export interface StoryReadinessEvaluationContext {
   };
   readonly baselineStoryIds?: readonly StoryId[];
   readonly baselineStories?: readonly Story[];
+  readonly isUiStory?: boolean;
+  readonly architecturePolicy?: ArchitecturePolicyRevision;
+  readonly activePolicyExceptions?: readonly ArchitecturePolicyException[];
+  readonly architectureFoundation?: EpicArchitectureFoundationRevision;
+  readonly visualIntentContract?: EpicVisualIntentContractRevision;
+  readonly excludedOperatorSeedTaskIds?: readonly string[];
+  readonly nonExecutableDependencyIds?: readonly string[];
 }
 
 export interface StoryReadinessReport {
@@ -88,6 +114,7 @@ export interface RequirementCoverageEntry {
   readonly requirementRevisionId: RequirementRevisionId;
   readonly coveringStoryIds: readonly StoryId[];
   readonly coverageCount: number;
+  readonly scenarioCoveredStoryIds?: readonly StoryId[];
 }
 
 export interface BaselineRequirementCoverage {
@@ -99,6 +126,7 @@ export interface BaselineRequirementCoverage {
   readonly coveredRequirements: readonly RequirementCoverageEntry[];
   readonly uncoveredRequirementRevisionIds: readonly RequirementRevisionId[];
   readonly multiCoveredRequirements: readonly RequirementCoverageEntry[];
+  readonly scenarioUncoveredRequirementRevisionIds?: readonly RequirementRevisionId[];
   readonly isFullyCovered: boolean;
   readonly computedAt: Instant;
 }
@@ -478,6 +506,152 @@ export function evaluateStoryReadiness(
     }
   }
 
+  // --------------------------------------------------------------------------
+  // Rule 11-14: Rich AC, Architecture AC, Visual AC, and Executable Dependencies
+  // --------------------------------------------------------------------------
+  const nonExecIds = [
+    ...(context.nonExecutableDependencyIds ?? []),
+    ...(policy?.nonExecutableDependencyIds ?? [])
+  ];
+  const excludedSeedIds = context.excludedOperatorSeedTaskIds ?? [];
+
+  // Rule 14: story-dependencies-executable-and-justified
+  const nonExecViolations: string[] = [];
+  for (const depId of dependencies) {
+    const reason = isNonExecutableDependencyId(depId, {
+      excludedOperatorSeedTaskIds: excludedSeedIds,
+      nonExecutableDependencyIds: nonExecIds
+    });
+    if (reason) {
+      nonExecViolations.push(`${depId}: ${reason}`);
+    }
+  }
+  const missingRationaleDeps: string[] = [];
+  if (story.richSpecification || policy?.requireDependencyRationale) {
+    const linkMap = new Map(
+      (story.richSpecification?.prerequisiteLinks ?? []).map((l) => [l.storyId as string, l])
+    );
+    for (const depId of dependencies) {
+      const link = linkMap.get(depId);
+      if (!link || !link.rationale || link.rationale.trim().length === 0) {
+        missingRationaleDeps.push(depId);
+      }
+    }
+  }
+  if (nonExecViolations.length > 0 || missingRationaleDeps.length > 0) {
+    const affected = Array.from(
+      new Set([
+        ...dependencies.filter((d) =>
+          Boolean(
+            isNonExecutableDependencyId(d, {
+              excludedOperatorSeedTaskIds: excludedSeedIds,
+              nonExecutableDependencyIds: nonExecIds
+            })
+          )
+        ),
+        ...missingRationaleDeps
+      ])
+    ).sort();
+    const parts: string[] = [];
+    if (nonExecViolations.length > 0) {
+      parts.push(`Non-executable dependencies: ${nonExecViolations.join('; ')}`);
+    }
+    if (missingRationaleDeps.length > 0) {
+      parts.push(`Missing producer-consumer rationale for: [${missingRationaleDeps.join(', ')}]`);
+    }
+    failures.push({
+      ruleId: 'story-dependencies-executable-and-justified',
+      message: parts.join('. '),
+      affectedIds: Object.freeze(affected)
+    });
+  } else {
+    passedRules.push('story-dependencies-executable-and-justified');
+  }
+
+  // Rules 11, 12, 13: Rich AC, Architecture AC, Visual AC
+  const shouldEvaluateRichAc =
+    Boolean(story.richSpecification) ||
+    policy?.requireRichAcceptanceCriteria === true ||
+    policy?.requireArchitectureAc === true ||
+    (policy?.requireVisualAcForUi === true && Boolean(context.isUiStory));
+
+  if (!shouldEvaluateRichAc) {
+    passedRules.push('rich-acceptance-criteria-complete');
+    passedRules.push('architecture-ac-valid');
+    passedRules.push('visual-ac-valid');
+  } else {
+    const richVal = validateStoryRichSpecification(story, {
+      isUiStory: context.isUiStory ?? Boolean(story.richSpecification?.visualAc),
+      architecturePolicy:
+        policy?.requireArchitectureAc === false ? undefined : context.architecturePolicy,
+      activePolicyExceptions: context.activePolicyExceptions,
+      architectureFoundation: context.architectureFoundation,
+      visualIntentContract:
+        policy?.requireVisualAcForUi === false ? undefined : context.visualIntentContract,
+      excludedOperatorSeedTaskIds: excludedSeedIds,
+      nonExecutableDependencyIds: nonExecIds
+    });
+
+    const archCodes = new Set([
+      'MISSING_ARCHITECTURE_POLICY_REF',
+      'GENERIC_ARCHITECTURE_CHECKLIST',
+      'MISSING_ARCHITECTURE_VERIFICATION',
+      'MISSING_SEEDED_VS_STORY_WORK_DISTINCTION',
+      'OPERATOR_TASK_AS_EXECUTABLE_WORK'
+    ]);
+    const visualCodes = new Set([
+      'MISSING_VISUAL_CONTRACT_REF',
+      'MISSING_UI_SCREEN_STATE_OR_VIEWPORT',
+      'MISSING_UI_RESPONSIVE_OR_A11Y_EXPECTATION',
+      'ARBITRARY_PIXEL_IDENTITY_CHECK'
+    ]);
+    const depCodes = new Set(['NON_EXECUTABLE_PREREQUISITE', 'MISSING_PREREQUISITE_RATIONALE']);
+
+    const archIssues = richVal.issues.filter(
+      (i) => i.severity === 'error' && archCodes.has(i.code)
+    );
+    const visualIssues = richVal.issues.filter(
+      (i) => i.severity === 'error' && visualCodes.has(i.code)
+    );
+    const coreRichIssues = richVal.issues.filter(
+      (i) =>
+        i.severity === 'error' &&
+        !archCodes.has(i.code) &&
+        !visualCodes.has(i.code) &&
+        !depCodes.has(i.code)
+    );
+
+    if (coreRichIssues.length > 0) {
+      failures.push({
+        ruleId: 'rich-acceptance-criteria-complete',
+        message: coreRichIssues.map((i) => i.message).join('; '),
+        affectedIds: Object.freeze([story.id])
+      });
+    } else {
+      passedRules.push('rich-acceptance-criteria-complete');
+    }
+
+    if (archIssues.length > 0) {
+      failures.push({
+        ruleId: 'architecture-ac-valid',
+        message: archIssues.map((i) => i.message).join('; '),
+        affectedIds: Object.freeze([story.id])
+      });
+    } else {
+      passedRules.push('architecture-ac-valid');
+    }
+
+    if (visualIssues.length > 0) {
+      failures.push({
+        ruleId: 'visual-ac-valid',
+        message: visualIssues.map((i) => i.message).join('; '),
+        affectedIds: Object.freeze([story.id])
+      });
+    } else {
+      passedRules.push('visual-ac-valid');
+    }
+  }
+
   const isReady = failures.length === 0;
   const status: StoryReadinessStatus = isReady ? 'implementation-ready' : 'not-ready';
 
@@ -501,6 +675,7 @@ export function computeRequirementCoverage(
   const coveredRequirements: RequirementCoverageEntry[] = [];
   const uncoveredRequirementRevisionIds: RequirementRevisionId[] = [];
   const multiCoveredRequirements: RequirementCoverageEntry[] = [];
+  const scenarioUncoveredRequirementRevisionIds: RequirementRevisionId[] = [];
 
   for (const reqRevId of baseline.requirementRevisions) {
     const coveringStories = stories.filter((story) => {
@@ -510,15 +685,33 @@ export function computeRequirementCoverage(
       return story.scenarios.some((sc) => sc.requirementRevisionIds.includes(reqRevId));
     });
 
+    const scenarioCoveringStoryIds = stories
+      .filter(
+        (story) =>
+          story.scenarios.some((sc) => sc.requirementRevisionIds.includes(reqRevId)) ||
+          Boolean(
+            story.richSpecification?.behavioralAc.some((ac) =>
+              ac.requirementRevisionIds.includes(reqRevId)
+            )
+          )
+      )
+      .map((s) => s.id as string)
+      .sort();
+
     const coveringStoryIds = coveringStories.map((s) => s.id as string).sort();
 
     if (coveringStoryIds.length === 0) {
       uncoveredRequirementRevisionIds.push(reqRevId);
+      scenarioUncoveredRequirementRevisionIds.push(reqRevId);
     } else {
+      if (scenarioCoveringStoryIds.length === 0) {
+        scenarioUncoveredRequirementRevisionIds.push(reqRevId);
+      }
       const entry: RequirementCoverageEntry = Object.freeze({
         requirementRevisionId: reqRevId,
         coveringStoryIds: Object.freeze(coveringStoryIds as StoryId[]),
-        coverageCount: coveringStoryIds.length
+        coverageCount: coveringStoryIds.length,
+        scenarioCoveredStoryIds: Object.freeze(scenarioCoveringStoryIds as StoryId[])
       });
       coveredRequirements.push(entry);
       if (coveringStoryIds.length > 1) {
@@ -534,6 +727,7 @@ export function computeRequirementCoverage(
   multiCoveredRequirements.sort((a, b) =>
     a.requirementRevisionId.localeCompare(b.requirementRevisionId)
   );
+  scenarioUncoveredRequirementRevisionIds.sort((a, b) => a.localeCompare(b));
 
   const totalRequirements = baseline.requirementRevisions.length;
   const isFullyCovered = totalRequirements > 0 && uncoveredRequirementRevisionIds.length === 0;
@@ -547,6 +741,7 @@ export function computeRequirementCoverage(
     coveredRequirements: Object.freeze(coveredRequirements),
     uncoveredRequirementRevisionIds: Object.freeze(uncoveredRequirementRevisionIds),
     multiCoveredRequirements: Object.freeze(multiCoveredRequirements),
+    scenarioUncoveredRequirementRevisionIds: Object.freeze(scenarioUncoveredRequirementRevisionIds),
     isFullyCovered,
     computedAt: computedAt ?? now()
   });

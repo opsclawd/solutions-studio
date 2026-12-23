@@ -1,11 +1,14 @@
 import type { StoryId, RequirementsBaselineId, RequirementRevisionId, Instant } from './ids.js';
 import { createRequirementsBaselineId, createStoryId } from './ids.js';
-import type { Story } from './Story.js';
+import type { Story, StoryPrerequisiteKind } from './Story.js';
+import { isNonExecutableDependencyId } from './StoryAcceptanceCriteriaValidator.js';
 import {
   StoryDependencyGraphError,
   MissingStoryDependencyNodeError,
   StorySelfDependencyError,
-  StoryDependencyCycleError
+  StoryDependencyCycleError,
+  NonExecutableStoryDependencyError,
+  MissingStoryDependencyRationaleError
 } from './errors.js';
 
 export type StoryDependencyGraphReadinessStatus = 'implementation-ready' | 'not-ready';
@@ -31,6 +34,9 @@ export interface StoryDependencyGraphEdge {
   readonly from: StoryId;
   /** The dependent / downstream story that depends on the prerequisite. */
   readonly to: StoryId;
+  readonly rationale?: string;
+  readonly dependencyKind?: StoryPrerequisiteKind;
+  readonly producedArtifactOrContract?: string;
 }
 
 export interface StoryDependencyGraphValidationResult {
@@ -39,6 +45,15 @@ export interface StoryDependencyGraphValidationResult {
   readonly missingNodeIds: readonly StoryId[];
   readonly selfDependencies: readonly StoryId[];
   readonly cycles: readonly (readonly StoryId[])[];
+  readonly nonExecutableNodeIds?: readonly StoryId[];
+  readonly missingRationaleEdges?: readonly string[];
+  readonly artificialChainingEdges?: readonly string[];
+}
+
+export interface ValidateStoryDependenciesOptions {
+  readonly requireRationale?: boolean;
+  readonly excludedOperatorSeedTaskIds?: readonly string[];
+  readonly nonExecutableDependencyIds?: readonly string[];
 }
 
 export interface StoryDependencyGraph {
@@ -58,6 +73,9 @@ export interface BuildStoryDependencyGraphParams {
   readonly stories: readonly Story[];
   readonly readinessReports?: readonly StoryReadinessReportLike[];
   readonly strict?: boolean;
+  readonly requireRationale?: boolean;
+  readonly excludedOperatorSeedTaskIds?: readonly string[];
+  readonly nonExecutableDependencyIds?: readonly string[];
   readonly createdAt?: Instant;
 }
 
@@ -301,7 +319,8 @@ export function detectCycles(stories: readonly Story[]): readonly (readonly Stor
  * Checks for missing node references, self-dependencies, and cycles.
  */
 export function validateStoryDependencies(
-  stories: readonly Story[]
+  stories: readonly Story[],
+  options?: ValidateStoryDependenciesOptions
 ): StoryDependencyGraphValidationResult {
   const storyMap = new Map<string, Story>();
   for (const s of stories) {
@@ -310,16 +329,39 @@ export function validateStoryDependencies(
 
   const missingNodeIdsSet = new Set<StoryId>();
   const selfDependenciesSet = new Set<StoryId>();
+  const nonExecutableNodeIdsSet = new Set<StoryId>();
+  const missingRationaleEdgesSet = new Set<string>();
+  const artificialChainingEdgesSet = new Set<string>();
   const errors: string[] = [];
 
   for (const s of stories) {
+    const linkMap = new Map(
+      (s.richSpecification?.prerequisiteLinks ?? []).map((l) => [l.storyId as string, l])
+    );
+
     for (const depId of s.dependencies ?? []) {
+      const nonExecReason = isNonExecutableDependencyId(depId, options);
+      if (nonExecReason) {
+        nonExecutableNodeIdsSet.add(depId as StoryId);
+        errors.push(`Story '${s.id}': ${nonExecReason}`);
+        continue;
+      }
+
       if (depId === s.id) {
         selfDependenciesSet.add(s.id);
         errors.push(`Story '${s.id}' cannot declare a dependency on itself`);
       } else if (!storyMap.has(depId)) {
         missingNodeIdsSet.add(depId as StoryId);
         errors.push(`Story '${s.id}' references unknown dependency story '${depId}'`);
+      } else if (options?.requireRationale) {
+        const link = linkMap.get(depId);
+        if (!link || !link.rationale || link.rationale.trim().length === 0) {
+          const edgeKey = `${depId}->${s.id}`;
+          missingRationaleEdgesSet.add(edgeKey);
+          errors.push(
+            `Story '${s.id}' dependency on '${depId}' requires a non-empty producer-consumer rationale`
+          );
+        }
       }
     }
   }
@@ -329,22 +371,76 @@ export function validateStoryDependencies(
     errors.push(`Dependency cycle detected: [${c.join(' -> ')}]`);
   }
 
+  // Detect redundant transitive edges (artificial chaining) when acyclic
+  if (cycles.length === 0) {
+    const reachableFrom = new Map<string, Set<string>>();
+    const getReachable = (id: string, visiting = new Set<string>()): Set<string> => {
+      if (reachableFrom.has(id)) return reachableFrom.get(id)!;
+      if (visiting.has(id)) return new Set();
+      visiting.add(id);
+      const res = new Set<string>();
+      const story = storyMap.get(id);
+      for (const dep of story?.dependencies ?? []) {
+        if (storyMap.has(dep)) {
+          res.add(dep);
+          for (const trans of getReachable(dep, visiting)) {
+            res.add(trans);
+          }
+        }
+      }
+      reachableFrom.set(id, res);
+      return res;
+    };
+
+    for (const s of stories) {
+      const deps = (s.dependencies ?? []).filter((d) => storyMap.has(d) && d !== s.id);
+      if (deps.length <= 1) continue;
+      const linkMap = new Map(
+        (s.richSpecification?.prerequisiteLinks ?? []).map((l) => [l.storyId as string, l])
+      );
+      for (const depA of deps) {
+        const isTransitivelyCovered = deps.some(
+          (depB) => depB !== depA && getReachable(depB).has(depA)
+        );
+        if (isTransitivelyCovered && !linkMap.get(depA)?.producedArtifactOrContract) {
+          artificialChainingEdgesSet.add(`${depA}->${s.id}`);
+        }
+      }
+    }
+  }
+
   const missingNodeIds = Object.freeze(
     Array.from(missingNodeIdsSet).sort((a, b) => a.localeCompare(b))
   );
   const selfDependencies = Object.freeze(
     Array.from(selfDependenciesSet).sort((a, b) => a.localeCompare(b))
   );
+  const nonExecutableNodeIds = Object.freeze(
+    Array.from(nonExecutableNodeIdsSet).sort((a, b) => a.localeCompare(b))
+  );
+  const missingRationaleEdges = Object.freeze(
+    Array.from(missingRationaleEdgesSet).sort((a, b) => a.localeCompare(b))
+  );
+  const artificialChainingEdges = Object.freeze(
+    Array.from(artificialChainingEdgesSet).sort((a, b) => a.localeCompare(b))
+  );
 
   const isValid =
-    missingNodeIds.length === 0 && selfDependencies.length === 0 && cycles.length === 0;
+    missingNodeIds.length === 0 &&
+    selfDependencies.length === 0 &&
+    cycles.length === 0 &&
+    nonExecutableNodeIds.length === 0 &&
+    missingRationaleEdges.length === 0;
 
   return Object.freeze({
     isValid,
     errors: Object.freeze(errors.sort()),
     missingNodeIds,
     selfDependencies,
-    cycles
+    cycles,
+    ...(nonExecutableNodeIds.length > 0 ? { nonExecutableNodeIds } : {}),
+    ...(missingRationaleEdges.length > 0 ? { missingRationaleEdges } : {}),
+    ...(artificialChainingEdges.length > 0 ? { artificialChainingEdges } : {})
   });
 }
 
@@ -447,9 +543,20 @@ export function buildStoryDependencyGraph(
   const stories = params.stories;
   const createdAt = params.createdAt ?? deriveStableCreatedAt(params.stories);
 
-  const validation = validateStoryDependencies(stories);
+  const validation = validateStoryDependencies(stories, {
+    requireRationale: params.requireRationale,
+    excludedOperatorSeedTaskIds: params.excludedOperatorSeedTaskIds,
+    nonExecutableDependencyIds: params.nonExecutableDependencyIds
+  });
 
   if (params.strict && !validation.isValid) {
+    if (validation.nonExecutableNodeIds && validation.nonExecutableNodeIds.length > 0) {
+      const firstNonExec = validation.nonExecutableNodeIds[0];
+      const referrer = stories.find((s) => s.dependencies?.includes(firstNonExec))?.id ?? 'unknown';
+      const reason =
+        isNonExecutableDependencyId(firstNonExec, params) ?? 'non-executable dependency';
+      throw new NonExecutableStoryDependencyError(referrer, firstNonExec, reason);
+    }
     if (validation.missingNodeIds.length > 0) {
       const firstMissing = validation.missingNodeIds[0];
       const referrer = stories.find((s) => s.dependencies?.includes(firstMissing))?.id ?? 'unknown';
@@ -460,6 +567,10 @@ export function buildStoryDependencyGraph(
     }
     if (validation.cycles.length > 0) {
       throw new StoryDependencyCycleError(validation.cycles[0]);
+    }
+    if (validation.missingRationaleEdges && validation.missingRationaleEdges.length > 0) {
+      const [fromId, toId] = validation.missingRationaleEdges[0].split('->');
+      throw new MissingStoryDependencyRationaleError(toId ?? 'unknown', fromId ?? 'unknown');
     }
     throw new StoryDependencyGraphError(
       `Story dependency graph validation failed: ${validation.errors.join('; ')}`
@@ -524,15 +635,28 @@ export function buildStoryDependencyGraph(
   const edges: StoryDependencyGraphEdge[] = [];
 
   for (const s of stories) {
+    const linkMap = new Map(
+      (s.richSpecification?.prerequisiteLinks ?? []).map((l) => [l.storyId as string, l])
+    );
     for (const depId of s.dependencies ?? []) {
       if (storyMap.has(depId) && depId !== s.id) {
         const edgeKey = `${depId}->${s.id}`;
         if (!edgeSet.has(edgeKey)) {
           edgeSet.add(edgeKey);
+          const link = linkMap.get(depId);
           edges.push(
             Object.freeze({
               from: depId as StoryId,
-              to: s.id
+              to: s.id,
+              ...(link
+                ? {
+                    rationale: link.rationale,
+                    dependencyKind: link.dependencyKind,
+                    ...(link.producedArtifactOrContract !== undefined
+                      ? { producedArtifactOrContract: link.producedArtifactOrContract }
+                      : {})
+                  }
+                : {})
             })
           );
         }

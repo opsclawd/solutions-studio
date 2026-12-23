@@ -33,6 +33,7 @@ import {
   type FindingId,
   type RequirementsBaselineId,
   type StoryId,
+  type PromotedStorySnapshot,
   type SourceRevision,
   type RequirementRevision,
   type CandidateFinding,
@@ -163,6 +164,7 @@ import {
   type RequirementReconciliationRecord,
   type ProjectionRecord,
   type StoryRecord,
+  type StoryRevisionRecord,
   type PromoteStorySetAtomicInput,
   type PromoteStorySetAtomicResult,
   type ScopedBinaryObjectRecord,
@@ -4051,6 +4053,7 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       const snapshots = new Map<string, string | null>();
       const createdPaths: string[] = [];
       const promotedStoryIds: StoryId[] = [];
+      const promotedStorySnapshots: PromotedStorySnapshot[] = [];
       let createdCount = 0;
       let updatedCount = 0;
       let noopCount = 0;
@@ -4083,6 +4086,15 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
 
           promotedStoryIds.push(story.id);
           if (mode === 'noop') {
+            const existingStory = await this.getStory(story.id, storyScope);
+            promotedStorySnapshots.push(
+              Object.freeze({
+                storyId: story.id,
+                version: existingStory?.version ?? story.version ?? 1,
+                normativeContentHash:
+                  existingStory?.normativeContentHash ?? story.normativeContentHash ?? ''
+              })
+            );
             noopCount++;
             continue;
           }
@@ -4123,6 +4135,13 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
               scope: storyScope
             });
             createdPaths.push(storyPath);
+            promotedStorySnapshots.push(
+              Object.freeze({
+                storyId: story.id,
+                version: 1,
+                normativeContentHash: story.normativeContentHash ?? ''
+              })
+            );
             createdCount++;
           } else {
             const existingStory = await this.getStory(story.id, storyScope);
@@ -4160,17 +4179,26 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
               version: (existingProj.version ?? 1) + 1,
               scope: projScope
             });
+            const nextStoryVersion = (existingStory.version ?? 1) + 1;
             await writeJsonAtomic(storyPath, {
               ...story,
-              version: (existingStory.version ?? 1) + 1,
+              version: nextStoryVersion,
               scope: storyScope
             });
+            promotedStorySnapshots.push(
+              Object.freeze({
+                storyId: story.id,
+                version: nextStoryVersion,
+                normativeContentHash: story.normativeContentHash ?? ''
+              })
+            );
             updatedCount++;
           }
         }
 
         return {
           promotedStoryIds,
+          promotedStorySnapshots: Object.freeze(promotedStorySnapshots),
           createdCount,
           updatedCount,
           noopCount
@@ -4223,8 +4251,45 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       ),
       acceptanceCriteria: Object.freeze(record.acceptanceCriteria),
       dependencies: record.dependencies ? Object.freeze(record.dependencies) : undefined,
+      ...(record.richSpecification
+        ? { richSpecification: Object.freeze(record.richSpecification) }
+        : {}),
+      ...(record.normativeContentHash ? { normativeContentHash: record.normativeContentHash } : {}),
       scope: recordScope
     });
+  }
+
+  async saveStoryRevision(revision: StoryRevisionRecord): Promise<void> {
+    assertSafeIdentifier(revision.storyId, 'storyId');
+    const effectiveScope = resolveEffectiveInitiativeScope(revision.scope);
+    const filePath = resolveStorePath(this.baseDir, 'story_revisions', `${revision.storyId}.json`);
+    const existing = (await readJson<StoryRevisionRecord[]>(filePath)) ?? [];
+    const alreadyExists = existing.some(
+      (r) =>
+        r.version === revision.version &&
+        isInitiativeScopeMatch(r.scope ?? LEGACY_INITIATIVE_SCOPE, effectiveScope)
+    );
+    if (alreadyExists) {
+      return;
+    }
+    const next = [...existing, { ...revision, scope: effectiveScope }];
+    await writeJsonAtomic(filePath, next);
+  }
+
+  async listStoryRevisions(
+    storyId: StoryId,
+    scope?: InitiativeScope
+  ): Promise<readonly StoryRevisionRecord[]> {
+    assertSafeIdentifier(storyId, 'storyId');
+    const queryScope = resolveEffectiveInitiativeScope(scope);
+    const filePath = resolveStorePath(this.baseDir, 'story_revisions', `${storyId}.json`);
+    const existing = (await readJson<StoryRevisionRecord[]>(filePath)) ?? [];
+    return Object.freeze(
+      existing
+        .filter((r) => isInitiativeScopeMatch(r.scope ?? LEGACY_INITIATIVE_SCOPE, queryScope))
+        .sort((a, b) => b.version - a.version)
+        .map((r) => Object.freeze({ ...r, snapshot: Object.freeze(r.snapshot) }))
+    );
   }
 
   async listStories(

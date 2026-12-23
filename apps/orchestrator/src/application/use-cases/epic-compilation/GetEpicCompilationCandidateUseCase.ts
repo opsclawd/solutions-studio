@@ -345,7 +345,8 @@ export class GetEpicCompilationCandidateUseCase {
         b.code === 'INAPPLICABLE_ARCHITECTURE_POLICY' ||
         b.code === 'ARCHITECTURE_FOUNDATION_STALE' ||
         b.code === 'SHARED_SOLUTION_DESIGN_STALE' ||
-        b.code === 'CONDITIONAL_ARTIFACTS_STALE'
+        b.code === 'CONDITIONAL_ARTIFACTS_STALE' ||
+        b.code === 'STORY_SET_STALE'
     );
     const projectedApprovalStatus =
       candidate.approvalStatus === 'approved' && policyStaleBlockers.length > 0

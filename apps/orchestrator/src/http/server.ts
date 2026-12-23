@@ -26,6 +26,7 @@ import type { EvaluateStoryReadinessUseCase } from '../application/use-cases/Eva
 import type { ComputeRequirementCoverageUseCase } from '../application/use-cases/ComputeRequirementCoverageUseCase.js';
 import type { BuildStoryDependencyGraphUseCase } from '../application/use-cases/BuildStoryDependencyGraphUseCase.js';
 import type { UpdateStoryDependenciesUseCase } from '../application/use-cases/UpdateStoryDependenciesUseCase.js';
+import type { UpdateStoryUseCase } from '../application/use-cases/UpdateStoryUseCase.js';
 import type { GetEngineeringHandoffBundleUseCase } from '../application/use-cases/GetEngineeringHandoffBundleUseCase.js';
 import type { IRequirementsRepository } from '../application/ports/persistence/IRequirementsRepository.js';
 import type { IAuthenticator } from '../application/ports/identity/IAuthenticator.js';
@@ -306,6 +307,7 @@ export interface OrchestratorServerDependencies {
   readonly computeRequirementCoverageUseCase?: ComputeRequirementCoverageUseCase;
   readonly buildStoryDependencyGraphUseCase?: BuildStoryDependencyGraphUseCase;
   readonly updateStoryDependenciesUseCase?: UpdateStoryDependenciesUseCase;
+  readonly updateStoryUseCase?: UpdateStoryUseCase;
   readonly getEngineeringHandoffBundleUseCase?: GetEngineeringHandoffBundleUseCase;
   readonly recordValidationRunUseCase?: RecordValidationRunUseCase;
   readonly approveCandidateUseCase?: ApproveCandidateUseCase;
@@ -951,6 +953,7 @@ export function buildServer(
       getStoriesUseCase: deps.getStoriesUseCase,
       evaluateStoryReadinessUseCase: deps.evaluateStoryReadinessUseCase,
       updateStoryDependenciesUseCase: deps.updateStoryDependenciesUseCase,
+      updateStoryUseCase: deps.updateStoryUseCase,
       authorizer: deps.authorizer,
       repository: deps.repository
     });

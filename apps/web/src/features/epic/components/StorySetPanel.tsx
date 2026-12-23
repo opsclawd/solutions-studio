@@ -88,6 +88,11 @@ export function StorySetPanel({
                 {latestStorySet.coverageReport.assignedRequirementRevisionIds.length}/
                 {latestStorySet.coverageReport.inScopeRequirementRevisionIds.length})
               </span>
+              {latestStorySet.executionOrder && latestStorySet.executionOrder.length > 0 && (
+                <span data-testid="story-set-execution-order" className="font-mono">
+                  Order: {latestStorySet.executionOrder.join(' → ')}
+                </span>
+              )}
             </div>
           ) : (
             <p className="text-xs text-slate-500 mt-1">No story set compiled yet.</p>
@@ -211,6 +216,42 @@ export function StorySetPanel({
                     {slice.uiDesignRefs.screenRefs
                       .map((sr) => `${sr.screenId} (${sr.coveredStates.join(', ')})`)
                       .join('; ')}
+                  </div>
+                )}
+                {staged?.story?.richSpecification && (
+                  <div
+                    className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-2 text-[11px] text-slate-600"
+                    data-testid={`story-rich-ac-${slice.storyId}`}
+                  >
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                      Behavioral AC: {staged.story.richSpecification.behavioralAc.length}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                      Negative Cases: {staged.story.richSpecification.negativeCases.length}
+                    </span>
+                    {staged.story.richSpecification.architectureAc && (
+                      <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700">
+                        Arch: {staged.story.richSpecification.architectureAc.policyRevisionId} (
+                        {
+                          staged.story.richSpecification.architectureAc.verificationCommandsOrTests
+                            .length
+                        }{' '}
+                        checks)
+                      </span>
+                    )}
+                    {staged.story.richSpecification.visualAc && (
+                      <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700">
+                        Visual: {staged.story.richSpecification.visualAc.screenTargets.length}{' '}
+                        screens ·{' '}
+                        {staged.story.richSpecification.visualAc.visualVerificationChecks.length}{' '}
+                        checks
+                      </span>
+                    )}
+                    {staged.normativeContentHash && (
+                      <span className="font-mono text-slate-400">
+                        hash:{staged.normativeContentHash.slice(0, 8)}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>

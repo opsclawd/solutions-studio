@@ -194,6 +194,19 @@ export function StoryReadinessBacklogSection({
                       <span className="font-mono text-xs font-bold text-gray-900 bg-gray-100 px-2 py-0.5 rounded">
                         {story.id}
                       </span>
+                      {story.version !== undefined && (
+                        <span className="font-mono text-[11px] text-gray-500 bg-gray-50 border border-gray-200 px-1.5 py-0.5 rounded">
+                          v{story.version}
+                        </span>
+                      )}
+                      {story.normativeContentHash && (
+                        <span
+                          className="font-mono text-[11px] text-gray-400"
+                          title={story.normativeContentHash}
+                        >
+                          #{story.normativeContentHash.slice(0, 8)}
+                        </span>
+                      )}
                       <h3 className="text-sm font-bold text-gray-900 truncate">{story.title}</h3>
                       <div
                         data-testid="story-readiness-badge"
@@ -523,6 +536,36 @@ export function StoryReadinessBacklogSection({
                 {/* Expanded Details: Gherkin Source & Historical Export Audit Trail */}
                 {isExpanded && (
                   <div className="mt-4 pt-4 border-t border-gray-100 space-y-4">
+                    {story.richSpecification && (
+                      <div
+                        data-testid={`story-rich-spec-details-${story.id}`}
+                        className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-2"
+                      >
+                        <div>
+                          <span className="font-semibold text-gray-800">Objective:</span>{' '}
+                          <span className="text-gray-700">{story.richSpecification.objective}</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium">
+                            Behavioral AC: {story.richSpecification.behavioralAc.length}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-medium">
+                            Negative Cases: {story.richSpecification.negativeCases.length}
+                          </span>
+                          {story.richSpecification.architectureAc && (
+                            <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-700 font-medium">
+                              Arch Policy: {story.richSpecification.architectureAc.policyRevisionId}
+                            </span>
+                          )}
+                          {story.richSpecification.visualAc && (
+                            <span className="px-2 py-0.5 rounded bg-purple-50 text-purple-700 font-medium">
+                              Visual Contract:{' '}
+                              {story.richSpecification.visualAc.visualIntentContractRevisionId}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
                     {/* Historical Export Audit Trail */}
                     {staleness?.history && staleness.history.length > 0 && (
                       <div data-testid={`story-export-history-${story.id}`} className="space-y-2">

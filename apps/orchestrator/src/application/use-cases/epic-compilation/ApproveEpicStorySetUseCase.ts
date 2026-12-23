@@ -144,6 +144,7 @@ export class ApproveEpicStorySetUseCase {
         }
       };
 
+      const normativeContentHash = staged.normativeContentHash ?? domainStory.normativeContentHash;
       const storyRecord: StoryRecord = {
         id: domainStory.id,
         baselineId: domainStory.baselineId,
@@ -157,6 +158,10 @@ export class ApproveEpicStorySetUseCase {
         gherkinText: domainStory.gherkinText,
         metadata,
         dependencies: domainStory.dependencies,
+        ...(domainStory.richSpecification
+          ? { richSpecification: domainStory.richSpecification }
+          : {}),
+        ...(normativeContentHash ? { normativeContentHash } : {}),
         createdAt: domainStory.createdAt,
         scope
       };
@@ -189,7 +194,9 @@ export class ApproveEpicStorySetUseCase {
         existingStory &&
         existingProj &&
         existingStory.metadata?.measuredVerification?.contentHash === contentHash &&
-        existingProj.metadata?.measuredVerification?.contentHash === contentHash
+        existingProj.metadata?.measuredVerification?.contentHash === contentHash &&
+        (normativeContentHash === undefined ||
+          existingStory.normativeContentHash === normativeContentHash)
       ) {
         mode = 'noop';
       } else {
@@ -211,10 +218,17 @@ export class ApproveEpicStorySetUseCase {
       items: promoteItems
     });
 
+    const revisionWithSnapshots: EpicStorySetRevision = promoteResult.promotedStorySnapshots
+      ? Object.freeze({
+          ...approvedRevision,
+          promotedStorySnapshots: promoteResult.promotedStorySnapshots
+        })
+      : approvedRevision;
+
     const savedRevision = await this.epicCompilationRepo.approveStorySetRevision({
       revisionId: approvedRevision.id,
       productId: input.productId,
-      updatedRevision: approvedRevision
+      updatedRevision: revisionWithSnapshots
     });
 
     const postState = await resolveStorySetLiveState({

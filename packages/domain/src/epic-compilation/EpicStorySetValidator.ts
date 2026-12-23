@@ -4,7 +4,10 @@ import type {
   ArchitecturePolicyRevision,
   DeploymentTopology
 } from '../architecture-policy/index.js';
-import type { Instant, RequirementRevisionId } from '../requirements/ids.js';
+import type { Instant, RequirementRevisionId, StoryId } from '../requirements/ids.js';
+import { validateStoryRichSpecification } from '../requirements/StoryAcceptanceCriteriaValidator.js';
+import { validateStoryDependencies } from '../requirements/StoryDependencyGraph.js';
+import type { Story } from '../requirements/Story.js';
 import type { EpicArchitectureFoundationRevision } from './EpicArchitectureFoundation.js';
 import type { EpicDesignBranchMode } from './EpicCompilationManifest.js';
 import type { EpicSharedSolutionDesignRevision } from './EpicSharedSolutionDesign.js';
@@ -65,6 +68,12 @@ export interface EpicStorySetLiveInputs {
   readonly conditionalArtifactPlanDigest?: string;
   readonly repositorySnapshotId?: string;
   readonly repositoryCommitSha?: string;
+  readonly promotedStoryLiveStates?: readonly {
+    readonly storyId: StoryId;
+    readonly exists: boolean;
+    readonly version?: number;
+    readonly normativeContentHash?: string;
+  }[];
 }
 
 export interface EpicStorySetStalenessResult {
@@ -882,6 +891,58 @@ export function validateEpicStorySet(
         storyId: staged.storyId
       });
     }
+
+    if (
+      staged.normativeContentHash &&
+      staged.story.normativeContentHash &&
+      staged.normativeContentHash !== staged.story.normativeContentHash
+    ) {
+      issues.push({
+        code: 'PARTIAL_OR_INVALID_STORY_SET',
+        severity: 'error',
+        message: `Generated story '${staged.storyId}' normativeContentHash mismatch`,
+        sliceKey: slice.sliceKey,
+        storyId: staged.storyId
+      });
+    }
+
+    if (staged.story.richSpecification) {
+      const richRes = validateStoryRichSpecification(staged.story, {
+        isUiStory: slice.sliceKind === 'ui-capability' || Boolean(slice.uiDesignRefs),
+        architecturePolicy: context.architecturePolicy,
+        activePolicyExceptions: context.activePolicyExceptions,
+        architectureFoundation: context.architectureFoundation,
+        visualIntentContract: context.visualIntentContract,
+        excludedOperatorSeedTaskIds: revision.decompositionPlan.excludedOperatorSeedTaskIds
+      });
+      for (const issue of richRes.issues) {
+        issues.push({
+          code: issue.code,
+          severity: issue.severity,
+          message: issue.message,
+          sliceKey: slice.sliceKey,
+          storyId: staged.storyId
+        });
+      }
+    }
+  }
+
+  const generatedStories: Story[] = revision.stagedStories
+    .filter((s): s is StagedCompiledStory & { story: Story } => Boolean(s.story))
+    .map((s) => s.story);
+  if (generatedStories.length > 0) {
+    const depValidation = validateStoryDependencies(generatedStories, {
+      excludedOperatorSeedTaskIds: revision.decompositionPlan.excludedOperatorSeedTaskIds
+    });
+    if (!depValidation.isValid) {
+      for (const err of depValidation.errors) {
+        issues.push({
+          code: 'INVALID_STORY_DEPENDENCY_GRAPH',
+          severity: 'error',
+          message: err
+        });
+      }
+    }
   }
 
   return Object.freeze({
@@ -1033,6 +1094,29 @@ export function evaluateEpicStorySetStaleness(
         ? `Repository commit changed from '${p.repositoryCommitSha}' to '${liveInputs.repositoryCommitSha}'`
         : `Repository commit '${liveInputs.repositoryCommitSha}' was added after story set compilation`
     );
+  }
+
+  if (
+    revision.promotedStorySnapshots &&
+    revision.promotedStorySnapshots.length > 0 &&
+    liveInputs.promotedStoryLiveStates
+  ) {
+    const liveById = new Map(
+      liveInputs.promotedStoryLiveStates.map((s) => [s.storyId as string, s])
+    );
+    for (const snap of revision.promotedStorySnapshots) {
+      const live = liveById.get(snap.storyId);
+      if (
+        !live ||
+        !live.exists ||
+        live.version !== snap.version ||
+        live.normativeContentHash !== snap.normativeContentHash
+      ) {
+        reasons.push(
+          `Promoted story '${snap.storyId}' was modified after approval (version/normativeContentHash changed)`
+        );
+      }
+    }
   }
 
   return Object.freeze({

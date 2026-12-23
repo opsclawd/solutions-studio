@@ -83,6 +83,27 @@ export class StoryDependencyCycleError extends StoryDependencyGraphError {
   }
 }
 
+export class NonExecutableStoryDependencyError extends StoryDependencyGraphError {
+  constructor(
+    public readonly storyId: string,
+    public readonly dependencyId: string,
+    public readonly reason: string
+  ) {
+    super(`Story '${storyId}' references non-executable dependency '${dependencyId}': ${reason}`);
+  }
+}
+
+export class MissingStoryDependencyRationaleError extends StoryDependencyGraphError {
+  constructor(
+    public readonly storyId: string,
+    public readonly dependencyId: string
+  ) {
+    super(
+      `Story '${storyId}' dependency on '${dependencyId}' requires a non-empty producer-consumer rationale`
+    );
+  }
+}
+
 export class EmptySourceContentError extends DomainError {
   constructor(message = 'Source content must be non-empty after trimming whitespace') {
     super(message);

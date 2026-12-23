@@ -125,6 +125,42 @@ export async function resolveStorySetLiveState(params: {
     repositoryCommitSha = latestSnap?.commitSha ?? manifest.target.commitSha;
   }
 
+  let promotedStoryLiveStates:
+    | {
+        readonly storyId: (typeof candidate)['id'] extends never
+          ? never
+          : NonNullable<typeof storySet>['promotedStoryIds'][number];
+        readonly exists: boolean;
+        readonly version?: number;
+        readonly normativeContentHash?: string;
+      }[]
+    | undefined;
+  const trackedStoryIds =
+    storySet?.promotedStorySnapshots && storySet.promotedStorySnapshots.length > 0
+      ? storySet.promotedStorySnapshots.map((s) => s.storyId)
+      : (storySet?.promotedStoryIds ?? []);
+  if (trackedStoryIds.length > 0) {
+    const baselineId = activeBaseline?.id ?? manifest.approvedBaselineId;
+    const persistedStories = baselineId
+      ? await params.requirementsRepo.listStories(baselineId, scope)
+      : [];
+    const byId = new Map(persistedStories.map((s) => [s.id, s]));
+    promotedStoryLiveStates = trackedStoryIds.map((storyId) => {
+      const found = byId.get(storyId);
+      return found
+        ? {
+            storyId,
+            exists: true,
+            version: found.version ?? 1,
+            normativeContentHash: found.normativeContentHash
+          }
+        : {
+            storyId,
+            exists: false
+          };
+    });
+  }
+
   const liveInputs: EpicStorySetLiveInputs = {
     approvedBaselineId: activeBaseline?.id ?? manifest.approvedBaselineId,
     approvedBaselineDigest: activeBaselineDigest ?? manifest.approvedBaselineDigest,
@@ -143,7 +179,8 @@ export async function resolveStorySetLiveState(params: {
     conditionalArtifactPlanRevisionId: latestArtifactPlan?.id,
     conditionalArtifactPlanDigest: latestArtifactPlan?.planContentDigest,
     repositorySnapshotId,
-    repositoryCommitSha
+    repositoryCommitSha,
+    ...(promotedStoryLiveStates ? { promotedStoryLiveStates } : {})
   };
 
   const staleness = storySet

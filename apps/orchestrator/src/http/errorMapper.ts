@@ -115,7 +115,10 @@ import {
   ArchitecturePolicyImmutabilityError,
   ArchitecturePolicyCompatibilityError,
   ArchitecturePolicyConflictError,
-  StaleArchitecturePolicyExceptionError
+  StaleArchitecturePolicyExceptionError,
+  NonExecutableStoryDependencyError,
+  MissingStoryDependencyRationaleError,
+  StoryInvariantViolationError
 } from '@solutions-studio/domain';
 import {
   BusinessGoalNotFoundError,
@@ -719,6 +722,20 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
         code: 'STORY_NOT_FOUND',
         message: error.message,
         details: { storyId: error.storyId }
+      }
+    };
+  }
+
+  if (
+    error instanceof NonExecutableStoryDependencyError ||
+    error instanceof MissingStoryDependencyRationaleError ||
+    error instanceof StoryInvariantViolationError
+  ) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'VALIDATION_ERROR',
+        message: error.message
       }
     };
   }

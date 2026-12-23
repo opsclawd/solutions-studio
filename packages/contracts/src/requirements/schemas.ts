@@ -24,6 +24,7 @@ import {
   DISCOVERED_BY,
   POLICY_CONSTRAINT_STATES,
   ENGINEERING_DECISION_STATES,
+  STORY_PREREQUISITE_KINDS,
   STORY_READINESS_RULE_IDS,
   isValidInstant
 } from '@solutions-studio/domain';
@@ -645,6 +646,163 @@ export const GherkinScenarioDtoSchema = z.object({
   rawText: z.string().optional()
 });
 
+export const StoryPrerequisiteKindSchema = z.enum(STORY_PREREQUISITE_KINDS);
+
+export const StoryPrerequisiteLinkDtoSchema = z.object({
+  storyId: z.string().min(1),
+  dependencyKind: StoryPrerequisiteKindSchema,
+  rationale: z.string().min(1),
+  producedArtifactOrContract: z.string().min(1).optional()
+});
+
+export const NormativeStoryRuleDtoSchema = z.object({
+  ruleId: z.string().min(1),
+  normativeText: z.string().min(1),
+  sourceRefIds: z.array(z.string().min(1)),
+  authorityKind: z.enum([
+    'requirement-revision',
+    'policy-constraint',
+    'engineering-decision',
+    'founder-decision'
+  ])
+});
+
+export const NormativeStoryNfrDtoSchema = z.object({
+  nfrId: z.string().min(1),
+  category: z.string().min(1),
+  normativeText: z.string().min(1),
+  measurableTarget: z.string().min(1),
+  sourceRefIds: z.array(z.string().min(1))
+});
+
+export const StorySharedContractRefDtoSchema = z.object({
+  contractKey: z.string().min(1),
+  direction: z.enum(['produces', 'consumes', 'both']),
+  normativeSummary: z.string().min(1),
+  sharedSolutionDesignRevisionId: z.string().min(1).optional(),
+  sharedSolutionDesignDigest: z.string().min(1).optional()
+});
+
+export const BehavioralAcceptanceCriterionDtoSchema = z.object({
+  acId: z.string().min(1),
+  statement: z.string().min(1),
+  verificationMethod: z.string().min(1),
+  requirementRevisionIds: z.array(z.string().min(1)).min(1),
+  policyConstraintRevisionIds: z.array(z.string().min(1)).optional(),
+  scenarioId: z.string().min(1).optional()
+});
+
+export const NegativeAcceptanceCaseDtoSchema = z.object({
+  caseId: z.string().min(1),
+  category: z.enum([
+    'authorization',
+    'validation',
+    'error-handling',
+    'concurrency',
+    'boundary-failure',
+    'not-applicable'
+  ]),
+  trigger: z.string().min(1),
+  expectedOutcome: z.string().min(1),
+  requirementRevisionIds: z.array(z.string().min(1)).min(1),
+  policyConstraintRevisionIds: z.array(z.string().min(1)).optional(),
+  scenarioId: z.string().min(1).optional()
+});
+
+export const StoryArchitectureAcceptanceCriteriaDtoSchema = z.object({
+  policyRevisionId: z.string().min(1),
+  policyDigest: z.string().min(1),
+  architectureFoundationRevisionId: z.string().min(1).optional(),
+  architectureFoundationContentDigest: z.string().min(1).optional(),
+  executableFoundationStoryKey: z.string().min(1).optional(),
+  boundedContextKey: z.string().min(1).optional(),
+  layerScope: z.array(z.string().min(1)),
+  requiredInvariantIds: z.array(z.string().min(1)),
+  allowedInteractionContractKeys: z.array(z.string().min(1)),
+  adrKeys: z.array(z.string().min(1)),
+  appliedExceptionRefs: z.array(
+    z.object({
+      exceptionId: z.string().min(1),
+      exceptionDigest: z.string().min(1)
+    })
+  ),
+  normativeRules: z.array(
+    z.object({
+      ruleKey: z.string().min(1),
+      normativeText: z.string().min(1),
+      verificationMechanism: z.string().min(1)
+    })
+  ),
+  verificationCommandsOrTests: z.array(
+    z.object({
+      kind: z.enum(['boundary-check', 'invariant-test', 'contract-test', 'ci-gate', 'command']),
+      target: z.string().min(1),
+      description: z.string().min(1)
+    })
+  ),
+  seededGateEvidenceNote: z.string().min(1).optional(),
+  storyAdditionalWork: z.array(z.string().min(1))
+});
+
+export const StoryVisualAssetRefDtoSchema = z.object({
+  locator: z.string().min(1),
+  assetRelativePath: z.string().min(1),
+  contentHash: z.string().min(1)
+});
+
+export const StoryVisualScreenTargetDtoSchema = z.object({
+  screenId: z.string().min(1),
+  screenRevisionRef: z.string().min(1).optional(),
+  route: z.string().min(1),
+  viewports: z.array(z.string().min(1)).min(1),
+  states: z.array(z.string().min(1)).min(1),
+  assetRefs: z.array(StoryVisualAssetRefDtoSchema)
+});
+
+export const StoryVisualVerificationCheckDtoSchema = z.object({
+  checkId: z.string().min(1),
+  kind: z.enum([
+    'playwright-screenshot-inspection',
+    'stable-visual-regression',
+    'a11y-assertion',
+    'responsive-layout-assertion',
+    'state-transition-assertion'
+  ]),
+  target: z.string().min(1),
+  expectation: z.string().min(1),
+  meaningfulRationale: z.string().min(1)
+});
+
+export const StoryVisualAcceptanceCriteriaDtoSchema = z.object({
+  visualIntentContractRevisionId: z.string().min(1),
+  visualIntentContractDigest: z.string().min(1),
+  productDesignSystemRevisionId: z.string().min(1).optional(),
+  productDesignSystemDigest: z.string().min(1).optional(),
+  initiativeDesignPackageRevisionId: z.string().min(1).optional(),
+  initiativeDesignPackageDigest: z.string().min(1).optional(),
+  designAuthorityDisclaimer: z.literal('visual-intent-only-not-business-authority'),
+  screenTargets: z.array(StoryVisualScreenTargetDtoSchema).min(1),
+  componentAndTokenReuse: z.array(z.string().min(1)),
+  responsiveExpectations: z.array(z.string().min(1)),
+  interactionExpectations: z.array(z.string().min(1)),
+  accessibilityExpectations: z.array(z.string().min(1)),
+  visualVerificationChecks: z.array(StoryVisualVerificationCheckDtoSchema).min(1)
+});
+
+export const StoryRichSpecificationDtoSchema = z.object({
+  objective: z.string().min(1),
+  inScope: z.array(z.string().min(1)),
+  outOfScope: z.array(z.string().min(1)),
+  businessRules: z.array(NormativeStoryRuleDtoSchema),
+  nfrs: z.array(NormativeStoryNfrDtoSchema),
+  sharedContractInputsOutputs: z.array(StorySharedContractRefDtoSchema),
+  behavioralAc: z.array(BehavioralAcceptanceCriterionDtoSchema),
+  negativeCases: z.array(NegativeAcceptanceCaseDtoSchema),
+  prerequisiteLinks: z.array(StoryPrerequisiteLinkDtoSchema),
+  architectureAc: StoryArchitectureAcceptanceCriteriaDtoSchema.optional(),
+  visualAc: StoryVisualAcceptanceCriteriaDtoSchema.optional()
+});
+
 export const StoryDtoSchema = z.object({
   id: z.string().min(1),
   baselineId: z.string().min(1),
@@ -660,7 +818,31 @@ export const StoryDtoSchema = z.object({
   version: z.number().int().positive().optional(),
   metadata: ProjectionMetadataDtoSchema.optional(),
   createdAt: InstantDtoSchema,
-  scope: InitiativeScopeDtoSchema.optional()
+  scope: InitiativeScopeDtoSchema.optional(),
+  richSpecification: StoryRichSpecificationDtoSchema.optional(),
+  normativeContentHash: z.string().min(1).optional()
+});
+
+export const UpdateStoryRequestDtoSchema = z.object({
+  title: z.string().min(1).optional(),
+  narrative: StoryNarrativeDtoSchema.optional(),
+  gherkinText: z.string().min(1).optional(),
+  acceptanceCriteria: z.array(z.string().min(1)).optional(),
+  dependencies: z.array(z.string().min(1)).optional(),
+  richSpecification: StoryRichSpecificationDtoSchema.optional(),
+  expectedVersion: z.number().int().positive().optional(),
+  editRationale: z.string().min(1).optional()
+});
+
+export const StoryRevisionSnapshotDtoSchema = z.object({
+  id: z.string().min(1),
+  storyId: z.string().min(1),
+  version: z.number().int().positive(),
+  normativeContentHash: z.string().min(1).optional(),
+  editedBy: z.string().min(1).optional(),
+  editRationale: z.string().min(1).optional(),
+  createdAt: InstantDtoSchema,
+  story: StoryDtoSchema
 });
 
 export const GenerateStoryRequestDtoSchema = z.object({
@@ -684,7 +866,12 @@ export const StoryReadinessPolicyDtoSchema = z.object({
   requireSqlProjection: z.boolean().optional(),
   requireOpenApiProjection: z.boolean().optional(),
   allowDeferredEngineeringDecisions: z.boolean().optional(),
-  blockingFindingTypes: z.array(z.enum(FINDING_TYPES)).optional()
+  blockingFindingTypes: z.array(z.enum(FINDING_TYPES)).optional(),
+  requireRichAcceptanceCriteria: z.boolean().optional(),
+  requireArchitectureAc: z.boolean().optional(),
+  requireVisualAcForUi: z.boolean().optional(),
+  requireDependencyRationale: z.boolean().optional(),
+  nonExecutableDependencyIds: z.array(z.string().min(1)).optional()
 });
 
 export const StoryReadinessReportDtoSchema = z.object({
@@ -703,7 +890,8 @@ export const ListStoryReadinessReportsResponseDtoSchema = z.array(StoryReadiness
 export const RequirementCoverageEntryDtoSchema = z.object({
   requirementRevisionId: z.string().min(1),
   coveringStoryIds: z.array(z.string().min(1)),
-  coverageCount: z.number().int().nonnegative()
+  coverageCount: z.number().int().nonnegative(),
+  scenarioCoveredStoryIds: z.array(z.string().min(1)).optional()
 });
 
 export const BaselineRequirementCoverageDtoSchema = z.object({
@@ -715,6 +903,7 @@ export const BaselineRequirementCoverageDtoSchema = z.object({
   coveredRequirements: z.array(RequirementCoverageEntryDtoSchema),
   uncoveredRequirementRevisionIds: z.array(z.string().min(1)),
   multiCoveredRequirements: z.array(RequirementCoverageEntryDtoSchema),
+  scenarioUncoveredRequirementRevisionIds: z.array(z.string().min(1)).optional(),
   isFullyCovered: z.boolean(),
   computedAt: InstantDtoSchema
 });
@@ -731,7 +920,10 @@ export const StoryDependencyGraphNodeDtoSchema = z.object({
 
 export const StoryDependencyGraphEdgeDtoSchema = z.object({
   from: z.string().min(1),
-  to: z.string().min(1)
+  to: z.string().min(1),
+  rationale: z.string().min(1).optional(),
+  dependencyKind: StoryPrerequisiteKindSchema.optional(),
+  producedArtifactOrContract: z.string().min(1).optional()
 });
 
 export const StoryDependencyGraphValidationResultDtoSchema = z.object({
@@ -739,7 +931,10 @@ export const StoryDependencyGraphValidationResultDtoSchema = z.object({
   errors: z.array(z.string()),
   missingNodeIds: z.array(z.string()),
   selfDependencies: z.array(z.string()),
-  cycles: z.array(z.array(z.string()))
+  cycles: z.array(z.array(z.string())),
+  nonExecutableNodeIds: z.array(z.string()).optional(),
+  missingRationaleEdges: z.array(z.string()).optional(),
+  artificialChainingEdges: z.array(z.string()).optional()
 });
 
 export const StoryDependencyGraphDtoSchema = z.object({
@@ -755,7 +950,10 @@ export const StoryDependencyGraphDtoSchema = z.object({
 });
 
 export const UpdateStoryDependenciesRequestDtoSchema = z.object({
-  dependencies: z.array(z.string().min(1))
+  dependencies: z.array(z.string().min(1)),
+  prerequisiteLinks: z.array(StoryPrerequisiteLinkDtoSchema).optional(),
+  expectedVersion: z.number().int().positive().optional(),
+  editRationale: z.string().min(1).optional()
 });
 
 export const EngineeringHandoffSummaryDtoSchema = z.object({

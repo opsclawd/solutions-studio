@@ -330,6 +330,13 @@ export function mapStoryRecordToDto(record: StoryRecord): StoryDto {
     acceptanceCriteria: [...record.acceptanceCriteria],
     gherkinText: record.gherkinText,
     dependencies: record.dependencies ? [...record.dependencies] : [],
+    version: record.version ?? 1,
+    ...(record.richSpecification
+      ? {
+          richSpecification: record.richSpecification as unknown as StoryDto['richSpecification']
+        }
+      : {}),
+    ...(record.normativeContentHash ? { normativeContentHash: record.normativeContentHash } : {}),
     metadata: record.metadata,
     createdAt: record.createdAt
   };
@@ -405,7 +412,12 @@ export function mapStoryDependencyGraphToDto(graph: StoryDependencyGraph): Story
     })),
     edges: graph.edges.map((e) => ({
       from: e.from,
-      to: e.to
+      to: e.to,
+      ...(e.rationale !== undefined ? { rationale: e.rationale } : {}),
+      ...(e.dependencyKind !== undefined ? { dependencyKind: e.dependencyKind } : {}),
+      ...(e.producedArtifactOrContract !== undefined
+        ? { producedArtifactOrContract: e.producedArtifactOrContract }
+        : {})
     })),
     executionOrder: [...graph.executionOrder],
     isAcyclic: graph.isAcyclic,
@@ -416,7 +428,20 @@ export function mapStoryDependencyGraphToDto(graph: StoryDependencyGraph): Story
       errors: [...graph.validation.errors],
       missingNodeIds: [...graph.validation.missingNodeIds],
       selfDependencies: [...graph.validation.selfDependencies],
-      cycles: graph.validation.cycles.map((c) => [...c])
+      cycles: graph.validation.cycles.map((c) => [...c]),
+      ...(graph.validation.nonExecutableNodeIds !== undefined
+        ? { nonExecutableNodeIds: [...graph.validation.nonExecutableNodeIds] }
+        : {}),
+      ...(graph.validation.missingRationaleEdges !== undefined
+        ? {
+            missingRationaleEdges: [...graph.validation.missingRationaleEdges]
+          }
+        : {}),
+      ...(graph.validation.artificialChainingEdges !== undefined
+        ? {
+            artificialChainingEdges: [...graph.validation.artificialChainingEdges]
+          }
+        : {})
     },
     createdAt: graph.createdAt
   };

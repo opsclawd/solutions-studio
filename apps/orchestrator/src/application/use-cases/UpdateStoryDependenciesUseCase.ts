@@ -1,13 +1,20 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   now,
   createStoryId,
+  computeStoryNormativeHash,
   validateStoryDependencies,
   MissingStoryDependencyNodeError,
   StorySelfDependencyError,
   StoryDependencyCycleError,
+  NonExecutableStoryDependencyError,
+  MissingStoryDependencyRationaleError,
+  StoryInvariantViolationError,
+  type ActorId,
   type InitiativeScope,
-  type Story
+  type Story,
+  type StoryPrerequisiteLink,
+  type StoryRichSpecification
 } from '@solutions-studio/domain';
 import type { ProjectionMetadataDto } from '@solutions-studio/contracts';
 import type {
@@ -15,12 +22,23 @@ import type {
   StoryRecord,
   ProjectionRecord
 } from '../ports/persistence/IRequirementsRepository.js';
+import type { IEpicCompilationRepository } from '../ports/persistence/IEpicCompilationRepository.js';
+import type { IArchitecturePolicyRepository } from '../ports/persistence/IArchitecturePolicyRepository.js';
+import { OptimisticConcurrencyConflictError } from './ReconciliationErrors.js';
 import { UnknownStoryError, StoryProvenanceValidationError } from './StoryProjectionErrors.js';
 import { mapStoryRecordToDomainStory } from './BuildStoryDependencyGraphUseCase.js';
+import {
+  resolveStoryScopeValidationContext,
+  invalidateApprovedCandidatesForStoryEdit
+} from './resolveStoryScopeValidationContext.js';
 
 export interface UpdateStoryDependenciesInput {
   readonly storyId: string;
   readonly dependencies: readonly string[];
+  readonly prerequisiteLinks?: readonly StoryPrerequisiteLink[];
+  readonly expectedVersion?: number;
+  readonly editedBy?: ActorId;
+  readonly editRationale?: string;
   readonly scope?: InitiativeScope;
 }
 
@@ -70,7 +88,11 @@ export function synchronizeGherkinDependencies(
 }
 
 export class UpdateStoryDependenciesUseCase {
-  constructor(private readonly repository: IRequirementsRepository) {}
+  constructor(
+    private readonly repository: IRequirementsRepository,
+    private readonly epicCompilationRepo?: IEpicCompilationRepository,
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
+  ) {}
 
   async execute(input: UpdateStoryDependenciesInput): Promise<StoryRecord> {
     const targetStoryId = createStoryId(input.storyId);
@@ -87,6 +109,16 @@ export class UpdateStoryDependenciesUseCase {
         const story = await this.repository.getStory(targetStoryId, effectiveScope);
         if (!story) {
           throw new UnknownStoryError(input.storyId);
+        }
+
+        if (
+          input.expectedVersion !== undefined &&
+          story.version !== undefined &&
+          story.version !== input.expectedVersion
+        ) {
+          throw new OptimisticConcurrencyConflictError(
+            `Concurrency conflict updating story '${story.id}': expected version ${input.expectedVersion}, found ${story.version}`
+          );
         }
 
         const baselineStories = await this.repository.listStories(story.baselineId, effectiveScope);
@@ -141,15 +173,77 @@ export class UpdateStoryDependenciesUseCase {
           a.localeCompare(b)
         );
 
+        const scopeContext = await resolveStoryScopeValidationContext({
+          baselineId: story.baselineId,
+          scope: effectiveScope,
+          epicCompilationRepo: this.epicCompilationRepo,
+          architecturePolicyRepo: this.architecturePolicyRepo
+        });
+        const nonExecutableSet = new Set(scopeContext.nonExecutableDependencyIds);
+
         // Validate self-dependencies
         if (sortedDeps.includes(story.id)) {
           throw new StorySelfDependencyError(story.id);
         }
 
-        // Validate existence in baseline
+        // Validate non-executable dependencies (parent trackers, operator seed tasks) and existence
         for (const dep of sortedDeps) {
+          if (nonExecutableSet.has(dep) || /^#\d+$/.test(dep) || /^(?:EPIC|TRACKER)-/i.test(dep)) {
+            throw new NonExecutableStoryDependencyError(
+              story.id,
+              dep,
+              'Parent tracker or operator-only seed task cannot be an executable story prerequisite'
+            );
+          }
           if (!baselineStoryMap.has(dep)) {
             throw new MissingStoryDependencyNodeError(story.id, dep);
+          }
+        }
+
+        // Synchronize or validate prerequisiteLinks when richSpecification is present
+        let updatedRichSpecification: StoryRichSpecification | undefined = story.richSpecification;
+        if (story.richSpecification) {
+          if (input.prerequisiteLinks !== undefined) {
+            const linkIds = new Set<string>();
+            for (const link of input.prerequisiteLinks) {
+              if (!link.rationale || link.rationale.trim().length === 0) {
+                throw new MissingStoryDependencyRationaleError(story.id, link.storyId);
+              }
+              if (linkIds.has(link.storyId)) {
+                throw new StoryInvariantViolationError(
+                  `Duplicate prerequisiteLink for '${link.storyId}' on story '${story.id}'`
+                );
+              }
+              linkIds.add(link.storyId);
+            }
+            const depsSet = new Set(sortedDeps);
+            if (linkIds.size !== depsSet.size || [...depsSet].some((d) => !linkIds.has(d))) {
+              throw new StoryInvariantViolationError(
+                `Story '${story.id}' dependencies must exactly match prerequisiteLinks storyIds`
+              );
+            }
+            updatedRichSpecification = Object.freeze({
+              ...story.richSpecification,
+              prerequisiteLinks: Object.freeze(
+                [...input.prerequisiteLinks].sort((a, b) => a.storyId.localeCompare(b.storyId))
+              )
+            });
+          } else {
+            const existingByStoryId = new Map(
+              story.richSpecification.prerequisiteLinks.map((l) => [l.storyId as string, l])
+            );
+            const nextLinks: StoryPrerequisiteLink[] = [];
+            for (const dep of sortedDeps) {
+              const existingLink = existingByStoryId.get(dep);
+              if (!existingLink || !existingLink.rationale.trim()) {
+                throw new MissingStoryDependencyRationaleError(story.id, dep);
+              }
+              nextLinks.push(existingLink);
+            }
+            updatedRichSpecification = Object.freeze({
+              ...story.richSpecification,
+              prerequisiteLinks: Object.freeze(nextLinks)
+            });
           }
         }
 
@@ -161,20 +255,25 @@ export class UpdateStoryDependenciesUseCase {
               dependencies:
                 sortedDeps.length > 0
                   ? Object.freeze(sortedDeps.map((d) => createStoryId(d)))
-                  : undefined
+                  : undefined,
+              ...(updatedRichSpecification ? { richSpecification: updatedRichSpecification } : {})
             };
             return mapStoryRecordToDomainStory(candidateRecord);
           }
           return mapStoryRecordToDomainStory(s);
         });
 
-        const validation = validateStoryDependencies(candidateStories);
+        const validation = validateStoryDependencies(candidateStories, {
+          excludedOperatorSeedTaskIds: scopeContext.excludedOperatorSeedTaskIds,
+          nonExecutableDependencyIds: scopeContext.nonExecutableDependencyIds
+        });
         if (validation.cycles.length > 0) {
           throw new StoryDependencyCycleError(validation.cycles[0]);
         }
 
-        // Synchronize Gherkin text and recalculate contentHash
+        // Synchronize Gherkin text and recalculate contentHash + normativeContentHash
         const updatedGherkinText = synchronizeGherkinDependencies(story.gherkinText, sortedDeps);
+        const editTimestamp = now();
         const newContentHash = createHash('sha256').update(updatedGherkinText).digest('hex');
 
         const updatedMetadata: ProjectionMetadataDto = {
@@ -182,15 +281,25 @@ export class UpdateStoryDependenciesUseCase {
           measuredVerification: {
             ...story.metadata.measuredVerification,
             contentHash: newContentHash,
-            verifiedAt: now()
+            verifiedAt: editTimestamp
           }
         };
 
-        const updatedStory: StoryRecord = {
+        const preNormativeStoryRecord: StoryRecord = {
           ...story,
           dependencies: Object.freeze(sortedDeps.map((d) => createStoryId(d))),
           gherkinText: updatedGherkinText,
-          metadata: updatedMetadata
+          metadata: updatedMetadata,
+          ...(updatedRichSpecification ? { richSpecification: updatedRichSpecification } : {})
+        };
+        const domainCandidate = mapStoryRecordToDomainStory(preNormativeStoryRecord);
+        const newNormativeContentHash = computeStoryNormativeHash(domainCandidate);
+        const nextVersion = (story.version ?? 1) + 1;
+
+        const updatedStory: StoryRecord = {
+          ...preNormativeStoryRecord,
+          normativeContentHash: newNormativeContentHash,
+          version: nextVersion
         };
 
         const updatedProjection: ProjectionRecord = {
@@ -199,10 +308,35 @@ export class UpdateStoryDependenciesUseCase {
           metadata: updatedMetadata
         };
 
+        // Preserve immutable snapshot of previous version before updating
+        await this.repository.saveStoryRevision?.({
+          id: `SREV-${story.id}-v${story.version ?? 1}-${randomUUID().slice(0, 8)}`,
+          storyId: story.id,
+          version: story.version ?? 1,
+          normativeContentHash: story.normativeContentHash,
+          snapshot: story,
+          editedBy: input.editedBy,
+          editRationale: input.editRationale ?? 'Updated story dependencies',
+          createdAt: editTimestamp,
+          scope: effectiveScope
+        });
+
         // Atomic paired persistence under baseline lock with rollback safety
-        await this.repository.updateStoryAndProjection(updatedStory, updatedProjection, {
-          expectedStoryVersion: story.version,
-          expectedProjectionVersion: linkedProjection.version
+        await this.repository.updateStoryAndProjection(
+          { ...updatedStory, version: story.version },
+          updatedProjection,
+          {
+            expectedStoryVersion: story.version,
+            expectedProjectionVersion: linkedProjection.version
+          }
+        );
+
+        await invalidateApprovedCandidatesForStoryEdit({
+          storyId: story.id,
+          scope: effectiveScope,
+          staleReason: `Story '${story.id}' dependencies were updated (v${story.version ?? 1} -> v${nextVersion})`,
+          now: editTimestamp,
+          epicCompilationRepo: this.epicCompilationRepo
         });
 
         return updatedStory;

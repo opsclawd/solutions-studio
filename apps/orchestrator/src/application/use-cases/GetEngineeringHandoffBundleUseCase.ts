@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   createRequirementsBaselineId,
+  computeStoryNormativeHash,
   isBlockingCandidateFinding,
   isLegacyScope,
   type InitiativeScope,
@@ -22,6 +23,7 @@ import type {
 } from '../ports/persistence/IRequirementsRepository.js';
 import type { GetAuthorityBundleUseCase } from './GetAuthorityBundleUseCase.js';
 import type { EvaluateStoryReadinessUseCase } from './EvaluateStoryReadinessUseCase.js';
+import { mapStoryRecordToDomainStory } from './storyMappers.js';
 import type { ComputeRequirementCoverageUseCase } from './ComputeRequirementCoverageUseCase.js';
 import type { BuildStoryDependencyGraphUseCase } from './BuildStoryDependencyGraphUseCase.js';
 import type { EvaluateExportStalenessUseCase } from './EvaluateExportStalenessUseCase.js';
@@ -172,6 +174,14 @@ export class GetEngineeringHandoffBundleUseCase {
             const expectedHash = createHash('sha256').update(story.gherkinText).digest('hex');
             if (story.metadata?.measuredVerification?.contentHash !== expectedHash) {
               return false;
+            }
+            if (story.normativeContentHash) {
+              const expectedNormative = computeStoryNormativeHash(
+                mapStoryRecordToDomainStory(story)
+              );
+              if (story.normativeContentHash !== expectedNormative) {
+                return false;
+              }
             }
             if (!story.projectionId) {
               return false;

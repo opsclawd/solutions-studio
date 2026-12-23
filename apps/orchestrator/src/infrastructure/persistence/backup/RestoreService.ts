@@ -202,6 +202,7 @@ export class RestoreService {
         DELETE FROM governance_approvals;
         DELETE FROM validation_runs;
         DELETE FROM evaluation_runs;
+        DELETE FROM story_revisions;
         DELETE FROM stories;
         DELETE FROM projections;
         DELETE FROM engineering_decisions;
@@ -1178,8 +1179,9 @@ export class RestoreService {
           `INSERT INTO stories (
              id, baseline_id, projection_id, title, narrative, requirement_revision_ids,
              policy_constraint_revision_ids, scenarios, acceptance_criteria, gherkin_text,
-             metadata, created_at, dependencies, version, product_id, initiative_id
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
+             metadata, created_at, dependencies, version, rich_specification, normative_content_hash,
+             product_id, initiative_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);`,
           [
             row.id,
             row.baseline_id,
@@ -1195,6 +1197,30 @@ export class RestoreService {
             row.created_at,
             jsonCol(row.dependencies),
             row.version ?? 1,
+            jsonCol(row.rich_specification),
+            row.normative_content_hash ?? null,
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? LEGACY_INITIATIVE_ID
+          ]
+        );
+      }
+
+      // 13b. story_revisions
+      for (const row of await loadRows('story_revisions')) {
+        await tx.query(
+          `INSERT INTO story_revisions (
+             id, story_id, version, normative_content_hash, payload_json,
+             edited_by, edit_rationale, created_at, product_id, initiative_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);`,
+          [
+            row.id,
+            row.story_id,
+            row.version,
+            row.normative_content_hash ?? null,
+            jsonCol(row.payload_json),
+            row.edited_by ?? null,
+            row.edit_rationale ?? null,
+            row.created_at,
             row.product_id ?? LEGACY_PRODUCT_ID,
             row.initiative_id ?? LEGACY_INITIATIVE_ID
           ]

@@ -30,6 +30,8 @@ import {
   type FindingId,
   type RequirementsBaselineId,
   type StoryId,
+  type StoryRichSpecification,
+  type PromotedStorySnapshot,
   type SourceRevision,
   type RequirementRevision,
   type CandidateFinding,
@@ -202,6 +204,7 @@ import {
   type RequirementReconciliationRecord,
   type ProjectionRecord,
   type StoryRecord,
+  type StoryRevisionRecord,
   type PromoteStorySetAtomicInput,
   type PromoteStorySetAtomicResult,
   type ScopedBinaryObjectRecord,
@@ -5246,8 +5249,9 @@ export class PostgresRequirementsRepository
         `INSERT INTO stories (
            id, baseline_id, projection_id, title, narrative, requirement_revision_ids,
            policy_constraint_revision_ids, scenarios, acceptance_criteria, gherkin_text,
-           metadata, created_at, dependencies, version, product_id, initiative_id
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $15);`,
+           metadata, created_at, dependencies, version, rich_specification, normative_content_hash,
+           product_id, initiative_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $15, $16, $17);`,
         [
           story.id,
           story.baselineId,
@@ -5264,6 +5268,8 @@ export class PostgresRequirementsRepository
           JSON.stringify(story.metadata),
           story.createdAt,
           story.dependencies ? JSON.stringify(story.dependencies) : null,
+          story.richSpecification ? JSON.stringify(story.richSpecification) : null,
+          story.normativeContentHash ?? null,
           scope.productId,
           scope.initiativeId
         ]
@@ -5295,14 +5301,16 @@ export class PostgresRequirementsRepository
            SET baseline_id = $1, projection_id = $2, title = $3, narrative = $4,
                requirement_revision_ids = $5, policy_constraint_revision_ids = $6,
                scenarios = $7, acceptance_criteria = $8, gherkin_text = $9,
-               metadata = $10, dependencies = $11, version = version + 1, updated_at = NOW()
-           WHERE id = $12 AND product_id = $13 AND initiative_id = $14 AND version = $15;`
+               metadata = $10, dependencies = $11, rich_specification = $12,
+               normative_content_hash = $13, version = version + 1, updated_at = NOW()
+           WHERE id = $14 AND product_id = $15 AND initiative_id = $16 AND version = $17;`
         : `UPDATE stories
            SET baseline_id = $1, projection_id = $2, title = $3, narrative = $4,
                requirement_revision_ids = $5, policy_constraint_revision_ids = $6,
                scenarios = $7, acceptance_criteria = $8, gherkin_text = $9,
-               metadata = $10, dependencies = $11, version = version + 1, updated_at = NOW()
-           WHERE id = $12 AND product_id = $13 AND initiative_id = $14;`;
+               metadata = $10, dependencies = $11, rich_specification = $12,
+               normative_content_hash = $13, version = version + 1, updated_at = NOW()
+           WHERE id = $14 AND product_id = $15 AND initiative_id = $16;`;
 
     const params: unknown[] = [
       story.baselineId,
@@ -5316,6 +5324,8 @@ export class PostgresRequirementsRepository
       story.gherkinText,
       JSON.stringify(story.metadata),
       story.dependencies ? JSON.stringify(story.dependencies) : null,
+      story.richSpecification ? JSON.stringify(story.richSpecification) : null,
+      story.normativeContentHash ?? null,
       story.id,
       scope.productId,
       scope.initiativeId
@@ -5415,14 +5425,16 @@ export class PostgresRequirementsRepository
              SET baseline_id = $1, projection_id = $2, title = $3, narrative = $4,
                  requirement_revision_ids = $5, policy_constraint_revision_ids = $6,
                  scenarios = $7, acceptance_criteria = $8, gherkin_text = $9,
-                 metadata = $10, dependencies = $11, version = version + 1, updated_at = NOW()
-             WHERE id = $12 AND product_id = $13 AND initiative_id = $14 AND version = $15;`
+                 metadata = $10, dependencies = $11, rich_specification = $12,
+                 normative_content_hash = $13, version = version + 1, updated_at = NOW()
+             WHERE id = $14 AND product_id = $15 AND initiative_id = $16 AND version = $17;`
           : `UPDATE stories
              SET baseline_id = $1, projection_id = $2, title = $3, narrative = $4,
                  requirement_revision_ids = $5, policy_constraint_revision_ids = $6,
                  scenarios = $7, acceptance_criteria = $8, gherkin_text = $9,
-                 metadata = $10, dependencies = $11, version = version + 1, updated_at = NOW()
-             WHERE id = $12 AND product_id = $13 AND initiative_id = $14;`;
+                 metadata = $10, dependencies = $11, rich_specification = $12,
+                 normative_content_hash = $13, version = version + 1, updated_at = NOW()
+             WHERE id = $14 AND product_id = $15 AND initiative_id = $16;`;
 
       const storyParams: unknown[] = [
         story.baselineId,
@@ -5438,6 +5450,8 @@ export class PostgresRequirementsRepository
         story.gherkinText,
         JSON.stringify(story.metadata),
         story.dependencies ? JSON.stringify(story.dependencies) : null,
+        story.richSpecification ? JSON.stringify(story.richSpecification) : null,
+        story.normativeContentHash ?? null,
         story.id,
         storyScope.productId,
         storyScope.initiativeId
@@ -5469,6 +5483,7 @@ export class PostgresRequirementsRepository
       params.baselineId,
       async () => {
         const promotedStoryIds: StoryId[] = [];
+        const promotedStorySnapshots: PromotedStorySnapshot[] = [];
         const pendingBlobs: { readonly blobKey: string; readonly content: string }[] = [];
         let createdCount = 0;
         let updatedCount = 0;
@@ -5497,6 +5512,15 @@ export class PostgresRequirementsRepository
 
             promotedStoryIds.push(story.id);
             if (mode === 'noop') {
+              const existing = await this.getStory(story.id, storyScope, tx);
+              promotedStorySnapshots.push(
+                Object.freeze({
+                  storyId: story.id,
+                  version: existing?.version ?? story.version ?? 1,
+                  normativeContentHash:
+                    existing?.normativeContentHash ?? story.normativeContentHash ?? ''
+                })
+              );
               noopCount++;
               continue;
             }
@@ -5534,8 +5558,9 @@ export class PostgresRequirementsRepository
                 `INSERT INTO stories (
                    id, baseline_id, projection_id, title, narrative, requirement_revision_ids,
                    policy_constraint_revision_ids, scenarios, acceptance_criteria, gherkin_text,
-                   metadata, created_at, dependencies, version, product_id, initiative_id
-                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $15);`,
+                   metadata, created_at, dependencies, version, rich_specification, normative_content_hash,
+                   product_id, initiative_id
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $15, $16, $17);`,
                 [
                   story.id,
                   story.baselineId,
@@ -5552,9 +5577,18 @@ export class PostgresRequirementsRepository
                   JSON.stringify(story.metadata),
                   story.createdAt,
                   story.dependencies ? JSON.stringify(story.dependencies) : null,
+                  story.richSpecification ? JSON.stringify(story.richSpecification) : null,
+                  story.normativeContentHash ?? null,
                   storyScope.productId,
                   storyScope.initiativeId
                 ]
+              );
+              promotedStorySnapshots.push(
+                Object.freeze({
+                  storyId: story.id,
+                  version: 1,
+                  normativeContentHash: story.normativeContentHash ?? ''
+                })
               );
               createdCount++;
             } else {
@@ -5603,14 +5637,18 @@ export class PostgresRequirementsRepository
                      SET baseline_id = $1, projection_id = $2, title = $3, narrative = $4,
                          requirement_revision_ids = $5, policy_constraint_revision_ids = $6,
                          scenarios = $7, acceptance_criteria = $8, gherkin_text = $9,
-                         metadata = $10, dependencies = $11, version = version + 1, updated_at = NOW()
-                     WHERE id = $12 AND product_id = $13 AND initiative_id = $14 AND version = $15;`
+                         metadata = $10, dependencies = $11, rich_specification = $12,
+                         normative_content_hash = $13, version = version + 1, updated_at = NOW()
+                     WHERE id = $14 AND product_id = $15 AND initiative_id = $16 AND version = $17
+                     RETURNING version;`
                   : `UPDATE stories
                      SET baseline_id = $1, projection_id = $2, title = $3, narrative = $4,
                          requirement_revision_ids = $5, policy_constraint_revision_ids = $6,
                          scenarios = $7, acceptance_criteria = $8, gherkin_text = $9,
-                         metadata = $10, dependencies = $11, version = version + 1, updated_at = NOW()
-                     WHERE id = $12 AND product_id = $13 AND initiative_id = $14;`;
+                         metadata = $10, dependencies = $11, rich_specification = $12,
+                         normative_content_hash = $13, version = version + 1, updated_at = NOW()
+                     WHERE id = $14 AND product_id = $15 AND initiative_id = $16
+                     RETURNING version;`;
               const storyParams: unknown[] = [
                 story.baselineId,
                 story.projectionId,
@@ -5625,17 +5663,26 @@ export class PostgresRequirementsRepository
                 story.gherkinText,
                 JSON.stringify(story.metadata),
                 story.dependencies ? JSON.stringify(story.dependencies) : null,
+                story.richSpecification ? JSON.stringify(story.richSpecification) : null,
+                story.normativeContentHash ?? null,
                 story.id,
                 storyScope.productId,
                 storyScope.initiativeId
               ];
               if (expStoryVer !== undefined) storyParams.push(expStoryVer);
-              const storyRes = await tx.query(storyQuery, storyParams);
+              const storyRes = await tx.query<{ version: number }>(storyQuery, storyParams);
               if (storyRes.rowCount === 0) {
                 throw new OptimisticConcurrencyConflictError(
                   `Concurrency conflict updating story '${story.id}' during atomic promotion`
                 );
               }
+              promotedStorySnapshots.push(
+                Object.freeze({
+                  storyId: story.id,
+                  version: storyRes.rows[0]?.version ?? (expStoryVer ?? 1) + 1,
+                  normativeContentHash: story.normativeContentHash ?? ''
+                })
+              );
               updatedCount++;
             }
           }
@@ -5649,6 +5696,7 @@ export class PostgresRequirementsRepository
 
         return {
           promotedStoryIds,
+          promotedStorySnapshots: Object.freeze(promotedStorySnapshots),
           createdCount,
           updatedCount,
           noopCount
@@ -5680,6 +5728,8 @@ export class PostgresRequirementsRepository
       created_at: string | Date;
       dependencies?: string | string[] | null;
       version?: number | null;
+      rich_specification?: string | StoryRichSpecification | null;
+      normative_content_hash?: string | null;
       product_id: string;
       initiative_id: string;
     }>(`SELECT * FROM stories WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`, [
@@ -5714,6 +5764,11 @@ export class PostgresRequirementsRepository
       ? typeof row.dependencies === 'string'
         ? JSON.parse(row.dependencies)
         : row.dependencies
+      : undefined;
+    const richSpecification = row.rich_specification
+      ? ((typeof row.rich_specification === 'string'
+          ? JSON.parse(row.rich_specification)
+          : row.rich_specification) as StoryRichSpecification)
       : undefined;
 
     return Object.freeze({
@@ -5757,8 +5812,86 @@ export class PostgresRequirementsRepository
       dependencies: rawDeps
         ? Object.freeze((rawDeps as string[]).map((d) => createStoryId(d)))
         : undefined,
+      ...(richSpecification ? { richSpecification: Object.freeze(richSpecification) } : {}),
+      ...(row.normative_content_hash ? { normativeContentHash: row.normative_content_hash } : {}),
       scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
     });
+  }
+
+  async saveStoryRevision(
+    revision: StoryRevisionRecord,
+    executor: ISqlDatabaseClient = this.activeDb
+  ): Promise<void> {
+    assertSafeIdentifier(revision.storyId, 'storyId');
+    const scope = resolveEffectiveInitiativeScope(revision.scope);
+    await executor.query(
+      `INSERT INTO story_revisions (
+         id, story_id, version, normative_content_hash, payload_json,
+         edited_by, edit_rationale, created_at, product_id, initiative_id
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       ON CONFLICT (story_id, version, product_id, initiative_id) DO NOTHING;`,
+      [
+        revision.id,
+        revision.storyId,
+        revision.version,
+        revision.normativeContentHash ?? null,
+        JSON.stringify(revision.snapshot),
+        revision.editedBy ?? null,
+        revision.editRationale ?? null,
+        revision.createdAt,
+        scope.productId,
+        scope.initiativeId
+      ]
+    );
+  }
+
+  async listStoryRevisions(
+    storyId: StoryId,
+    scope?: InitiativeScope,
+    executor: ISqlDatabaseClient = this.activeDb
+  ): Promise<readonly StoryRevisionRecord[]> {
+    assertSafeIdentifier(storyId, 'storyId');
+    const effectiveScope = resolveEffectiveInitiativeScope(scope);
+    const res = await executor.query<{
+      id: string;
+      story_id: string;
+      version: number;
+      normative_content_hash: string | null;
+      payload_json: string | StoryRecord;
+      edited_by: string | null;
+      edit_rationale: string | null;
+      created_at: string | Date;
+      product_id: string;
+      initiative_id: string;
+    }>(
+      `SELECT * FROM story_revisions
+       WHERE story_id = $1 AND product_id = $2 AND initiative_id = $3
+       ORDER BY version DESC;`,
+      [storyId, effectiveScope.productId, effectiveScope.initiativeId]
+    );
+    return Object.freeze(
+      res.rows.map((row) => {
+        const snapshot =
+          typeof row.payload_json === 'string'
+            ? (JSON.parse(row.payload_json) as StoryRecord)
+            : row.payload_json;
+        return Object.freeze({
+          id: row.id,
+          storyId: createStoryId(row.story_id),
+          version: row.version,
+          ...(row.normative_content_hash
+            ? { normativeContentHash: row.normative_content_hash }
+            : {}),
+          snapshot: Object.freeze(snapshot),
+          ...(row.edited_by ? { editedBy: createActorId(row.edited_by) } : {}),
+          ...(row.edit_rationale ? { editRationale: row.edit_rationale } : {}),
+          createdAt: createInstant(
+            row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at
+          ),
+          scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
+        });
+      })
+    );
   }
 
   async listStories(
