@@ -136,7 +136,8 @@ export function ArchitectureFoundationPanel({
         </div>
       </div>
 
-      {candidateReadiness.isPlanningOnly && (
+      {(candidateReadiness.isPlanningOnly ||
+        latestFoundation?.planningMode === 'greenfield-foundation') && (
         <div
           className="p-2.5 rounded bg-amber-50 border border-amber-200 text-xs text-amber-900"
           data-testid="foundation-planning-only-banner"
