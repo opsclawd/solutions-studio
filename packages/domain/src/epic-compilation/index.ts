@@ -19,3 +19,5 @@ export * from './EpicConditionalArtifactPlan.js';
 export * from './EpicConditionalArtifactPlanValidator.js';
 export * from './EpicStorySet.js';
 export * from './EpicStorySetValidator.js';
+export * from './EpicIndependentReview.js';
+export * from './EpicIndependentReviewValidator.js';

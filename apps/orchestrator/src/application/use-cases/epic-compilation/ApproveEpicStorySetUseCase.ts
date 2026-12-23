@@ -86,6 +86,27 @@ export class ApproveEpicStorySetUseCase {
       throw new EpicStorySetApprovalBlockedError(revision.id, liveState.staleness.staleReasons);
     }
 
+    const latestReview = await this.epicCompilationRepo.getLatestIndependentReview(
+      candidate.id,
+      candidate.productId
+    );
+    if (
+      latestReview &&
+      (latestReview.finalStorySetRevisionId === revision.id ||
+        latestReview.initialStorySetRevisionId === revision.id) &&
+      latestReview.status !== 'PASSED'
+    ) {
+      const openBlocking = latestReview.findings.filter(
+        (f) => f.status === 'open' && f.severity === 'blocking'
+      );
+      const openEscalations = latestReview.escalations.filter(
+        (e) => e.status !== 'resolved-accepted'
+      );
+      throw new EpicStorySetApprovalBlockedError(revision.id, [
+        `Independent epic review '${latestReview.id}' is in status '${latestReview.status}' (${openBlocking.length} open blocking finding(s), ${openEscalations.length} unresolved escalation(s))`
+      ]);
+    }
+
     const approvedRevision = approveEpicStorySetRevision({
       revision,
       actor: input.actor,

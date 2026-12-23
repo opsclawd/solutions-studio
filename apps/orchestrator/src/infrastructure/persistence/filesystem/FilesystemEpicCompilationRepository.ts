@@ -21,6 +21,7 @@ import {
   EpicStorySetApprovalBlockedError,
   EpicStorySetNotFoundError,
   EpicStorySetValidationError,
+  EpicIndependentReviewNotFoundError,
   IdempotencyConflictError,
   isActiveEpicCompilationLifecycleStatus,
   StaleJobAttemptError,
@@ -46,6 +47,8 @@ import {
   type EpicConditionalArtifactPlanRevisionId,
   type EpicStorySetRevision,
   type EpicStorySetRevisionId,
+  type EpicIndependentReview,
+  type EpicIndependentReviewId,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -104,6 +107,7 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
   private readonly architectureFoundationsDir: string;
   private readonly sharedSolutionDesignsDir: string;
   private readonly seedEvidenceDir: string;
+  private readonly independentReviewsDir: string;
   private mutex: Promise<void> = Promise.resolve();
 
   constructor(
@@ -123,6 +127,7 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       'epic-compilation',
       'shared-solution-designs'
     );
+    this.independentReviewsDir = path.join(baseDir, 'epic-compilation', 'independent-reviews');
     this.seedEvidenceDir = path.join(baseDir, 'epic-compilation', 'seed-evidence');
     this.designBriefsDir = path.join(baseDir, 'epic-compilation', 'design-briefs');
     this.visualInspectionsDir = path.join(baseDir, 'epic-compilation', 'visual-inspections');
@@ -1441,5 +1446,106 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       await writeJsonAtomic(this.candidatePath(next.id), next);
       return next;
     });
+  }
+
+  private independentReviewFilePath(candidateId: EpicCompilationCandidateId): string {
+    return path.join(this.independentReviewsDir, `${encodeURIComponent(candidateId)}.json`);
+  }
+
+  async createIndependentReview(review: EpicIndependentReview): Promise<EpicIndependentReview> {
+    return this.withMutex(async () => {
+      const filePath = this.independentReviewFilePath(review.candidateId);
+      const existing = (await readJson<EpicIndependentReview[]>(filePath)) ?? [];
+      if (existing.some((r) => r.id === review.id || r.reviewNumber === review.reviewNumber)) {
+        throw new IdempotencyConflictError(review.idempotencyKey ?? review.id, review.id);
+      }
+      await writeJsonAtomic(filePath, [...existing, review]);
+      return review;
+    });
+  }
+
+  async updateIndependentReview(input: {
+    readonly reviewId: EpicIndependentReviewId;
+    readonly productId: ProductId;
+    readonly updatedReview: EpicIndependentReview;
+  }): Promise<EpicIndependentReview> {
+    return this.withMutex(async () => {
+      const filePath = this.independentReviewFilePath(input.updatedReview.candidateId);
+      const existing = (await readJson<EpicIndependentReview[]>(filePath)) ?? [];
+      const idx = existing.findIndex(
+        (r) => r.id === input.reviewId && r.productId === input.productId
+      );
+      if (idx === -1) {
+        throw new EpicIndependentReviewNotFoundError(input.reviewId, input.productId);
+      }
+      const next = existing.map((r, i) => (i === idx ? input.updatedReview : r));
+      await writeJsonAtomic(filePath, next);
+      return input.updatedReview;
+    });
+  }
+
+  async getIndependentReview(
+    reviewId: EpicIndependentReviewId,
+    productId: ProductId
+  ): Promise<EpicIndependentReview | undefined> {
+    let files: string[] = [];
+    try {
+      files = await fs.readdir(this.independentReviewsDir);
+    } catch {
+      return undefined;
+    }
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      const items =
+        (await readJson<EpicIndependentReview[]>(path.join(this.independentReviewsDir, file))) ??
+        [];
+      const found = items.find((r) => r.id === reviewId && r.productId === productId);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  async getLatestIndependentReview(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicIndependentReview | undefined> {
+    const list = await this.listIndependentReviews(candidateId, productId);
+    return list[0];
+  }
+
+  async findIndependentReviewByIdempotencyKey(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    idempotencyKey: string
+  ): Promise<EpicIndependentReview | undefined> {
+    const list = await this.listIndependentReviews(candidateId, productId);
+    return list.find((r) => r.idempotencyKey === idempotencyKey);
+  }
+
+  async findIndependentReviewByInputDigest(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    storySetRevisionId: EpicStorySetRevisionId,
+    reviewInputDigest: string
+  ): Promise<EpicIndependentReview | undefined> {
+    const list = await this.listIndependentReviews(candidateId, productId);
+    return list.find(
+      (r) =>
+        (r.initialStorySetRevisionId === storySetRevisionId &&
+          r.initialReviewInputDigest === reviewInputDigest) ||
+        (r.finalStorySetRevisionId === storySetRevisionId &&
+          r.finalReviewInputDigest === reviewInputDigest)
+    );
+  }
+
+  async listIndependentReviews(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicIndependentReview[]> {
+    const existing =
+      (await readJson<EpicIndependentReview[]>(this.independentReviewFilePath(candidateId))) ?? [];
+    return existing
+      .filter((r) => r.productId === productId && r.candidateId === candidateId)
+      .sort((a, b) => b.reviewNumber - a.reviewNumber);
   }
 }

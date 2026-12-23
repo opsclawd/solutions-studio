@@ -18,6 +18,8 @@ import {
   type EpicConditionalArtifactPlanRevision,
   type EpicStorySetReadinessResult,
   type EpicStorySetRevision,
+  type EpicIndependentReview,
+  type IndependentReviewReadinessResult,
   type EpicDesignBriefRevision,
   type EpicSharedSolutionDesignRevision,
   type EpicVisualIntentContractRevision,
@@ -49,6 +51,7 @@ import {
 import { resolveVisualIntentContractLiveState } from './resolveVisualIntentContractLiveState.js';
 import { resolveConditionalArtifactPlanLiveState } from './resolveConditionalArtifactPlanLiveState.js';
 import { resolveStorySetLiveState } from './resolveStorySetLiveState.js';
+import { resolveIndependentReviewLiveState } from './resolveIndependentReviewLiveState.js';
 import { evaluateLiveCandidateReadiness } from './resolveEpicCompilationInputs.js';
 
 export interface EpicCompilationCandidateDetail {
@@ -91,6 +94,8 @@ export interface EpicCompilationCandidateDetail {
   };
   readonly latestStorySet?: EpicStorySetRevision;
   readonly storySetLiveReport?: EpicStorySetReadinessResult;
+  readonly latestIndependentReview?: EpicIndependentReview;
+  readonly independentReviewLiveReport?: IndependentReviewReadinessResult;
 }
 
 export class GetEpicCompilationCandidateUseCase {
@@ -334,6 +339,24 @@ export class GetEpicCompilationCandidateUseCase {
       storySetLiveReport = sState.readiness;
     }
 
+    const latestIndependentReview = await this.epicCompilationRepo.getLatestIndependentReview(
+      candidate.id,
+      candidate.productId
+    );
+    let independentReviewLiveReport: IndependentReviewReadinessResult | undefined;
+    if (latestIndependentReview) {
+      const rState = await resolveIndependentReviewLiveState({
+        candidate,
+        review: latestIndependentReview,
+        requirementsRepo: this.requirementsRepo,
+        epicCompilationRepo: this.epicCompilationRepo,
+        ...(this.architecturePolicyRepo
+          ? { architecturePolicyRepo: this.architecturePolicyRepo }
+          : {})
+      });
+      independentReviewLiveReport = rState.readiness;
+    }
+
     const invalidatedStages = candidate.stages
       .filter((s) => s.status === 'invalidated')
       .map((s) => s.stageKey);
@@ -346,7 +369,8 @@ export class GetEpicCompilationCandidateUseCase {
         b.code === 'ARCHITECTURE_FOUNDATION_STALE' ||
         b.code === 'SHARED_SOLUTION_DESIGN_STALE' ||
         b.code === 'CONDITIONAL_ARTIFACTS_STALE' ||
-        b.code === 'STORY_SET_STALE'
+        b.code === 'STORY_SET_STALE' ||
+        b.code === 'INDEPENDENT_REVIEW_STALE'
     );
     const projectedApprovalStatus =
       candidate.approvalStatus === 'approved' && policyStaleBlockers.length > 0
@@ -389,7 +413,9 @@ export class GetEpicCompilationCandidateUseCase {
         : {}),
       ...(conditionalArtifactPlanLiveReport ? { conditionalArtifactPlanLiveReport } : {}),
       ...(displayedLatestStorySet ? { latestStorySet: displayedLatestStorySet } : {}),
-      ...(storySetLiveReport ? { storySetLiveReport } : {})
+      ...(storySetLiveReport ? { storySetLiveReport } : {}),
+      ...(latestIndependentReview ? { latestIndependentReview } : {}),
+      ...(independentReviewLiveReport ? { independentReviewLiveReport } : {})
     };
   }
 }

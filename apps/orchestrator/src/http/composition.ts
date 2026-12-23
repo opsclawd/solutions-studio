@@ -152,6 +152,9 @@ import {
   CompileEpicStorySetUseCase,
   GetEpicStorySetUseCase,
   ApproveEpicStorySetUseCase,
+  RunIndependentEpicReviewUseCase,
+  GetIndependentEpicReviewUseCase,
+  ResolveIndependentReviewEscalationUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
   ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
@@ -510,6 +513,9 @@ export interface ComposedHttpServer {
   readonly compileEpicStorySetUseCase: CompileEpicStorySetUseCase;
   readonly getEpicStorySetUseCase: GetEpicStorySetUseCase;
   readonly approveEpicStorySetUseCase: ApproveEpicStorySetUseCase;
+  readonly runIndependentEpicReviewUseCase: RunIndependentEpicReviewUseCase;
+  readonly getIndependentEpicReviewUseCase: GetIndependentEpicReviewUseCase;
+  readonly resolveIndependentReviewEscalationUseCase: ResolveIndependentReviewEscalationUseCase;
   readonly architecturePolicyRepository: IArchitecturePolicyRepository;
   readonly listArchitecturePolicyProfilesUseCase: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase: ListArchitecturePoliciesUseCase;
@@ -1223,6 +1229,25 @@ export function composeOrchestratorHttpServer(
     authorizer,
     architecturePolicyRepository
   );
+  const runIndependentEpicReviewUseCase = new RunIndependentEpicReviewUseCase(
+    epicCompilationRepository,
+    repository,
+    generationGateway,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const getIndependentEpicReviewUseCase = new GetIndependentEpicReviewUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const resolveIndependentReviewEscalationUseCase = new ResolveIndependentReviewEscalationUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
   const epicCompilationPipeline = new EpicCompilationStagePipeline({
     epicCompilationRepo: epicCompilationRepository,
     requirementsRepo: repository,
@@ -1233,6 +1258,7 @@ export function composeOrchestratorHttpServer(
     compileEpicSharedSolutionDesignUseCase,
     compileEpicConditionalArtifactsUseCase,
     compileEpicStorySetUseCase,
+    runIndependentEpicReviewUseCase,
     generateEpicDesignBriefUseCase,
     reconcileEpicDesignUseCase,
     getAuthorityBundleUseCase,
@@ -1893,6 +1919,9 @@ export function composeOrchestratorHttpServer(
       compileEpicStorySetUseCase,
       getEpicStorySetUseCase,
       approveEpicStorySetUseCase,
+      runIndependentEpicReviewUseCase,
+      getIndependentEpicReviewUseCase,
+      resolveIndependentReviewEscalationUseCase,
       listArchitecturePolicyProfilesUseCase,
       listArchitecturePoliciesUseCase,
       getArchitecturePolicyUseCase,
@@ -2053,6 +2082,9 @@ export function composeOrchestratorHttpServer(
     compileEpicStorySetUseCase,
     getEpicStorySetUseCase,
     approveEpicStorySetUseCase,
+    runIndependentEpicReviewUseCase,
+    getIndependentEpicReviewUseCase,
+    resolveIndependentReviewEscalationUseCase,
     architecturePolicyRepository,
     listArchitecturePolicyProfilesUseCase,
     listArchitecturePoliciesUseCase,

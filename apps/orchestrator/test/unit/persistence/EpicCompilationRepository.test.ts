@@ -14,17 +14,23 @@ import {
   createEpicCompilationCandidate,
   createEpicCompilationInputManifest,
   createEpicCompilationTarget,
+  createEpicIndependentReview,
+  createEpicIndependentReviewId,
   createEpicSharedSolutionDesignRevision,
+  createEpicStorySetId,
+  createEpicStorySetRevisionId,
   createGreenfieldSeedEvidence,
   createGreenfieldSeedEvidenceId,
   createInitiative,
   createInitiativeId,
+  createInitiativeScope,
   createInstant,
   createJobInputManifest,
   createProduct,
   createProductId,
   createVerifiedGreenfieldSeedEvidenceRef,
   evaluateEpicCompilationReadiness,
+  recordRemediationAndReReview,
   type BehavioralSpecSection,
   type EpicArchitectureFoundationRevision,
   type EpicBehavioralSpecRevision,
@@ -1138,5 +1144,309 @@ describe('EpicCompilationRepository behavioral spec persistence contract', () =>
     const jobRepo = new FilesystemBackgroundJobRepository(tmpDir);
     const repo = new FilesystemEpicCompilationRepository(tmpDir, jobRepo);
     await runSharedSolutionDesignContractTests(repo, jobRepo);
+  });
+
+  async function runIndependentReviewContractTests(repo: IEpicCompilationRepository) {
+    const manifest = createEpicCompilationInputManifest({
+      productId: createProductId('prod-1'),
+      initiativeId: createInitiativeId('init-1'),
+      originKind: 'roadmap-epic',
+      approvedBaselineId: 'base-1' as never,
+      approvedBaselineDigest: SHA256_A,
+      pinnedSourceRevisions: [],
+      pinnedDecisionRevisions: [],
+      target: createEpicCompilationTarget({
+        mode: 'greenfield-planning-only',
+        targetStatus: 'prospective-unseeded',
+        prospectiveRepositorySlug: 'acme-greenfield'
+      }),
+      designBranch: { mode: 'no-design', required: false }
+    });
+    const readiness = evaluateEpicCompilationReadiness({
+      inputManifest: manifest,
+      evaluatedAt: NOW
+    });
+    const job = createBackgroundJob({
+      id: 'job-eir-1' as never,
+      kind: 'epic-compilation',
+      totalStages: 7,
+      scope: createInitiativeScope('prod-1', 'init-1'),
+      idempotencyKey: 'idem-eir-1' as never,
+      inputManifest: createJobInputManifest({
+        operationType: 'epic-compilation',
+        scope: createInitiativeScope('prod-1', 'init-1'),
+        parametersSummary: 'test',
+        inputDigest: SHA256_A
+      }),
+      createdBy: 'actor-1' as never,
+      createdAt: NOW
+    });
+    const candidate = createEpicCompilationCandidate({
+      id: 'cand-1',
+      productId: createProductId('prod-1'),
+      initiativeId: createInitiativeId('init-1'),
+      candidateVersion: 1,
+      jobId: job.id,
+      inputManifest: manifest,
+      readiness,
+      createdBy: 'actor-1',
+      createdAt: NOW
+    });
+    await repo.createCandidateAndJobAtomic({ candidate, job });
+
+    const rev1Id = createEpicStorySetRevisionId('essr-1');
+    const rev2Id = createEpicStorySetRevisionId('essr-2');
+    const review1 = createEpicIndependentReview({
+      id: createEpicIndependentReviewId('eir-1'),
+      productId: createProductId('prod-1'),
+      initiativeId: createInitiativeId('init-1'),
+      candidateId: candidate.id,
+      scope: createInitiativeScope('prod-1', 'init-1'),
+      reviewNumber: 1,
+      idempotencyKey: 'idem-rev-1',
+      storySetId: createEpicStorySetId('ess-1'),
+      storySetRevisionId: rev1Id,
+      storySetContentDigest: SHA256_A,
+      pinnedInputs: {
+        approvedBaselineId: 'base-1' as never,
+        approvedBaselineDigest: SHA256_A,
+        inScopeRequirementRevisionIds: ['reqrev-1' as never],
+        designBranchMode: 'no-design',
+        designRequired: false
+      },
+      initialAttempt: {
+        attemptId: 'era-1',
+        freshInvocationMarker: 'marker-1',
+        executedAt: NOW
+      },
+      initialFindings: [
+        {
+          category: 'scope-creep',
+          origin: 'deterministic-structural',
+          visualEvidenceMode: 'deterministic-check',
+          ruleCode: 'DET_SCOPE_CREEP',
+          severity: 'blocking',
+          materiality: 'minor',
+          remediationEligibility: 'auto-remediable-in-scope',
+          title: 'Code block in story',
+          description: 'Remove code block',
+          evidence: [],
+          targetSliceKeys: ['slice-1'],
+          recommendedAction: 'Strip code block',
+          attemptNumber: 1
+        }
+      ],
+      createdBy: 'actor-1' as never,
+      createdAt: NOW
+    });
+
+    await repo.createIndependentReview(review1);
+    const fetched = await repo.getIndependentReview(review1.id, 'prod-1' as ProductId);
+    expect(fetched?.id).toBe(review1.id);
+
+    // Product-scoping: querying with another productId returns undefined
+    const wrongProduct = await repo.getIndependentReview(review1.id, 'prod-other' as ProductId);
+    expect(wrongProduct).toBeUndefined();
+
+    const byIdem = await repo.findIndependentReviewByIdempotencyKey(
+      candidate.id,
+      'prod-1' as ProductId,
+      'idem-rev-1'
+    );
+    expect(byIdem?.id).toBe(review1.id);
+
+    // Unique constraint: duplicate (candidateId, reviewNumber) is rejected
+    const duplicateNumReview = createEpicIndependentReview({
+      id: createEpicIndependentReviewId('eir-dup-num'),
+      productId: createProductId('prod-1'),
+      initiativeId: createInitiativeId('init-1'),
+      candidateId: candidate.id,
+      scope: createInitiativeScope('prod-1', 'init-1'),
+      reviewNumber: 1,
+      storySetId: createEpicStorySetId('ess-1'),
+      storySetRevisionId: rev1Id,
+      storySetContentDigest: SHA256_A,
+      pinnedInputs: {
+        approvedBaselineId: 'base-1' as never,
+        approvedBaselineDigest: SHA256_A,
+        inScopeRequirementRevisionIds: ['reqrev-1' as never],
+        designBranchMode: 'no-design',
+        designRequired: false
+      },
+      initialAttempt: {
+        attemptId: 'era-dup-1',
+        freshInvocationMarker: 'marker-dup-1',
+        executedAt: NOW
+      },
+      initialFindings: [],
+      createdBy: 'actor-1' as never,
+      createdAt: NOW
+    });
+    await expect(repo.createIndependentReview(duplicateNumReview)).rejects.toThrow();
+
+    const updated = recordRemediationAndReReview({
+      review: review1,
+      remediation: {
+        remediationAttemptId: 'erem-1',
+        sourceStorySetRevisionId: rev1Id,
+        targetStorySetRevisionId: rev2Id,
+        targetStorySetContentDigest: SHA256_B,
+        targetedFindingFingerprints: [review1.findings[0]!.fingerprint],
+        operations: [
+          {
+            operationKind: 'strip-scope-creep',
+            targetSliceKey: 'slice-1',
+            targetStoryId: 'story-1' as never,
+            description: 'Removed code block',
+            findingFingerprints: [review1.findings[0]!.fingerprint]
+          }
+        ],
+        executedAt: NOW
+      },
+      reReview: {
+        attemptId: 'era-2',
+        freshInvocationMarker: 'marker-2',
+        executedAt: NOW,
+        findings: []
+      },
+      convergenceDecision: {
+        status: 'PASSED',
+        convergenceStatus: 'converged'
+      }
+    });
+    await repo.updateIndependentReview({
+      reviewId: review1.id,
+      productId: 'prod-1' as ProductId,
+      updatedReview: updated
+    });
+
+    // Matches both initial and final storySetRevisionId + reviewInputDigest
+    const byInitialDigest = await repo.findIndependentReviewByInputDigest(
+      candidate.id,
+      'prod-1' as ProductId,
+      rev1Id,
+      review1.initialReviewInputDigest
+    );
+    expect(byInitialDigest?.id).toBe(review1.id);
+
+    const byFinalDigest = await repo.findIndependentReviewByInputDigest(
+      candidate.id,
+      'prod-1' as ProductId,
+      rev2Id,
+      updated.finalReviewInputDigest
+    );
+    expect(byFinalDigest?.id).toBe(review1.id);
+
+    const latest = await repo.getLatestIndependentReview(candidate.id, 'prod-1' as ProductId);
+    expect(latest?.status).toBe('PASSED');
+    expect(latest?.finalStorySetRevisionId).toBe(rev2Id);
+
+    const listed = await repo.listIndependentReviews(candidate.id, 'prod-1' as ProductId);
+    expect(listed).toHaveLength(1);
+  }
+
+  it('satisfies independent review persistence contract + backup/restore on Postgres (PGlite)', async () => {
+    const db = new PGliteDatabaseClient();
+    cleanups.push(() => db.close());
+    await new SchemaMigrationRunner({ db }).migrate();
+
+    const objectStore = new InMemoryObjectStore();
+    const reqRepo = new PostgresRequirementsRepository({ db, objectStore });
+    await reqRepo.saveProduct(
+      createProduct({
+        id: 'prod-1',
+        slug: 'prod-1',
+        name: 'Product 1',
+        createdBy: 'actor-1',
+        createdAt: NOW
+      })
+    );
+    await reqRepo.saveInitiative(
+      createInitiative({
+        id: 'init-1',
+        productId: 'prod-1',
+        slug: 'init-1',
+        name: 'Initiative 1',
+        createdBy: 'actor-1',
+        createdAt: NOW
+      })
+    );
+
+    const jobRepo = new PostgresBackgroundJobRepository(db);
+    const repo = new PostgresEpicCompilationRepository(db, jobRepo);
+    await runIndependentReviewContractTests(repo);
+
+    // Postgres partial unique index: duplicate (candidateId, idempotencyKey) is rejected
+    const duplicateIdemReview = createEpicIndependentReview({
+      id: createEpicIndependentReviewId('eir-dup-idem'),
+      productId: createProductId('prod-1'),
+      initiativeId: createInitiativeId('init-1'),
+      candidateId: 'cand-1' as never,
+      scope: createInitiativeScope('prod-1', 'init-1'),
+      reviewNumber: 99,
+      idempotencyKey: 'idem-rev-1',
+      storySetId: createEpicStorySetId('ess-1'),
+      storySetRevisionId: createEpicStorySetRevisionId('essr-1'),
+      storySetContentDigest: SHA256_A,
+      pinnedInputs: {
+        approvedBaselineId: 'base-1' as never,
+        approvedBaselineDigest: SHA256_A,
+        inScopeRequirementRevisionIds: ['reqrev-1' as never],
+        designBranchMode: 'no-design',
+        designRequired: false
+      },
+      initialAttempt: {
+        attemptId: 'era-dup-2',
+        freshInvocationMarker: 'marker-dup-2',
+        executedAt: NOW
+      },
+      initialFindings: [],
+      createdBy: 'actor-1' as never,
+      createdAt: NOW
+    });
+    await expect(repo.createIndependentReview(duplicateIdemReview)).rejects.toThrow();
+
+    const backupDir = await fs.mkdtemp(path.join(os.tmpdir(), 'epic-eir-backup-'));
+    cleanups.push(() => fs.rm(backupDir, { recursive: true, force: true }));
+
+    const backupService = new BackupService({ db, objectStore, targetDir: backupDir });
+    await backupService.createBackup();
+
+    const restoreDb = new PGliteDatabaseClient();
+    cleanups.push(() => restoreDb.close());
+    await new SchemaMigrationRunner({ db: restoreDb }).migrate();
+    const restoreObjectStore = new InMemoryObjectStore();
+    const restoreRepo = new PostgresRequirementsRepository({
+      db: restoreDb,
+      objectStore: restoreObjectStore
+    });
+    const restoreService = new RestoreService({
+      db: restoreDb,
+      objectStore: restoreObjectStore,
+      backupDir,
+      repo: restoreRepo
+    });
+    await restoreService.restore();
+
+    const restoredRepo = new PostgresEpicCompilationRepository(
+      restoreDb,
+      new PostgresBackgroundJobRepository(restoreDb)
+    );
+    const restored = await restoredRepo.listIndependentReviews(
+      'cand-1' as never,
+      'prod-1' as ProductId
+    );
+    expect(restored).toHaveLength(1);
+    expect(restored[0]?.status).toBe('PASSED');
+    expect(restored[0]?.finalStorySetRevisionId).toBe('essr-2');
+  });
+
+  it('satisfies independent review persistence contract on Filesystem', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'epic-eir-fs-'));
+    cleanups.push(() => fs.rm(tmpDir, { recursive: true, force: true }));
+
+    const jobRepo = new FilesystemBackgroundJobRepository(tmpDir);
+    const repo = new FilesystemEpicCompilationRepository(tmpDir, jobRepo);
+    await runIndependentReviewContractTests(repo);
   });
 });

@@ -26,6 +26,8 @@ import type {
   EpicConditionalArtifactPlanRevisionId,
   EpicStorySetRevision,
   EpicStorySetRevisionId,
+  EpicIndependentReview,
+  EpicIndependentReviewId,
   GreenfieldSeedEvidence,
   InitiativeId,
   Instant,
@@ -409,4 +411,40 @@ export interface IEpicCompilationRepository {
     readonly staleReason: string;
     readonly now: Instant;
   }): Promise<EpicCompilationCandidate | undefined>;
+
+  createIndependentReview(review: EpicIndependentReview): Promise<EpicIndependentReview>;
+
+  updateIndependentReview(input: {
+    readonly reviewId: EpicIndependentReviewId;
+    readonly productId: ProductId;
+    readonly updatedReview: EpicIndependentReview;
+  }): Promise<EpicIndependentReview>;
+
+  getIndependentReview(
+    reviewId: EpicIndependentReviewId,
+    productId: ProductId
+  ): Promise<EpicIndependentReview | undefined>;
+
+  getLatestIndependentReview(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicIndependentReview | undefined>;
+
+  findIndependentReviewByIdempotencyKey(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    idempotencyKey: string
+  ): Promise<EpicIndependentReview | undefined>;
+
+  findIndependentReviewByInputDigest(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    storySetRevisionId: EpicStorySetRevisionId,
+    reviewInputDigest: string
+  ): Promise<EpicIndependentReview | undefined>;
+
+  listIndependentReviews(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicIndependentReview[]>;
 }

@@ -96,6 +96,10 @@ import {
   EpicStorySetApprovalBlockedError,
   EpicStorySetAuthorityViolationError,
   EpicStorySetPromotionError,
+  EpicIndependentReviewNotFoundError,
+  EpicIndependentReviewValidationError,
+  EpicRemediationAuthorityViolationError,
+  EpicRemediationBoundExceededError,
   VisualInspectionConsentRequiredError,
   VisualInspectionUnsupportedProviderError,
   VisualInspectionBoundsExceededError,
@@ -2469,6 +2473,38 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 500,
       body: { code: 'EPIC_STORY_SET_PROMOTION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicIndependentReviewNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_INDEPENDENT_REVIEW_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicIndependentReviewValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_INDEPENDENT_REVIEW_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicRemediationAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_REMEDIATION_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicRemediationBoundExceededError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_REMEDIATION_BOUND_EXCEEDED',
+        message: error.message,
+        details: { maxAttempts: error.maxAttempts, attemptedCount: error.attemptedCount }
+      }
     };
   }
   if (error instanceof VisualInspectionConsentRequiredError) {

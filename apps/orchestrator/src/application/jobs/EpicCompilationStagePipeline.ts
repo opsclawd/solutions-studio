@@ -25,6 +25,7 @@ import {
   computeArchitecturePolicyReadinessState,
   computeConditionalArtifactPlanReadinessState,
   computeGreenfieldSeedReadinessState,
+  computeIndependentReviewReadinessState,
   computeSharedSolutionDesignReadinessState,
   computeVisualIntentContractReadinessState
 } from '../use-cases/epic-compilation/resolveEpicCompilationInputs.js';
@@ -33,6 +34,7 @@ import type { CompileEpicArchitectureFoundationUseCase } from '../use-cases/epic
 import type { CompileEpicSharedSolutionDesignUseCase } from '../use-cases/epic-compilation/CompileEpicSharedSolutionDesignUseCase.js';
 import type { CompileEpicConditionalArtifactsUseCase } from '../use-cases/epic-compilation/CompileEpicConditionalArtifactsUseCase.js';
 import type { CompileEpicStorySetUseCase } from '../use-cases/epic-compilation/CompileEpicStorySetUseCase.js';
+import type { RunIndependentEpicReviewUseCase } from '../use-cases/epic-compilation/RunIndependentEpicReviewUseCase.js';
 import { resolveStorySetLiveState } from '../use-cases/epic-compilation/resolveStorySetLiveState.js';
 import type { GenerateEpicDesignBriefUseCase } from '../use-cases/epic-compilation/GenerateEpicDesignBriefUseCase.js';
 import type { ReconcileEpicDesignUseCase } from '../use-cases/epic-compilation/ReconcileEpicDesignUseCase.js';
@@ -65,6 +67,7 @@ export interface EpicCompilationStagePipelineDeps {
   readonly compileEpicSharedSolutionDesignUseCase?: CompileEpicSharedSolutionDesignUseCase;
   readonly compileEpicConditionalArtifactsUseCase?: CompileEpicConditionalArtifactsUseCase;
   readonly compileEpicStorySetUseCase?: CompileEpicStorySetUseCase;
+  readonly runIndependentEpicReviewUseCase?: RunIndependentEpicReviewUseCase;
   readonly generateEpicDesignBriefUseCase?: GenerateEpicDesignBriefUseCase;
   readonly reconcileEpicDesignUseCase?: ReconcileEpicDesignUseCase;
   readonly getAuthorityBundleUseCase: GetAuthorityBundleUseCase;
@@ -1272,11 +1275,92 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
         };
       }
 
+      let verifiedStorySetRevision = compiled.storySetRevision;
+      let reviewSummarySuffix = '';
+      if (this.deps.runIndependentEpicReviewUseCase) {
+        await context.reportProgress(
+          'Running independent whole-epic review and bounded remediation'
+        );
+        const reviewResult = await this.deps.runIndependentEpicReviewUseCase.execute({
+          productId: candidate.productId,
+          initiativeId: candidate.initiativeId,
+          candidateId: candidate.id,
+          actor: systemActor
+        });
+        if (reviewResult.latestStorySet) {
+          verifiedStorySetRevision = reviewResult.latestStorySet;
+        }
+        refs.push({
+          kind: 'epic-independent-review',
+          id: reviewResult.review.id,
+          digest: reviewResult.review.reviewContentDigest,
+          revision: reviewResult.review.reviewNumber
+        });
+        reviewSummarySuffix = `; independent review #${reviewResult.review.reviewNumber} status=${reviewResult.review.status}`;
+
+        if (!reviewResult.liveReport.isPassed) {
+          const now = nowInstant();
+          const waitingReason = `Independent epic review blocked (${reviewResult.liveReport.blockerMessages.join('; ')})`;
+          const outputDigest = sha256({
+            stageKey: stage.stageKey,
+            stageInputDigest,
+            storySetRevisionId: verifiedStorySetRevision.id,
+            reviewId: reviewResult.review.id,
+            reviewStatus: reviewResult.review.status
+          });
+          await this.deps.epicCompilationRepo.commitStageOutputFenced({
+            stageOutputId: createEpicCompilationStageOutputId(`stage-out-${randomUUID()}`),
+            candidateId: candidate.id,
+            productId: candidate.productId,
+            initiativeId: candidate.initiativeId,
+            attemptId: context.attemptId,
+            stageKey: stage.stageKey as EpicCompilationStageKey,
+            stageOrder: stage.stageOrder,
+            stageInputDigest,
+            outputDigest,
+            status: 'waiting-for-decision',
+            resultRefs: refs,
+            summary: waitingReason,
+            now
+          });
+          const readiness = evaluateEpicCompilationReadiness({
+            inputManifest: candidate.inputManifest,
+            independentReviewState: {
+              exists: true,
+              isPassed: false,
+              isStale: reviewResult.liveReport.isStale,
+              staleReasons: reviewResult.liveReport.staleReasons,
+              openBlockingFindingsCount: reviewResult.liveReport.openBlockingFindingsCount,
+              openEscalationsCount: reviewResult.liveReport.openEscalationsCount,
+              awaitingRerunEscalationsCount: reviewResult.liveReport.awaitingRerunEscalationsCount,
+              isRemediationExhausted: reviewResult.liveReport.isRemediationExhausted,
+              readinessBlockerMessages: reviewResult.liveReport.blockerMessages
+            },
+            evaluatedAt: now
+          });
+          await this.deps.epicCompilationRepo.transitionCandidateWaitingFenced({
+            candidateId: candidate.id,
+            productId: candidate.productId,
+            attemptId: context.attemptId,
+            lifecycleStatus: 'waiting-for-decision',
+            readiness,
+            now
+          });
+          return {
+            kind: 'waiting-for-decision',
+            waitingReason,
+            summary: waitingReason,
+            outputDigest,
+            resultRefs: refs
+          };
+        }
+      }
+
       const outputDigest = sha256({
         stageKey: stage.stageKey,
         stageInputDigest,
-        storySetRevisionId: compiled.storySetRevision.id,
-        storySetContentDigest: compiled.storySetRevision.storySetContentDigest
+        storySetRevisionId: verifiedStorySetRevision.id,
+        storySetContentDigest: verifiedStorySetRevision.storySetContentDigest
       });
 
       return this.commitCompletedStage({
@@ -1285,7 +1369,7 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
         stageInputDigest,
         outputDigest,
         resultRefs: refs,
-        summary: `Compiled story set revision ${compiled.storySetRevision.revisionNumber} (${compiled.storySetRevision.stagedStories.length} slice(s))`,
+        summary: `Compiled story set revision ${verifiedStorySetRevision.revisionNumber} (${verifiedStorySetRevision.stagedStories.length} slice(s))${reviewSummarySuffix}`,
         context
       });
     }
@@ -1609,6 +1693,17 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
         })()
       : undefined;
 
+    const independentReviewState = latestStorySet
+      ? await computeIndependentReviewReadinessState({
+          candidate: updatedCandidate,
+          epicCompilationRepo: this.deps.epicCompilationRepo,
+          requirementsRepo: this.deps.requirementsRepo,
+          ...(this.deps.architecturePolicyRepo
+            ? { architecturePolicyRepo: this.deps.architecturePolicyRepo }
+            : {})
+        })
+      : undefined;
+
     const readiness = evaluateEpicCompilationReadiness({
       inputManifest: updatedCandidate.inputManifest,
       stages: updatedCandidate.stages,
@@ -1630,6 +1725,7 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       ...(visualIntentContractState ? { visualIntentContractState } : {}),
       ...(conditionalArtifactPlanState ? { conditionalArtifactPlanState } : {}),
       ...(storySetState ? { storySetState } : {}),
+      ...(independentReviewState ? { independentReviewState } : {}),
       evaluatedAt: now
     });
 

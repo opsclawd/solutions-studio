@@ -21,6 +21,7 @@ import { SharedSolutionDesignPanel } from './SharedSolutionDesignPanel';
 import { DesignReconciliationPanel } from './DesignReconciliationPanel';
 import { ConditionalArtifactsPanel } from './ConditionalArtifactsPanel';
 import { StorySetPanel } from './StorySetPanel';
+import { IndependentReviewPanel } from './IndependentReviewPanel';
 
 export interface EpicCompilationWorkspaceProps {
   readonly productId?: string;
@@ -508,6 +509,14 @@ export function EpicCompilationWorkspace({
                   candidateId={detail.candidate.id}
                   latestStorySet={detail.latestStorySet}
                   liveReport={detail.storySetLiveReport}
+                  onUpdated={() => refreshList(detail.candidate.id)}
+                />
+                <IndependentReviewPanel
+                  productId={productId}
+                  initiativeId={initiativeId}
+                  candidateId={detail.candidate.id}
+                  latestReview={detail.latestIndependentReview}
+                  liveReport={detail.independentReviewLiveReport}
                   onUpdated={() => refreshList(detail.candidate.id)}
                 />
               </>

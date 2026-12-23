@@ -19,6 +19,7 @@ import {
   EpicStorySetApprovalBlockedError,
   EpicStorySetNotFoundError,
   EpicStorySetValidationError,
+  EpicIndependentReviewNotFoundError,
   IdempotencyConflictError,
   InvalidJobStateTransitionError,
   isActiveEpicCompilationLifecycleStatus,
@@ -48,6 +49,8 @@ import {
   type EpicConditionalArtifactPlanRevisionId,
   type EpicStorySetRevision,
   type EpicStorySetRevisionId,
+  type EpicIndependentReview,
+  type EpicIndependentReviewId,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -2197,5 +2200,162 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
       });
       return this.updateCandidateRow(client, next);
     });
+  }
+
+  async createIndependentReview(review: EpicIndependentReview): Promise<EpicIndependentReview> {
+    await this.db.query(
+      `INSERT INTO epic_independent_reviews (
+         id, product_id, initiative_id, candidate_id, review_number, supersedes_review_id,
+         idempotency_key, story_set_id,
+         initial_story_set_revision_id, initial_review_input_digest,
+         final_story_set_revision_id, final_story_set_content_digest, final_review_input_digest,
+         status, convergence_status, review_content_digest,
+         created_at, updated_at, payload_json
+       ) VALUES (
+         $1, $2, $3, $4, $5, $6,
+         $7, $8,
+         $9, $10,
+         $11, $12, $13,
+         $14, $15, $16,
+         $17, $18, $19::jsonb
+       )`,
+      [
+        review.id,
+        review.productId,
+        review.initiativeId,
+        review.candidateId,
+        review.reviewNumber,
+        review.supersedesReviewId ?? null,
+        review.idempotencyKey ?? null,
+        review.storySetId,
+        review.initialStorySetRevisionId,
+        review.initialReviewInputDigest,
+        review.finalStorySetRevisionId,
+        review.finalStorySetContentDigest,
+        review.finalReviewInputDigest,
+        review.status,
+        review.convergenceStatus,
+        review.reviewContentDigest,
+        review.createdAt,
+        review.updatedAt,
+        JSON.stringify(review)
+      ]
+    );
+    return review;
+  }
+
+  async updateIndependentReview(input: {
+    readonly reviewId: EpicIndependentReviewId;
+    readonly productId: ProductId;
+    readonly updatedReview: EpicIndependentReview;
+  }): Promise<EpicIndependentReview> {
+    const res = await this.db.query(
+      `UPDATE epic_independent_reviews
+       SET final_story_set_revision_id = $1,
+           final_story_set_content_digest = $2,
+           final_review_input_digest = $3,
+           status = $4,
+           convergence_status = $5,
+           review_content_digest = $6,
+           updated_at = $7,
+           payload_json = $8::jsonb
+       WHERE id = $9 AND product_id = $10`,
+      [
+        input.updatedReview.finalStorySetRevisionId,
+        input.updatedReview.finalStorySetContentDigest,
+        input.updatedReview.finalReviewInputDigest,
+        input.updatedReview.status,
+        input.updatedReview.convergenceStatus,
+        input.updatedReview.reviewContentDigest,
+        input.updatedReview.updatedAt,
+        JSON.stringify(input.updatedReview),
+        input.reviewId,
+        input.productId
+      ]
+    );
+    if ((res.rowCount ?? 0) === 0) {
+      throw new EpicIndependentReviewNotFoundError(input.reviewId, input.productId);
+    }
+    return input.updatedReview;
+  }
+
+  async getIndependentReview(
+    reviewId: EpicIndependentReviewId,
+    productId: ProductId
+  ): Promise<EpicIndependentReview | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_independent_reviews
+       WHERE id = $1 AND product_id = $2`,
+      [reviewId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicIndependentReview>(res.rows[0].payload_json);
+  }
+
+  async getLatestIndependentReview(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicIndependentReview | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_independent_reviews
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY review_number DESC
+       LIMIT 1`,
+      [candidateId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicIndependentReview>(res.rows[0].payload_json);
+  }
+
+  async findIndependentReviewByIdempotencyKey(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    idempotencyKey: string
+  ): Promise<EpicIndependentReview | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_independent_reviews
+       WHERE candidate_id = $1 AND product_id = $2 AND idempotency_key = $3
+       ORDER BY review_number DESC
+       LIMIT 1`,
+      [candidateId, productId, idempotencyKey]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicIndependentReview>(res.rows[0].payload_json);
+  }
+
+  async findIndependentReviewByInputDigest(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    storySetRevisionId: EpicStorySetRevisionId,
+    reviewInputDigest: string
+  ): Promise<EpicIndependentReview | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_independent_reviews
+       WHERE candidate_id = $1
+         AND product_id = $2
+         AND (
+           (initial_story_set_revision_id = $3 AND initial_review_input_digest = $4)
+           OR
+           (final_story_set_revision_id = $3 AND final_review_input_digest = $4)
+         )
+       ORDER BY review_number DESC
+       LIMIT 1`,
+      [candidateId, productId, storySetRevisionId, reviewInputDigest]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicIndependentReview>(res.rows[0].payload_json);
+  }
+
+  async listIndependentReviews(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicIndependentReview[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_independent_reviews
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY review_number DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicIndependentReview>(r.payload_json));
   }
 }
