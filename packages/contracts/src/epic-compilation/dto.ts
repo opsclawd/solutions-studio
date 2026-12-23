@@ -98,7 +98,23 @@ import type {
   ApproveEpicVisualIntentContractRequestDtoSchema,
   ApproveEpicVisualIntentContractResponseDtoSchema,
   UpsertCandidateDesignObservationsRequestDtoSchema,
-  UpsertCandidateDesignObservationsResponseDtoSchema
+  UpsertCandidateDesignObservationsResponseDtoSchema,
+  ConditionalArtifactKindSchema,
+  ConditionalArtifactApplicabilityStatusSchema,
+  EpicConditionalArtifactPlanStatusSchema,
+  ConditionalArtifactEntryDtoSchema,
+  CrossArtifactValidationReportDtoSchema,
+  RoutedArtifactDiscoveryDtoSchema,
+  EpicConditionalArtifactPlanRevisionDtoSchema,
+  ConditionalArtifactPlanLiveReportDtoSchema,
+  HydratedConditionalArtifactContentDtoSchema,
+  CompileEpicConditionalArtifactsRequestDtoSchema,
+  CompileEpicConditionalArtifactsResponseDtoSchema,
+  ApplyArtifactApplicabilityOverrideRequestDtoSchema,
+  ApplyArtifactApplicabilityOverrideResponseDtoSchema,
+  GetEpicConditionalArtifactPlanResponseDtoSchema,
+  ApproveEpicConditionalArtifactPlanRequestDtoSchema,
+  ApproveEpicConditionalArtifactPlanResponseDtoSchema
 } from './schemas.js';
 
 export type EpicCompilationStageKeyDto = z.infer<typeof EpicCompilationStageKeySchema>;
@@ -300,4 +316,46 @@ export type UpsertCandidateDesignObservationsRequestDto = z.infer<
 >;
 export type UpsertCandidateDesignObservationsResponseDto = z.infer<
   typeof UpsertCandidateDesignObservationsResponseDtoSchema
+>;
+export type ConditionalArtifactKindDto = z.infer<typeof ConditionalArtifactKindSchema>;
+export type ConditionalArtifactApplicabilityStatusDto = z.infer<
+  typeof ConditionalArtifactApplicabilityStatusSchema
+>;
+export type EpicConditionalArtifactPlanStatusDto = z.infer<
+  typeof EpicConditionalArtifactPlanStatusSchema
+>;
+export type ConditionalArtifactEntryDto = z.infer<typeof ConditionalArtifactEntryDtoSchema>;
+export type CrossArtifactValidationReportDto = z.infer<
+  typeof CrossArtifactValidationReportDtoSchema
+>;
+export type RoutedArtifactDiscoveryDto = z.infer<typeof RoutedArtifactDiscoveryDtoSchema>;
+export type EpicConditionalArtifactPlanRevisionDto = z.infer<
+  typeof EpicConditionalArtifactPlanRevisionDtoSchema
+>;
+export type ConditionalArtifactPlanLiveReportDto = z.infer<
+  typeof ConditionalArtifactPlanLiveReportDtoSchema
+>;
+export type HydratedConditionalArtifactContentDto = z.infer<
+  typeof HydratedConditionalArtifactContentDtoSchema
+>;
+export type CompileEpicConditionalArtifactsRequestDto = z.infer<
+  typeof CompileEpicConditionalArtifactsRequestDtoSchema
+>;
+export type CompileEpicConditionalArtifactsResponseDto = z.infer<
+  typeof CompileEpicConditionalArtifactsResponseDtoSchema
+>;
+export type ApplyArtifactApplicabilityOverrideRequestDto = z.infer<
+  typeof ApplyArtifactApplicabilityOverrideRequestDtoSchema
+>;
+export type ApplyArtifactApplicabilityOverrideResponseDto = z.infer<
+  typeof ApplyArtifactApplicabilityOverrideResponseDtoSchema
+>;
+export type GetEpicConditionalArtifactPlanResponseDto = z.infer<
+  typeof GetEpicConditionalArtifactPlanResponseDtoSchema
+>;
+export type ApproveEpicConditionalArtifactPlanRequestDto = z.infer<
+  typeof ApproveEpicConditionalArtifactPlanRequestDtoSchema
+>;
+export type ApproveEpicConditionalArtifactPlanResponseDto = z.infer<
+  typeof ApproveEpicConditionalArtifactPlanResponseDtoSchema
 >;

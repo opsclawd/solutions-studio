@@ -159,6 +159,7 @@ export class RestoreService {
         DELETE FROM architecture_policy_exceptions;
         DELETE FROM architecture_policy_revisions;
         DELETE FROM product_architecture_policies;
+        DELETE FROM epic_conditional_artifact_plan_revisions;
         DELETE FROM epic_visual_intent_contract_revisions;
         DELETE FROM epic_visual_inspection_records;
         DELETE FROM epic_design_brief_revisions;
@@ -2792,6 +2793,43 @@ export class RestoreService {
             row.input_digest,
             row.screens_digest,
             row.contract_content_digest,
+            row.downstream_bundle_digest,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 53. epic_conditional_artifact_plan_revisions
+      const conditionalArtifactPlanRevisions = [
+        ...(await loadRows('epic_conditional_artifact_plan_revisions'))
+      ].sort((a, b) => Number(a.revision_number) - Number(b.revision_number));
+      for (const row of conditionalArtifactPlanRevisions) {
+        await tx.query(
+          `INSERT INTO epic_conditional_artifact_plan_revisions (
+             id, plan_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, authority_classification,
+             input_digest, plan_content_digest, artifacts_digest, downstream_bundle_digest,
+             created_by, created_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9,
+             $10, $11, $12, $13,
+             $14, $15, $16::jsonb
+           );`,
+          [
+            row.id,
+            row.plan_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.authority_classification,
+            row.input_digest,
+            row.plan_content_digest,
+            row.artifacts_digest,
             row.downstream_bundle_digest,
             row.created_by,
             row.created_at,

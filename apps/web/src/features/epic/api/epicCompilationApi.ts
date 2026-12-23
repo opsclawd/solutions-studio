@@ -36,7 +36,14 @@ import type {
   ApproveEpicVisualIntentContractRequestDto,
   ApproveEpicVisualIntentContractResponseDto,
   UpsertCandidateDesignObservationsRequestDto,
-  UpsertCandidateDesignObservationsResponseDto
+  UpsertCandidateDesignObservationsResponseDto,
+  CompileEpicConditionalArtifactsRequestDto,
+  CompileEpicConditionalArtifactsResponseDto,
+  GetEpicConditionalArtifactPlanResponseDto,
+  ApplyArtifactApplicabilityOverrideRequestDto,
+  ApplyArtifactApplicabilityOverrideResponseDto,
+  ApproveEpicConditionalArtifactPlanRequestDto,
+  ApproveEpicConditionalArtifactPlanResponseDto
 } from '@solutions-studio/contracts';
 import { apiClient } from '../../review/api/client';
 
@@ -420,6 +427,69 @@ export async function approveEpicVisualIntentContract(
 ): Promise<ApproveEpicVisualIntentContractResponseDto> {
   return apiClient<ApproveEpicVisualIntentContractResponseDto>(
     `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/visual-intent-contract/${encodeURIComponent(revisionId)}/approve`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function getEpicConditionalArtifactPlan(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<GetEpicConditionalArtifactPlanResponseDto> {
+  return apiClient<GetEpicConditionalArtifactPlanResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/conditional-artifacts`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function compileEpicConditionalArtifacts(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: CompileEpicConditionalArtifactsRequestDto = {}
+): Promise<CompileEpicConditionalArtifactsResponseDto> {
+  return apiClient<CompileEpicConditionalArtifactsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/conditional-artifacts/compile`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function applyArtifactApplicabilityOverride(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: ApplyArtifactApplicabilityOverrideRequestDto
+): Promise<ApplyArtifactApplicabilityOverrideResponseDto> {
+  return apiClient<ApplyArtifactApplicabilityOverrideResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/conditional-artifacts/overrides`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function approveEpicConditionalArtifactPlan(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  revisionId: string,
+  input: ApproveEpicConditionalArtifactPlanRequestDto = {}
+): Promise<ApproveEpicConditionalArtifactPlanResponseDto> {
+  return apiClient<ApproveEpicConditionalArtifactPlanResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/conditional-artifacts/revisions/${encodeURIComponent(revisionId)}/approve`,
     {
       method: 'POST',
       body: JSON.stringify(input),

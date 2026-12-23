@@ -14,6 +14,8 @@ import {
   EpicSharedSolutionDesignNotFoundError,
   EpicVisualIntentContractApprovalBlockedError,
   EpicVisualIntentContractNotFoundError,
+  EpicConditionalArtifactPlanApprovalBlockedError,
+  EpicConditionalArtifactPlanNotFoundError,
   IdempotencyConflictError,
   InvalidJobStateTransitionError,
   isActiveEpicCompilationLifecycleStatus,
@@ -39,6 +41,8 @@ import {
   type EpicSharedSolutionDesignRevisionId,
   type EpicVisualIntentContractRevision,
   type EpicVisualIntentContractRevisionId,
+  type EpicConditionalArtifactPlanRevision,
+  type EpicConditionalArtifactPlanRevisionId,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -1736,6 +1740,187 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
           input.updatedRevision.status,
           input.updatedRevision.authorityClassification,
           input.updatedRevision.contractContentDigest,
+          JSON.stringify(input.updatedRevision),
+          input.revisionId,
+          input.productId
+        ]
+      );
+      return input.updatedRevision;
+    });
+  }
+
+  async createConditionalArtifactPlanRevision(
+    revision: EpicConditionalArtifactPlanRevision
+  ): Promise<EpicConditionalArtifactPlanRevision> {
+    return this.db.transaction(async (client) => {
+      if (revision.supersedesRevisionId) {
+        const prevRes = await client.query<PayloadRow>(
+          `SELECT payload_json FROM epic_conditional_artifact_plan_revisions
+           WHERE id = $1 AND product_id = $2
+           FOR UPDATE`,
+          [revision.supersedesRevisionId, revision.productId]
+        );
+        if (prevRes.rows.length > 0) {
+          const prev = parsePayload<EpicConditionalArtifactPlanRevision>(
+            prevRes.rows[0].payload_json
+          );
+          if (prev.status !== 'APPROVED') {
+            const superseded: EpicConditionalArtifactPlanRevision = Object.freeze({
+              ...prev,
+              status: 'SUPERSEDED',
+              authorityClassification: 'superseded-artifact-plan'
+            });
+            await client.query(
+              `UPDATE epic_conditional_artifact_plan_revisions
+               SET status = $1, authority_classification = $2, payload_json = $3::jsonb
+               WHERE id = $4 AND product_id = $5`,
+              [
+                superseded.status,
+                superseded.authorityClassification,
+                JSON.stringify(superseded),
+                superseded.id,
+                superseded.productId
+              ]
+            );
+          }
+        }
+      }
+
+      await client.query(
+        `INSERT INTO epic_conditional_artifact_plan_revisions (
+           id, plan_id, product_id, initiative_id, candidate_id, revision_number,
+           supersedes_revision_id, status, authority_classification,
+           input_digest, plan_content_digest, artifacts_digest, downstream_bundle_digest,
+           created_by, created_at, payload_json
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9,
+           $10, $11, $12, $13,
+           $14, $15, $16::jsonb
+         )`,
+        [
+          revision.id,
+          revision.planId,
+          revision.productId,
+          revision.initiativeId,
+          revision.candidateId,
+          revision.revisionNumber,
+          revision.supersedesRevisionId ?? null,
+          revision.status,
+          revision.authorityClassification,
+          revision.inputDigest,
+          revision.planContentDigest,
+          revision.artifactsDigest,
+          revision.downstreamBundleDigest,
+          revision.createdBy,
+          revision.createdAt,
+          JSON.stringify(revision)
+        ]
+      );
+      return revision;
+    });
+  }
+
+  async getLatestConditionalArtifactPlanRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicConditionalArtifactPlanRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_conditional_artifact_plan_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC
+       LIMIT 1`,
+      [candidateId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicConditionalArtifactPlanRevision>(res.rows[0].payload_json);
+  }
+
+  async getConditionalArtifactPlanRevision(
+    revisionId: EpicConditionalArtifactPlanRevisionId,
+    productId: ProductId
+  ): Promise<EpicConditionalArtifactPlanRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_conditional_artifact_plan_revisions
+       WHERE id = $1 AND product_id = $2`,
+      [revisionId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicConditionalArtifactPlanRevision>(res.rows[0].payload_json);
+  }
+
+  async listConditionalArtifactPlanRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicConditionalArtifactPlanRevision[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_conditional_artifact_plan_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicConditionalArtifactPlanRevision>(r.payload_json));
+  }
+
+  async approveConditionalArtifactPlanRevision(input: {
+    readonly revisionId: EpicConditionalArtifactPlanRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicConditionalArtifactPlanRevision;
+  }): Promise<EpicConditionalArtifactPlanRevision> {
+    return this.db.transaction(async (client) => {
+      const res = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_conditional_artifact_plan_revisions
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [input.revisionId, input.productId]
+      );
+      if (res.rows.length === 0) {
+        throw new EpicConditionalArtifactPlanNotFoundError(input.revisionId, input.productId);
+      }
+      const current = parsePayload<EpicConditionalArtifactPlanRevision>(res.rows[0].payload_json);
+      if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
+        throw new EpicConditionalArtifactPlanApprovalBlockedError(input.revisionId, [
+          `Conditional artifact plan revision in status '${current.status}' cannot be approved`
+        ]);
+      }
+
+      // Supersede any previously approved revision for the same candidate
+      const prevApprovedRes = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_conditional_artifact_plan_revisions
+         WHERE candidate_id = $1 AND product_id = $2 AND status = 'APPROVED' AND id <> $3
+         FOR UPDATE`,
+        [current.candidateId, input.productId, input.revisionId]
+      );
+      for (const row of prevApprovedRes.rows) {
+        const prev = parsePayload<EpicConditionalArtifactPlanRevision>(row.payload_json);
+        const superseded: EpicConditionalArtifactPlanRevision = Object.freeze({
+          ...prev,
+          status: 'SUPERSEDED',
+          authorityClassification: 'superseded-artifact-plan'
+        });
+        await client.query(
+          `UPDATE epic_conditional_artifact_plan_revisions
+           SET status = $1, authority_classification = $2, payload_json = $3::jsonb
+           WHERE id = $4 AND product_id = $5`,
+          [
+            superseded.status,
+            superseded.authorityClassification,
+            JSON.stringify(superseded),
+            superseded.id,
+            superseded.productId
+          ]
+        );
+      }
+
+      await client.query(
+        `UPDATE epic_conditional_artifact_plan_revisions
+         SET status = $1,
+             authority_classification = $2,
+             payload_json = $3::jsonb
+         WHERE id = $4 AND product_id = $5`,
+        [
+          input.updatedRevision.status,
+          input.updatedRevision.authorityClassification,
           JSON.stringify(input.updatedRevision),
           input.revisionId,
           input.productId

@@ -87,6 +87,10 @@ import {
   EpicVisualIntentContractValidationError,
   EpicVisualIntentContractApprovalBlockedError,
   EpicVisualIntentContractAuthorityViolationError,
+  EpicConditionalArtifactPlanNotFoundError,
+  EpicConditionalArtifactPlanValidationError,
+  EpicConditionalArtifactPlanApprovalBlockedError,
+  EpicConditionalArtifactPlanAuthorityViolationError,
   VisualInspectionConsentRequiredError,
   VisualInspectionUnsupportedProviderError,
   VisualInspectionBoundsExceededError,
@@ -2367,6 +2371,41 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 403,
       body: { code: 'EPIC_VISUAL_INTENT_CONTRACT_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicConditionalArtifactPlanNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_CONDITIONAL_ARTIFACT_PLAN_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicConditionalArtifactPlanValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_CONDITIONAL_ARTIFACT_PLAN_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicConditionalArtifactPlanApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_CONDITIONAL_ARTIFACT_PLAN_APPROVAL_BLOCKED',
+        message: error.message,
+        details: {
+          planRevisionId: error.planRevisionId,
+          reasons: error.reasons
+        }
+      }
+    };
+  }
+  if (error instanceof EpicConditionalArtifactPlanAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_CONDITIONAL_ARTIFACT_PLAN_AUTHORITY_VIOLATION', message: error.message }
     };
   }
   if (error instanceof VisualInspectionConsentRequiredError) {

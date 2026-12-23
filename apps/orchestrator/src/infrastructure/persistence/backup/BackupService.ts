@@ -100,6 +100,7 @@ export const BACKUP_TABLES = [
   'epic_design_brief_revisions',
   'epic_visual_inspection_records',
   'epic_visual_intent_contract_revisions',
+  'epic_conditional_artifact_plan_revisions',
   'product_architecture_policies',
   'architecture_policy_revisions',
   'architecture_policy_exceptions',

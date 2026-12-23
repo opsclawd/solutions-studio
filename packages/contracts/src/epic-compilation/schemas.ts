@@ -2194,6 +2194,303 @@ export const UpsertCandidateDesignObservationsResponseDtoSchema = z.object({
   confirmedDesignObservationsDigest: Sha256DtoSchema
 });
 
+export const ConditionalArtifactKindSchema = z.enum([
+  'process-diagram',
+  'state-diagram',
+  'prototype',
+  'sql-schema',
+  'openapi'
+]);
+
+export const ConditionalArtifactApplicabilityStatusSchema = z.enum([
+  'applicable',
+  'skipped',
+  'satisfied-by-external-design'
+]);
+
+export const EpicConditionalArtifactPlanStatusSchema = z.enum([
+  'DRAFT',
+  'PENDING_DECISIONS',
+  'READY_FOR_APPROVAL',
+  'APPROVED',
+  'STALE',
+  'SUPERSEDED'
+]);
+
+export const ConditionalArtifactPlanAuthorityClassificationSchema = z.enum([
+  'proposed-artifact-plan',
+  'founder-approved-artifact-plan',
+  'superseded-artifact-plan'
+]);
+
+export const ConditionalArtifactProposalSourceSchema = z.enum([
+  'deterministic-rule',
+  'probabilistic-proposal',
+  'founder-override'
+]);
+
+export const ConditionalArtifactValidatorTypeSchema = z.enum([
+  'mermaid',
+  'babel-tsx',
+  'pglite-sql',
+  'openapi-structural'
+]);
+
+export const ConditionalArtifactValidationStatusSchema = z.enum([
+  'valid',
+  'invalid',
+  'repair-exhausted'
+]);
+
+export const ConditionalArtifactPinnedInputsDtoSchema = z.object({
+  approvedBaselineId: NonEmptyIdSchema,
+  approvedBaselineDigest: Sha256DtoSchema,
+  pinnedDecisionRefs: z.array(PinnedDecisionRevisionRefDtoSchema),
+  behavioralSpecRevisionId: NonEmptyIdSchema.optional(),
+  behavioralSpecDigest: Sha256DtoSchema.optional(),
+  sharedSolutionDesignRevisionId: NonEmptyIdSchema.optional(),
+  sharedSolutionDesignDigest: Sha256DtoSchema.optional(),
+  visualIntentContractRevisionId: NonEmptyIdSchema.optional(),
+  visualIntentContractDigest: Sha256DtoSchema.optional(),
+  designBranchMode: EpicDesignBranchModeSchema,
+  designRequired: z.boolean(),
+  repositorySnapshotId: NonEmptyIdSchema.optional(),
+  repositoryCommitSha: z.string().optional()
+});
+
+export const ConditionalArtifactFounderOverrideDtoSchema = z.object({
+  decision: z.enum(['include', 'skip']),
+  rationale: z.string().min(1),
+  actorId: NonEmptyIdSchema,
+  overriddenAt: InstantDtoSchema
+});
+
+export const ExternalDesignSatisfactionRefDtoSchema = z.object({
+  visualIntentContractRevisionId: NonEmptyIdSchema,
+  contractContentDigest: Sha256DtoSchema,
+  contractStatus: z.enum(['READY_FOR_APPROVAL', 'APPROVED']),
+  productDesignSystemRevisionId: NonEmptyIdSchema.optional(),
+  initiativeDesignPackageRevisionId: NonEmptyIdSchema.optional(),
+  coveredScreenIds: z.array(NonEmptyIdSchema).min(1),
+  coveredAssetHashes: z.array(Sha256DtoSchema),
+  evidenceKind: z.literal('external-visual-intent-contract')
+});
+
+export const GeneratedConditionalArtifactRefDtoSchema = z
+  .object({
+    projectionId: NonEmptyIdSchema.optional(),
+    contentHash: z.string().min(1).optional(),
+    validatorType: ConditionalArtifactValidatorTypeSchema,
+    validationStatus: ConditionalArtifactValidationStatusSchema,
+    repairsNeeded: z.number().int().nonnegative(),
+    attemptCount: z.number().int().nonnegative(),
+    declaredBaselineId: NonEmptyIdSchema.optional(),
+    declaredRequirementRevisionIds: z.array(NonEmptyIdSchema).optional(),
+    declaredEngineeringDecisionIds: z.array(NonEmptyIdSchema).optional(),
+    declaredPolicyConstraintRevisionIds: z.array(NonEmptyIdSchema).optional(),
+    validationErrors: z.array(z.string())
+  })
+  .superRefine((val, ctx) => {
+    if (val.validationStatus === 'valid') {
+      if (
+        !val.projectionId ||
+        !val.contentHash ||
+        !val.declaredBaselineId ||
+        !val.declaredRequirementRevisionIds
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            'Valid generatedArtifact requires projectionId, contentHash, declaredBaselineId, and declaredRequirementRevisionIds'
+        });
+      }
+    } else if (val.validationErrors.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Non-valid generatedArtifact requires non-empty validationErrors'
+      });
+    }
+  });
+
+export const ConditionalArtifactEntryDtoSchema = z
+  .object({
+    artifactKind: ConditionalArtifactKindSchema,
+    applicability: ConditionalArtifactApplicabilityStatusSchema,
+    proposalSource: ConditionalArtifactProposalSourceSchema,
+    rationale: z.string().min(1),
+    evidenceSignals: z.array(z.string()),
+    founderOverride: ConditionalArtifactFounderOverrideDtoSchema.optional(),
+    externalDesignSatisfaction: ExternalDesignSatisfactionRefDtoSchema.optional(),
+    generatedArtifact: GeneratedConditionalArtifactRefDtoSchema.optional()
+  })
+  .superRefine((entry, ctx) => {
+    if (entry.applicability === 'satisfied-by-external-design') {
+      if (entry.artifactKind !== 'prototype') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Only 'prototype' may have applicability 'satisfied-by-external-design'"
+        });
+      }
+      if (!entry.externalDesignSatisfaction || entry.generatedArtifact) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "Entry with 'satisfied-by-external-design' requires externalDesignSatisfaction and forbids generatedArtifact"
+        });
+      }
+    } else if (entry.applicability === 'skipped') {
+      if (entry.externalDesignSatisfaction || entry.generatedArtifact) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Skipped entry forbids generatedArtifact and externalDesignSatisfaction'
+        });
+      }
+    } else if (entry.externalDesignSatisfaction) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Applicable entry forbids externalDesignSatisfaction'
+      });
+    }
+  });
+
+export const CrossArtifactValidationReportDtoSchema = z.object({
+  schemaApiCrossValidation: z.object({
+    status: z.enum(['passed', 'failed', 'not-applicable']),
+    sqlProjectionId: NonEmptyIdSchema.optional(),
+    openApiProjectionId: NonEmptyIdSchema.optional(),
+    findingSummaries: z.array(z.string())
+  }),
+  sharedDesignContractAlignment: z.object({
+    status: z.enum(['passed', 'failed', 'not-applicable']),
+    checkedContractIds: z.array(z.string()),
+    conflictSummaries: z.array(z.string())
+  }),
+  externalDesignReferenceValidation: z.object({
+    status: z.enum(['passed', 'failed', 'not-applicable']),
+    missingScreenRefs: z.array(z.string()),
+    invalidAssetRefs: z.array(z.string()),
+    unresolvedConflictSummaries: z.array(z.string())
+  }),
+  prototypeSecurityCheck: z.object({
+    status: z.enum(['passed', 'failed', 'not-applicable']),
+    violationSummaries: z.array(z.string())
+  }),
+  gherkinScenarioValidation: z.object({
+    status: z.enum(['passed', 'failed', 'not-applicable']),
+    errorSummaries: z.array(z.string())
+  })
+});
+
+export const RoutedArtifactDiscoveryDtoSchema = z.object({
+  discoveryKey: NonEmptyIdSchema,
+  findingId: NonEmptyIdSchema,
+  proposalId: NonEmptyIdSchema.optional(),
+  sourceArtifactKind: z.enum([
+    'process-diagram',
+    'state-diagram',
+    'prototype',
+    'sql-schema',
+    'openapi',
+    'cross-artifact',
+    'external-design'
+  ]),
+  category: z.enum([
+    'schema-api-conflict',
+    'shared-design-contract-conflict',
+    'design-behavior-gap',
+    'missing-product-behavior',
+    'validation-failure'
+  ]),
+  materiality: z.enum(['material', 'non-material']),
+  summary: z.string().min(1),
+  routedAt: InstantDtoSchema
+});
+
+export const EpicConditionalArtifactPlanRevisionDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  planId: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  revisionNumber: z.number().int().min(1),
+  supersedesRevisionId: NonEmptyIdSchema.optional(),
+  status: EpicConditionalArtifactPlanStatusSchema,
+  authorityClassification: ConditionalArtifactPlanAuthorityClassificationSchema,
+  pinnedInputs: ConditionalArtifactPinnedInputsDtoSchema,
+  entries: z.array(ConditionalArtifactEntryDtoSchema),
+  crossArtifactValidation: CrossArtifactValidationReportDtoSchema,
+  routedDiscoveries: z.array(RoutedArtifactDiscoveryDtoSchema),
+  inputDigest: Sha256DtoSchema,
+  planContentDigest: Sha256DtoSchema,
+  artifactsDigest: Sha256DtoSchema,
+  downstreamBundleDigest: Sha256DtoSchema,
+  createdAt: InstantDtoSchema,
+  createdBy: NonEmptyIdSchema,
+  approvedAt: InstantDtoSchema.optional(),
+  approvedBy: NonEmptyIdSchema.optional()
+});
+
+export const ConditionalArtifactPlanLiveReportDtoSchema = z.object({
+  exists: z.boolean(),
+  isApproved: z.boolean(),
+  isStale: z.boolean(),
+  staleReasons: z.array(z.string()),
+  validationFailureCount: z.number().int().nonnegative(),
+  conflictCount: z.number().int().nonnegative(),
+  unresolvedDiscoveryCount: z.number().int().nonnegative(),
+  externalDesignInvalidCount: z.number().int().nonnegative(),
+  readinessBlockerMessages: z.array(z.string())
+});
+
+export const HydratedConditionalArtifactContentDtoSchema = z.object({
+  artifactKind: ConditionalArtifactKindSchema,
+  projectionId: NonEmptyIdSchema,
+  content: z.string(),
+  contentHash: z.string(),
+  createdAt: InstantDtoSchema
+});
+
+export const CompileEpicConditionalArtifactsRequestDtoSchema = z.object({
+  forceRecompile: z.boolean().optional()
+});
+
+export const CompileEpicConditionalArtifactsResponseDtoSchema = z.object({
+  planRevision: EpicConditionalArtifactPlanRevisionDtoSchema,
+  liveReport: ConditionalArtifactPlanLiveReportDtoSchema,
+  reusedExisting: z.boolean(),
+  newDiscoveriesCount: z.number().int().nonnegative(),
+  hydratedArtifacts: z.array(HydratedConditionalArtifactContentDtoSchema)
+});
+
+export const ApplyArtifactApplicabilityOverrideRequestDtoSchema = z.object({
+  artifactKind: ConditionalArtifactKindSchema,
+  decision: z.enum(['include', 'skip']),
+  rationale: z.string().trim().min(1).max(2000)
+});
+
+export const ApplyArtifactApplicabilityOverrideResponseDtoSchema = z.object({
+  planRevision: EpicConditionalArtifactPlanRevisionDtoSchema,
+  liveReport: ConditionalArtifactPlanLiveReportDtoSchema,
+  hydratedArtifacts: z.array(HydratedConditionalArtifactContentDtoSchema)
+});
+
+export const GetEpicConditionalArtifactPlanResponseDtoSchema = z.object({
+  latestRevision: EpicConditionalArtifactPlanRevisionDtoSchema.optional(),
+  revisions: z.array(EpicConditionalArtifactPlanRevisionDtoSchema),
+  liveReport: ConditionalArtifactPlanLiveReportDtoSchema.optional(),
+  hydratedArtifacts: z.array(HydratedConditionalArtifactContentDtoSchema)
+});
+
+export const ApproveEpicConditionalArtifactPlanRequestDtoSchema = z.object({
+  rationale: z.string().trim().min(1).max(2000).optional()
+});
+
+export const ApproveEpicConditionalArtifactPlanResponseDtoSchema = z.object({
+  planRevision: EpicConditionalArtifactPlanRevisionDtoSchema,
+  liveReport: ConditionalArtifactPlanLiveReportDtoSchema,
+  candidate: EpicCompilationCandidateDtoSchema.optional()
+});
+
 export const EpicCompilationCandidateDetailResponseDtoSchema = z.object({
   candidate: EpicCompilationCandidateDtoSchema,
   job: BackgroundJobDtoSchema,
@@ -2211,5 +2508,7 @@ export const EpicCompilationCandidateDetailResponseDtoSchema = z.object({
   sharedSolutionDesignStaleness: SharedSolutionDesignStalenessReportDtoSchema.optional(),
   latestDesignBrief: EpicDesignBriefRevisionDtoSchema.optional(),
   latestVisualIntentContract: EpicVisualIntentContractRevisionDtoSchema.optional(),
-  visualIntentContractLiveReport: VisualIntentContractLiveReportDtoSchema.optional()
+  visualIntentContractLiveReport: VisualIntentContractLiveReportDtoSchema.optional(),
+  latestConditionalArtifactPlan: EpicConditionalArtifactPlanRevisionDtoSchema.optional(),
+  conditionalArtifactPlanLiveReport: ConditionalArtifactPlanLiveReportDtoSchema.optional()
 });

@@ -23,6 +23,7 @@ import type { IRequirementsRepository } from '../ports/persistence/IRequirements
 import {
   computeArchitectureFoundationReadinessState,
   computeArchitecturePolicyReadinessState,
+  computeConditionalArtifactPlanReadinessState,
   computeGreenfieldSeedReadinessState,
   computeSharedSolutionDesignReadinessState,
   computeVisualIntentContractReadinessState
@@ -30,6 +31,7 @@ import {
 import type { CompileEpicBehavioralSpecUseCase } from '../use-cases/epic-compilation/CompileEpicBehavioralSpecUseCase.js';
 import type { CompileEpicArchitectureFoundationUseCase } from '../use-cases/epic-compilation/CompileEpicArchitectureFoundationUseCase.js';
 import type { CompileEpicSharedSolutionDesignUseCase } from '../use-cases/epic-compilation/CompileEpicSharedSolutionDesignUseCase.js';
+import type { CompileEpicConditionalArtifactsUseCase } from '../use-cases/epic-compilation/CompileEpicConditionalArtifactsUseCase.js';
 import type { GenerateEpicDesignBriefUseCase } from '../use-cases/epic-compilation/GenerateEpicDesignBriefUseCase.js';
 import type { ReconcileEpicDesignUseCase } from '../use-cases/epic-compilation/ReconcileEpicDesignUseCase.js';
 import {
@@ -59,6 +61,7 @@ export interface EpicCompilationStagePipelineDeps {
   readonly compileEpicBehavioralSpecUseCase?: CompileEpicBehavioralSpecUseCase;
   readonly compileEpicArchitectureFoundationUseCase?: CompileEpicArchitectureFoundationUseCase;
   readonly compileEpicSharedSolutionDesignUseCase?: CompileEpicSharedSolutionDesignUseCase;
+  readonly compileEpicConditionalArtifactsUseCase?: CompileEpicConditionalArtifactsUseCase;
   readonly generateEpicDesignBriefUseCase?: GenerateEpicDesignBriefUseCase;
   readonly reconcileEpicDesignUseCase?: ReconcileEpicDesignUseCase;
   readonly getAuthorityBundleUseCase: GetAuthorityBundleUseCase;
@@ -1070,22 +1073,90 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       }
     }
 
-    if (baselineId && this.deps.projectBaselineUseCase) {
-      const existing = await this.deps.requirementsRepo.listProjectionRecords(baselineId, scope);
-      let sqlProj = existing.find((p) => p.artifactType === 'sql-schema');
-      if (!sqlProj) {
-        await context.reportProgress('Generating SQL schema projection');
-        const res = await this.deps.projectBaselineUseCase.project({
-          baselineId,
-          artifactType: 'sql-schema',
-          scope
-        });
-        sqlProj = (await this.deps.requirementsRepo.listProjectionRecords(baselineId, scope)).find(
-          (p) => p.id === res.projectionId
-        );
+    if (baselineId && this.deps.compileEpicConditionalArtifactsUseCase) {
+      await context.reportProgress('Compiling conditional validated artifacts');
+      const systemActor = createAuthenticatedActor({
+        id: 'system-epic-compiler',
+        name: 'System Epic Compiler',
+        actorType: 'system',
+        capabilities: ['product:manage']
+      });
+      const compiledPlan = await this.deps.compileEpicConditionalArtifactsUseCase.execute({
+        productId: candidate.productId,
+        initiativeId: candidate.initiativeId,
+        candidateId: candidate.id,
+        actor: systemActor
+      });
+      refs.push({
+        kind: 'epic-conditional-artifact-plan',
+        id: compiledPlan.planRevision.id,
+        digest: compiledPlan.planRevision.downstreamBundleDigest,
+        revision: compiledPlan.planRevision.revisionNumber
+      });
+      for (const entry of compiledPlan.planRevision.entries) {
+        if (entry.generatedArtifact?.projectionId) {
+          refs.push({
+            kind: 'projection',
+            id: entry.generatedArtifact.projectionId,
+            label: entry.artifactKind
+          });
+        }
       }
-      if (sqlProj) {
-        refs.push({ kind: 'projection', id: sqlProj.id, label: 'sql-schema' });
+
+      if (compiledPlan.planRevision.status === 'PENDING_DECISIONS') {
+        const now = nowInstant();
+        const waitingReason = `Conditional artifact validation requires founder decision resolution (${compiledPlan.liveReport.readinessBlockerMessages.join('; ')})`;
+        const outputDigest = sha256({
+          stageKey: stage.stageKey,
+          stageInputDigest,
+          planRevisionId: compiledPlan.planRevision.id,
+          status: compiledPlan.planRevision.status
+        });
+        await this.deps.epicCompilationRepo.commitStageOutputFenced({
+          stageOutputId: createEpicCompilationStageOutputId(`stage-out-${randomUUID()}`),
+          candidateId: candidate.id,
+          productId: candidate.productId,
+          initiativeId: candidate.initiativeId,
+          attemptId: context.attemptId,
+          stageKey: stage.stageKey as EpicCompilationStageKey,
+          stageOrder: stage.stageOrder,
+          stageInputDigest,
+          outputDigest,
+          status: 'waiting-for-decision',
+          resultRefs: refs,
+          summary: waitingReason,
+          now
+        });
+        const readiness = evaluateEpicCompilationReadiness({
+          inputManifest: candidate.inputManifest,
+          conditionalArtifactPlanState: {
+            exists: true,
+            isApproved: false,
+            isStale: compiledPlan.liveReport.isStale,
+            staleReasons: compiledPlan.liveReport.staleReasons,
+            validationFailureCount: compiledPlan.liveReport.validationFailureCount,
+            conflictCount: compiledPlan.liveReport.conflictCount,
+            unresolvedDiscoveryCount: compiledPlan.liveReport.unresolvedDiscoveryCount,
+            externalDesignInvalidCount: compiledPlan.liveReport.externalDesignInvalidCount,
+            readinessBlockerMessages: compiledPlan.liveReport.readinessBlockerMessages
+          },
+          evaluatedAt: now
+        });
+        await this.deps.epicCompilationRepo.transitionCandidateWaitingFenced({
+          candidateId: candidate.id,
+          productId: candidate.productId,
+          attemptId: context.attemptId,
+          lifecycleStatus: 'waiting-for-decision',
+          readiness,
+          now
+        });
+        return {
+          kind: 'waiting-for-decision',
+          waitingReason,
+          summary: waitingReason,
+          outputDigest,
+          resultRefs: refs
+        };
       }
     }
 
@@ -1404,6 +1475,12 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
         : {})
     });
 
+    const conditionalArtifactPlanState = await computeConditionalArtifactPlanReadinessState({
+      candidate: updatedCandidate,
+      epicCompilationRepo: this.deps.epicCompilationRepo,
+      requirementsRepo: this.deps.requirementsRepo
+    });
+
     const readiness = evaluateEpicCompilationReadiness({
       inputManifest: updatedCandidate.inputManifest,
       stages: updatedCandidate.stages,
@@ -1423,6 +1500,7 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       ...(greenfieldSeedState ? { greenfieldSeedState } : {}),
       ...(sharedSolutionDesignState ? { sharedSolutionDesignState } : {}),
       ...(visualIntentContractState ? { visualIntentContractState } : {}),
+      ...(conditionalArtifactPlanState ? { conditionalArtifactPlanState } : {}),
       evaluatedAt: now
     });
 
