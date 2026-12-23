@@ -142,7 +142,32 @@ import type {
   CompileEpicStorySetResponseDtoSchema,
   GetEpicStorySetResponseDtoSchema,
   ApproveEpicStorySetRequestDtoSchema,
-  ApproveEpicStorySetResponseDtoSchema
+  ApproveEpicStorySetResponseDtoSchema,
+  EpicReviewStatusSchema,
+  EpicReviewConvergenceStatusSchema,
+  EpicReviewFindingOriginSchema,
+  EpicReviewVisualEvidenceModeSchema,
+  EpicReviewFindingCategorySchema,
+  EpicReviewFindingSeveritySchema,
+  EpicReviewFindingMaterialitySchema,
+  EpicRemediationEligibilitySchema,
+  EpicReviewFindingStatusSchema,
+  EpicReviewEscalationStatusSchema,
+  EpicReviewEscalationDispositionSchema,
+  EpicReviewFindingEvidenceDtoSchema,
+  EpicReviewFindingDtoSchema,
+  EpicReviewAttemptDtoSchema,
+  EpicRemediationOperationDtoSchema,
+  EpicRemediationAttemptDtoSchema,
+  EpicReviewEscalationDtoSchema,
+  EpicReviewPinnedInputsDtoSchema,
+  EpicIndependentReviewDtoSchema,
+  IndependentReviewLiveReportDtoSchema,
+  RunIndependentEpicReviewRequestDtoSchema,
+  RunIndependentEpicReviewResponseDtoSchema,
+  GetIndependentEpicReviewResponseDtoSchema,
+  ResolveIndependentReviewEscalationRequestDtoSchema,
+  ResolveIndependentReviewEscalationResponseDtoSchema
 } from './schemas.js';
 
 export type EpicCompilationStageKeyDto = z.infer<typeof EpicCompilationStageKeySchema>;
@@ -419,3 +444,40 @@ export type CompileEpicStorySetResponseDto = z.infer<typeof CompileEpicStorySetR
 export type GetEpicStorySetResponseDto = z.infer<typeof GetEpicStorySetResponseDtoSchema>;
 export type ApproveEpicStorySetRequestDto = z.infer<typeof ApproveEpicStorySetRequestDtoSchema>;
 export type ApproveEpicStorySetResponseDto = z.infer<typeof ApproveEpicStorySetResponseDtoSchema>;
+export type EpicReviewStatusDto = z.infer<typeof EpicReviewStatusSchema>;
+export type EpicReviewConvergenceStatusDto = z.infer<typeof EpicReviewConvergenceStatusSchema>;
+export type EpicReviewFindingOriginDto = z.infer<typeof EpicReviewFindingOriginSchema>;
+export type EpicReviewVisualEvidenceModeDto = z.infer<typeof EpicReviewVisualEvidenceModeSchema>;
+export type EpicReviewFindingCategoryDto = z.infer<typeof EpicReviewFindingCategorySchema>;
+export type EpicReviewFindingSeverityDto = z.infer<typeof EpicReviewFindingSeveritySchema>;
+export type EpicReviewFindingMaterialityDto = z.infer<typeof EpicReviewFindingMaterialitySchema>;
+export type EpicRemediationEligibilityDto = z.infer<typeof EpicRemediationEligibilitySchema>;
+export type EpicReviewFindingStatusDto = z.infer<typeof EpicReviewFindingStatusSchema>;
+export type EpicReviewEscalationStatusDto = z.infer<typeof EpicReviewEscalationStatusSchema>;
+export type EpicReviewEscalationDispositionDto = z.infer<
+  typeof EpicReviewEscalationDispositionSchema
+>;
+export type EpicReviewFindingEvidenceDto = z.infer<typeof EpicReviewFindingEvidenceDtoSchema>;
+export type EpicReviewFindingDto = z.infer<typeof EpicReviewFindingDtoSchema>;
+export type EpicReviewAttemptDto = z.infer<typeof EpicReviewAttemptDtoSchema>;
+export type EpicRemediationOperationDto = z.infer<typeof EpicRemediationOperationDtoSchema>;
+export type EpicRemediationAttemptDto = z.infer<typeof EpicRemediationAttemptDtoSchema>;
+export type EpicReviewEscalationDto = z.infer<typeof EpicReviewEscalationDtoSchema>;
+export type EpicReviewPinnedInputsDto = z.infer<typeof EpicReviewPinnedInputsDtoSchema>;
+export type EpicIndependentReviewDto = z.infer<typeof EpicIndependentReviewDtoSchema>;
+export type IndependentReviewLiveReportDto = z.infer<typeof IndependentReviewLiveReportDtoSchema>;
+export type RunIndependentEpicReviewRequestDto = z.infer<
+  typeof RunIndependentEpicReviewRequestDtoSchema
+>;
+export type RunIndependentEpicReviewResponseDto = z.infer<
+  typeof RunIndependentEpicReviewResponseDtoSchema
+>;
+export type GetIndependentEpicReviewResponseDto = z.infer<
+  typeof GetIndependentEpicReviewResponseDtoSchema
+>;
+export type ResolveIndependentReviewEscalationRequestDto = z.infer<
+  typeof ResolveIndependentReviewEscalationRequestDtoSchema
+>;
+export type ResolveIndependentReviewEscalationResponseDto = z.infer<
+  typeof ResolveIndependentReviewEscalationResponseDtoSchema
+>;

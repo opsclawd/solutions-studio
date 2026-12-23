@@ -60,6 +60,21 @@ export type EpicStorySetId = string & {
 export type EpicStorySetRevisionId = string & {
   readonly __brand: 'EpicStorySetRevisionId';
 };
+export type EpicIndependentReviewId = string & {
+  readonly __brand: 'EpicIndependentReviewId';
+};
+export type EpicReviewAttemptId = string & {
+  readonly __brand: 'EpicReviewAttemptId';
+};
+export type EpicReviewFindingId = string & {
+  readonly __brand: 'EpicReviewFindingId';
+};
+export type EpicRemediationAttemptId = string & {
+  readonly __brand: 'EpicRemediationAttemptId';
+};
+export type EpicReviewEscalationId = string & {
+  readonly __brand: 'EpicReviewEscalationId';
+};
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -235,4 +250,47 @@ export function deriveEpicStorySetStoryId(
 export function deriveEpicStorySetProjectionId(storyId: StoryId | string): string {
   const validStoryId = assertValidEpicCompilationId(storyId, 'StoryId');
   return `PROJ-${validStoryId}`;
+}
+
+export function createEpicIndependentReviewId(value: string): EpicIndependentReviewId {
+  return assertValidEpicCompilationId(value, 'EpicIndependentReviewId') as EpicIndependentReviewId;
+}
+
+export function createEpicReviewAttemptId(value: string): EpicReviewAttemptId {
+  return assertValidEpicCompilationId(value, 'EpicReviewAttemptId') as EpicReviewAttemptId;
+}
+
+export function createEpicReviewFindingId(value: string): EpicReviewFindingId {
+  return assertValidEpicCompilationId(value, 'EpicReviewFindingId') as EpicReviewFindingId;
+}
+
+export function createEpicRemediationAttemptId(value: string): EpicRemediationAttemptId {
+  return assertValidEpicCompilationId(
+    value,
+    'EpicRemediationAttemptId'
+  ) as EpicRemediationAttemptId;
+}
+
+export function createEpicReviewEscalationId(value: string): EpicReviewEscalationId {
+  return assertValidEpicCompilationId(value, 'EpicReviewEscalationId') as EpicReviewEscalationId;
+}
+
+export function deriveEpicReviewFindingId(
+  reviewId: EpicIndependentReviewId | string,
+  fingerprint: string
+): EpicReviewFindingId {
+  const validReview = assertValidEpicCompilationId(reviewId, 'EpicIndependentReviewId');
+  const validFingerprint = assertValidEpicCompilationId(fingerprint, 'fingerprint');
+  const hash = sha256Hex(`epic-review-finding:${validReview}:${validFingerprint}`);
+  return createEpicReviewFindingId(`erf-${hash.slice(0, 24)}`);
+}
+
+export function deriveEpicReviewEscalationId(
+  reviewId: EpicIndependentReviewId | string,
+  findingFingerprint: string
+): EpicReviewEscalationId {
+  const validReview = assertValidEpicCompilationId(reviewId, 'EpicIndependentReviewId');
+  const validFingerprint = assertValidEpicCompilationId(findingFingerprint, 'findingFingerprint');
+  const hash = sha256Hex(`epic-review-escalation:${validReview}:${validFingerprint}`);
+  return createEpicReviewEscalationId(`ere-${hash.slice(0, 24)}`);
 }

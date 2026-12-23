@@ -62,7 +62,12 @@ export const EPIC_COMPILATION_BLOCKER_CODES = [
   'STORY_SET_STALE',
   'STORY_SET_PARTIAL_OR_INVALID',
   'STORY_SET_UNCOVERED_REQUIREMENTS',
-  'STORY_SET_OVERLAP_OR_OVERSIZED'
+  'STORY_SET_OVERLAP_OR_OVERSIZED',
+  'INDEPENDENT_REVIEW_MISSING',
+  'INDEPENDENT_REVIEW_STALE',
+  'INDEPENDENT_REVIEW_BLOCKERS_UNRESOLVED',
+  'INDEPENDENT_REVIEW_REMEDIATION_EXHAUSTED',
+  'INDEPENDENT_REVIEW_ESCALATED_DECISIONS'
 ] as const;
 export type EpicCompilationBlockerCode = (typeof EPIC_COMPILATION_BLOCKER_CODES)[number];
 
@@ -173,6 +178,17 @@ export interface EvaluateEpicCompilationReadinessInput {
     readonly isPartialOrInvalid?: boolean;
     readonly uncoveredCount?: number;
     readonly hasOverlapOrOversized?: boolean;
+    readonly readinessBlockerMessages?: readonly string[];
+  };
+  readonly independentReviewState?: {
+    readonly exists: boolean;
+    readonly isPassed: boolean;
+    readonly isStale: boolean;
+    readonly staleReasons?: readonly string[];
+    readonly openBlockingFindingsCount?: number;
+    readonly openEscalationsCount?: number;
+    readonly awaitingRerunEscalationsCount?: number;
+    readonly isRemediationExhausted?: boolean;
     readonly readinessBlockerMessages?: readonly string[];
   };
   readonly evaluatedAt: Instant;
@@ -781,6 +797,70 @@ export function evaluateEpicCompilationReadiness(
           Object.freeze({
             code: 'STORY_SET_NOT_APPROVED',
             message: 'Epic story set has not been approved and promoted'
+          })
+        );
+      }
+    }
+  }
+
+  // 15. Independent epic review & bounded remediation readiness
+  if (input.independentReviewState) {
+    const rev = input.independentReviewState;
+    if (!rev.exists) {
+      blockers.push(
+        Object.freeze({
+          code: 'INDEPENDENT_REVIEW_MISSING',
+          message: 'Independent whole-epic review has not been executed'
+        })
+      );
+    } else {
+      if (rev.isStale) {
+        blockers.push(
+          Object.freeze({
+            code: 'INDEPENDENT_REVIEW_STALE',
+            message:
+              rev.staleReasons && rev.staleReasons.length > 0
+                ? `Independent epic review is stale: ${rev.staleReasons.join('; ')}`
+                : 'Independent epic review is stale and requires a fresh review run'
+          })
+        );
+      }
+      if (rev.isRemediationExhausted) {
+        blockers.push(
+          Object.freeze({
+            code: 'INDEPENDENT_REVIEW_REMEDIATION_EXHAUSTED',
+            message:
+              'Bounded remediation attempts were exhausted without resolving all blocking findings'
+          })
+        );
+      }
+      if ((rev.openEscalationsCount ?? 0) > 0 || (rev.awaitingRerunEscalationsCount ?? 0) > 0) {
+        blockers.push(
+          Object.freeze({
+            code: 'INDEPENDENT_REVIEW_ESCALATED_DECISIONS',
+            message:
+              (rev.openEscalationsCount ?? 0) > 0
+                ? `Independent epic review has ${rev.openEscalationsCount} open founder escalation(s)`
+                : `Independent epic review has ${rev.awaitingRerunEscalationsCount} escalation(s) awaiting upstream fix and fresh rerun`
+          })
+        );
+      }
+      if (
+        (rev.openBlockingFindingsCount ?? 0) > 0 ||
+        (!rev.isPassed &&
+          !rev.isStale &&
+          !rev.isRemediationExhausted &&
+          (rev.openEscalationsCount ?? 0) === 0 &&
+          (rev.awaitingRerunEscalationsCount ?? 0) === 0)
+      ) {
+        const detail =
+          rev.readinessBlockerMessages && rev.readinessBlockerMessages.length > 0
+            ? `: ${rev.readinessBlockerMessages.join('; ')}`
+            : '';
+        blockers.push(
+          Object.freeze({
+            code: 'INDEPENDENT_REVIEW_BLOCKERS_UNRESOLVED',
+            message: `Independent epic review has unresolved blocking finding(s)${detail}`
           })
         );
       }

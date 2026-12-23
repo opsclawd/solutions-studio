@@ -159,6 +159,7 @@ export class RestoreService {
         DELETE FROM architecture_policy_exceptions;
         DELETE FROM architecture_policy_revisions;
         DELETE FROM product_architecture_policies;
+        DELETE FROM epic_independent_reviews;
         DELETE FROM epic_story_set_revisions;
         DELETE FROM epic_conditional_artifact_plan_revisions;
         DELETE FROM epic_visual_intent_contract_revisions;
@@ -2896,6 +2897,50 @@ export class RestoreService {
             row.decomposition_plan_digest,
             row.staged_stories_digest,
             row.story_set_content_digest,
+            row.created_at,
+            row.updated_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 55. epic_independent_reviews
+      const independentReviews = [...(await loadRows('epic_independent_reviews'))].sort(
+        (a, b) => Number(a.review_number) - Number(b.review_number)
+      );
+      for (const row of independentReviews) {
+        await tx.query(
+          `INSERT INTO epic_independent_reviews (
+             id, product_id, initiative_id, candidate_id, review_number, supersedes_review_id,
+             idempotency_key, story_set_id,
+             initial_story_set_revision_id, initial_review_input_digest,
+             final_story_set_revision_id, final_story_set_content_digest, final_review_input_digest,
+             status, convergence_status, review_content_digest,
+             created_at, updated_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8,
+             $9, $10,
+             $11, $12, $13,
+             $14, $15, $16,
+             $17, $18, $19::jsonb
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.review_number,
+            row.supersedes_review_id ?? null,
+            row.idempotency_key ?? null,
+            row.story_set_id,
+            row.initial_story_set_revision_id,
+            row.initial_review_input_digest,
+            row.final_story_set_revision_id,
+            row.final_story_set_content_digest,
+            row.final_review_input_digest,
+            row.status,
+            row.convergence_status,
+            row.review_content_digest,
             row.created_at,
             row.updated_at,
             jsonCol(row.payload_json)

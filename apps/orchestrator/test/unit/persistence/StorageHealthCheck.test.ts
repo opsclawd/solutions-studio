@@ -168,7 +168,7 @@ describe('Storage Health Checks and Health API Surface', () => {
       expect(['healthy', 'degraded']).toContain(readyBody.status);
       expect(readyBody.database?.status).toBe('healthy');
       expect(readyBody.database?.details?.dialect).toBe('postgresql');
-      expect(readyBody.database?.details?.currentMigration).toBe(32);
+      expect(readyBody.database?.details?.currentMigration).toBe(33);
       expect(readyBody.objectStore?.status).toBe('healthy');
     });
 

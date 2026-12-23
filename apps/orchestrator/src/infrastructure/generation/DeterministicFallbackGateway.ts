@@ -16,6 +16,8 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
   }
 
   async generate(request: GenerationRequest): Promise<GenerationResult> {
+    const isEpicIndependentReview = request.prompt.includes('EPIC_INDEPENDENT_REVIEW_V1');
+    const isEpicBoundedRemediation = request.prompt.includes('EPIC_BOUNDED_REMEDIATION_V1');
     const isEpicStorySetDecomposition = request.prompt.includes('EPIC_STORY_SET_DECOMPOSITION_V1');
     const isEpicBehavioralSpec = request.prompt.includes('EPIC_BEHAVIORAL_SPEC_COMPILATION_V1');
     const isFeatureInventoryExtraction = request.prompt.includes('FEATURE_INVENTORY_EXTRACTION_V1');
@@ -62,7 +64,11 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       request.prompt.toLowerCase().includes('state diagram');
 
     let text: string;
-    if (isEpicStorySetDecomposition) {
+    if (isEpicIndependentReview) {
+      text = JSON.stringify({ findings: [] });
+    } else if (isEpicBoundedRemediation) {
+      text = JSON.stringify({ repairs: [] });
+    } else if (isEpicStorySetDecomposition) {
       text = this.buildEpicStorySetDecompositionResponse(request.prompt);
     } else if (isEpicBehavioralSpec) {
       text = this.buildEpicBehavioralSpecResponse(request.prompt);

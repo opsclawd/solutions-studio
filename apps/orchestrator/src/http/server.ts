@@ -81,6 +81,9 @@ import type {
   ApproveEpicBehavioralSpecUseCase,
   ApproveEpicConditionalArtifactPlanUseCase,
   ApproveEpicStorySetUseCase,
+  RunIndependentEpicReviewUseCase,
+  GetIndependentEpicReviewUseCase,
+  ResolveIndependentReviewEscalationUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
   ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
@@ -477,6 +480,9 @@ export interface OrchestratorServerDependencies {
   readonly compileEpicStorySetUseCase?: CompileEpicStorySetUseCase;
   readonly getEpicStorySetUseCase?: GetEpicStorySetUseCase;
   readonly approveEpicStorySetUseCase?: ApproveEpicStorySetUseCase;
+  readonly runIndependentEpicReviewUseCase?: RunIndependentEpicReviewUseCase;
+  readonly getIndependentEpicReviewUseCase?: GetIndependentEpicReviewUseCase;
+  readonly resolveIndependentReviewEscalationUseCase?: ResolveIndependentReviewEscalationUseCase;
   readonly listArchitecturePolicyProfilesUseCase?: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase?: ListArchitecturePoliciesUseCase;
   readonly getArchitecturePolicyUseCase?: GetArchitecturePolicyUseCase;
@@ -1411,6 +1417,18 @@ export function buildServer(
         : {}),
       ...(deps.approveEpicStorySetUseCase
         ? { approveEpicStorySetUseCase: deps.approveEpicStorySetUseCase }
+        : {}),
+      ...(deps.runIndependentEpicReviewUseCase
+        ? { runIndependentEpicReviewUseCase: deps.runIndependentEpicReviewUseCase }
+        : {}),
+      ...(deps.getIndependentEpicReviewUseCase
+        ? { getIndependentEpicReviewUseCase: deps.getIndependentEpicReviewUseCase }
+        : {}),
+      ...(deps.resolveIndependentReviewEscalationUseCase
+        ? {
+            resolveIndependentReviewEscalationUseCase:
+              deps.resolveIndependentReviewEscalationUseCase
+          }
         : {})
     });
   }

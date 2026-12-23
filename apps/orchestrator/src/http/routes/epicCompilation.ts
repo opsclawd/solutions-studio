@@ -5,6 +5,8 @@ import {
   createEpicConditionalArtifactPlanRevisionId,
   createEpicDesignBriefRevisionId,
   createEpicStorySetRevisionId,
+  createEpicIndependentReviewId,
+  createEpicReviewEscalationId,
   createEpicVisualIntentContractRevisionId,
   createInitiativeId,
   createProductId,
@@ -23,6 +25,8 @@ import {
   CompileEpicBehavioralSpecRequestDtoSchema,
   CompileEpicConditionalArtifactsRequestDtoSchema,
   CompileEpicStorySetRequestDtoSchema,
+  RunIndependentEpicReviewRequestDtoSchema,
+  ResolveIndependentReviewEscalationRequestDtoSchema,
   CompileEpicSharedSolutionDesignRequestDtoSchema,
   GenerateDesignBriefRequestDtoSchema,
   ReconcileEpicDesignRequestDtoSchema,
@@ -40,6 +44,9 @@ import type {
   ApproveEpicBehavioralSpecUseCase,
   ApproveEpicConditionalArtifactPlanUseCase,
   ApproveEpicStorySetUseCase,
+  RunIndependentEpicReviewUseCase,
+  GetIndependentEpicReviewUseCase,
+  ResolveIndependentReviewEscalationUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
   ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
@@ -99,6 +106,9 @@ export interface EpicCompilationRoutesOptions {
   readonly compileEpicStorySetUseCase?: CompileEpicStorySetUseCase;
   readonly getEpicStorySetUseCase?: GetEpicStorySetUseCase;
   readonly approveEpicStorySetUseCase?: ApproveEpicStorySetUseCase;
+  readonly runIndependentEpicReviewUseCase?: RunIndependentEpicReviewUseCase;
+  readonly getIndependentEpicReviewUseCase?: GetIndependentEpicReviewUseCase;
+  readonly resolveIndependentReviewEscalationUseCase?: ResolveIndependentReviewEscalationUseCase;
 }
 
 const InitiativeParamsSchema = z.object({
@@ -117,6 +127,14 @@ const BehavioralSpecRevisionParamsSchema = z.object({
   initiativeId: z.string().min(1),
   candidateId: z.string().min(1),
   revisionId: z.string().min(1)
+});
+
+const EscalationParamsSchema = z.object({
+  productId: z.string().trim().min(1),
+  initiativeId: z.string().trim().min(1),
+  candidateId: z.string().trim().min(1),
+  reviewId: z.string().trim().min(1),
+  escalationId: z.string().trim().min(1)
 });
 
 function assertHeaderProductMatchesPath(request: FastifyRequest, productId: string): void {
@@ -911,6 +929,73 @@ export async function epicCompilationRoutes(
           revisionId: createEpicStorySetRevisionId(revisionId),
           expectedStorySetContentDigest: body.expectedStorySetContentDigest,
           ...(body.rationale ? { rationale: body.rationale } : {}),
+          actor: request.actor!
+        });
+      }
+    );
+  }
+
+  if (options.runIndependentEpicReviewUseCase) {
+    const runReview = options.runIndependentEpicReviewUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/independent-review/run',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = RunIndependentEpicReviewRequestDtoSchema.parse(request.body ?? {});
+        return runReview.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!,
+          ...(body.forceRerun !== undefined ? { forceRerun: body.forceRerun } : {}),
+          ...(body.maxRemediationAttempts !== undefined
+            ? { maxRemediationAttempts: body.maxRemediationAttempts }
+            : {}),
+          ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {})
+        });
+      }
+    );
+  }
+
+  if (options.getIndependentEpicReviewUseCase) {
+    const getReview = options.getIndependentEpicReviewUseCase;
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/independent-review',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        return getReview.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!
+        });
+      }
+    );
+  }
+
+  if (options.resolveIndependentReviewEscalationUseCase) {
+    const resolveEscalation = options.resolveIndependentReviewEscalationUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/independent-review/:reviewId/escalations/:escalationId/resolve',
+      async (request) => {
+        const { productId, initiativeId, candidateId, reviewId, escalationId } =
+          EscalationParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, productId);
+        const body = ResolveIndependentReviewEscalationRequestDtoSchema.parse(request.body ?? {});
+        return resolveEscalation.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          reviewId: createEpicIndependentReviewId(reviewId),
+          escalationId: createEpicReviewEscalationId(escalationId),
+          disposition: body.disposition,
+          rationale: body.rationale,
           actor: request.actor!
         });
       }

@@ -57,7 +57,19 @@ import {
   STORY_SET_PROMOTION_STATUSES,
   STORY_SLICE_KINDS,
   STORY_SET_SLICING_STRATEGIES,
-  STAGED_STORY_STATUSES
+  STAGED_STORY_STATUSES,
+  EPIC_REVIEW_STATUSES,
+  EPIC_REVIEW_CONVERGENCE_STATUSES,
+  EPIC_REVIEW_FINDING_ORIGINS,
+  EPIC_REVIEW_VISUAL_EVIDENCE_MODES,
+  EPIC_REVIEW_FINDING_CATEGORIES,
+  EPIC_REVIEW_FINDING_SEVERITIES,
+  EPIC_REVIEW_FINDING_MATERIALITIES,
+  EPIC_REMEDIATION_ELIGIBILITIES,
+  EPIC_REVIEW_FINDING_STATUSES,
+  EPIC_REVIEW_ESCALATION_STATUSES,
+  EPIC_REVIEW_ESCALATION_DISPOSITIONS,
+  MAX_EPIC_REMEDIATION_ATTEMPTS_HARD_CAP
 } from '@solutions-studio/domain';
 import {
   BackgroundJobAttemptDtoSchema,
@@ -2768,5 +2780,223 @@ export const EpicCompilationCandidateDetailResponseDtoSchema = z.object({
   latestConditionalArtifactPlan: EpicConditionalArtifactPlanRevisionDtoSchema.optional(),
   conditionalArtifactPlanLiveReport: ConditionalArtifactPlanLiveReportDtoSchema.optional(),
   latestStorySet: EpicStorySetRevisionDtoSchema.optional(),
-  storySetLiveReport: StorySetLiveReportDtoSchema.optional()
+  storySetLiveReport: StorySetLiveReportDtoSchema.optional(),
+  latestIndependentReview: z.lazy(() => EpicIndependentReviewDtoSchema).optional(),
+  independentReviewLiveReport: z.lazy(() => IndependentReviewLiveReportDtoSchema).optional()
+});
+
+export const EpicReviewStatusSchema = z.enum(EPIC_REVIEW_STATUSES);
+export const EpicReviewConvergenceStatusSchema = z.enum(EPIC_REVIEW_CONVERGENCE_STATUSES);
+export const EpicReviewFindingOriginSchema = z.enum(EPIC_REVIEW_FINDING_ORIGINS);
+export const EpicReviewVisualEvidenceModeSchema = z.enum(EPIC_REVIEW_VISUAL_EVIDENCE_MODES);
+export const EpicReviewFindingCategorySchema = z.enum(EPIC_REVIEW_FINDING_CATEGORIES);
+export const EpicReviewFindingSeveritySchema = z.enum(EPIC_REVIEW_FINDING_SEVERITIES);
+export const EpicReviewFindingMaterialitySchema = z.enum(EPIC_REVIEW_FINDING_MATERIALITIES);
+export const EpicRemediationEligibilitySchema = z.enum(EPIC_REMEDIATION_ELIGIBILITIES);
+export const EpicReviewFindingStatusSchema = z.enum(EPIC_REVIEW_FINDING_STATUSES);
+export const EpicReviewEscalationStatusSchema = z.enum(EPIC_REVIEW_ESCALATION_STATUSES);
+export const EpicReviewEscalationDispositionSchema = z.enum(EPIC_REVIEW_ESCALATION_DISPOSITIONS);
+
+export const EpicReviewFindingEvidenceDtoSchema = z.object({
+  artifactKind: NonEmptyIdSchema,
+  artifactId: NonEmptyIdSchema,
+  fieldPath: NonEmptyIdSchema.optional(),
+  excerpt: z.string(),
+  visualInspectionRecordId: NonEmptyIdSchema.optional(),
+  confirmedObservationId: NonEmptyIdSchema.optional(),
+  designAssetContentHash: NonEmptyIdSchema.optional()
+});
+
+export const EpicReviewFindingDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  fingerprint: Sha256DtoSchema,
+  category: EpicReviewFindingCategorySchema,
+  origin: EpicReviewFindingOriginSchema,
+  visualEvidenceMode: EpicReviewVisualEvidenceModeSchema,
+  ruleCode: NonEmptyIdSchema,
+  severity: EpicReviewFindingSeveritySchema,
+  materiality: EpicReviewFindingMaterialitySchema,
+  remediationEligibility: EpicRemediationEligibilitySchema,
+  status: EpicReviewFindingStatusSchema,
+  title: z.string().trim().min(1),
+  description: z.string().trim().min(1),
+  evidence: z.array(EpicReviewFindingEvidenceDtoSchema),
+  targetStoryIds: z.array(NonEmptyIdSchema),
+  targetSliceKeys: z.array(NonEmptyIdSchema),
+  targetRequirementRevisionIds: z.array(NonEmptyIdSchema),
+  targetScreenIds: z.array(NonEmptyIdSchema),
+  targetPolicyRuleKeys: z.array(NonEmptyIdSchema),
+  recommendedAction: z.string().trim().min(1),
+  firstDetectedAttemptNumber: z.number().int().positive(),
+  lastDetectedAttemptNumber: z.number().int().positive(),
+  occurrenceCount: z.number().int().positive()
+});
+
+export const EpicReviewAttemptDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  attemptNumber: z.number().int().positive(),
+  storySetRevisionId: NonEmptyIdSchema,
+  storySetContentDigest: Sha256DtoSchema,
+  freshInvocationMarker: NonEmptyIdSchema,
+  generatorVerdictExcluded: z.literal(true),
+  provider: z.string().trim().min(1).optional(),
+  model: z.string().trim().min(1).optional(),
+  deterministicFindingCount: z.number().int().nonnegative(),
+  semanticFindingCount: z.number().int().nonnegative(),
+  openBlockingCount: z.number().int().nonnegative(),
+  findingFingerprints: z.array(Sha256DtoSchema),
+  executedAt: InstantDtoSchema
+});
+
+export const EpicRemediationOperationDtoSchema = z.object({
+  operationKind: z.enum([
+    'add-foundation-prerequisite',
+    'populate-design-ref',
+    'add-boundary-ac',
+    'strip-scope-creep',
+    'repair-story-ac',
+    'other-in-scope-repair'
+  ]),
+  targetSliceKey: NonEmptyIdSchema,
+  targetStoryId: NonEmptyIdSchema,
+  description: z.string().trim().min(1),
+  findingFingerprints: z.array(Sha256DtoSchema)
+});
+
+export const EpicRemediationAttemptDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  attemptNumber: z.number().int().positive(),
+  sourceStorySetRevisionId: NonEmptyIdSchema,
+  targetStorySetRevisionId: NonEmptyIdSchema,
+  targetedFindingFingerprints: z.array(Sha256DtoSchema),
+  operations: z.array(EpicRemediationOperationDtoSchema),
+  authorityGuardPassed: z.literal(true),
+  provider: z.string().trim().min(1).optional(),
+  model: z.string().trim().min(1).optional(),
+  executedAt: InstantDtoSchema
+});
+
+export const EpicReviewEscalationDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  reason: z.enum([
+    'material-conflict',
+    'nonconvergent-repeated-findings',
+    'remediation-exhausted',
+    'founder-decision-required'
+  ]),
+  summary: z.string().trim().min(1),
+  linkedFindingIds: z.array(NonEmptyIdSchema),
+  linkedFindingFingerprints: z.array(Sha256DtoSchema),
+  waivableByFounderDecision: z.boolean(),
+  status: EpicReviewEscalationStatusSchema,
+  disposition: EpicReviewEscalationDispositionSchema.optional(),
+  resolvedBy: NonEmptyIdSchema.optional(),
+  resolvedAt: InstantDtoSchema.optional(),
+  resolutionRationale: z.string().trim().min(1).optional()
+});
+
+export const EpicReviewPinnedInputsDtoSchema = z.object({
+  approvedBaselineId: NonEmptyIdSchema,
+  approvedBaselineDigest: Sha256DtoSchema,
+  inScopeRequirementRevisionIds: z.array(NonEmptyIdSchema),
+  behavioralSpecRevisionId: NonEmptyIdSchema.optional(),
+  behavioralSpecDigest: Sha256DtoSchema.optional(),
+  architecturePolicyRevisionId: NonEmptyIdSchema.optional(),
+  architecturePolicyDigest: Sha256DtoSchema.optional(),
+  effectivePolicyDigest: Sha256DtoSchema.optional(),
+  architectureFoundationRevisionId: NonEmptyIdSchema.optional(),
+  architectureFoundationDigest: Sha256DtoSchema.optional(),
+  sharedSolutionDesignRevisionId: NonEmptyIdSchema.optional(),
+  sharedSolutionDesignDigest: Sha256DtoSchema.optional(),
+  visualIntentContractRevisionId: NonEmptyIdSchema.optional(),
+  visualIntentContractDigest: Sha256DtoSchema.optional(),
+  conditionalArtifactPlanRevisionId: NonEmptyIdSchema.optional(),
+  conditionalArtifactPlanDigest: Sha256DtoSchema.optional(),
+  designBranchMode: EpicDesignBranchModeSchema,
+  designRequired: z.boolean(),
+  repositorySnapshotId: NonEmptyIdSchema.optional(),
+  repositoryCommitSha: NonEmptyIdSchema.optional()
+});
+
+export const EpicIndependentReviewDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  scope: z.object({
+    productId: NonEmptyIdSchema,
+    initiativeId: NonEmptyIdSchema
+  }),
+  reviewNumber: z.number().int().positive(),
+  supersedesReviewId: NonEmptyIdSchema.optional(),
+  idempotencyKey: NonEmptyIdSchema.optional(),
+  storySetId: NonEmptyIdSchema,
+  initialStorySetRevisionId: NonEmptyIdSchema,
+  initialStorySetContentDigest: Sha256DtoSchema,
+  initialReviewInputDigest: Sha256DtoSchema,
+  finalStorySetRevisionId: NonEmptyIdSchema,
+  finalStorySetContentDigest: Sha256DtoSchema,
+  finalReviewInputDigest: Sha256DtoSchema,
+  remediatedStorySetRevisionIds: z.array(NonEmptyIdSchema),
+  pinnedInputs: EpicReviewPinnedInputsDtoSchema,
+  pinnedVisualInspectionRecordIds: z.array(NonEmptyIdSchema),
+  pinnedConfirmedObservationIds: z.array(NonEmptyIdSchema),
+  maxRemediationAttempts: z.number().int().min(0).max(MAX_EPIC_REMEDIATION_ATTEMPTS_HARD_CAP),
+  status: EpicReviewStatusSchema,
+  convergenceStatus: EpicReviewConvergenceStatusSchema,
+  reviewAttempts: z.array(EpicReviewAttemptDtoSchema),
+  findings: z.array(EpicReviewFindingDtoSchema),
+  remediationAttempts: z.array(EpicRemediationAttemptDtoSchema),
+  escalations: z.array(EpicReviewEscalationDtoSchema),
+  reviewContentDigest: Sha256DtoSchema,
+  createdBy: NonEmptyIdSchema,
+  createdAt: InstantDtoSchema,
+  updatedAt: InstantDtoSchema
+});
+
+export const IndependentReviewLiveReportDtoSchema = z.object({
+  exists: z.boolean(),
+  isPassed: z.boolean(),
+  isStale: z.boolean(),
+  staleReasons: z.array(z.string()),
+  openBlockingFindingsCount: z.number().int().nonnegative(),
+  openEscalationsCount: z.number().int().nonnegative(),
+  awaitingRerunEscalationsCount: z.number().int().nonnegative(),
+  isRemediationExhausted: z.boolean(),
+  blockerMessages: z.array(z.string())
+});
+
+export const RunIndependentEpicReviewRequestDtoSchema = z.object({
+  forceRerun: z.boolean().optional(),
+  maxRemediationAttempts: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_EPIC_REMEDIATION_ATTEMPTS_HARD_CAP)
+    .optional(),
+  idempotencyKey: NonEmptyIdSchema.optional()
+});
+
+export const RunIndependentEpicReviewResponseDtoSchema = z.object({
+  review: EpicIndependentReviewDtoSchema,
+  liveReport: IndependentReviewLiveReportDtoSchema,
+  reusedExisting: z.boolean(),
+  latestStorySet: EpicStorySetRevisionDtoSchema.optional()
+});
+
+export const GetIndependentEpicReviewResponseDtoSchema = z.object({
+  latestReview: EpicIndependentReviewDtoSchema.optional(),
+  reviews: z.array(EpicIndependentReviewDtoSchema),
+  liveReport: IndependentReviewLiveReportDtoSchema.optional()
+});
+
+export const ResolveIndependentReviewEscalationRequestDtoSchema = z.object({
+  disposition: EpicReviewEscalationDispositionSchema,
+  rationale: z.string().trim().min(1).max(2000)
+});
+
+export const ResolveIndependentReviewEscalationResponseDtoSchema = z.object({
+  review: EpicIndependentReviewDtoSchema,
+  liveReport: IndependentReviewLiveReportDtoSchema,
+  candidate: EpicCompilationCandidateDtoSchema.optional()
 });

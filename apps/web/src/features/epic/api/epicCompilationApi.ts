@@ -48,7 +48,12 @@ import type {
   CompileEpicStorySetResponseDto,
   GetEpicStorySetResponseDto,
   ApproveEpicStorySetRequestDto,
-  ApproveEpicStorySetResponseDto
+  ApproveEpicStorySetResponseDto,
+  RunIndependentEpicReviewRequestDto,
+  RunIndependentEpicReviewResponseDto,
+  GetIndependentEpicReviewResponseDto,
+  ResolveIndependentReviewEscalationRequestDto,
+  ResolveIndependentReviewEscalationResponseDto
 } from '@solutions-studio/contracts';
 import { apiClient } from '../../review/api/client';
 
@@ -542,6 +547,54 @@ export async function approveEpicStorySet(
 ): Promise<ApproveEpicStorySetResponseDto> {
   return apiClient<ApproveEpicStorySetResponseDto>(
     `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/story-set/revisions/${encodeURIComponent(revisionId)}/approve`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function getIndependentEpicReview(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<GetIndependentEpicReviewResponseDto> {
+  return apiClient<GetIndependentEpicReviewResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/independent-review`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function runIndependentEpicReview(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: RunIndependentEpicReviewRequestDto = {}
+): Promise<RunIndependentEpicReviewResponseDto> {
+  return apiClient<RunIndependentEpicReviewResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/independent-review/run`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function resolveIndependentReviewEscalation(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  reviewId: string,
+  escalationId: string,
+  input: ResolveIndependentReviewEscalationRequestDto
+): Promise<ResolveIndependentReviewEscalationResponseDto> {
+  return apiClient<ResolveIndependentReviewEscalationResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/independent-review/${encodeURIComponent(reviewId)}/escalations/${encodeURIComponent(escalationId)}/resolve`,
     {
       method: 'POST',
       body: JSON.stringify(input),

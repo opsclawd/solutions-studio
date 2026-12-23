@@ -39,6 +39,7 @@ import {
 } from './resolveVisualIntentContractLiveState.js';
 import { resolveConditionalArtifactPlanLiveState } from './resolveConditionalArtifactPlanLiveState.js';
 import { resolveStorySetLiveState } from './resolveStorySetLiveState.js';
+import { resolveIndependentReviewLiveState } from './resolveIndependentReviewLiveState.js';
 import { UnknownDesignArtifactRevisionError } from '../product/DesignArtifactErrors.js';
 import { UnknownRepositoryError } from '../product/RepositoryErrors.js';
 import { UnknownRequirementsBaselineError } from '../ReconciliationErrors.js';
@@ -771,6 +772,18 @@ export async function evaluateLiveCandidateReadiness(input: {
       })
     : undefined;
 
+  const independentReviewState =
+    input.epicCompilationRepo && storySetState?.exists
+      ? await computeIndependentReviewReadinessState({
+          candidate,
+          epicCompilationRepo: input.epicCompilationRepo,
+          requirementsRepo,
+          ...(input.architecturePolicyRepo
+            ? { architecturePolicyRepo: input.architecturePolicyRepo }
+            : {})
+        })
+      : undefined;
+
   return evaluateEpicCompilationReadiness({
     inputManifest: manifest,
     stages: candidate.stages,
@@ -787,8 +800,51 @@ export async function evaluateLiveCandidateReadiness(input: {
     ...(visualIntentContractState ? { visualIntentContractState } : {}),
     ...(conditionalArtifactPlanState ? { conditionalArtifactPlanState } : {}),
     ...(storySetState ? { storySetState } : {}),
+    ...(independentReviewState ? { independentReviewState } : {}),
     evaluatedAt: input.now
   });
+}
+
+export async function computeIndependentReviewReadinessState(input: {
+  readonly candidate: EpicCompilationCandidate;
+  readonly epicCompilationRepo: IEpicCompilationRepository;
+  readonly requirementsRepo: IRequirementsRepository;
+  readonly architecturePolicyRepo?: IArchitecturePolicyRepository;
+}): Promise<{
+  readonly exists: boolean;
+  readonly isPassed: boolean;
+  readonly isStale: boolean;
+  readonly staleReasons?: readonly string[];
+  readonly openBlockingFindingsCount?: number;
+  readonly openEscalationsCount?: number;
+  readonly awaitingRerunEscalationsCount?: number;
+  readonly isRemediationExhausted?: boolean;
+  readonly readinessBlockerMessages?: readonly string[];
+}> {
+  const latestReview = await input.epicCompilationRepo.getLatestIndependentReview(
+    input.candidate.id,
+    input.candidate.productId
+  );
+  const liveState = await resolveIndependentReviewLiveState({
+    candidate: input.candidate,
+    ...(latestReview ? { review: latestReview } : {}),
+    requirementsRepo: input.requirementsRepo,
+    epicCompilationRepo: input.epicCompilationRepo,
+    ...(input.architecturePolicyRepo
+      ? { architecturePolicyRepo: input.architecturePolicyRepo }
+      : {})
+  });
+  return {
+    exists: liveState.readiness.exists,
+    isPassed: liveState.readiness.isPassed,
+    isStale: liveState.readiness.isStale,
+    staleReasons: liveState.readiness.staleReasons,
+    openBlockingFindingsCount: liveState.readiness.openBlockingFindingsCount,
+    openEscalationsCount: liveState.readiness.openEscalationsCount,
+    awaitingRerunEscalationsCount: liveState.readiness.awaitingRerunEscalationsCount,
+    isRemediationExhausted: liveState.readiness.isRemediationExhausted,
+    readinessBlockerMessages: liveState.readiness.blockerMessages
+  };
 }
 
 export async function computeStorySetReadinessState(input: {

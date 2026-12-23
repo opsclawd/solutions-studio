@@ -297,3 +297,36 @@ export class EpicStorySetPromotionError extends DomainError {
     super(message);
   }
 }
+
+export class EpicIndependentReviewNotFoundError extends DomainError {
+  constructor(
+    public readonly identifier: string,
+    public readonly productId?: string
+  ) {
+    super(
+      `Epic independent review '${identifier}' not found` +
+        (productId ? ` in product '${productId}'` : '')
+    );
+  }
+}
+
+export class EpicIndependentReviewValidationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class EpicRemediationAuthorityViolationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class EpicRemediationBoundExceededError extends DomainError {
+  constructor(
+    public readonly maxAttempts: number,
+    public readonly attemptedCount: number
+  ) {
+    super(`Bounded remediation exceeded maximum attempts (${attemptedCount} > ${maxAttempts})`);
+  }
+}
