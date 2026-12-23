@@ -278,6 +278,23 @@ describe('Epic behavioral specification integration (#140)', () => {
     });
     expect(foundationApproveRes.statusCode).toBe(200);
 
+    // Compile and approve shared solution design so greenfield candidate reaches planning-only
+    const designCompileRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${started.candidate.id}/shared-solution-design/compile`,
+      headers: FOUNDER_HEADERS,
+      payload: {}
+    });
+    expect(designCompileRes.statusCode).toBe(200);
+    const compiledDesign = designCompileRes.json();
+    const designApproveRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${started.candidate.id}/shared-solution-design/revisions/${compiledDesign.designRevision.id}/approve`,
+      headers: FOUNDER_HEADERS,
+      payload: { rationale: 'Approved greenfield shared solution design' }
+    });
+    expect(designApproveRes.statusCode).toBe(200);
+
     // Run compilation worker to complete all stages for the greenfield candidate
     await backgroundJobWorker.runOnce();
 

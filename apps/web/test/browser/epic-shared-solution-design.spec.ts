@@ -8,34 +8,71 @@ test.describe('Epic Shared Solution Design & Contracts Workspace (#141)', () => 
     const productId = 'PROD-FIXTURE';
     const initiativeId = 'INIT-FIXTURE';
 
-    // Approve baseline product architecture policy on the seeded fixture product
-    const createPolicyRes = await page.request.post(
+    // Ensure baseline product architecture policy exists and is approved on the seeded fixture product
+    const listPoliciesRes = await page.request.get(
       `http://127.0.0.1:4000/api/products/${productId}/architecture-policies`,
-      {
-        headers: {
-          'content-type': 'application/json',
-          'x-product-id': productId
-        },
-        data: {
-          slug: `ssd-policy-${suffix}`,
-          name: `SSD Policy ${suffix}`,
-          profileKind: 'clean-architecture-pragmatic-ddd-modular-monolith'
+      { headers: { 'x-product-id': productId } }
+    );
+    expect(listPoliciesRes.status()).toBe(200);
+    const existingPolicies = (await listPoliciesRes.json()).policies ?? [];
+    const activePolicy = existingPolicies.find(
+      (p: { lifecycleState: string }) => p.lifecycleState === 'ACTIVE'
+    );
+    if (!activePolicy) {
+      const createPolicyRes = await page.request.post(
+        `http://127.0.0.1:4000/api/products/${productId}/architecture-policies`,
+        {
+          headers: {
+            'content-type': 'application/json',
+            'x-product-id': productId
+          },
+          data: {
+            slug: `ssd-policy-${suffix}`,
+            name: `SSD Policy ${suffix}`,
+            profileKind: 'clean-architecture-pragmatic-ddd-modular-monolith'
+          }
+        }
+      );
+      expect(createPolicyRes.status()).toBe(201);
+      const createdPolicy = await createPolicyRes.json();
+      const approvePolicyRes = await page.request.post(
+        `http://127.0.0.1:4000/api/products/${productId}/architecture-policies/${createdPolicy.policy.id}/revisions/${createdPolicy.revision.id}/approve`,
+        {
+          headers: {
+            'content-type': 'application/json',
+            'x-product-id': productId
+          },
+          data: { rationale: 'Approved baseline policy for shared solution design browser test' }
+        }
+      );
+      expect(approvePolicyRes.status()).toBe(200);
+    }
+
+    // Cancel any prior in-progress candidate on INIT-FIXTURE so Start Compilation does not 409
+    const listCandidatesRes = await page.request.get(
+      `http://127.0.0.1:4000/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates`,
+      { headers: { 'x-product-id': productId } }
+    );
+    if (listCandidatesRes.ok()) {
+      const candidates = (await listCandidatesRes.json()).candidates ?? [];
+      for (const c of candidates) {
+        if (
+          c.lifecycleStatus === 'queued' ||
+          c.lifecycleStatus === 'running' ||
+          c.lifecycleStatus === 'waiting-for-decision' ||
+          c.lifecycleStatus === 'waiting-for-design' ||
+          c.lifecycleStatus === 'waiting-for-bootstrap-evidence'
+        ) {
+          await page.request.post(
+            `http://127.0.0.1:4000/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${c.id}/cancel`,
+            {
+              headers: { 'content-type': 'application/json', 'x-product-id': productId },
+              data: { reason: 'Reset fixture before shared solution design browser test' }
+            }
+          );
         }
       }
-    );
-    expect(createPolicyRes.status()).toBe(201);
-    const createdPolicy = await createPolicyRes.json();
-    const approvePolicyRes = await page.request.post(
-      `http://127.0.0.1:4000/api/products/${productId}/architecture-policies/${createdPolicy.policy.id}/revisions/${createdPolicy.revision.id}/approve`,
-      {
-        headers: {
-          'content-type': 'application/json',
-          'x-product-id': productId
-        },
-        data: { rationale: 'Approved baseline policy for shared solution design browser test' }
-      }
-    );
-    expect(approvePolicyRes.status()).toBe(200);
+    }
 
     await page.goto(`/epic?productId=${productId}&initiativeId=${initiativeId}`);
     await page.getByLabel('Target Mode').selectOption('greenfield-planning-only');
