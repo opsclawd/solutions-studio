@@ -16,6 +16,8 @@ import {
   type EpicCompilationCandidate,
   type EpicCompilationStageKey,
   type EpicConditionalArtifactPlanRevision,
+  type EpicStorySetReadinessResult,
+  type EpicStorySetRevision,
   type EpicDesignBriefRevision,
   type EpicSharedSolutionDesignRevision,
   type EpicVisualIntentContractRevision,
@@ -46,6 +48,7 @@ import {
 } from './resolveSharedSolutionDesignLiveState.js';
 import { resolveVisualIntentContractLiveState } from './resolveVisualIntentContractLiveState.js';
 import { resolveConditionalArtifactPlanLiveState } from './resolveConditionalArtifactPlanLiveState.js';
+import { resolveStorySetLiveState } from './resolveStorySetLiveState.js';
 import { evaluateLiveCandidateReadiness } from './resolveEpicCompilationInputs.js';
 
 export interface EpicCompilationCandidateDetail {
@@ -86,6 +89,8 @@ export interface EpicCompilationCandidateDetail {
     readonly externalDesignInvalidCount: number;
     readonly readinessBlockerMessages: readonly string[];
   };
+  readonly latestStorySet?: EpicStorySetRevision;
+  readonly storySetLiveReport?: EpicStorySetReadinessResult;
 }
 
 export class GetEpicCompilationCandidateUseCase {
@@ -239,11 +244,12 @@ export class GetEpicCompilationCandidateUseCase {
       }
     }
 
-    const [latestDesignBrief, latestVisualContract, latestConditionalArtifactPlan] =
+    const [latestDesignBrief, latestVisualContract, latestConditionalArtifactPlan, latestStorySet] =
       await Promise.all([
         this.epicCompilationRepo.getLatestDesignBriefRevision(candidate.id, productId),
         this.epicCompilationRepo.getLatestVisualIntentContractRevision(candidate.id, productId),
-        this.epicCompilationRepo.getLatestConditionalArtifactPlanRevision(candidate.id, productId)
+        this.epicCompilationRepo.getLatestConditionalArtifactPlanRevision(candidate.id, productId),
+        this.epicCompilationRepo.getLatestStorySetRevision(candidate.id, productId)
       ]);
     let displayedLatestVisualContract = latestVisualContract;
     let visualIntentContractLiveReport: EpicCompilationCandidateDetail['visualIntentContractLiveReport'];
@@ -303,6 +309,31 @@ export class GetEpicCompilationCandidateUseCase {
       };
     }
 
+    let displayedLatestStorySet = latestStorySet;
+    let storySetLiveReport: EpicStorySetReadinessResult | undefined;
+    if (latestStorySet) {
+      const sState = await resolveStorySetLiveState({
+        candidate,
+        storySet: latestStorySet,
+        requirementsRepo: this.requirementsRepo,
+        epicCompilationRepo: this.epicCompilationRepo,
+        ...(this.architecturePolicyRepo
+          ? { architecturePolicyRepo: this.architecturePolicyRepo }
+          : {})
+      });
+      if (sState.staleness.isStale && latestStorySet.status !== 'SUPERSEDED') {
+        displayedLatestStorySet = Object.freeze({
+          ...latestStorySet,
+          status: 'STALE' as const,
+          staleReasons:
+            latestStorySet.staleReasons.length > 0
+              ? latestStorySet.staleReasons
+              : sState.staleness.staleReasons
+        });
+      }
+      storySetLiveReport = sState.readiness;
+    }
+
     const invalidatedStages = candidate.stages
       .filter((s) => s.status === 'invalidated')
       .map((s) => s.stageKey);
@@ -355,7 +386,9 @@ export class GetEpicCompilationCandidateUseCase {
       ...(displayedLatestConditionalArtifactPlan
         ? { latestConditionalArtifactPlan: displayedLatestConditionalArtifactPlan }
         : {}),
-      ...(conditionalArtifactPlanLiveReport ? { conditionalArtifactPlanLiveReport } : {})
+      ...(conditionalArtifactPlanLiveReport ? { conditionalArtifactPlanLiveReport } : {}),
+      ...(displayedLatestStorySet ? { latestStorySet: displayedLatestStorySet } : {}),
+      ...(storySetLiveReport ? { storySetLiveReport } : {})
     };
   }
 }

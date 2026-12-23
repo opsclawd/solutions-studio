@@ -91,6 +91,11 @@ import {
   EpicConditionalArtifactPlanValidationError,
   EpicConditionalArtifactPlanApprovalBlockedError,
   EpicConditionalArtifactPlanAuthorityViolationError,
+  EpicStorySetNotFoundError,
+  EpicStorySetValidationError,
+  EpicStorySetApprovalBlockedError,
+  EpicStorySetAuthorityViolationError,
+  EpicStorySetPromotionError,
   VisualInspectionConsentRequiredError,
   VisualInspectionUnsupportedProviderError,
   VisualInspectionBoundsExceededError,
@@ -2406,6 +2411,47 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 403,
       body: { code: 'EPIC_CONDITIONAL_ARTIFACT_PLAN_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicStorySetNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_STORY_SET_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicStorySetValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_STORY_SET_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicStorySetApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_STORY_SET_APPROVAL_BLOCKED',
+        message: error.message,
+        details: {
+          storySetRevisionId: error.storySetRevisionId,
+          reasons: error.reasons
+        }
+      }
+    };
+  }
+  if (error instanceof EpicStorySetAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_STORY_SET_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicStorySetPromotionError) {
+    return {
+      statusCode: 500,
+      body: { code: 'EPIC_STORY_SET_PROMOTION_ERROR', message: error.message }
     };
   }
   if (error instanceof VisualInspectionConsentRequiredError) {

@@ -32,3 +32,7 @@ export * from './CompileEpicConditionalArtifactsUseCase.js';
 export * from './ApplyArtifactApplicabilityOverrideUseCase.js';
 export * from './GetEpicConditionalArtifactPlanUseCase.js';
 export * from './ApproveEpicConditionalArtifactPlanUseCase.js';
+export * from './resolveStorySetLiveState.js';
+export * from './CompileEpicStorySetUseCase.js';
+export * from './GetEpicStorySetUseCase.js';
+export * from './ApproveEpicStorySetUseCase.js';

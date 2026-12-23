@@ -4,6 +4,7 @@ import {
   createEpicCompilationCandidateId,
   createEpicConditionalArtifactPlanRevisionId,
   createEpicDesignBriefRevisionId,
+  createEpicStorySetRevisionId,
   createEpicVisualIntentContractRevisionId,
   createInitiativeId,
   createProductId,
@@ -14,12 +15,14 @@ import {
   ApproveEpicArchitectureFoundationRequestDtoSchema,
   ApproveEpicBehavioralSpecRequestDtoSchema,
   ApproveEpicConditionalArtifactPlanRequestDtoSchema,
+  ApproveEpicStorySetRequestDtoSchema,
   ApproveEpicSharedSolutionDesignRequestDtoSchema,
   ApproveEpicVisualIntentContractRequestDtoSchema,
   CancelEpicCompilationRequestDtoSchema,
   CompileEpicArchitectureFoundationRequestDtoSchema,
   CompileEpicBehavioralSpecRequestDtoSchema,
   CompileEpicConditionalArtifactsRequestDtoSchema,
+  CompileEpicStorySetRequestDtoSchema,
   CompileEpicSharedSolutionDesignRequestDtoSchema,
   GenerateDesignBriefRequestDtoSchema,
   ReconcileEpicDesignRequestDtoSchema,
@@ -36,12 +39,14 @@ import type {
   ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
   ApproveEpicConditionalArtifactPlanUseCase,
+  ApproveEpicStorySetUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
   ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
   CompileEpicArchitectureFoundationUseCase,
   CompileEpicBehavioralSpecUseCase,
   CompileEpicConditionalArtifactsUseCase,
+  CompileEpicStorySetUseCase,
   CompileEpicSharedSolutionDesignUseCase,
   ExportEpicArchitectureFoundationMarkdownUseCase,
   ExportEpicDesignBriefMarkdownUseCase,
@@ -50,6 +55,7 @@ import type {
   GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
   GetEpicConditionalArtifactPlanUseCase,
+  GetEpicStorySetUseCase,
   GetEpicDesignBriefUseCase,
   GetEpicSharedSolutionDesignUseCase,
   GetEpicVisualIntentContractUseCase,
@@ -90,6 +96,9 @@ export interface EpicCompilationRoutesOptions {
   readonly getEpicConditionalArtifactPlanUseCase?: GetEpicConditionalArtifactPlanUseCase;
   readonly applyArtifactApplicabilityOverrideUseCase?: ApplyArtifactApplicabilityOverrideUseCase;
   readonly approveEpicConditionalArtifactPlanUseCase?: ApproveEpicConditionalArtifactPlanUseCase;
+  readonly compileEpicStorySetUseCase?: CompileEpicStorySetUseCase;
+  readonly getEpicStorySetUseCase?: GetEpicStorySetUseCase;
+  readonly approveEpicStorySetUseCase?: ApproveEpicStorySetUseCase;
 }
 
 const InitiativeParamsSchema = z.object({
@@ -826,6 +835,82 @@ export async function epicCompilationRoutes(
           initiativeId: createInitiativeId(initiativeId),
           candidateId: createEpicCompilationCandidateId(candidateId),
           revisionId: createEpicConditionalArtifactPlanRevisionId(revisionId),
+          actor: request.actor!
+        });
+      }
+    );
+  }
+
+  if (options.compileEpicStorySetUseCase) {
+    const compileStorySet = options.compileEpicStorySetUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/story-set/compile',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = CompileEpicStorySetRequestDtoSchema.parse(request.body ?? {});
+        return compileStorySet.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!,
+          ...(body.forceRecompile !== undefined ? { forceRecompile: body.forceRecompile } : {})
+        });
+      }
+    );
+  }
+
+  if (options.getEpicStorySetUseCase) {
+    const getStorySet = options.getEpicStorySetUseCase;
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/story-set',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        return getStorySet.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId)
+        });
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/story-set/revisions/:revisionId',
+      async (request) => {
+        const { productId, initiativeId, candidateId, revisionId } =
+          BehavioralSpecRevisionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, productId);
+        return getStorySet.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          revisionId: createEpicStorySetRevisionId(revisionId)
+        });
+      }
+    );
+  }
+
+  if (options.approveEpicStorySetUseCase) {
+    const approveStorySet = options.approveEpicStorySetUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/story-set/revisions/:revisionId/approve',
+      async (request) => {
+        const { productId, initiativeId, candidateId, revisionId } =
+          BehavioralSpecRevisionParamsSchema.parse(request.params);
+        assertHeaderProductMatchesPath(request, productId);
+        const body = ApproveEpicStorySetRequestDtoSchema.parse(request.body ?? {});
+        return approveStorySet.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          revisionId: createEpicStorySetRevisionId(revisionId),
+          expectedStorySetContentDigest: body.expectedStorySetContentDigest,
+          ...(body.rationale ? { rationale: body.rationale } : {}),
           actor: request.actor!
         });
       }

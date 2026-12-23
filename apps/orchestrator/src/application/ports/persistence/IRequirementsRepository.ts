@@ -250,6 +250,27 @@ export interface StoryRecord {
   readonly scope?: InitiativeScope;
 }
 
+export interface PromoteStorySetAtomicItem {
+  readonly story: StoryRecord;
+  readonly projection: ProjectionRecord;
+  readonly mode: 'create' | 'update' | 'noop';
+  readonly expectedStoryVersion?: number;
+  readonly expectedProjectionVersion?: number;
+}
+
+export interface PromoteStorySetAtomicInput {
+  readonly baselineId: RequirementsBaselineId;
+  readonly scope?: InitiativeScope;
+  readonly items: readonly PromoteStorySetAtomicItem[];
+}
+
+export interface PromoteStorySetAtomicResult {
+  readonly promotedStoryIds: readonly StoryId[];
+  readonly createdCount: number;
+  readonly updatedCount: number;
+  readonly noopCount: number;
+}
+
 export interface ScopedBinaryObjectRecord {
   readonly id: string;
   readonly productId: ProductId;
@@ -540,6 +561,7 @@ export interface IRequirementsRepository {
     projection: ProjectionRecord,
     options?: { expectedStoryVersion?: number; expectedProjectionVersion?: number }
   ): Promise<void>;
+  promoteStorySetAtomic(params: PromoteStorySetAtomicInput): Promise<PromoteStorySetAtomicResult>;
   getStory(id: StoryId, scope?: InitiativeScope): Promise<StoryRecord | undefined>;
   listStories(
     baselineId?: RequirementsBaselineId,

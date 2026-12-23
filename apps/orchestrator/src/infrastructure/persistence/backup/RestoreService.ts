@@ -159,6 +159,7 @@ export class RestoreService {
         DELETE FROM architecture_policy_exceptions;
         DELETE FROM architecture_policy_revisions;
         DELETE FROM product_architecture_policies;
+        DELETE FROM epic_story_set_revisions;
         DELETE FROM epic_conditional_artifact_plan_revisions;
         DELETE FROM epic_visual_intent_contract_revisions;
         DELETE FROM epic_visual_inspection_records;
@@ -2833,6 +2834,44 @@ export class RestoreService {
             row.downstream_bundle_digest,
             row.created_by,
             row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 54. epic_story_set_revisions
+      const storySetRevisions = [...(await loadRows('epic_story_set_revisions'))].sort(
+        (a, b) => Number(a.revision_number) - Number(b.revision_number)
+      );
+      for (const row of storySetRevisions) {
+        await tx.query(
+          `INSERT INTO epic_story_set_revisions (
+             id, story_set_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, authority_classification, promotion_status,
+             story_set_input_digest, decomposition_plan_digest, staged_stories_digest,
+             story_set_content_digest, created_at, updated_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13,
+             $14, $15, $16, $17::jsonb
+           );`,
+          [
+            row.id,
+            row.story_set_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.authority_classification,
+            row.promotion_status,
+            row.story_set_input_digest,
+            row.decomposition_plan_digest,
+            row.staged_stories_digest,
+            row.story_set_content_digest,
+            row.created_at,
+            row.updated_at,
             jsonCol(row.payload_json)
           ]
         );

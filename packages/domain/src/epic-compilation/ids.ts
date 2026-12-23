@@ -1,6 +1,6 @@
 import { DomainError, EmptyIdentifierError } from '../requirements/errors.js';
-import type { EngineeringDecisionId } from '../requirements/ids.js';
-import { createEngineeringDecisionId } from '../requirements/ids.js';
+import type { EngineeringDecisionId, StoryId } from '../requirements/ids.js';
+import { createEngineeringDecisionId, createStoryId } from '../requirements/ids.js';
 import { sha256Hex } from '../roadmap/sha256.js';
 
 export type EpicCompilationCandidateId = string & {
@@ -53,6 +53,12 @@ export type EpicConditionalArtifactPlanId = string & {
 };
 export type EpicConditionalArtifactPlanRevisionId = string & {
   readonly __brand: 'EpicConditionalArtifactPlanRevisionId';
+};
+export type EpicStorySetId = string & {
+  readonly __brand: 'EpicStorySetId';
+};
+export type EpicStorySetRevisionId = string & {
+  readonly __brand: 'EpicStorySetRevisionId';
 };
 
 // eslint-disable-next-line no-control-regex
@@ -198,4 +204,35 @@ export function deriveSharedSolutionDesignEngineeringDecisionId(
   const validKey = assertValidEpicCompilationId(decisionKey, 'decisionKey');
   const hash = sha256Hex(`shared-solution-design-decision:${validCandidate}:${validKey}`);
   return createEngineeringDecisionId(`ssd-eng-${hash.slice(0, 24)}`);
+}
+
+export function createEpicStorySetId(value: string): EpicStorySetId {
+  return assertValidEpicCompilationId(value, 'EpicStorySetId') as EpicStorySetId;
+}
+
+export function createEpicStorySetRevisionId(value: string): EpicStorySetRevisionId {
+  return assertValidEpicCompilationId(value, 'EpicStorySetRevisionId') as EpicStorySetRevisionId;
+}
+
+export function deriveEpicStorySetId(
+  candidateId: EpicCompilationCandidateId | string
+): EpicStorySetId {
+  const validCandidate = assertValidEpicCompilationId(candidateId, 'EpicCompilationCandidateId');
+  const hash = sha256Hex(`epic-story-set:${validCandidate}`);
+  return createEpicStorySetId(`ess-${hash.slice(0, 24)}`);
+}
+
+export function deriveEpicStorySetStoryId(
+  candidateId: EpicCompilationCandidateId | string,
+  sliceKey: string
+): StoryId {
+  const validCandidate = assertValidEpicCompilationId(candidateId, 'EpicCompilationCandidateId');
+  const validSliceKey = assertValidEpicCompilationId(sliceKey, 'sliceKey');
+  const hash = sha256Hex(`epic-story-set-story:${validCandidate}:${validSliceKey}`);
+  return createStoryId(`STORY-${hash.slice(0, 16).toUpperCase()}`);
+}
+
+export function deriveEpicStorySetProjectionId(storyId: StoryId | string): string {
+  const validStoryId = assertValidEpicCompilationId(storyId, 'StoryId');
+  return `PROJ-${validStoryId}`;
 }

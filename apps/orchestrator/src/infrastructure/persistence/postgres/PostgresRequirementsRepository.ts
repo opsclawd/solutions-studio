@@ -202,6 +202,8 @@ import {
   type RequirementReconciliationRecord,
   type ProjectionRecord,
   type StoryRecord,
+  type PromoteStorySetAtomicInput,
+  type PromoteStorySetAtomicResult,
   type ScopedBinaryObjectRecord,
   type SaveScopedBinaryObjectInput,
   type LegacyMigrationCounts
@@ -5455,6 +5457,205 @@ export class PostgresRequirementsRepository
         );
       }
     });
+  }
+
+  async promoteStorySetAtomic(
+    params: PromoteStorySetAtomicInput
+  ): Promise<PromoteStorySetAtomicResult> {
+    assertSafeIdentifier(params.baselineId, 'baselineId');
+    const effectiveScope = resolveEffectiveInitiativeScope(params.scope);
+
+    return this.withBaselineLock(
+      params.baselineId,
+      async () => {
+        const promotedStoryIds: StoryId[] = [];
+        const pendingBlobs: { readonly blobKey: string; readonly content: string }[] = [];
+        let createdCount = 0;
+        let updatedCount = 0;
+        let noopCount = 0;
+
+        await this.activeDb.transaction(async (tx) => {
+          for (const item of params.items) {
+            const { story, projection, mode } = item;
+            assertSafeIdentifier(story.id, 'storyId');
+            assertSafeIdentifier(story.baselineId, 'baselineId');
+            assertSafeIdentifier(projection.id, 'projectionId');
+            assertSafeIdentifier(projection.baselineId, 'baselineId');
+
+            const storyScope = resolveEffectiveInitiativeScope(story.scope ?? params.scope);
+            const projScope = resolveEffectiveInitiativeScope(projection.scope ?? params.scope);
+            if (
+              storyScope.productId !== effectiveScope.productId ||
+              storyScope.initiativeId !== effectiveScope.initiativeId ||
+              projScope.productId !== effectiveScope.productId ||
+              projScope.initiativeId !== effectiveScope.initiativeId
+            ) {
+              throw new CrossScopeOwnershipError(
+                `Story '${story.id}' or projection '${projection.id}' scope does not match promotion scope`
+              );
+            }
+
+            promotedStoryIds.push(story.id);
+            if (mode === 'noop') {
+              noopCount++;
+              continue;
+            }
+
+            const blobKey = `projections/${projection.id}.artifact`;
+            pendingBlobs.push({ blobKey, content: projection.content });
+
+            if (mode === 'create') {
+              await tx.query(
+                `INSERT INTO projections (
+                   id, baseline_id, requirement_revision_ids, policy_constraint_revision_ids,
+                   engineering_decision_ids, artifact_type, content, payload_ref, metadata,
+                   created_at, version, product_id, initiative_id
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11, $12);`,
+                [
+                  projection.id,
+                  projection.baselineId,
+                  JSON.stringify(projection.requirementRevisionIds),
+                  projection.policyConstraintRevisionIds
+                    ? JSON.stringify(projection.policyConstraintRevisionIds)
+                    : null,
+                  projection.engineeringDecisionIds
+                    ? JSON.stringify(projection.engineeringDecisionIds)
+                    : null,
+                  projection.artifactType,
+                  projection.content,
+                  blobKey,
+                  JSON.stringify(projection.metadata),
+                  projection.createdAt,
+                  projScope.productId,
+                  projScope.initiativeId
+                ]
+              );
+              await tx.query(
+                `INSERT INTO stories (
+                   id, baseline_id, projection_id, title, narrative, requirement_revision_ids,
+                   policy_constraint_revision_ids, scenarios, acceptance_criteria, gherkin_text,
+                   metadata, created_at, dependencies, version, product_id, initiative_id
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $15);`,
+                [
+                  story.id,
+                  story.baselineId,
+                  story.projectionId,
+                  story.title,
+                  JSON.stringify(story.narrative),
+                  JSON.stringify(story.requirementRevisionIds),
+                  story.policyConstraintRevisionIds
+                    ? JSON.stringify(story.policyConstraintRevisionIds)
+                    : null,
+                  JSON.stringify(story.scenarios),
+                  JSON.stringify(story.acceptanceCriteria),
+                  story.gherkinText,
+                  JSON.stringify(story.metadata),
+                  story.createdAt,
+                  story.dependencies ? JSON.stringify(story.dependencies) : null,
+                  storyScope.productId,
+                  storyScope.initiativeId
+                ]
+              );
+              createdCount++;
+            } else {
+              const expProjVer = item.expectedProjectionVersion ?? projection.version;
+              const projQuery =
+                expProjVer !== undefined
+                  ? `UPDATE projections
+                     SET baseline_id = $1, requirement_revision_ids = $2, policy_constraint_revision_ids = $3,
+                         engineering_decision_ids = $4, artifact_type = $5, content = $6, payload_ref = $7,
+                         metadata = $8, version = version + 1
+                     WHERE id = $9 AND product_id = $10 AND initiative_id = $11 AND version = $12;`
+                  : `UPDATE projections
+                     SET baseline_id = $1, requirement_revision_ids = $2, policy_constraint_revision_ids = $3,
+                         engineering_decision_ids = $4, artifact_type = $5, content = $6, payload_ref = $7,
+                         metadata = $8, version = version + 1
+                     WHERE id = $9 AND product_id = $10 AND initiative_id = $11;`;
+              const projParams: unknown[] = [
+                projection.baselineId,
+                JSON.stringify(projection.requirementRevisionIds),
+                projection.policyConstraintRevisionIds
+                  ? JSON.stringify(projection.policyConstraintRevisionIds)
+                  : null,
+                projection.engineeringDecisionIds
+                  ? JSON.stringify(projection.engineeringDecisionIds)
+                  : null,
+                projection.artifactType,
+                projection.content,
+                blobKey,
+                JSON.stringify(projection.metadata),
+                projection.id,
+                projScope.productId,
+                projScope.initiativeId
+              ];
+              if (expProjVer !== undefined) projParams.push(expProjVer);
+              const projRes = await tx.query(projQuery, projParams);
+              if (projRes.rowCount === 0) {
+                throw new OptimisticConcurrencyConflictError(
+                  `Concurrency conflict updating projection '${projection.id}' during atomic promotion`
+                );
+              }
+
+              const expStoryVer = item.expectedStoryVersion ?? story.version;
+              const storyQuery =
+                expStoryVer !== undefined
+                  ? `UPDATE stories
+                     SET baseline_id = $1, projection_id = $2, title = $3, narrative = $4,
+                         requirement_revision_ids = $5, policy_constraint_revision_ids = $6,
+                         scenarios = $7, acceptance_criteria = $8, gherkin_text = $9,
+                         metadata = $10, dependencies = $11, version = version + 1, updated_at = NOW()
+                     WHERE id = $12 AND product_id = $13 AND initiative_id = $14 AND version = $15;`
+                  : `UPDATE stories
+                     SET baseline_id = $1, projection_id = $2, title = $3, narrative = $4,
+                         requirement_revision_ids = $5, policy_constraint_revision_ids = $6,
+                         scenarios = $7, acceptance_criteria = $8, gherkin_text = $9,
+                         metadata = $10, dependencies = $11, version = version + 1, updated_at = NOW()
+                     WHERE id = $12 AND product_id = $13 AND initiative_id = $14;`;
+              const storyParams: unknown[] = [
+                story.baselineId,
+                story.projectionId,
+                story.title,
+                JSON.stringify(story.narrative),
+                JSON.stringify(story.requirementRevisionIds),
+                story.policyConstraintRevisionIds
+                  ? JSON.stringify(story.policyConstraintRevisionIds)
+                  : null,
+                JSON.stringify(story.scenarios),
+                JSON.stringify(story.acceptanceCriteria),
+                story.gherkinText,
+                JSON.stringify(story.metadata),
+                story.dependencies ? JSON.stringify(story.dependencies) : null,
+                story.id,
+                storyScope.productId,
+                storyScope.initiativeId
+              ];
+              if (expStoryVer !== undefined) storyParams.push(expStoryVer);
+              const storyRes = await tx.query(storyQuery, storyParams);
+              if (storyRes.rowCount === 0) {
+                throw new OptimisticConcurrencyConflictError(
+                  `Concurrency conflict updating story '${story.id}' during atomic promotion`
+                );
+              }
+              updatedCount++;
+            }
+          }
+        });
+
+        for (const blob of pendingBlobs) {
+          await this.objectStore.putObject(blob.blobKey, blob.content, {
+            contentType: 'text/plain'
+          });
+        }
+
+        return {
+          promotedStoryIds,
+          createdCount,
+          updatedCount,
+          noopCount
+        };
+      },
+      params.scope
+    );
   }
 
   async getStory(

@@ -38,6 +38,7 @@ import {
   resolveVisualIntentContractLiveState
 } from './resolveVisualIntentContractLiveState.js';
 import { resolveConditionalArtifactPlanLiveState } from './resolveConditionalArtifactPlanLiveState.js';
+import { resolveStorySetLiveState } from './resolveStorySetLiveState.js';
 import { UnknownDesignArtifactRevisionError } from '../product/DesignArtifactErrors.js';
 import { UnknownRepositoryError } from '../product/RepositoryErrors.js';
 import { UnknownRequirementsBaselineError } from '../ReconciliationErrors.js';
@@ -759,6 +760,17 @@ export async function evaluateLiveCandidateReadiness(input: {
       })
     : undefined;
 
+  const storySetState = input.epicCompilationRepo
+    ? await computeStorySetReadinessState({
+        candidate,
+        epicCompilationRepo: input.epicCompilationRepo,
+        requirementsRepo,
+        ...(input.architecturePolicyRepo
+          ? { architecturePolicyRepo: input.architecturePolicyRepo }
+          : {})
+      })
+    : undefined;
+
   return evaluateEpicCompilationReadiness({
     inputManifest: manifest,
     stages: candidate.stages,
@@ -774,8 +786,57 @@ export async function evaluateLiveCandidateReadiness(input: {
     ...(sharedSolutionDesignState ? { sharedSolutionDesignState } : {}),
     ...(visualIntentContractState ? { visualIntentContractState } : {}),
     ...(conditionalArtifactPlanState ? { conditionalArtifactPlanState } : {}),
+    ...(storySetState ? { storySetState } : {}),
     evaluatedAt: input.now
   });
+}
+
+export async function computeStorySetReadinessState(input: {
+  readonly candidate: EpicCompilationCandidate;
+  readonly epicCompilationRepo: IEpicCompilationRepository;
+  readonly requirementsRepo: IRequirementsRepository;
+  readonly architecturePolicyRepo?: IArchitecturePolicyRepository;
+}): Promise<
+  | {
+      readonly exists: boolean;
+      readonly isApproved: boolean;
+      readonly isStale: boolean;
+      readonly staleReasons?: readonly string[];
+      readonly isPartialOrInvalid?: boolean;
+      readonly uncoveredCount?: number;
+      readonly hasOverlapOrOversized?: boolean;
+      readonly readinessBlockerMessages?: readonly string[];
+    }
+  | undefined
+> {
+  const latest = await input.epicCompilationRepo.getLatestStorySetRevision(
+    input.candidate.id,
+    input.candidate.productId
+  );
+  if (!latest) {
+    return undefined;
+  }
+
+  const liveState = await resolveStorySetLiveState({
+    candidate: input.candidate,
+    storySet: latest,
+    requirementsRepo: input.requirementsRepo,
+    epicCompilationRepo: input.epicCompilationRepo,
+    ...(input.architecturePolicyRepo
+      ? { architecturePolicyRepo: input.architecturePolicyRepo }
+      : {})
+  });
+
+  return {
+    exists: true,
+    isApproved: liveState.readiness.isApproved && !liveState.staleness.isStale,
+    isStale: liveState.staleness.isStale,
+    staleReasons: liveState.staleness.staleReasons,
+    isPartialOrInvalid: liveState.readiness.isPartialOrInvalid,
+    uncoveredCount: liveState.readiness.uncoveredCount,
+    hasOverlapOrOversized: liveState.readiness.hasOverlapOrOversized,
+    readinessBlockerMessages: liveState.readiness.blockerMessages
+  };
 }
 
 export async function computeConditionalArtifactPlanReadinessState(input: {

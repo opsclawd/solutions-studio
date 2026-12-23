@@ -79,12 +79,14 @@ import type {
   ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
   ApproveEpicConditionalArtifactPlanUseCase,
+  ApproveEpicStorySetUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
   ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
   CompileEpicArchitectureFoundationUseCase,
   CompileEpicBehavioralSpecUseCase,
   CompileEpicConditionalArtifactsUseCase,
+  CompileEpicStorySetUseCase,
   CompileEpicSharedSolutionDesignUseCase,
   ExportEpicArchitectureFoundationMarkdownUseCase,
   ExportEpicDesignBriefMarkdownUseCase,
@@ -93,6 +95,7 @@ import type {
   GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
   GetEpicConditionalArtifactPlanUseCase,
+  GetEpicStorySetUseCase,
   GetEpicDesignBriefUseCase,
   GetEpicSharedSolutionDesignUseCase,
   GetEpicVisualIntentContractUseCase,
@@ -469,6 +472,9 @@ export interface OrchestratorServerDependencies {
   readonly getEpicConditionalArtifactPlanUseCase?: GetEpicConditionalArtifactPlanUseCase;
   readonly applyArtifactApplicabilityOverrideUseCase?: ApplyArtifactApplicabilityOverrideUseCase;
   readonly approveEpicConditionalArtifactPlanUseCase?: ApproveEpicConditionalArtifactPlanUseCase;
+  readonly compileEpicStorySetUseCase?: CompileEpicStorySetUseCase;
+  readonly getEpicStorySetUseCase?: GetEpicStorySetUseCase;
+  readonly approveEpicStorySetUseCase?: ApproveEpicStorySetUseCase;
   readonly listArchitecturePolicyProfilesUseCase?: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase?: ListArchitecturePoliciesUseCase;
   readonly getArchitecturePolicyUseCase?: GetArchitecturePolicyUseCase;
@@ -1393,6 +1399,15 @@ export function buildServer(
             approveEpicConditionalArtifactPlanUseCase:
               deps.approveEpicConditionalArtifactPlanUseCase
           }
+        : {}),
+      ...(deps.compileEpicStorySetUseCase
+        ? { compileEpicStorySetUseCase: deps.compileEpicStorySetUseCase }
+        : {}),
+      ...(deps.getEpicStorySetUseCase
+        ? { getEpicStorySetUseCase: deps.getEpicStorySetUseCase }
+        : {}),
+      ...(deps.approveEpicStorySetUseCase
+        ? { approveEpicStorySetUseCase: deps.approveEpicStorySetUseCase }
         : {})
     });
   }

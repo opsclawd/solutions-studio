@@ -16,6 +16,9 @@ import {
   EpicVisualIntentContractNotFoundError,
   EpicConditionalArtifactPlanApprovalBlockedError,
   EpicConditionalArtifactPlanNotFoundError,
+  EpicStorySetApprovalBlockedError,
+  EpicStorySetNotFoundError,
+  EpicStorySetValidationError,
   IdempotencyConflictError,
   InvalidJobStateTransitionError,
   isActiveEpicCompilationLifecycleStatus,
@@ -43,6 +46,8 @@ import {
   type EpicVisualIntentContractRevisionId,
   type EpicConditionalArtifactPlanRevision,
   type EpicConditionalArtifactPlanRevisionId,
+  type EpicStorySetRevision,
+  type EpicStorySetRevisionId,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -1921,6 +1926,239 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
         [
           input.updatedRevision.status,
           input.updatedRevision.authorityClassification,
+          JSON.stringify(input.updatedRevision),
+          input.revisionId,
+          input.productId
+        ]
+      );
+      return input.updatedRevision;
+    });
+  }
+
+  async createStorySetRevision(revision: EpicStorySetRevision): Promise<EpicStorySetRevision> {
+    return this.db.transaction(async (client) => {
+      if (revision.supersedesRevisionId) {
+        const prevRes = await client.query<PayloadRow>(
+          `SELECT payload_json FROM epic_story_set_revisions
+           WHERE id = $1 AND product_id = $2
+           FOR UPDATE`,
+          [revision.supersedesRevisionId, revision.productId]
+        );
+        if (prevRes.rows.length > 0) {
+          const prev = parsePayload<EpicStorySetRevision>(prevRes.rows[0].payload_json);
+          if (prev.status !== 'APPROVED') {
+            const superseded: EpicStorySetRevision = Object.freeze({
+              ...prev,
+              status: 'SUPERSEDED',
+              authorityClassification: 'superseded-story-set',
+              supersededByRevisionId: revision.id
+            });
+            await client.query(
+              `UPDATE epic_story_set_revisions
+               SET status = $1, authority_classification = $2, payload_json = $3::jsonb
+               WHERE id = $4 AND product_id = $5`,
+              [
+                superseded.status,
+                superseded.authorityClassification,
+                JSON.stringify(superseded),
+                superseded.id,
+                superseded.productId
+              ]
+            );
+          }
+        }
+      }
+
+      await client.query(
+        `INSERT INTO epic_story_set_revisions (
+           id, story_set_id, product_id, initiative_id, candidate_id, revision_number,
+           supersedes_revision_id, status, authority_classification, promotion_status,
+           story_set_input_digest, decomposition_plan_digest, staged_stories_digest,
+           story_set_content_digest, created_at, updated_at, payload_json
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10,
+           $11, $12, $13,
+           $14, $15, $16, $17::jsonb
+         )`,
+        [
+          revision.id,
+          revision.storySetId,
+          revision.productId,
+          revision.initiativeId,
+          revision.candidateId,
+          revision.revisionNumber,
+          revision.supersedesRevisionId ?? null,
+          revision.status,
+          revision.authorityClassification,
+          revision.promotionStatus,
+          revision.storySetInputDigest,
+          revision.decompositionPlanDigest,
+          revision.stagedStoriesDigest,
+          revision.storySetContentDigest,
+          revision.createdAt,
+          revision.updatedAt,
+          JSON.stringify(revision)
+        ]
+      );
+      return revision;
+    });
+  }
+
+  async updateStagedStorySetRevision(input: {
+    readonly revisionId: EpicStorySetRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicStorySetRevision;
+  }): Promise<EpicStorySetRevision> {
+    return this.db.transaction(async (client) => {
+      const res = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_story_set_revisions
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [input.revisionId, input.productId]
+      );
+      if (res.rows.length === 0) {
+        throw new EpicStorySetNotFoundError(input.revisionId, input.productId);
+      }
+      const current = parsePayload<EpicStorySetRevision>(res.rows[0].payload_json);
+      if (
+        (current.status !== 'DRAFT' && current.status !== 'PENDING_DECISIONS') ||
+        current.promotionStatus !== 'staged'
+      ) {
+        throw new EpicStorySetValidationError(
+          `Cannot update staged story set revision '${input.revisionId}' in status '${current.status}' (${current.promotionStatus})`
+        );
+      }
+      await client.query(
+        `UPDATE epic_story_set_revisions
+         SET status = $1,
+             authority_classification = $2,
+             promotion_status = $3,
+             staged_stories_digest = $4,
+             story_set_content_digest = $5,
+             updated_at = $6,
+             payload_json = $7::jsonb
+         WHERE id = $8 AND product_id = $9`,
+        [
+          input.updatedRevision.status,
+          input.updatedRevision.authorityClassification,
+          input.updatedRevision.promotionStatus,
+          input.updatedRevision.stagedStoriesDigest,
+          input.updatedRevision.storySetContentDigest,
+          input.updatedRevision.updatedAt,
+          JSON.stringify(input.updatedRevision),
+          input.revisionId,
+          input.productId
+        ]
+      );
+      return input.updatedRevision;
+    });
+  }
+
+  async getLatestStorySetRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicStorySetRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_story_set_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC
+       LIMIT 1`,
+      [candidateId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicStorySetRevision>(res.rows[0].payload_json);
+  }
+
+  async getStorySetRevision(
+    revisionId: EpicStorySetRevisionId,
+    productId: ProductId
+  ): Promise<EpicStorySetRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_story_set_revisions
+       WHERE id = $1 AND product_id = $2`,
+      [revisionId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicStorySetRevision>(res.rows[0].payload_json);
+  }
+
+  async listStorySetRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicStorySetRevision[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_story_set_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicStorySetRevision>(r.payload_json));
+  }
+
+  async approveStorySetRevision(input: {
+    readonly revisionId: EpicStorySetRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicStorySetRevision;
+  }): Promise<EpicStorySetRevision> {
+    return this.db.transaction(async (client) => {
+      const res = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_story_set_revisions
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [input.revisionId, input.productId]
+      );
+      if (res.rows.length === 0) {
+        throw new EpicStorySetNotFoundError(input.revisionId, input.productId);
+      }
+      const current = parsePayload<EpicStorySetRevision>(res.rows[0].payload_json);
+      if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
+        throw new EpicStorySetApprovalBlockedError(input.revisionId, [
+          `Story set revision in status '${current.status}' cannot be approved`
+        ]);
+      }
+
+      const prevApprovedRes = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_story_set_revisions
+         WHERE candidate_id = $1 AND product_id = $2 AND status = 'APPROVED' AND id <> $3
+         FOR UPDATE`,
+        [current.candidateId, input.productId, input.revisionId]
+      );
+      for (const row of prevApprovedRes.rows) {
+        const prev = parsePayload<EpicStorySetRevision>(row.payload_json);
+        const superseded: EpicStorySetRevision = Object.freeze({
+          ...prev,
+          status: 'SUPERSEDED',
+          authorityClassification: 'superseded-story-set',
+          supersededByRevisionId: input.revisionId
+        });
+        await client.query(
+          `UPDATE epic_story_set_revisions
+           SET status = $1, authority_classification = $2, payload_json = $3::jsonb
+           WHERE id = $4 AND product_id = $5`,
+          [
+            superseded.status,
+            superseded.authorityClassification,
+            JSON.stringify(superseded),
+            superseded.id,
+            superseded.productId
+          ]
+        );
+      }
+
+      await client.query(
+        `UPDATE epic_story_set_revisions
+         SET status = $1,
+             authority_classification = $2,
+             promotion_status = $3,
+             updated_at = $4,
+             payload_json = $5::jsonb
+         WHERE id = $6 AND product_id = $7`,
+        [
+          input.updatedRevision.status,
+          input.updatedRevision.authorityClassification,
+          input.updatedRevision.promotionStatus,
+          input.updatedRevision.updatedAt,
           JSON.stringify(input.updatedRevision),
           input.revisionId,
           input.productId

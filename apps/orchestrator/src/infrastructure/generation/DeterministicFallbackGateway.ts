@@ -16,6 +16,7 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
   }
 
   async generate(request: GenerationRequest): Promise<GenerationResult> {
+    const isEpicStorySetDecomposition = request.prompt.includes('EPIC_STORY_SET_DECOMPOSITION_V1');
     const isEpicBehavioralSpec = request.prompt.includes('EPIC_BEHAVIORAL_SPEC_COMPILATION_V1');
     const isFeatureInventoryExtraction = request.prompt.includes('FEATURE_INVENTORY_EXTRACTION_V1');
     const isCapabilityBacklogAlignment = request.prompt.includes('CAPABILITY_BACKLOG_ALIGNMENT_V1');
@@ -61,7 +62,9 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       request.prompt.toLowerCase().includes('state diagram');
 
     let text: string;
-    if (isEpicBehavioralSpec) {
+    if (isEpicStorySetDecomposition) {
+      text = this.buildEpicStorySetDecompositionResponse(request.prompt);
+    } else if (isEpicBehavioralSpec) {
       text = this.buildEpicBehavioralSpecResponse(request.prompt);
     } else if (isFeatureInventoryExtraction) {
       text = this.buildFeatureInventoryExtractionResponse(request.prompt);
@@ -1308,6 +1311,165 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       sections,
       uiContext,
       assumptions: []
+    });
+  }
+
+  private buildEpicStorySetDecompositionResponse(prompt: string): string {
+    const reqMatches = [...prompt.matchAll(/^- ([A-Za-z0-9_.-]+):\s*(.+)$/gm)];
+    const reqIds = reqMatches.length > 0 ? reqMatches.map((m) => m[1]!) : ['REQ-1-R1'];
+
+    const foundationModeMatch = prompt.match(/^Architecture Foundation Mode:\s*(.+)$/m);
+    const foundationMode = foundationModeMatch?.[1]?.trim();
+
+    const excludedSeedMatch = prompt.match(/^Excluded Operator Seed Tasks:\s*(.+)$/m);
+    const excludedOperatorSeedTaskIds = excludedSeedMatch
+      ? excludedSeedMatch[1]!
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
+    const execFoundationMatch = prompt.match(/^Executable Foundation Stories:\s*(.+)$/m);
+    const execFoundationStories = execFoundationMatch
+      ? execFoundationMatch[1]!
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((entry) => {
+            const m = entry.match(/^([^\s(]+)\s*\(([^)]+)\)$/);
+            return m
+              ? { storyKey: m[1]!.trim(), boundedContextKey: m[2]!.trim() }
+              : { storyKey: entry, boundedContextKey: 'core-domain' };
+          })
+      : [];
+
+    const visualScreensMatch = prompt.match(/^Visual Intent Screens:\s*(.+)$/m);
+    const visualScreens = visualScreensMatch
+      ? visualScreensMatch[1]!
+          .split(';')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((entry) => {
+            const m = entry.match(/^([^\s[]+)\s*\[([^\]]*)\]$/);
+            if (!m) return { screenId: entry, states: ['default'] };
+            const states = m[2]!
+              .split(',')
+              .map((st) => st.trim())
+              .filter(Boolean);
+            return {
+              screenId: m[1]!.trim(),
+              states: states.length > 0 ? states : ['default']
+            };
+          })
+      : [];
+
+    const strategy =
+      foundationMode === 'greenfield-foundation'
+        ? 'greenfield-foundation-then-capabilities'
+        : 'brownfield-capability-slices';
+
+    const slices: Record<string, unknown>[] = [];
+    const baseTraceability = (boundedContextKey?: string, execKey?: string) => ({
+      ...(execKey ? { executableFoundationStoryKey: execKey } : {}),
+      ...(boundedContextKey ? { boundedContextKey } : {}),
+      layerScope: ['domain', 'application'],
+      requiredPolicyRuleKeys: ['clean-architecture-boundaries']
+    });
+
+    if (foundationMode === 'greenfield-foundation' && execFoundationStories.length > 0) {
+      const foundationKeys: string[] = [];
+      if (reqIds.length <= execFoundationStories.length) {
+        execFoundationStories.forEach((es, idx) => {
+          const sliceKey = `foundation-${idx + 1}`;
+          foundationKeys.push(sliceKey);
+          const assignedReqs =
+            idx === 0
+              ? reqIds.slice(0, Math.max(1, reqIds.length - (execFoundationStories.length - 1)))
+              : [reqIds[Math.min(idx, reqIds.length - 1)]!];
+          slices.push({
+            sliceKey,
+            title: `Foundation: ${es.storyKey}`,
+            sliceKind: 'foundation',
+            postSeedOnly: true,
+            objective: `Establish ${es.boundedContextKey} foundation for ${es.storyKey}`,
+            inScope: [`${es.storyKey} domain and application foundation`],
+            outOfScope: ['Operator bootstrap tasks', 'Unrelated capabilities'],
+            requirementRevisionIds: assignedReqs,
+            prerequisiteSliceKeys: [],
+            independentVerificationSummary: `Verify ${es.storyKey} foundation contract`,
+            architectureTraceability: baseTraceability(es.boundedContextKey, es.storyKey)
+          });
+        });
+      } else {
+        const es = execFoundationStories[0]!;
+        const fKey = 'foundation-1';
+        foundationKeys.push(fKey);
+        slices.push({
+          sliceKey: fKey,
+          title: `Foundation: ${es.storyKey}`,
+          sliceKind: 'foundation',
+          postSeedOnly: true,
+          objective: `Establish ${es.boundedContextKey} foundation for ${es.storyKey}`,
+          inScope: [`${es.storyKey} domain and application foundation`],
+          outOfScope: ['Operator bootstrap tasks', 'Consumer feature capabilities'],
+          requirementRevisionIds: [reqIds[0]!],
+          prerequisiteSliceKeys: [],
+          independentVerificationSummary: `Verify ${es.storyKey} foundation contract`,
+          architectureTraceability: baseTraceability(es.boundedContextKey, es.storyKey)
+        });
+        reqIds.slice(1).forEach((reqId, idx) => {
+          slices.push({
+            sliceKey: `capability-${idx + 1}`,
+            title: `Capability Slice ${idx + 1}`,
+            sliceKind: 'domain-capability',
+            objective: `Deliver capability for ${reqId}`,
+            inScope: [`Implement ${reqId}`],
+            outOfScope: ['Foundation bootstrap', 'Other capability slices'],
+            requirementRevisionIds: [reqId],
+            prerequisiteSliceKeys: foundationKeys,
+            independentVerificationSummary: `Verify ${reqId} independently`,
+            architectureTraceability: baseTraceability(es.boundedContextKey)
+          });
+        });
+      }
+    } else {
+      reqIds.forEach((reqId, idx) => {
+        slices.push({
+          sliceKey: `capability-${idx + 1}`,
+          title: `Capability Slice ${idx + 1}`,
+          sliceKind: 'domain-capability',
+          objective: `Deliver capability for ${reqId}`,
+          inScope: [`Implement ${reqId}`],
+          outOfScope: ['Other capability slices'],
+          requirementRevisionIds: [reqId],
+          prerequisiteSliceKeys: [],
+          independentVerificationSummary: `Verify ${reqId} independently`,
+          architectureTraceability: baseTraceability('core-domain')
+        });
+      });
+    }
+
+    if (visualScreens.length > 0 && slices.length > 0) {
+      const targetSlice = slices[slices.length - 1]!;
+      targetSlice.sliceKind = 'ui-capability';
+      targetSlice.uiDesignRefs = {
+        screenRefs: visualScreens.map((s) => ({
+          screenId: s.screenId,
+          coveredStates: s.states,
+          assetHashes: []
+        })),
+        sharedComponentTokenRuleKeys: []
+      };
+    }
+
+    return JSON.stringify({
+      strategy,
+      slicingRationale:
+        'Coherent deterministic capability decomposition aligned with pinned scope.',
+      slices,
+      uncoveredRequirements: [],
+      excludedOperatorSeedTaskIds,
+      splitDecisions: []
     });
   }
 }
