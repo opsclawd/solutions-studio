@@ -2167,4 +2167,35 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
       return input.updatedRevision;
     });
   }
+
+  async invalidateCandidateApproval(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly staleReason: string;
+    readonly now: Instant;
+  }): Promise<EpicCompilationCandidate | undefined> {
+    return this.db.transaction(async (client) => {
+      const res = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_compilation_candidates
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [input.candidateId, input.productId]
+      );
+      if (res.rows.length === 0) {
+        return undefined;
+      }
+      const current = parsePayload<EpicCompilationCandidate>(res.rows[0].payload_json);
+      if (current.approvalStatus !== 'approved') {
+        return current;
+      }
+      const next: EpicCompilationCandidate = Object.freeze({
+        ...current,
+        approvalStatus: 'stale',
+        approvalStaleReason: input.staleReason,
+        updatedAt: input.now,
+        version: current.version + 1
+      });
+      return this.updateCandidateRow(client, next);
+    });
+  }
 }

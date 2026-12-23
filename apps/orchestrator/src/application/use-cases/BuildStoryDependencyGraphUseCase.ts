@@ -10,8 +10,11 @@ import type {
   IRequirementsRepository,
   StoryRecord
 } from '../ports/persistence/IRequirementsRepository.js';
+import type { IEpicCompilationRepository } from '../ports/persistence/IEpicCompilationRepository.js';
+import type { IArchitecturePolicyRepository } from '../ports/persistence/IArchitecturePolicyRepository.js';
 import type { EvaluateStoryReadinessUseCase } from './EvaluateStoryReadinessUseCase.js';
 import { UnknownRequirementsBaselineError } from './ReconciliationErrors.js';
+import { resolveStoryScopeValidationContext } from './resolveStoryScopeValidationContext.js';
 
 export interface BuildStoryDependencyGraphInput {
   readonly baselineId: string;
@@ -28,7 +31,9 @@ export { mapStoryRecordToDomainStory };
 export class BuildStoryDependencyGraphUseCase {
   constructor(
     private readonly repository: IRequirementsRepository,
-    private readonly evaluateStoryReadinessUseCase?: EvaluateStoryReadinessUseCase
+    private readonly evaluateStoryReadinessUseCase?: EvaluateStoryReadinessUseCase,
+    private readonly epicCompilationRepo?: IEpicCompilationRepository,
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
   ) {}
 
   async execute(input: BuildStoryDependencyGraphInput): Promise<StoryDependencyGraph> {
@@ -41,6 +46,13 @@ export class BuildStoryDependencyGraphUseCase {
     const storyRecords =
       input.stories ?? (await this.repository.listStories(baselineId, input.scope));
     const stories: Story[] = storyRecords.map(mapStoryRecordToDomainStory);
+
+    const scopeContext = await resolveStoryScopeValidationContext({
+      baselineId,
+      scope: input.scope,
+      epicCompilationRepo: this.epicCompilationRepo,
+      architecturePolicyRepo: this.architecturePolicyRepo
+    });
 
     let readinessReports: readonly StoryReadinessReport[] | undefined = input.readinessReports;
     if (!readinessReports && input.includeReadiness && this.evaluateStoryReadinessUseCase) {
@@ -55,7 +67,9 @@ export class BuildStoryDependencyGraphUseCase {
       baselineId,
       stories,
       readinessReports,
-      strict: input.strict
+      strict: input.strict,
+      excludedOperatorSeedTaskIds: scopeContext.excludedOperatorSeedTaskIds,
+      nonExecutableDependencyIds: scopeContext.nonExecutableDependencyIds
     });
   }
 }

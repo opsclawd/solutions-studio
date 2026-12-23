@@ -14,6 +14,9 @@ import {
 import { DomainError } from './errors.js';
 import type { InitiativeScope } from '../product/Scope.js';
 import { resolveInitiativeScope } from '../product/Scope.js';
+import { canonicalJsonStringify } from '../architecture-policy/ArchitecturePolicy.js';
+import { sha256Hex } from '../roadmap/sha256.js';
+import type { FoundationLayerKind } from '../epic-compilation/EpicArchitectureFoundation.js';
 
 export class StoryInvariantViolationError extends DomainError {
   constructor(message: string) {
@@ -45,6 +48,164 @@ export interface GherkinScenario {
   readonly rawText?: string;
 }
 
+export const STORY_PREREQUISITE_KINDS = [
+  'domain-foundation',
+  'contract-producer',
+  'data-model',
+  'ui-shared-shell',
+  'integration-prerequisite'
+] as const;
+export type StoryPrerequisiteKind = (typeof STORY_PREREQUISITE_KINDS)[number];
+
+export interface NormativeStoryRule {
+  readonly ruleId: string;
+  readonly normativeText: string;
+  readonly sourceRefIds: readonly string[];
+  readonly authorityKind:
+    'requirement-revision' | 'policy-constraint' | 'engineering-decision' | 'founder-decision';
+}
+
+export interface NormativeStoryNfr {
+  readonly nfrId: string;
+  readonly category: string;
+  readonly normativeText: string;
+  readonly measurableTarget: string;
+  readonly sourceRefIds: readonly string[];
+}
+
+export interface StorySharedContractRef {
+  readonly contractKey: string;
+  readonly direction: 'produces' | 'consumes' | 'both';
+  readonly normativeSummary: string;
+  readonly sharedSolutionDesignRevisionId?: string;
+  readonly sharedSolutionDesignDigest?: string;
+}
+
+export interface BehavioralAcceptanceCriterion {
+  readonly acId: string;
+  readonly statement: string;
+  readonly verificationMethod: string;
+  readonly requirementRevisionIds: readonly RequirementRevisionId[];
+  readonly policyConstraintRevisionIds?: readonly PolicyConstraintRevisionId[];
+  readonly scenarioId?: string;
+}
+
+export interface NegativeAcceptanceCase {
+  readonly caseId: string;
+  readonly category:
+    | 'authorization'
+    | 'validation'
+    | 'error-handling'
+    | 'concurrency'
+    | 'boundary-failure'
+    | 'not-applicable';
+  readonly trigger: string;
+  readonly expectedOutcome: string;
+  readonly requirementRevisionIds: readonly RequirementRevisionId[];
+  readonly policyConstraintRevisionIds?: readonly PolicyConstraintRevisionId[];
+  readonly scenarioId?: string;
+}
+
+export interface StoryPrerequisiteLink {
+  readonly storyId: StoryId;
+  readonly dependencyKind: StoryPrerequisiteKind;
+  readonly rationale: string;
+  readonly producedArtifactOrContract?: string;
+}
+
+export interface StoryArchitectureNormativeRule {
+  readonly ruleKey: string;
+  readonly normativeText: string;
+  readonly verificationMechanism: string;
+}
+
+export interface StoryArchitectureVerificationCommandOrTest {
+  readonly kind: 'boundary-check' | 'invariant-test' | 'contract-test' | 'ci-gate' | 'command';
+  readonly target: string;
+  readonly description: string;
+}
+
+export interface StoryArchitectureAppliedExceptionRef {
+  readonly exceptionId: string;
+  readonly exceptionDigest: string;
+}
+
+export interface StoryArchitectureAcceptanceCriteria {
+  readonly policyRevisionId: string;
+  readonly policyDigest: string;
+  readonly architectureFoundationRevisionId?: string;
+  readonly architectureFoundationContentDigest?: string;
+  readonly executableFoundationStoryKey?: string;
+  readonly boundedContextKey?: string;
+  readonly layerScope: readonly FoundationLayerKind[];
+  readonly requiredInvariantIds: readonly string[];
+  readonly allowedInteractionContractKeys: readonly string[];
+  readonly adrKeys: readonly string[];
+  readonly appliedExceptionRefs: readonly StoryArchitectureAppliedExceptionRef[];
+  readonly normativeRules: readonly StoryArchitectureNormativeRule[];
+  readonly verificationCommandsOrTests: readonly StoryArchitectureVerificationCommandOrTest[];
+  readonly seededGateEvidenceNote?: string;
+  readonly storyAdditionalWork: readonly string[];
+}
+
+export interface StoryVisualAssetRef {
+  readonly locator: string;
+  readonly assetRelativePath: string;
+  readonly contentHash: string;
+}
+
+export interface StoryVisualScreenTarget {
+  readonly screenId: string;
+  readonly screenRevisionRef?: string;
+  readonly route: string;
+  readonly viewports: readonly string[];
+  readonly states: readonly string[];
+  readonly assetRefs: readonly StoryVisualAssetRef[];
+}
+
+export interface StoryVisualVerificationCheck {
+  readonly checkId: string;
+  readonly kind:
+    | 'playwright-screenshot-inspection'
+    | 'stable-visual-regression'
+    | 'a11y-assertion'
+    | 'responsive-layout-assertion'
+    | 'state-transition-assertion';
+  readonly target: string;
+  readonly expectation: string;
+  readonly meaningfulRationale: string;
+}
+
+export interface StoryVisualAcceptanceCriteria {
+  readonly visualIntentContractRevisionId: string;
+  readonly visualIntentContractDigest: string;
+  readonly productDesignSystemRevisionId?: string;
+  readonly productDesignSystemDigest?: string;
+  readonly initiativeDesignPackageRevisionId?: string;
+  readonly initiativeDesignPackageDigest?: string;
+  readonly designAuthorityDisclaimer: 'visual-intent-only-not-business-authority';
+  readonly screenTargets: readonly StoryVisualScreenTarget[];
+  readonly componentAndTokenReuse: readonly string[];
+  readonly responsiveExpectations: readonly string[];
+  readonly interactionExpectations: readonly string[];
+  readonly accessibilityExpectations: readonly string[];
+  readonly visualVerificationChecks: readonly StoryVisualVerificationCheck[];
+}
+
+export interface StoryRichSpecification {
+  readonly objective: string;
+  readonly inScope: readonly string[];
+  readonly outOfScope: readonly string[];
+  readonly businessRules: readonly NormativeStoryRule[];
+  readonly nfrs: readonly NormativeStoryNfr[];
+  readonly sharedContractInputsOutputs: readonly StorySharedContractRef[];
+  readonly behavioralAc: readonly BehavioralAcceptanceCriterion[];
+  readonly negativeCases: readonly NegativeAcceptanceCase[];
+  readonly prerequisiteLinks: readonly StoryPrerequisiteLink[];
+  readonly architectureAc?: StoryArchitectureAcceptanceCriteria;
+  readonly visualAc?: StoryVisualAcceptanceCriteria;
+}
+
 export interface Story {
   readonly id: StoryId;
   readonly baselineId: RequirementsBaselineId;
@@ -59,6 +220,8 @@ export interface Story {
   readonly dependencies?: readonly StoryId[];
   readonly version?: number;
   readonly scope?: InitiativeScope;
+  readonly richSpecification?: StoryRichSpecification;
+  readonly normativeContentHash?: string;
 }
 
 export interface CreateStoryParams {
@@ -90,6 +253,8 @@ export interface CreateStoryParams {
   readonly createdAt?: Instant;
   readonly version?: number;
   readonly scope?: InitiativeScope;
+  readonly richSpecification?: StoryRichSpecification;
+  readonly normativeContentHash?: string;
 }
 
 export function createStory(params: CreateStoryParams): Story {
@@ -296,7 +461,47 @@ export function createStory(params: CreateStoryParams): Story {
 
   const scope = params.scope !== undefined ? resolveInitiativeScope(params.scope) : undefined;
 
-  return Object.freeze({
+  let richSpecification: StoryRichSpecification | undefined;
+  if (params.richSpecification !== undefined) {
+    richSpecification = canonicalizeRichSpecification(params.richSpecification);
+    const linkIds = new Set<string>();
+    for (const link of richSpecification.prerequisiteLinks) {
+      if (linkIds.has(link.storyId)) {
+        throw new StoryInvariantViolationError(
+          `Duplicate prerequisiteLink storyId '${link.storyId}'`
+        );
+      }
+      if (!link.rationale || link.rationale.trim().length === 0) {
+        throw new StoryInvariantViolationError(
+          `prerequisiteLink for '${link.storyId}' must have a non-empty rationale`
+        );
+      }
+      linkIds.add(link.storyId);
+    }
+
+    if (params.dependencies === undefined) {
+      if (linkIds.size > 0) {
+        dependencies = Object.freeze(
+          Array.from(linkIds)
+            .sort((a, b) => a.localeCompare(b))
+            .map((id) => createStoryId(id))
+        );
+      }
+    } else {
+      const depSet = new Set<string>(dependencies ?? []);
+      const mismatch =
+        depSet.size !== linkIds.size ||
+        Array.from(depSet).some((d) => !linkIds.has(d)) ||
+        Array.from(linkIds).some((l) => !depSet.has(l));
+      if (mismatch) {
+        throw new StoryInvariantViolationError(
+          'Story dependencies must match richSpecification.prerequisiteLinks storyIds when both are provided'
+        );
+      }
+    }
+  }
+
+  const baseStory = {
     id: storyId,
     baselineId,
     title,
@@ -309,6 +514,302 @@ export function createStory(params: CreateStoryParams): Story {
     createdAt,
     dependencies,
     version,
-    ...(scope !== undefined ? { scope } : {})
+    ...(scope !== undefined ? { scope } : {}),
+    ...(richSpecification !== undefined ? { richSpecification } : {})
+  };
+
+  const normativeContentHash =
+    richSpecification !== undefined || params.normativeContentHash !== undefined
+      ? computeStoryNormativeHash(baseStory)
+      : undefined;
+
+  return Object.freeze({
+    ...baseStory,
+    ...(normativeContentHash !== undefined ? { normativeContentHash } : {})
   });
+}
+
+function freezeTrimmedStrings(values: readonly string[]): readonly string[] {
+  return Object.freeze(values.map((v) => v.trim()));
+}
+
+export function canonicalizeRichSpecification(
+  spec: StoryRichSpecification
+): StoryRichSpecification {
+  const prerequisiteLinks = Object.freeze(
+    [...spec.prerequisiteLinks]
+      .map((l) =>
+        Object.freeze({
+          storyId: createStoryId(l.storyId),
+          dependencyKind: l.dependencyKind,
+          rationale: l.rationale.trim(),
+          ...(l.producedArtifactOrContract !== undefined
+            ? { producedArtifactOrContract: l.producedArtifactOrContract.trim() }
+            : {})
+        })
+      )
+      .sort((a, b) => a.storyId.localeCompare(b.storyId))
+  );
+
+  const architectureAc = spec.architectureAc
+    ? Object.freeze({
+        policyRevisionId: spec.architectureAc.policyRevisionId.trim(),
+        policyDigest: spec.architectureAc.policyDigest.trim(),
+        ...(spec.architectureAc.architectureFoundationRevisionId !== undefined
+          ? {
+              architectureFoundationRevisionId:
+                spec.architectureAc.architectureFoundationRevisionId.trim()
+            }
+          : {}),
+        ...(spec.architectureAc.architectureFoundationContentDigest !== undefined
+          ? {
+              architectureFoundationContentDigest:
+                spec.architectureAc.architectureFoundationContentDigest.trim()
+            }
+          : {}),
+        ...(spec.architectureAc.executableFoundationStoryKey !== undefined
+          ? {
+              executableFoundationStoryKey: spec.architectureAc.executableFoundationStoryKey.trim()
+            }
+          : {}),
+        ...(spec.architectureAc.boundedContextKey !== undefined
+          ? { boundedContextKey: spec.architectureAc.boundedContextKey.trim() }
+          : {}),
+        layerScope: Object.freeze([...spec.architectureAc.layerScope].sort()),
+        requiredInvariantIds: Object.freeze(
+          [...spec.architectureAc.requiredInvariantIds].map((s) => s.trim()).sort()
+        ),
+        allowedInteractionContractKeys: Object.freeze(
+          [...spec.architectureAc.allowedInteractionContractKeys].map((s) => s.trim()).sort()
+        ),
+        adrKeys: Object.freeze([...spec.architectureAc.adrKeys].map((s) => s.trim()).sort()),
+        appliedExceptionRefs: Object.freeze(
+          [...spec.architectureAc.appliedExceptionRefs]
+            .map((e) =>
+              Object.freeze({
+                exceptionId: e.exceptionId.trim(),
+                exceptionDigest: e.exceptionDigest.trim()
+              })
+            )
+            .sort((a, b) => a.exceptionId.localeCompare(b.exceptionId))
+        ),
+        normativeRules: Object.freeze(
+          spec.architectureAc.normativeRules.map((r) =>
+            Object.freeze({
+              ruleKey: r.ruleKey.trim(),
+              normativeText: r.normativeText.trim(),
+              verificationMechanism: r.verificationMechanism.trim()
+            })
+          )
+        ),
+        verificationCommandsOrTests: Object.freeze(
+          spec.architectureAc.verificationCommandsOrTests.map((v) =>
+            Object.freeze({
+              kind: v.kind,
+              target: v.target.trim(),
+              description: v.description.trim()
+            })
+          )
+        ),
+        ...(spec.architectureAc.seededGateEvidenceNote !== undefined
+          ? { seededGateEvidenceNote: spec.architectureAc.seededGateEvidenceNote.trim() }
+          : {}),
+        storyAdditionalWork: freezeTrimmedStrings(spec.architectureAc.storyAdditionalWork)
+      })
+    : undefined;
+
+  const visualAc = spec.visualAc
+    ? Object.freeze({
+        visualIntentContractRevisionId: spec.visualAc.visualIntentContractRevisionId.trim(),
+        visualIntentContractDigest: spec.visualAc.visualIntentContractDigest.trim(),
+        ...(spec.visualAc.productDesignSystemRevisionId !== undefined
+          ? {
+              productDesignSystemRevisionId: spec.visualAc.productDesignSystemRevisionId.trim()
+            }
+          : {}),
+        ...(spec.visualAc.productDesignSystemDigest !== undefined
+          ? { productDesignSystemDigest: spec.visualAc.productDesignSystemDigest.trim() }
+          : {}),
+        ...(spec.visualAc.initiativeDesignPackageRevisionId !== undefined
+          ? {
+              initiativeDesignPackageRevisionId:
+                spec.visualAc.initiativeDesignPackageRevisionId.trim()
+            }
+          : {}),
+        ...(spec.visualAc.initiativeDesignPackageDigest !== undefined
+          ? { initiativeDesignPackageDigest: spec.visualAc.initiativeDesignPackageDigest.trim() }
+          : {}),
+        designAuthorityDisclaimer: spec.visualAc.designAuthorityDisclaimer,
+        screenTargets: Object.freeze(
+          spec.visualAc.screenTargets.map((t) =>
+            Object.freeze({
+              screenId: t.screenId.trim(),
+              ...(t.screenRevisionRef !== undefined
+                ? { screenRevisionRef: t.screenRevisionRef.trim() }
+                : {}),
+              route: t.route.trim(),
+              viewports: freezeTrimmedStrings(t.viewports),
+              states: freezeTrimmedStrings(t.states),
+              assetRefs: Object.freeze(
+                t.assetRefs.map((a) =>
+                  Object.freeze({
+                    locator: a.locator.trim(),
+                    assetRelativePath: a.assetRelativePath.trim(),
+                    contentHash: a.contentHash.trim()
+                  })
+                )
+              )
+            })
+          )
+        ),
+        componentAndTokenReuse: freezeTrimmedStrings(spec.visualAc.componentAndTokenReuse),
+        responsiveExpectations: freezeTrimmedStrings(spec.visualAc.responsiveExpectations),
+        interactionExpectations: freezeTrimmedStrings(spec.visualAc.interactionExpectations),
+        accessibilityExpectations: freezeTrimmedStrings(spec.visualAc.accessibilityExpectations),
+        visualVerificationChecks: Object.freeze(
+          spec.visualAc.visualVerificationChecks.map((c) =>
+            Object.freeze({
+              checkId: c.checkId.trim(),
+              kind: c.kind,
+              target: c.target.trim(),
+              expectation: c.expectation.trim(),
+              meaningfulRationale: c.meaningfulRationale.trim()
+            })
+          )
+        )
+      })
+    : undefined;
+
+  return Object.freeze({
+    objective: spec.objective.trim(),
+    inScope: freezeTrimmedStrings(spec.inScope),
+    outOfScope: freezeTrimmedStrings(spec.outOfScope),
+    businessRules: Object.freeze(
+      spec.businessRules.map((r) =>
+        Object.freeze({
+          ruleId: r.ruleId.trim(),
+          normativeText: r.normativeText.trim(),
+          sourceRefIds: freezeTrimmedStrings(r.sourceRefIds),
+          authorityKind: r.authorityKind
+        })
+      )
+    ),
+    nfrs: Object.freeze(
+      spec.nfrs.map((n) =>
+        Object.freeze({
+          nfrId: n.nfrId.trim(),
+          category: n.category.trim(),
+          normativeText: n.normativeText.trim(),
+          measurableTarget: n.measurableTarget.trim(),
+          sourceRefIds: freezeTrimmedStrings(n.sourceRefIds)
+        })
+      )
+    ),
+    sharedContractInputsOutputs: Object.freeze(
+      spec.sharedContractInputsOutputs.map((c) =>
+        Object.freeze({
+          contractKey: c.contractKey.trim(),
+          direction: c.direction,
+          normativeSummary: c.normativeSummary.trim(),
+          ...(c.sharedSolutionDesignRevisionId !== undefined
+            ? { sharedSolutionDesignRevisionId: c.sharedSolutionDesignRevisionId.trim() }
+            : {}),
+          ...(c.sharedSolutionDesignDigest !== undefined
+            ? { sharedSolutionDesignDigest: c.sharedSolutionDesignDigest.trim() }
+            : {})
+        })
+      )
+    ),
+    behavioralAc: Object.freeze(
+      spec.behavioralAc.map((b) =>
+        Object.freeze({
+          acId: b.acId.trim(),
+          statement: b.statement.trim(),
+          verificationMethod: b.verificationMethod.trim(),
+          requirementRevisionIds: Object.freeze(
+            b.requirementRevisionIds.map((id) => createRequirementRevisionId(id))
+          ),
+          ...(b.policyConstraintRevisionIds !== undefined
+            ? {
+                policyConstraintRevisionIds: Object.freeze(
+                  b.policyConstraintRevisionIds.map((id) => id as PolicyConstraintRevisionId)
+                )
+              }
+            : {}),
+          ...(b.scenarioId !== undefined ? { scenarioId: b.scenarioId.trim() } : {})
+        })
+      )
+    ),
+    negativeCases: Object.freeze(
+      spec.negativeCases.map((n) =>
+        Object.freeze({
+          caseId: n.caseId.trim(),
+          category: n.category,
+          trigger: n.trigger.trim(),
+          expectedOutcome: n.expectedOutcome.trim(),
+          requirementRevisionIds: Object.freeze(
+            n.requirementRevisionIds.map((id) => createRequirementRevisionId(id))
+          ),
+          ...(n.policyConstraintRevisionIds !== undefined
+            ? {
+                policyConstraintRevisionIds: Object.freeze(
+                  n.policyConstraintRevisionIds.map((id) => id as PolicyConstraintRevisionId)
+                )
+              }
+            : {}),
+          ...(n.scenarioId !== undefined ? { scenarioId: n.scenarioId.trim() } : {})
+        })
+      )
+    ),
+    prerequisiteLinks,
+    ...(architectureAc !== undefined ? { architectureAc } : {}),
+    ...(visualAc !== undefined ? { visualAc } : {})
+  });
+}
+
+export function computeStoryNormativeHash(
+  story: Pick<
+    Story,
+    | 'id'
+    | 'title'
+    | 'narrative'
+    | 'requirementRevisionIds'
+    | 'policyConstraintRevisionIds'
+    | 'scenarios'
+    | 'acceptanceCriteria'
+    | 'gherkinText'
+    | 'dependencies'
+    | 'richSpecification'
+  >
+): string {
+  const canonicalPayload = {
+    id: story.id,
+    title: story.title.trim(),
+    narrative: {
+      role: story.narrative.role.trim(),
+      feature: story.narrative.feature.trim(),
+      benefit: story.narrative.benefit.trim(),
+      ...(story.narrative.rawText !== undefined ? { rawText: story.narrative.rawText } : {})
+    },
+    requirementRevisionIds: [...story.requirementRevisionIds].sort((a, b) => a.localeCompare(b)),
+    policyConstraintRevisionIds: [...(story.policyConstraintRevisionIds ?? [])].sort((a, b) =>
+      a.localeCompare(b)
+    ),
+    scenarios: story.scenarios.map((sc) => ({
+      ...(sc.id !== undefined ? { id: sc.id } : {}),
+      title: sc.title.trim(),
+      requirementRevisionIds: [...sc.requirementRevisionIds].sort((a, b) => a.localeCompare(b)),
+      policyConstraintRevisionIds: [...(sc.policyConstraintRevisionIds ?? [])].sort((a, b) =>
+        a.localeCompare(b)
+      ),
+      steps: sc.steps.map((st) => ({ keyword: st.keyword, text: st.text.trim() }))
+    })),
+    acceptanceCriteria: story.acceptanceCriteria.map((a) => a.trim()),
+    gherkinText: story.gherkinText.trim(),
+    dependencies: [...(story.dependencies ?? [])].sort((a, b) => a.localeCompare(b)),
+    ...(story.richSpecification !== undefined
+      ? { richSpecification: canonicalizeRichSpecification(story.richSpecification) }
+      : {})
+  };
+  return sha256Hex(canonicalJsonStringify(canonicalPayload));
 }

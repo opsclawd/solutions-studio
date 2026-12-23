@@ -7,6 +7,7 @@ import {
   createEpicStorySetRevisionId,
   createInitiativeScope,
   createRequirementRevisionId,
+  createStory,
   deriveEpicStorySetId,
   deriveEpicStorySetProjectionId,
   deriveEpicStorySetStoryId,
@@ -34,12 +35,17 @@ import {
   type ProductId,
   type RequirementRevision,
   type StagedCompiledStory,
+  type Story,
+  type StoryArchitectureAcceptanceCriteria,
   type StoryArchitectureTraceability,
   type StoryId,
+  type StoryPrerequisiteLink,
+  type StoryRichSpecification,
   type StorySetPinnedInputs,
   type StorySetSlicingStrategy,
   type StorySliceKind,
-  type StoryUiDesignRefs
+  type StoryUiDesignRefs,
+  type StoryVisualAcceptanceCriteria
 } from '@solutions-studio/domain';
 import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
 import type { IGenerationGateway } from '../../ports/generation/IGenerationGateway.js';
@@ -667,15 +673,43 @@ export class CompileEpicStorySetUseCase {
           autoRecordDiscoveries: false,
           scope
         });
-        const domainStory = mapStoryRecordToDomainStory(result.story);
+        const baseDomainStory = mapStoryRecordToDomainStory(result.story);
+        const richSpecification = this.buildSliceRichSpecification({
+          slice,
+          domainStory: baseDomainStory,
+          revisions: revisions.filter((r): r is RequirementRevision => Boolean(r)),
+          architecturePolicy: liveState.effectivePolicy,
+          activePolicyExceptions: liveState.activePolicyExceptions,
+          architectureFoundation: latestFoundation,
+          sharedSolutionDesign: latestSharedDesign,
+          visualIntentContract: latestVisualContract
+        });
+        const enrichedStory = createStory({
+          id: baseDomainStory.id,
+          baselineId: baseDomainStory.baselineId,
+          title: baseDomainStory.title,
+          narrative: baseDomainStory.narrative,
+          requirementRevisionIds: baseDomainStory.requirementRevisionIds,
+          policyConstraintRevisionIds: baseDomainStory.policyConstraintRevisionIds,
+          scenarios: baseDomainStory.scenarios,
+          acceptanceCriteria: baseDomainStory.acceptanceCriteria,
+          gherkinText: baseDomainStory.gherkinText,
+          dependencies: baseDomainStory.dependencies,
+          richSpecification,
+          version: baseDomainStory.version,
+          createdAt: baseDomainStory.createdAt
+        });
         nextStaged = {
           sliceKey: slice.sliceKey,
           storyId: slice.storyId,
           projectionId: result.projectionId,
           sliceInputDigest: sliceDigest,
           status: 'generated',
-          story: domainStory,
+          story: enrichedStory,
           contentHash: result.metadata.measuredVerification.contentHash,
+          ...(enrichedStory.normativeContentHash
+            ? { normativeContentHash: enrichedStory.normativeContentHash }
+            : {}),
           provider: result.metadata.configuredExecution.provider,
           model: result.metadata.configuredExecution.model,
           attemptCount: result.metadata.measuredVerification.attemptCount,
@@ -743,6 +777,7 @@ export class CompileEpicStorySetUseCase {
     );
 
     const finalStatus = finalValidation.isValid ? 'READY_FOR_APPROVAL' : 'PENDING_DECISIONS';
+    const executionOrder = orderedPlan.slices.map((s) => s.storyId);
     const finalizedRevision = await this.epicCompilationRepo.updateStagedStorySetRevision({
       revisionId: workingRevision.id,
       productId: candidate.productId,
@@ -750,6 +785,7 @@ export class CompileEpicStorySetUseCase {
         ...workingRevision,
         status: finalStatus,
         stagedStories,
+        executionOrder,
         coverageReport: finalCoverage,
         validationReport: finalValidation,
         updatedAt: nowInstant()
@@ -896,5 +932,231 @@ export class CompileEpicStorySetUseCase {
       );
     }
     return lines.join('\n');
+  }
+
+  private buildSliceRichSpecification(params: {
+    readonly slice: EpicStorySliceSpec;
+    readonly domainStory: Story;
+    readonly revisions: readonly RequirementRevision[];
+    readonly architecturePolicy?: Awaited<
+      ReturnType<typeof resolveStorySetLiveState>
+    >['effectivePolicy'];
+    readonly activePolicyExceptions: readonly Awaited<
+      ReturnType<typeof resolveStorySetLiveState>
+    >['activePolicyExceptions'][number][];
+    readonly architectureFoundation?: EpicArchitectureFoundationRevision;
+    readonly sharedSolutionDesign?: EpicSharedSolutionDesignRevision;
+    readonly visualIntentContract?: EpicVisualIntentContractRevision;
+  }): StoryRichSpecification {
+    const {
+      slice,
+      domainStory,
+      revisions,
+      architecturePolicy,
+      activePolicyExceptions,
+      architectureFoundation,
+      sharedSolutionDesign,
+      visualIntentContract
+    } = params;
+    const revById = new Map(revisions.map((r) => [r.id as string, r]));
+    const sliceRevs = slice.requirementRevisionIds
+      .map((id) => revById.get(id as string))
+      .filter((r): r is RequirementRevision => Boolean(r));
+
+    const businessRules = sliceRevs.map((rev, idx) => ({
+      ruleId: `RULE-${slice.storyId}-${idx + 1}`,
+      normativeText: rev.statement,
+      sourceRefIds: [rev.id],
+      authorityKind: 'requirement-revision' as const
+    }));
+
+    const sharedContractInputsOutputs = (slice.sharedDesignRefs?.contractKeys ?? []).map(
+      (contractKey) => ({
+        contractKey,
+        direction: 'both' as const,
+        normativeSummary: `Implements and validates shared contract '${contractKey}' for ${slice.title}`,
+        ...(sharedSolutionDesign
+          ? {
+              sharedSolutionDesignRevisionId: sharedSolutionDesign.id,
+              sharedSolutionDesignDigest: sharedSolutionDesign.contentDigest
+            }
+          : {})
+      })
+    );
+
+    const behavioralAc = slice.requirementRevisionIds.map((reqId, idx) => {
+      const rev = revById.get(reqId as string);
+      return {
+        acId: `AC-BEH-${idx + 1}`,
+        statement:
+          rev?.statement ??
+          domainStory.acceptanceCriteria[idx] ??
+          `Verify ${slice.objective} for ${reqId}`,
+        verificationMethod: slice.independentVerificationSummary,
+        requirementRevisionIds: [reqId],
+        ...(domainStory.policyConstraintRevisionIds?.length
+          ? { policyConstraintRevisionIds: domainStory.policyConstraintRevisionIds }
+          : {})
+      };
+    });
+
+    const negativeCases = [
+      {
+        caseId: 'NEG-1',
+        category: 'validation' as const,
+        trigger: `Invalid or unauthorized input submitted during ${slice.title}`,
+        expectedOutcome: `Request is rejected deterministically with an explicit domain/validation error without mutating state`,
+        requirementRevisionIds: slice.requirementRevisionIds
+      }
+    ];
+
+    const prerequisiteLinks: StoryPrerequisiteLink[] =
+      slice.prerequisiteLinks && slice.prerequisiteLinks.length > 0
+        ? [...slice.prerequisiteLinks]
+        : slice.prerequisiteStoryIds.map((depId) => ({
+            storyId: depId,
+            dependencyKind: 'contract-producer' as const,
+            rationale: `Consumes domain contracts or shared state produced by ${depId} for ${slice.title}`
+          }));
+
+    let architectureAc: StoryArchitectureAcceptanceCriteria | undefined;
+    if (slice.architectureTraceability || architecturePolicy) {
+      const trace = slice.architectureTraceability;
+      const policyRevId = trace?.policyRevisionId ?? architecturePolicy?.id ?? 'POL-REV-1';
+      const policyDigest =
+        trace?.policyDigest ?? architecturePolicy?.policyDigest ?? '0'.repeat(64);
+      const foundationRevId = trace?.architectureFoundationRevisionId ?? architectureFoundation?.id;
+      const foundationDigest =
+        trace?.architectureFoundationContentDigest ??
+        architectureFoundation?.foundationContentDigest;
+
+      architectureAc = {
+        policyRevisionId: policyRevId,
+        policyDigest,
+        ...(foundationRevId ? { architectureFoundationRevisionId: foundationRevId } : {}),
+        ...(foundationDigest ? { architectureFoundationContentDigest: foundationDigest } : {}),
+        ...(trace?.executableFoundationStoryKey
+          ? { executableFoundationStoryKey: trace.executableFoundationStoryKey }
+          : {}),
+        ...(trace?.boundedContextKey ? { boundedContextKey: trace.boundedContextKey } : {}),
+        layerScope: trace?.layerScope ?? ['domain', 'application', 'infrastructure'],
+        requiredInvariantIds: trace?.requiredInvariantIds ?? [],
+        allowedInteractionContractKeys: trace?.allowedInteractionContractKeys ?? [],
+        adrKeys: trace?.adrKeys ?? [],
+        appliedExceptionRefs:
+          trace?.appliedExceptionRefs ??
+          activePolicyExceptions.map((e) => ({
+            exceptionId: e.id,
+            exceptionDigest: e.exceptionDigest
+          })),
+        normativeRules: (trace?.requiredPolicyRuleKeys ?? ['dependency-direction']).map(
+          (ruleKey) => ({
+            ruleKey,
+            normativeText: `Enforce ${ruleKey} under architecture policy ${policyRevId} without cross-layer boundary violations.`,
+            verificationMechanism: 'pnpm boundaries && unit/integration boundary assertions'
+          })
+        ),
+        verificationCommandsOrTests: [
+          {
+            kind: 'boundary-check',
+            target: 'pnpm boundaries',
+            description: `Verify Clean Architecture dependency direction and contract boundaries for ${slice.title}`
+          }
+        ],
+        ...(architectureFoundation
+          ? {
+              seededGateEvidenceNote:
+                'Pre-existing operator-seeded repository bootstrap and CI gates are already verified outside this story.'
+            }
+          : {}),
+        storyAdditionalWork: [
+          `Implement and test domain, application, and adapter behavior for ${slice.title}`
+        ]
+      };
+    }
+
+    let visualAc: StoryVisualAcceptanceCriteria | undefined;
+    if (slice.sliceKind === 'ui-capability' && visualIntentContract) {
+      const screensById = new Map(visualIntentContract.screens.map((s) => [s.screenId, s]));
+      const screenTargets = (slice.uiDesignRefs?.screenRefs ?? []).map((sr) => {
+        const spec = screensById.get(sr.screenId);
+        return {
+          screenId: sr.screenId,
+          ...(spec?.sourceReferences[0]?.locator
+            ? { screenRevisionRef: spec.sourceReferences[0].locator }
+            : {}),
+          route: spec?.route ?? `/${sr.screenId.toLowerCase()}`,
+          viewports: spec && spec.viewports.length > 0 ? spec.viewports : ['desktop-1440x900'],
+          states:
+            sr.coveredStates.length > 0
+              ? sr.coveredStates
+              : (spec?.states.map((st) => st.stateLabel) ?? ['default']),
+          assetRefs:
+            spec?.sourceReferences.map((ref) => ({
+              locator: ref.locator,
+              assetRelativePath: ref.assetRelativePath,
+              contentHash: ref.contentHash
+            })) ?? []
+        };
+      });
+
+      visualAc = {
+        visualIntentContractRevisionId: visualIntentContract.id,
+        visualIntentContractDigest: visualIntentContract.contractContentDigest,
+        ...(visualIntentContract.pinnedInputs.productDesignSystem
+          ? {
+              productDesignSystemRevisionId:
+                visualIntentContract.pinnedInputs.productDesignSystem.revisionId,
+              productDesignSystemDigest:
+                visualIntentContract.pinnedInputs.productDesignSystem.manifestDigest
+            }
+          : {}),
+        ...(visualIntentContract.pinnedInputs.initiativeDesignPackage
+          ? {
+              initiativeDesignPackageRevisionId:
+                visualIntentContract.pinnedInputs.initiativeDesignPackage.revisionId,
+              initiativeDesignPackageDigest:
+                visualIntentContract.pinnedInputs.initiativeDesignPackage.manifestDigest
+            }
+          : {}),
+        designAuthorityDisclaimer: 'visual-intent-only-not-business-authority',
+        screenTargets,
+        componentAndTokenReuse: ['Reuse existing product design system tokens and components'],
+        responsiveExpectations: [
+          'Layout adapts cleanly across pinned viewports without horizontal overflow or clipped controls'
+        ],
+        interactionExpectations: [
+          'Interactive controls update visible state deterministically and preserve keyboard focus'
+        ],
+        accessibilityExpectations: [
+          'All interactive controls expose accessible names, roles, and keyboard navigation'
+        ],
+        visualVerificationChecks: [
+          {
+            checkId: 'VIS-CHECK-1',
+            kind: 'playwright-screenshot-inspection',
+            target: screenTargets[0]?.route ?? '/app',
+            expectation:
+              'Playwright screenshot inspection confirms layout hierarchy, states, and responsive alignment match visual intent',
+            meaningfulRationale:
+              'Verifies layout structure, state visibility, and accessibility rather than arbitrary pixel identity'
+          }
+        ]
+      };
+    }
+
+    return {
+      objective: slice.objective,
+      inScope: slice.inScope,
+      outOfScope: slice.outOfScope,
+      businessRules,
+      nfrs: [],
+      sharedContractInputsOutputs,
+      behavioralAc,
+      negativeCases,
+      prerequisiteLinks,
+      ...(architectureAc ? { architectureAc } : {}),
+      ...(visualAc ? { visualAc } : {})
+    };
   }
 }

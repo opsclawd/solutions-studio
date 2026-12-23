@@ -130,6 +130,7 @@ import type {
   UncoveredRequirementReportDtoSchema,
   SliceSplitDecisionDtoSchema,
   EpicDecompositionPlanDtoSchema,
+  PromotedStorySnapshotDtoSchema,
   StagedCompiledStoryDtoSchema,
   StorySetCoverageReportDtoSchema,
   StorySetValidationIssueDtoSchema,
@@ -405,6 +406,7 @@ export type EpicStorySliceSpecDto = z.infer<typeof EpicStorySliceSpecDtoSchema>;
 export type UncoveredRequirementReportDto = z.infer<typeof UncoveredRequirementReportDtoSchema>;
 export type SliceSplitDecisionDto = z.infer<typeof SliceSplitDecisionDtoSchema>;
 export type EpicDecompositionPlanDto = z.infer<typeof EpicDecompositionPlanDtoSchema>;
+export type PromotedStorySnapshotDto = z.infer<typeof PromotedStorySnapshotDtoSchema>;
 export type StagedCompiledStoryDto = z.infer<typeof StagedCompiledStoryDtoSchema>;
 export type StorySetCoverageReportDto = z.infer<typeof StorySetCoverageReportDtoSchema>;
 export type StorySetValidationIssueDto = z.infer<typeof StorySetValidationIssueDtoSchema>;

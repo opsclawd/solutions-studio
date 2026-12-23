@@ -402,4 +402,11 @@ export interface IEpicCompilationRepository {
     readonly productId: ProductId;
     readonly updatedRevision: EpicStorySetRevision;
   }): Promise<EpicStorySetRevision>;
+
+  invalidateCandidateApproval(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly staleReason: string;
+    readonly now: Instant;
+  }): Promise<EpicCompilationCandidate | undefined>;
 }

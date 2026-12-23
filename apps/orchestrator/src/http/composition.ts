@@ -32,6 +32,7 @@ import { TransitionEngineeringDecisionUseCase } from '../application/use-cases/T
 import { GetEngineeringDecisionsUseCase } from '../application/use-cases/GetEngineeringDecisionsUseCase.js';
 import { BuildStoryDependencyGraphUseCase } from '../application/use-cases/BuildStoryDependencyGraphUseCase.js';
 import { UpdateStoryDependenciesUseCase } from '../application/use-cases/UpdateStoryDependenciesUseCase.js';
+import { UpdateStoryUseCase } from '../application/use-cases/UpdateStoryUseCase.js';
 import { GetEngineeringHandoffBundleUseCase } from '../application/use-cases/GetEngineeringHandoffBundleUseCase.js';
 import { RecordValidationRunUseCase } from '../application/use-cases/governance/RecordValidationRunUseCase.js';
 import { ApproveCandidateUseCase } from '../application/use-cases/governance/ApproveCandidateUseCase.js';
@@ -377,6 +378,7 @@ export interface ComposeHttpServerOptions {
   readonly getEngineeringDecisionsUseCase?: GetEngineeringDecisionsUseCase;
   readonly buildStoryDependencyGraphUseCase?: BuildStoryDependencyGraphUseCase;
   readonly updateStoryDependenciesUseCase?: UpdateStoryDependenciesUseCase;
+  readonly updateStoryUseCase?: UpdateStoryUseCase;
   readonly getEngineeringHandoffBundleUseCase?: GetEngineeringHandoffBundleUseCase;
   readonly recordValidationRunUseCase?: RecordValidationRunUseCase;
   readonly approveCandidateUseCase?: ApproveCandidateUseCase;
@@ -429,6 +431,7 @@ export interface ComposedHttpServer {
   readonly computeRequirementCoverageUseCase: ComputeRequirementCoverageUseCase;
   readonly buildStoryDependencyGraphUseCase: BuildStoryDependencyGraphUseCase;
   readonly updateStoryDependenciesUseCase: UpdateStoryDependenciesUseCase;
+  readonly updateStoryUseCase: UpdateStoryUseCase;
   readonly getEngineeringHandoffBundleUseCase: GetEngineeringHandoffBundleUseCase;
   readonly recordValidationRunUseCase: RecordValidationRunUseCase;
   readonly approveCandidateUseCase: ApproveCandidateUseCase;
@@ -705,19 +708,62 @@ export function composeOrchestratorHttpServer(
   const getEngineeringDecisionsUseCase =
     options.getEngineeringDecisionsUseCase ?? new GetEngineeringDecisionsUseCase(repository);
 
+  const dbClient: ISqlDatabaseClient | undefined =
+    options.dbClient ??
+    ('db' in repository && repository.db ? (repository.db as ISqlDatabaseClient) : undefined);
+
+  const architecturePolicyRepository: IArchitecturePolicyRepository = dbClient
+    ? new PostgresArchitecturePolicyRepository(dbClient)
+    : new FilesystemArchitecturePolicyRepository(storeDir);
+
+  const jobRepository: IBackgroundJobRepository =
+    options.jobRepository ??
+    (dbClient
+      ? new PostgresBackgroundJobRepository(dbClient)
+      : new FilesystemBackgroundJobRepository(storeDir));
+
+  const epicCompilationRepository = dbClient
+    ? new PostgresEpicCompilationRepository(dbClient, jobRepository)
+    : new FilesystemEpicCompilationRepository(storeDir, jobRepository);
+
   const evaluateStoryReadinessUseCase =
     options.evaluateStoryReadinessUseCase ??
-    new EvaluateStoryReadinessUseCase(repository, sqlValidatorGateway, openApiValidatorGateway);
+    new EvaluateStoryReadinessUseCase(
+      repository,
+      sqlValidatorGateway,
+      openApiValidatorGateway,
+      epicCompilationRepository,
+      architecturePolicyRepository
+    );
 
   const computeRequirementCoverageUseCase =
     options.computeRequirementCoverageUseCase ?? new ComputeRequirementCoverageUseCase(repository);
 
   const buildStoryDependencyGraphUseCase =
     options.buildStoryDependencyGraphUseCase ??
-    new BuildStoryDependencyGraphUseCase(repository, evaluateStoryReadinessUseCase);
+    new BuildStoryDependencyGraphUseCase(
+      repository,
+      evaluateStoryReadinessUseCase,
+      epicCompilationRepository,
+      architecturePolicyRepository
+    );
 
   const updateStoryDependenciesUseCase =
-    options.updateStoryDependenciesUseCase ?? new UpdateStoryDependenciesUseCase(repository);
+    options.updateStoryDependenciesUseCase ??
+    new UpdateStoryDependenciesUseCase(
+      repository,
+      epicCompilationRepository,
+      architecturePolicyRepository
+    );
+
+  const updateStoryUseCase =
+    options.updateStoryUseCase ??
+    new UpdateStoryUseCase(
+      repository,
+      gherkinValidatorGateway,
+      epicCompilationRepository,
+      architecturePolicyRepository
+    );
 
   const authorizer = options.authorizer ?? new DefaultAuthorizationPolicy(telemetryRegistry);
 
@@ -912,14 +958,6 @@ export function composeOrchestratorHttpServer(
   const archiveDesignArtifactUseCase = new ArchiveDesignArtifactUseCase(repository);
   const getDesignContextUseCase = new GetDesignContextUseCase(repository);
 
-  const dbClient: ISqlDatabaseClient | undefined =
-    options.dbClient ??
-    ('db' in repository && repository.db ? (repository.db as ISqlDatabaseClient) : undefined);
-
-  const architecturePolicyRepository: IArchitecturePolicyRepository = dbClient
-    ? new PostgresArchitecturePolicyRepository(dbClient)
-    : new FilesystemArchitecturePolicyRepository(storeDir);
-
   const contextRelevanceAdvisor = generationGateway
     ? new GenerationContextRelevanceAdvisor(generationGateway)
     : undefined;
@@ -952,16 +990,6 @@ export function composeOrchestratorHttpServer(
       : undefined);
 
   const defaultBacklogGateway = backlogGatewayFactory.getGateway('github-issues');
-
-  const jobRepository: IBackgroundJobRepository =
-    options.jobRepository ??
-    (dbClient
-      ? new PostgresBackgroundJobRepository(dbClient)
-      : new FilesystemBackgroundJobRepository(storeDir));
-
-  const epicCompilationRepository = dbClient
-    ? new PostgresEpicCompilationRepository(dbClient, jobRepository)
-    : new FilesystemEpicCompilationRepository(storeDir, jobRepository);
 
   const featureInventoryRepository: IFeatureInventoryRepository = dbClient
     ? new PostgresFeatureInventoryRepository(dbClient)
@@ -1695,6 +1723,7 @@ export function composeOrchestratorHttpServer(
       computeRequirementCoverageUseCase,
       buildStoryDependencyGraphUseCase,
       updateStoryDependenciesUseCase,
+      updateStoryUseCase,
       getEngineeringHandoffBundleUseCase,
       recordValidationRunUseCase,
       approveCandidateUseCase,
@@ -1930,6 +1959,7 @@ export function composeOrchestratorHttpServer(
     computeRequirementCoverageUseCase,
     buildStoryDependencyGraphUseCase,
     updateStoryDependenciesUseCase,
+    updateStoryUseCase,
     getEngineeringHandoffBundleUseCase,
     recordValidationRunUseCase,
     approveCandidateUseCase,

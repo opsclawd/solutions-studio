@@ -1416,4 +1416,30 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       return input.updatedRevision;
     });
   }
+
+  async invalidateCandidateApproval(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly staleReason: string;
+    readonly now: Instant;
+  }): Promise<EpicCompilationCandidate | undefined> {
+    return this.withMutex(async () => {
+      const current = await this.getCandidate(input.candidateId, input.productId);
+      if (!current) {
+        return undefined;
+      }
+      if (current.approvalStatus !== 'approved') {
+        return current;
+      }
+      const next: EpicCompilationCandidate = Object.freeze({
+        ...current,
+        approvalStatus: 'stale',
+        approvalStaleReason: input.staleReason,
+        updatedAt: input.now,
+        version: current.version + 1
+      });
+      await writeJsonAtomic(this.candidatePath(next.id), next);
+      return next;
+    });
+  }
 }

@@ -67,7 +67,11 @@ import {
   JobResultReferenceDtoSchema
 } from '../jobs/schemas.js';
 import { ConfirmedDesignObservationInputDtoSchema } from '../discovery/schemas.js';
-import { EvidenceReferenceDtoSchema, StoryDtoSchema } from '../requirements/schemas.js';
+import {
+  EvidenceReferenceDtoSchema,
+  StoryDtoSchema,
+  StoryPrerequisiteLinkDtoSchema
+} from '../requirements/schemas.js';
 import { DesignVisualInspectionDisclosureDtoSchema } from '../product/designArtifactSchemas.js';
 import { DesignEvidenceCitationDtoSchema } from '../product/repositorySnapshotSchemas.js';
 
@@ -2581,6 +2585,7 @@ export const EpicStorySliceSpecDtoSchema = z.object({
   requirementRevisionIds: z.array(NonEmptyIdSchema).min(1),
   prerequisiteSliceKeys: z.array(NonEmptyIdSchema),
   prerequisiteStoryIds: z.array(NonEmptyIdSchema),
+  prerequisiteLinks: z.array(StoryPrerequisiteLinkDtoSchema).optional(),
   independentVerificationSummary: z.string().trim().min(1),
   architectureTraceability: StoryArchitectureTraceabilityDtoSchema.optional(),
   sharedDesignRefs: StorySharedDesignRefsDtoSchema.optional(),
@@ -2606,7 +2611,14 @@ export const EpicDecompositionPlanDtoSchema = z.object({
   slices: z.array(EpicStorySliceSpecDtoSchema),
   uncoveredRequirements: z.array(UncoveredRequirementReportDtoSchema),
   excludedOperatorSeedTaskIds: z.array(NonEmptyIdSchema),
-  splitDecisions: z.array(SliceSplitDecisionDtoSchema)
+  splitDecisions: z.array(SliceSplitDecisionDtoSchema),
+  executionOrder: z.array(NonEmptyIdSchema).optional()
+});
+
+export const PromotedStorySnapshotDtoSchema = z.object({
+  storyId: NonEmptyIdSchema,
+  version: z.number().int().positive(),
+  normativeContentHash: Sha256DtoSchema
 });
 
 export const StagedCompiledStoryDtoSchema = z.object({
@@ -2617,6 +2629,7 @@ export const StagedCompiledStoryDtoSchema = z.object({
   status: StagedStoryStatusSchema,
   story: StoryDtoSchema.optional(),
   contentHash: Sha256DtoSchema.optional(),
+  normativeContentHash: Sha256DtoSchema.optional(),
   provider: z.string().trim().min(1).optional(),
   model: z.string().trim().min(1).optional(),
   attemptCount: z.number().int().nonnegative(),
@@ -2678,6 +2691,8 @@ export const EpicStorySetRevisionDtoSchema = z.object({
   authorityClassification: StorySetAuthorityClassificationSchema,
   promotionStatus: StorySetPromotionStatusSchema,
   promotedStoryIds: z.array(NonEmptyIdSchema),
+  promotedStorySnapshots: z.array(PromotedStorySnapshotDtoSchema).optional(),
+  executionOrder: z.array(NonEmptyIdSchema).optional(),
   pinnedInputs: StorySetPinnedInputsDtoSchema,
   storySetInputDigest: Sha256DtoSchema,
   decompositionPlan: EpicDecompositionPlanDtoSchema,

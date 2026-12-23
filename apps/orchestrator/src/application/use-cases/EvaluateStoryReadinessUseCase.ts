@@ -4,7 +4,6 @@ import {
   createRequirementRevisionId,
   createPolicyConstraintRevisionId,
   evaluateStoryReadiness,
-  createStory,
   type InitiativeScope,
   type Story,
   type StoryReadinessPolicy,
@@ -14,10 +13,13 @@ import {
   type PolicyConstraintRevision
 } from '@solutions-studio/domain';
 import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
+import type { IEpicCompilationRepository } from '../ports/persistence/IEpicCompilationRepository.js';
+import type { IArchitecturePolicyRepository } from '../ports/persistence/IArchitecturePolicyRepository.js';
 import type { ISqlValidatorGateway } from '../ports/validation/ISqlValidatorGateway.js';
 import type { IOpenApiValidatorGateway } from '../ports/validation/IOpenApiValidatorGateway.js';
 import { UnknownStoryError } from './StoryProjectionErrors.js';
 import { mapStoryRecordToDomainStory } from './storyMappers.js';
+import { resolveStoryScopeValidationContext } from './resolveStoryScopeValidationContext.js';
 
 export interface EvaluateStoryReadinessInput {
   readonly storyId: string;
@@ -29,7 +31,9 @@ export class EvaluateStoryReadinessUseCase {
   constructor(
     private readonly repository: IRequirementsRepository,
     private readonly sqlValidatorGateway?: ISqlValidatorGateway,
-    private readonly openApiValidatorGateway?: IOpenApiValidatorGateway
+    private readonly openApiValidatorGateway?: IOpenApiValidatorGateway,
+    private readonly epicCompilationRepo?: IEpicCompilationRepository,
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
   ) {}
 
   async execute(input: EvaluateStoryReadinessInput): Promise<StoryReadinessReport> {
@@ -45,27 +49,8 @@ export class EvaluateStoryReadinessUseCase {
       effectiveScope
     );
 
-    // Reconstruct domain Story entity
-    const story: Story = createStory({
-      id: storyRecord.id,
-      baselineId: storyRecord.baselineId,
-      title: storyRecord.title,
-      narrative: storyRecord.narrative,
-      requirementRevisionIds: storyRecord.requirementRevisionIds,
-      policyConstraintRevisionIds: storyRecord.policyConstraintRevisionIds,
-      scenarios: storyRecord.scenarios.map((s) => ({
-        id: s.id,
-        title: s.title,
-        requirementRevisionIds: s.requirementRevisionIds,
-        policyConstraintRevisionIds: s.policyConstraintRevisionIds,
-        steps: s.steps,
-        rawText: s.rawText
-      })),
-      acceptanceCriteria: storyRecord.acceptanceCriteria,
-      gherkinText: storyRecord.gherkinText,
-      dependencies: storyRecord.dependencies,
-      createdAt: storyRecord.createdAt
-    });
+    // Reconstruct domain Story entity (conserving richSpecification & normativeContentHash)
+    const story: Story = mapStoryRecordToDomainStory(storyRecord);
 
     // Gather all requirement revisions referenced by story and baseline
     const reqRevIdsToLoad = new Set<string>([
@@ -191,6 +176,13 @@ export class EvaluateStoryReadinessUseCase {
     const baselineStoryIds = baselineStories.map((s) => s.id);
     const baselineDomainStories: Story[] = baselineStories.map(mapStoryRecordToDomainStory);
 
+    const scopeContext = await resolveStoryScopeValidationContext({
+      baselineId: story.baselineId,
+      scope: effectiveScope,
+      epicCompilationRepo: this.epicCompilationRepo,
+      architecturePolicyRepo: this.architecturePolicyRepo
+    });
+
     const context: StoryReadinessEvaluationContext = {
       story,
       baseline,
@@ -201,7 +193,13 @@ export class EvaluateStoryReadinessUseCase {
       sqlProjectionValidation,
       openApiProjectionValidation,
       baselineStoryIds,
-      baselineStories: baselineDomainStories
+      baselineStories: baselineDomainStories,
+      architecturePolicy: scopeContext.architecturePolicy,
+      activePolicyExceptions: scopeContext.appliedPolicyExceptions,
+      architectureFoundation: scopeContext.architectureFoundation,
+      visualIntentContract: scopeContext.visualIntentContract,
+      excludedOperatorSeedTaskIds: scopeContext.excludedOperatorSeedTaskIds,
+      nonExecutableDependencyIds: scopeContext.nonExecutableDependencyIds
     };
 
     return evaluateStoryReadiness(context, input.policy);

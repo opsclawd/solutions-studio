@@ -59,7 +59,22 @@ import type {
   GherkinStepKeywordSchema,
   GherkinStepDtoSchema,
   GherkinScenarioDtoSchema,
+  StoryPrerequisiteKindSchema,
+  StoryPrerequisiteLinkDtoSchema,
+  NormativeStoryRuleDtoSchema,
+  NormativeStoryNfrDtoSchema,
+  StorySharedContractRefDtoSchema,
+  BehavioralAcceptanceCriterionDtoSchema,
+  NegativeAcceptanceCaseDtoSchema,
+  StoryArchitectureAcceptanceCriteriaDtoSchema,
+  StoryVisualAssetRefDtoSchema,
+  StoryVisualScreenTargetDtoSchema,
+  StoryVisualVerificationCheckDtoSchema,
+  StoryVisualAcceptanceCriteriaDtoSchema,
+  StoryRichSpecificationDtoSchema,
   StoryDtoSchema,
+  UpdateStoryRequestDtoSchema,
+  StoryRevisionSnapshotDtoSchema,
   GenerateStoryRequestDtoSchema,
   ListStoriesResponseDtoSchema,
   StoryReadinessRuleIdSchema,
@@ -161,7 +176,28 @@ export type StoryNarrativeDto = z.infer<typeof StoryNarrativeDtoSchema>;
 export type GherkinStepKeywordDto = z.infer<typeof GherkinStepKeywordSchema>;
 export type GherkinStepDto = z.infer<typeof GherkinStepDtoSchema>;
 export type GherkinScenarioDto = z.infer<typeof GherkinScenarioDtoSchema>;
+export type StoryPrerequisiteKindDto = z.infer<typeof StoryPrerequisiteKindSchema>;
+export type StoryPrerequisiteLinkDto = z.infer<typeof StoryPrerequisiteLinkDtoSchema>;
+export type NormativeStoryRuleDto = z.infer<typeof NormativeStoryRuleDtoSchema>;
+export type NormativeStoryNfrDto = z.infer<typeof NormativeStoryNfrDtoSchema>;
+export type StorySharedContractRefDto = z.infer<typeof StorySharedContractRefDtoSchema>;
+export type BehavioralAcceptanceCriterionDto = z.infer<
+  typeof BehavioralAcceptanceCriterionDtoSchema
+>;
+export type NegativeAcceptanceCaseDto = z.infer<typeof NegativeAcceptanceCaseDtoSchema>;
+export type StoryArchitectureAcceptanceCriteriaDto = z.infer<
+  typeof StoryArchitectureAcceptanceCriteriaDtoSchema
+>;
+export type StoryVisualAssetRefDto = z.infer<typeof StoryVisualAssetRefDtoSchema>;
+export type StoryVisualScreenTargetDto = z.infer<typeof StoryVisualScreenTargetDtoSchema>;
+export type StoryVisualVerificationCheckDto = z.infer<typeof StoryVisualVerificationCheckDtoSchema>;
+export type StoryVisualAcceptanceCriteriaDto = z.infer<
+  typeof StoryVisualAcceptanceCriteriaDtoSchema
+>;
+export type StoryRichSpecificationDto = z.infer<typeof StoryRichSpecificationDtoSchema>;
 export type StoryDto = z.infer<typeof StoryDtoSchema>;
+export type UpdateStoryRequestDto = z.infer<typeof UpdateStoryRequestDtoSchema>;
+export type StoryRevisionSnapshotDto = z.infer<typeof StoryRevisionSnapshotDtoSchema>;
 export type GenerateStoryRequestDto = z.infer<typeof GenerateStoryRequestDtoSchema>;
 export type ListStoriesResponseDto = z.infer<typeof ListStoriesResponseDtoSchema>;
 

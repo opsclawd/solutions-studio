@@ -59,6 +59,7 @@ export const BACKUP_TABLES = [
   'engineering_decisions',
   'projections',
   'stories',
+  'story_revisions',
   'backlog_export_mappings',
   'backlog_export_history',
   'evaluation_runs',

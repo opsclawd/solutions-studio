@@ -192,17 +192,29 @@ export function DependencyGraphSection({ graph }: DependencyGraphSectionProps) {
                 <div
                   key={i}
                   data-testid="graph-edge-item"
-                  className="flex items-center justify-between p-2.5 bg-gray-50 border border-gray-200 rounded-md text-xs font-mono"
+                  className="flex flex-col gap-1 p-2.5 bg-gray-50 border border-gray-200 rounded-md text-xs"
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="text-gray-500 text-[10px]">Prereq:</span>
-                    <span className="font-bold text-gray-800">{edge.from}</span>
+                  <div className="flex items-center justify-between font-mono">
+                    <div className="flex items-center gap-2">
+                      <span className="text-gray-500 text-[10px]">Prereq:</span>
+                      <span className="font-bold text-gray-800">{edge.from}</span>
+                    </div>
+                    <span className="text-indigo-600 font-bold">➔</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-gray-500 text-[10px]">Dependent:</span>
+                      <span className="font-bold text-gray-800">{edge.to}</span>
+                    </div>
                   </div>
-                  <span className="text-indigo-600 font-bold">➔</span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-gray-500 text-[10px]">Dependent:</span>
-                    <span className="font-bold text-gray-800">{edge.to}</span>
-                  </div>
+                  {edge.rationale && (
+                    <div className="text-[11px] text-gray-600 border-t border-gray-200/70 pt-1">
+                      {edge.dependencyKind && (
+                        <span className="font-medium text-gray-700 mr-1">
+                          [{edge.dependencyKind}]
+                        </span>
+                      )}
+                      {edge.rationale}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
