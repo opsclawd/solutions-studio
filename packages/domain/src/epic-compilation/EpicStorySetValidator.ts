@@ -112,6 +112,11 @@ function canShareFoundationalRequirement(
 ): boolean {
   const isFoundationA = sliceA.sliceKind === 'foundation';
   const isFoundationB = sliceB.sliceKind === 'foundation';
+  if (isFoundationA && isFoundationB) {
+    const keyA = sliceA.architectureTraceability?.executableFoundationStoryKey?.trim();
+    const keyB = sliceB.architectureTraceability?.executableFoundationStoryKey?.trim();
+    return Boolean(keyA && keyB && keyA !== keyB);
+  }
   if (isFoundationA === isFoundationB) {
     return false;
   }

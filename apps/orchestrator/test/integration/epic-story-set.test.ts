@@ -290,15 +290,15 @@ describe('Epic whole-epic decomposition and story-set compilation integration (#
     const liveBeforeRes = await composed.app.inject({
       method: 'GET',
       url: `/api/baselines/${baselineId}/stories`,
-      headers: FOUNDER_HEADERS
+      headers: { ...FOUNDER_HEADERS, 'x-initiative-id': initiativeId }
     });
     expect(liveBeforeRes.statusCode).toBe(200);
-    expect(liveBeforeRes.json().stories).toHaveLength(0);
+    expect(liveBeforeRes.json()).toHaveLength(0);
 
     // Cross-product access is rejected
     const wrongScopeRes = await composed.app.inject({
       method: 'GET',
-      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidate.id}/story-set`,
+      url: `/api/products/prod-2/initiatives/${initiativeId}/epic-compilation/candidates/${candidate.id}/story-set`,
       headers: OTHER_PRODUCT_HEADERS
     });
     expect([403, 404]).toContain(wrongScopeRes.statusCode);
@@ -334,10 +334,10 @@ describe('Epic whole-epic decomposition and story-set compilation integration (#
     const liveAfterRes = await composed.app.inject({
       method: 'GET',
       url: `/api/baselines/${baselineId}/stories`,
-      headers: FOUNDER_HEADERS
+      headers: { ...FOUNDER_HEADERS, 'x-initiative-id': initiativeId }
     });
     expect(liveAfterRes.statusCode).toBe(200);
-    expect(liveAfterRes.json().stories).toHaveLength(2);
+    expect(liveAfterRes.json()).toHaveLength(2);
 
     const getRes = await composed.app.inject({
       method: 'GET',
