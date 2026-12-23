@@ -6,3 +6,6 @@ export * from './EpicCompilationCandidate.js';
 export * from './EpicCompilationReadiness.js';
 export * from './EpicBehavioralSpec.js';
 export * from './EpicBehavioralSpecValidator.js';
+export * from './EpicArchitectureFoundation.js';
+export * from './EpicArchitectureFoundationValidator.js';
+export * from './EpicArchitectureFoundationMarkdown.js';

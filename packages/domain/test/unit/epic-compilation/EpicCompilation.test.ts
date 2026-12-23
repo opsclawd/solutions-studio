@@ -68,6 +68,8 @@ describe('BackgroundJob waiting lifecycle extensions', () => {
 describe('EpicCompilationTarget greenfield vs brownfield invariants', () => {
   it('rejects fabricated seedEvidenceRef on unseeded greenfield targets', () => {
     const seedRef = createGreenfieldSeedEvidenceRef({
+      seedEvidenceId: 'gfseed-1',
+      seedEvidenceDigest: 'c'.repeat(64),
       repositoryId: 'repo-1',
       repositorySnapshotId: 'snap-1',
       commitSha: SHA1_A,

@@ -159,6 +159,8 @@ export class RestoreService {
         DELETE FROM architecture_policy_exceptions;
         DELETE FROM architecture_policy_revisions;
         DELETE FROM product_architecture_policies;
+        DELETE FROM epic_greenfield_seed_evidence;
+        DELETE FROM epic_architecture_foundation_revisions;
         DELETE FROM backlog_export_history;
         DELETE FROM backlog_export_mappings;
         DELETE FROM epic_candidate_confirmed_observations;
@@ -2466,6 +2468,76 @@ export class RestoreService {
             row.observation_id,
             row.product_id,
             row.confirmed_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 47. epic_architecture_foundation_revisions (sort by revision_number ASC so supersedes_revision_id FK is satisfied)
+      const foundationRevisions = [
+        ...(await loadRows('epic_architecture_foundation_revisions'))
+      ].sort((a, b) => Number(a.revision_number) - Number(b.revision_number));
+      for (const row of foundationRevisions) {
+        await tx.query(
+          `INSERT INTO epic_architecture_foundation_revisions (
+             id, foundation_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, authority_classification, planning_mode,
+             modeling_profile, foundation_input_digest, domain_model_digest,
+             adr_bundle_digest, bootstrap_spec_digest, foundation_content_digest,
+             created_by, created_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13,
+             $14, $15, $16,
+             $17, $18, $19::jsonb
+           );`,
+          [
+            row.id,
+            row.foundation_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.authority_classification,
+            row.planning_mode,
+            row.modeling_profile,
+            row.foundation_input_digest,
+            row.domain_model_digest,
+            row.adr_bundle_digest,
+            row.bootstrap_spec_digest,
+            row.foundation_content_digest,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 48. epic_greenfield_seed_evidence
+      for (const row of await loadRows('epic_greenfield_seed_evidence')) {
+        await tx.query(
+          `INSERT INTO epic_greenfield_seed_evidence (
+             id, product_id, initiative_id, candidate_id,
+             repository_id, repository_snapshot_id, commit_sha,
+             seed_evidence_digest, recorded_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4,
+             $5, $6, $7,
+             $8, $9, $10::jsonb
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.repository_id,
+            row.repository_snapshot_id,
+            row.commit_sha,
+            row.seed_evidence_digest,
+            row.recorded_at,
             jsonCol(row.payload_json)
           ]
         );

@@ -73,10 +73,15 @@ import {
   RoadmapEpicNotFoundError,
   RoadmapEpicNotExecutableError,
   ActiveEpicCompilationJobExistsError,
+  EpicArchitectureFoundationApprovalBlockedError,
+  EpicArchitectureFoundationAuthorityViolationError,
+  EpicArchitectureFoundationNotFoundError,
+  EpicArchitectureFoundationValidationError,
   EpicBehavioralSpecApprovalBlockedError,
   EpicBehavioralSpecAuthorityViolationError,
   EpicBehavioralSpecNotFoundError,
   EpicBehavioralSpecValidationError,
+  InvalidGreenfieldSeedEvidenceError,
   EpicCompilationCandidateNotFoundError,
   EpicCompilationInvalidStateError,
   InitiativeSelectionConflictError,
@@ -2228,6 +2233,47 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 403,
       body: { code: 'EPIC_BEHAVIORAL_SPEC_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicArchitectureFoundationNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_ARCHITECTURE_FOUNDATION_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicArchitectureFoundationValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_ARCHITECTURE_FOUNDATION_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicArchitectureFoundationApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_ARCHITECTURE_FOUNDATION_APPROVAL_BLOCKED',
+        message: error.message,
+        details: {
+          foundationRevisionId: error.foundationRevisionId,
+          reasons: error.reasons
+        }
+      }
+    };
+  }
+  if (error instanceof EpicArchitectureFoundationAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_ARCHITECTURE_FOUNDATION_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof InvalidGreenfieldSeedEvidenceError) {
+    return {
+      statusCode: 422,
+      body: { code: 'INVALID_GREENFIELD_SEED_EVIDENCE', message: error.message }
     };
   }
   if (error instanceof ArchitecturePolicyNotFoundError) {

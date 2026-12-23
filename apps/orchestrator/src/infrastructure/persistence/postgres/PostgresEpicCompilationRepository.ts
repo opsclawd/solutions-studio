@@ -5,6 +5,8 @@ import {
   computeCandidateDigest,
   createEpicCompilationInputManifest,
   createEpicCompilationStageOutputId,
+  EpicArchitectureFoundationApprovalBlockedError,
+  EpicArchitectureFoundationNotFoundError,
   EpicBehavioralSpecApprovalBlockedError,
   EpicBehavioralSpecNotFoundError,
   EpicCompilationCandidateNotFoundError,
@@ -17,6 +19,8 @@ import {
   type BackgroundJob,
   type BackgroundJobId,
   type ConfirmedDesignObservation,
+  type EpicArchitectureFoundationRevision,
+  type EpicArchitectureFoundationRevisionId,
   type EpicBehavioralSpecRevision,
   type EpicBehavioralSpecRevisionId,
   type EpicCompilationCandidate,
@@ -25,11 +29,13 @@ import {
   type EpicCompilationReadinessReport,
   type EpicCompilationStageKey,
   type EpicCompilationStageOutputRecord,
+  type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
   type JobAttemptId,
   type JobResultReference,
   type ProductId,
+  type RegisteredRepositoryId,
   type RequirementsBaselineId
 } from '@solutions-studio/domain';
 import {
@@ -1024,5 +1030,231 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
       [candidateId, productId]
     );
     return res.rows.map((r) => parsePayload<ConfirmedDesignObservation>(r.payload_json));
+  }
+
+  async createArchitectureFoundationRevision(
+    revision: EpicArchitectureFoundationRevision
+  ): Promise<EpicArchitectureFoundationRevision> {
+    return this.db.transaction(async (client) => {
+      if (revision.supersedesRevisionId) {
+        const prevRes = await client.query<PayloadRow>(
+          `SELECT payload_json FROM epic_architecture_foundation_revisions
+           WHERE id = $1 AND product_id = $2
+           FOR UPDATE`,
+          [revision.supersedesRevisionId, revision.productId]
+        );
+        if (prevRes.rows.length > 0) {
+          const prev = parsePayload<EpicArchitectureFoundationRevision>(
+            prevRes.rows[0].payload_json
+          );
+          const superseded: EpicArchitectureFoundationRevision = Object.freeze({
+            ...prev,
+            status: 'SUPERSEDED',
+            authorityClassification: 'superseded-foundation',
+            supersededByRevisionId: revision.id
+          });
+          await client.query(
+            `UPDATE epic_architecture_foundation_revisions
+             SET status = $1,
+                 authority_classification = $2,
+                 payload_json = $3::jsonb
+             WHERE id = $4 AND product_id = $5`,
+            [
+              superseded.status,
+              superseded.authorityClassification,
+              JSON.stringify(superseded),
+              superseded.id,
+              superseded.productId
+            ]
+          );
+        }
+      }
+
+      await client.query(
+        `INSERT INTO epic_architecture_foundation_revisions (
+           id, foundation_id, product_id, initiative_id, candidate_id, revision_number,
+           supersedes_revision_id, status, authority_classification, planning_mode,
+           modeling_profile, foundation_input_digest, domain_model_digest,
+           adr_bundle_digest, bootstrap_spec_digest, foundation_content_digest,
+           created_by, created_at, payload_json
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10,
+           $11, $12, $13,
+           $14, $15, $16,
+           $17, $18, $19::jsonb
+         )`,
+        [
+          revision.id,
+          revision.foundationId,
+          revision.productId,
+          revision.initiativeId,
+          revision.candidateId,
+          revision.revisionNumber,
+          revision.supersedesRevisionId ?? null,
+          revision.status,
+          revision.authorityClassification,
+          revision.planningMode,
+          revision.modelingProfile,
+          revision.foundationInputDigest,
+          revision.domainModelDigest,
+          revision.adrBundleDigest,
+          revision.bootstrapSpecDigest,
+          revision.foundationContentDigest,
+          revision.createdBy,
+          revision.createdAt,
+          JSON.stringify(revision)
+        ]
+      );
+      return revision;
+    });
+  }
+
+  async getLatestArchitectureFoundationRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicArchitectureFoundationRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_architecture_foundation_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC
+       LIMIT 1`,
+      [candidateId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicArchitectureFoundationRevision>(res.rows[0].payload_json);
+  }
+
+  async getArchitectureFoundationRevision(
+    revisionId: EpicArchitectureFoundationRevisionId,
+    productId: ProductId
+  ): Promise<EpicArchitectureFoundationRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_architecture_foundation_revisions
+       WHERE id = $1 AND product_id = $2`,
+      [revisionId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicArchitectureFoundationRevision>(res.rows[0].payload_json);
+  }
+
+  async listArchitectureFoundationRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicArchitectureFoundationRevision[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_architecture_foundation_revisions
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicArchitectureFoundationRevision>(r.payload_json));
+  }
+
+  async approveArchitectureFoundationRevision(input: {
+    readonly revisionId: EpicArchitectureFoundationRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicArchitectureFoundationRevision;
+  }): Promise<EpicArchitectureFoundationRevision> {
+    return this.db.transaction(async (client) => {
+      const res = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_architecture_foundation_revisions
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [input.revisionId, input.productId]
+      );
+      if (res.rows.length === 0) {
+        throw new EpicArchitectureFoundationNotFoundError(input.revisionId, input.productId);
+      }
+      const current = parsePayload<EpicArchitectureFoundationRevision>(res.rows[0].payload_json);
+      if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
+        throw new EpicArchitectureFoundationApprovalBlockedError(input.revisionId, [
+          `Foundation revision in status '${current.status}' cannot be approved`
+        ]);
+      }
+      await client.query(
+        `UPDATE epic_architecture_foundation_revisions
+         SET status = $1,
+             authority_classification = $2,
+             foundation_content_digest = $3,
+             payload_json = $4::jsonb
+         WHERE id = $5 AND product_id = $6`,
+        [
+          input.updatedRevision.status,
+          input.updatedRevision.authorityClassification,
+          input.updatedRevision.foundationContentDigest,
+          JSON.stringify(input.updatedRevision),
+          input.revisionId,
+          input.productId
+        ]
+      );
+      return input.updatedRevision;
+    });
+  }
+
+  async recordGreenfieldSeedEvidence(
+    evidence: GreenfieldSeedEvidence
+  ): Promise<GreenfieldSeedEvidence> {
+    await this.db.query(
+      `INSERT INTO epic_greenfield_seed_evidence (
+         id, product_id, initiative_id, candidate_id,
+         repository_id, repository_snapshot_id, commit_sha,
+         seed_evidence_digest, recorded_at, payload_json
+       ) VALUES (
+         $1, $2, $3, $4,
+         $5, $6, $7,
+         $8, $9, $10::jsonb
+       )`,
+      [
+        evidence.id,
+        evidence.productId,
+        evidence.initiativeId,
+        evidence.candidateId,
+        evidence.observedFacts.repositoryId,
+        evidence.observedFacts.repositorySnapshotId,
+        evidence.observedFacts.commitSha,
+        evidence.seedEvidenceDigest,
+        evidence.recordedAt,
+        JSON.stringify(evidence)
+      ]
+    );
+    return evidence;
+  }
+
+  async getLatestGreenfieldSeedEvidence(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly repositoryId?: RegisteredRepositoryId;
+  }): Promise<GreenfieldSeedEvidence | undefined> {
+    const res = input.repositoryId
+      ? await this.db.query<PayloadRow>(
+          `SELECT payload_json FROM epic_greenfield_seed_evidence
+           WHERE candidate_id = $1 AND product_id = $2 AND repository_id = $3
+           ORDER BY recorded_at DESC
+           LIMIT 1`,
+          [input.candidateId, input.productId, input.repositoryId]
+        )
+      : await this.db.query<PayloadRow>(
+          `SELECT payload_json FROM epic_greenfield_seed_evidence
+           WHERE candidate_id = $1 AND product_id = $2
+           ORDER BY recorded_at DESC
+           LIMIT 1`,
+          [input.candidateId, input.productId]
+        );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<GreenfieldSeedEvidence>(res.rows[0].payload_json);
+  }
+
+  async listGreenfieldSeedEvidence(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly GreenfieldSeedEvidence[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_greenfield_seed_evidence
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY recorded_at DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<GreenfieldSeedEvidence>(r.payload_json));
   }
 }

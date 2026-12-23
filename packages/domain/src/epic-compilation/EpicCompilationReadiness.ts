@@ -33,7 +33,12 @@ export const EPIC_COMPILATION_BLOCKER_CODES = [
   'STALE_ARCHITECTURE_POLICY',
   'ARCHITECTURE_POLICY_CONFLICT',
   'INVALID_OR_STALE_POLICY_EXCEPTION',
-  'INAPPLICABLE_ARCHITECTURE_POLICY'
+  'INAPPLICABLE_ARCHITECTURE_POLICY',
+  'ARCHITECTURE_FOUNDATION_MISSING',
+  'ARCHITECTURE_FOUNDATION_NOT_APPROVED',
+  'ARCHITECTURE_FOUNDATION_STALE',
+  'ARCHITECTURE_FOUNDATION_UNRESOLVED_CONFLICTS',
+  'GREENFIELD_SEED_EVIDENCE_UNVERIFIED'
 ] as const;
 export type EpicCompilationBlockerCode = (typeof EPIC_COMPILATION_BLOCKER_CODES)[number];
 
@@ -92,6 +97,19 @@ export interface EvaluateEpicCompilationReadinessInput {
     readonly hasInvalidOrStaleException?: boolean;
     readonly exceptionMessages?: readonly string[];
     readonly inapplicableMessages?: readonly string[];
+  };
+  readonly architectureFoundationState?: {
+    readonly exists: boolean;
+    readonly isApproved: boolean;
+    readonly isStale: boolean;
+    readonly staleReasons?: readonly string[];
+    readonly openConflictsCount?: number;
+    readonly readinessBlockerMessages?: readonly string[];
+  };
+  readonly greenfieldSeedState?: {
+    readonly required: boolean;
+    readonly isVerified: boolean;
+    readonly reason?: string;
   };
   readonly evaluatedAt: Instant;
 }
@@ -195,6 +213,7 @@ export function evaluateEpicCompilationReadiness(
       } else if (
         live.refreshStatus === 'STALE' ||
         live.latestSnapshotId !== target.repositorySnapshotId ||
+        (live.latestCommitSha && live.latestCommitSha !== target.commitSha) ||
         (live.lastObservedCommitSha && live.lastObservedCommitSha !== target.commitSha)
       ) {
         blockers.push(
@@ -397,8 +416,69 @@ export function evaluateEpicCompilationReadiness(
     }
   }
 
+  // 9. Architecture foundation specification readiness & staleness
+  if (input.architectureFoundationState) {
+    const foundationState = input.architectureFoundationState;
+    if (!foundationState.exists) {
+      blockers.push(
+        Object.freeze({
+          code: 'ARCHITECTURE_FOUNDATION_MISSING',
+          message: 'Architecture foundation specification has not been compiled'
+        })
+      );
+    } else {
+      if (foundationState.isStale) {
+        blockers.push(
+          Object.freeze({
+            code: 'ARCHITECTURE_FOUNDATION_STALE',
+            message:
+              foundationState.staleReasons && foundationState.staleReasons.length > 0
+                ? `Architecture foundation is stale: ${foundationState.staleReasons.join('; ')}`
+                : 'Architecture foundation is stale and requires recompilation'
+          })
+        );
+      }
+      if ((foundationState.openConflictsCount ?? 0) > 0) {
+        blockers.push(
+          Object.freeze({
+            code: 'ARCHITECTURE_FOUNDATION_UNRESOLVED_CONFLICTS',
+            message: `Architecture foundation has ${foundationState.openConflictsCount} unresolved material conflict(s)`
+          })
+        );
+      }
+      if (!foundationState.isApproved) {
+        const detail =
+          foundationState.readinessBlockerMessages &&
+          foundationState.readinessBlockerMessages.length > 0
+            ? `: ${foundationState.readinessBlockerMessages.join('; ')}`
+            : '';
+        blockers.push(
+          Object.freeze({
+            code: 'ARCHITECTURE_FOUNDATION_NOT_APPROVED',
+            message: `Architecture foundation specification is not approved${detail}`
+          })
+        );
+      }
+    }
+  }
+
+  // 10. Greenfield seed evidence verification for seeded targets
+  if (input.greenfieldSeedState?.required && !input.greenfieldSeedState.isVerified) {
+    blockers.push(
+      Object.freeze({
+        code: 'GREENFIELD_SEED_EVIDENCE_UNVERIFIED',
+        message:
+          input.greenfieldSeedState.reason ??
+          'Greenfield repository seed evidence is missing, stale, or unverified'
+      })
+    );
+  }
+
   for (const b of blockers) {
-    if (b.code !== 'UNSEEDED_GREENFIELD_TARGET') {
+    if (
+      b.code !== 'UNSEEDED_GREENFIELD_TARGET' &&
+      b.code !== 'GREENFIELD_SEED_EVIDENCE_UNVERIFIED'
+    ) {
       hasNonGreenfieldHardBlocker = true;
       break;
     }

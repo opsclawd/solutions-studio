@@ -6,10 +6,12 @@ import {
   createEpicCompilationTarget,
   evaluateArchitecturePolicyStaleness,
   evaluateEpicCompilationReadiness,
+  getTargetArchitectureMode,
   InvalidEpicCompilationTargetError,
   isBlockingCandidateFinding,
   resolveEffectiveArchitecturePolicy,
   resolveRegisteredExecutionTarget,
+  validateGreenfieldSeedEvidence,
   type ArchitecturePolicyRef,
   type ArchitectureTargetMode,
   type EpicCompilationCandidate,
@@ -38,6 +40,10 @@ import {
   evaluateBehavioralSpecLiveReports,
   loadBehavioralSpecLiveInputs
 } from './resolveBehavioralSpecLiveState.js';
+import {
+  evaluateArchitectureFoundationLiveReports,
+  loadArchitectureFoundationLiveInputs
+} from './resolveArchitectureFoundationLiveState.js';
 
 export async function resolveExecutionTarget(input: {
   readonly requirementsRepo: IRequirementsRepository;
@@ -259,8 +265,7 @@ export async function resolveArchitecturePolicyRefForCompilation(input: {
     return input.explicitRef;
   }
 
-  const targetMode: ArchitectureTargetMode =
-    input.target.mode === 'greenfield-planning-only' ? 'greenfield' : 'brownfield';
+  const targetMode: ArchitectureTargetMode = getTargetArchitectureMode(input.target);
   const repositoryId = input.target.repositoryId;
 
   const activePolicy = await input.architecturePolicyRepo.findActivePolicyForProduct(
@@ -351,8 +356,7 @@ export async function computeArchitecturePolicyReadinessState(input: {
   readonly exceptionMessages?: readonly string[];
   readonly inapplicableMessages?: readonly string[];
 }> {
-  const targetMode: ArchitectureTargetMode =
-    input.target.mode === 'greenfield-planning-only' ? 'greenfield' : 'brownfield';
+  const targetMode: ArchitectureTargetMode = getTargetArchitectureMode(input.target);
   const repositoryId = input.target.repositoryId;
 
   const activePolicy = await input.architecturePolicyRepo.findActivePolicyForProduct(
@@ -645,6 +649,26 @@ export async function evaluateLiveCandidateReadiness(input: {
       })
     : undefined;
 
+  const architectureFoundationState = input.epicCompilationRepo
+    ? await computeArchitectureFoundationReadinessState({
+        candidate,
+        epicCompilationRepo: input.epicCompilationRepo,
+        requirementsRepo,
+        ...(input.architecturePolicyRepo
+          ? { architecturePolicyRepo: input.architecturePolicyRepo }
+          : {}),
+        ...(input.jobRepo ? { jobRepo: input.jobRepo } : {}),
+        now: input.now
+      })
+    : undefined;
+
+  const greenfieldSeedState = await computeGreenfieldSeedReadinessState({
+    candidate,
+    target: manifest.target,
+    ...(liveRepositoryState ? { liveRepositoryState } : {}),
+    ...(input.epicCompilationRepo ? { epicCompilationRepo: input.epicCompilationRepo } : {})
+  });
+
   return evaluateEpicCompilationReadiness({
     inputManifest: manifest,
     stages: candidate.stages,
@@ -655,6 +679,148 @@ export async function evaluateLiveCandidateReadiness(input: {
     ...(handoffBundleCheck ? { handoffBundleCheck } : {}),
     ...(behavioralSpecState ? { behavioralSpecState } : {}),
     ...(architecturePolicyState ? { architecturePolicyState } : {}),
+    ...(architectureFoundationState ? { architectureFoundationState } : {}),
+    ...(greenfieldSeedState ? { greenfieldSeedState } : {}),
     evaluatedAt: input.now
   });
+}
+
+export async function computeArchitectureFoundationReadinessState(input: {
+  readonly candidate: EpicCompilationCandidate;
+  readonly epicCompilationRepo: IEpicCompilationRepository;
+  readonly requirementsRepo: IRequirementsRepository;
+  readonly architecturePolicyRepo?: IArchitecturePolicyRepository;
+  readonly jobRepo?: IBackgroundJobRepository;
+  readonly now: Instant;
+}): Promise<
+  | {
+      readonly exists: boolean;
+      readonly isApproved: boolean;
+      readonly isStale: boolean;
+      readonly staleReasons?: readonly string[];
+      readonly openConflictsCount?: number;
+      readonly readinessBlockerMessages?: readonly string[];
+    }
+  | undefined
+> {
+  const latestFoundation = await input.epicCompilationRepo.getLatestArchitectureFoundationRevision(
+    input.candidate.id,
+    input.candidate.productId
+  );
+  if (!latestFoundation) {
+    return undefined;
+  }
+
+  const liveFoundationInputs = await loadArchitectureFoundationLiveInputs({
+    candidate: input.candidate,
+    requirementsRepo: input.requirementsRepo,
+    epicCompilationRepo: input.epicCompilationRepo,
+    ...(input.architecturePolicyRepo
+      ? { architecturePolicyRepo: input.architecturePolicyRepo }
+      : {}),
+    ...(input.jobRepo ? { jobRepo: input.jobRepo } : {}),
+    now: input.now
+  });
+  const foundationReports = evaluateArchitectureFoundationLiveReports({
+    revision: latestFoundation,
+    live: liveFoundationInputs
+  });
+  const openConflictsCount =
+    (latestFoundation.brownfieldDelta?.policyConflicts.filter(
+      (c) => c.resolutionStatus === 'open' && c.materiality === 'material'
+    ).length ?? 0) +
+    liveFoundationInputs.openBlockingFindings.filter((f) => f.id.startsWith('finding-arch-'))
+      .length;
+
+  return {
+    exists: true,
+    isApproved: latestFoundation.status === 'APPROVED' && !foundationReports.staleness.isStale,
+    isStale: foundationReports.staleness.isStale,
+    staleReasons: foundationReports.staleness.reasons.map((r) => r.message),
+    openConflictsCount,
+    readinessBlockerMessages: foundationReports.readiness.blockers
+  };
+}
+
+export async function computeGreenfieldSeedReadinessState(input: {
+  readonly candidate: EpicCompilationCandidate;
+  readonly target: EpicCompilationTarget;
+  readonly liveRepositoryState?: {
+    readonly exists: boolean;
+    readonly status?: 'ACTIVE' | 'ARCHIVED';
+    readonly refreshStatus?: 'PENDING' | 'VERIFIED' | 'STALE' | 'FAILED';
+    readonly latestSnapshotId?: string;
+    readonly latestCommitSha?: string;
+    readonly lastObservedCommitSha?: string;
+  };
+  readonly epicCompilationRepo?: IEpicCompilationRepository;
+}): Promise<
+  | {
+      readonly required: boolean;
+      readonly isVerified: boolean;
+      readonly reason?: string;
+    }
+  | undefined
+> {
+  if (
+    input.target.mode !== 'registered-execution' ||
+    input.target.architectureOrigin !== 'greenfield-seeded'
+  ) {
+    return undefined;
+  }
+
+  const verifiedRef = input.target.verifiedSeedEvidenceRef;
+  if (!verifiedRef) {
+    return {
+      required: true,
+      isVerified: false,
+      reason: 'Greenfield-seeded target is missing verifiedSeedEvidenceRef'
+    };
+  }
+
+  if (
+    input.liveRepositoryState &&
+    (!input.liveRepositoryState.exists ||
+      input.liveRepositoryState.refreshStatus !== 'VERIFIED' ||
+      input.liveRepositoryState.latestSnapshotId !== verifiedRef.repositorySnapshotId ||
+      input.liveRepositoryState.latestCommitSha !== verifiedRef.commitSha ||
+      (input.liveRepositoryState.lastObservedCommitSha &&
+        input.liveRepositoryState.lastObservedCommitSha !== verifiedRef.commitSha))
+  ) {
+    return {
+      required: true,
+      isVerified: false,
+      reason: `Seeded greenfield repository '${input.target.repositorySlug}' drifted from verified seed commit '${verifiedRef.commitSha}'; record fresh seed evidence and reconcile`
+    };
+  }
+
+  if (!input.epicCompilationRepo) {
+    return undefined;
+  }
+
+  const persistedSeed = await input.epicCompilationRepo.getLatestGreenfieldSeedEvidence({
+    candidateId: input.candidate.id,
+    productId: input.candidate.productId,
+    repositoryId: input.target.repositoryId
+  });
+  if (!persistedSeed || persistedSeed.id !== verifiedRef.seedEvidenceId) {
+    return {
+      required: true,
+      isVerified: false,
+      reason: `Persisted GreenfieldSeedEvidence '${verifiedRef.seedEvidenceId}' not found or superseded`
+    };
+  }
+
+  const seedCheck = validateGreenfieldSeedEvidence(persistedSeed, {
+    repositoryId: input.target.repositoryId,
+    repositorySnapshotId:
+      input.liveRepositoryState?.latestSnapshotId ?? verifiedRef.repositorySnapshotId,
+    commitSha: input.liveRepositoryState?.latestCommitSha ?? verifiedRef.commitSha,
+    manifestDigest: verifiedRef.manifestDigest
+  });
+  return {
+    required: true,
+    isVerified: seedCheck.valid,
+    ...(seedCheck.valid ? {} : { reason: seedCheck.errors.join('; ') })
+  };
 }

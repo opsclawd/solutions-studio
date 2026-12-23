@@ -12,6 +12,15 @@ export type EpicBehavioralSpecId = string & {
 export type EpicBehavioralSpecRevisionId = string & {
   readonly __brand: 'EpicBehavioralSpecRevisionId';
 };
+export type EpicArchitectureFoundationId = string & {
+  readonly __brand: 'EpicArchitectureFoundationId';
+};
+export type EpicArchitectureFoundationRevisionId = string & {
+  readonly __brand: 'EpicArchitectureFoundationRevisionId';
+};
+export type GreenfieldSeedEvidenceId = string & {
+  readonly __brand: 'GreenfieldSeedEvidenceId';
+};
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -50,4 +59,27 @@ export function createEpicBehavioralSpecRevisionId(value: string): EpicBehaviora
     value,
     'EpicBehavioralSpecRevisionId'
   ) as EpicBehavioralSpecRevisionId;
+}
+
+export function createEpicArchitectureFoundationId(value: string): EpicArchitectureFoundationId {
+  return assertValidEpicCompilationId(
+    value,
+    'EpicArchitectureFoundationId'
+  ) as EpicArchitectureFoundationId;
+}
+
+export function createEpicArchitectureFoundationRevisionId(
+  value: string
+): EpicArchitectureFoundationRevisionId {
+  return assertValidEpicCompilationId(
+    value,
+    'EpicArchitectureFoundationRevisionId'
+  ) as EpicArchitectureFoundationRevisionId;
+}
+
+export function createGreenfieldSeedEvidenceId(value: string): GreenfieldSeedEvidenceId {
+  return assertValidEpicCompilationId(
+    value,
+    'GreenfieldSeedEvidenceId'
+  ) as GreenfieldSeedEvidenceId;
 }

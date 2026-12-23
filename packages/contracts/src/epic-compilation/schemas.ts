@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import {
+  ARCHITECTURE_FOUNDATION_AUTHORITY_CLASSIFICATIONS,
+  ARCHITECTURE_FOUNDATION_MODELING_PROFILES,
+  ARCHITECTURE_FOUNDATION_PLANNING_MODES,
+  ARCHITECTURE_FOUNDATION_STATUSES,
   ASSUMPTION_STATUSES,
   BASELINE_RESOLUTION_MODES,
   BEHAVIOR_CHANGE_KINDS,
@@ -9,6 +13,7 @@ import {
   BEHAVIORAL_SPEC_SECTION_KEYS,
   BEHAVIORAL_SPEC_STATUSES,
   CLAUSE_AUTHORITY_STATUSES,
+  EPIC_ARCHITECTURE_ORIGINS,
   EPIC_COMPILATION_APPROVAL_STATUSES,
   EPIC_COMPILATION_BLOCKER_CODES,
   EPIC_COMPILATION_LIFECYCLE_STATUSES,
@@ -16,6 +21,8 @@ import {
   EPIC_COMPILATION_STAGE_KEYS,
   EPIC_COMPILATION_STAGE_STATUSES,
   EPIC_DESIGN_BRANCH_MODES,
+  FOUNDATION_DOMAIN_MODELING_STYLES,
+  FOUNDATION_LAYER_KINDS,
   GREENFIELD_TARGET_STATUSES,
   INITIATIVE_SELECTION_ORIGIN_KINDS,
   isValidInstant,
@@ -54,6 +61,8 @@ export const EpicCompilationBlockerCodeSchema = z.enum(EPIC_COMPILATION_BLOCKER_
 export const EpicDesignBranchModeSchema = z.enum(EPIC_DESIGN_BRANCH_MODES);
 
 export const GreenfieldSeedEvidenceRefDtoSchema = z.object({
+  seedEvidenceId: NonEmptyIdSchema,
+  seedEvidenceDigest: Sha256DtoSchema,
   repositoryId: NonEmptyIdSchema,
   repositorySnapshotId: NonEmptyIdSchema,
   commitSha: Sha1DtoSchema,
@@ -63,26 +72,71 @@ export const GreenfieldSeedEvidenceRefDtoSchema = z.object({
   verificationSummary: z.string().trim().min(1).max(400)
 });
 
-export const EpicCompilationTargetDtoSchema = z.discriminatedUnion('mode', [
-  z.object({
-    mode: z.literal('registered-execution'),
-    targetStatus: z.enum(REGISTERED_TARGET_STATUSES),
-    repositoryId: NonEmptyIdSchema,
-    repositorySlug: z.string().trim().min(1).max(200),
-    branch: z.string().trim().min(1).max(200).optional(),
-    commitSha: Sha1DtoSchema.optional(),
-    repositorySnapshotId: NonEmptyIdSchema.optional(),
-    repositorySnapshotManifestDigest: Sha256DtoSchema.optional(),
-    blockingReason: z.string().max(500).optional()
-  }),
-  z.object({
-    mode: z.literal('greenfield-planning-only'),
-    targetStatus: z.enum(GREENFIELD_TARGET_STATUSES),
-    prospectiveRepositorySlug: SlugDtoSchema,
-    repositoryId: NonEmptyIdSchema.optional(),
-    seedEvidenceRef: GreenfieldSeedEvidenceRefDtoSchema.optional()
-  })
-]);
+export const VerifiedGreenfieldSeedEvidenceRefDtoSchema = GreenfieldSeedEvidenceRefDtoSchema;
+
+export const EpicCompilationTargetDtoSchema = z
+  .discriminatedUnion('mode', [
+    z.object({
+      mode: z.literal('registered-execution'),
+      targetStatus: z.enum(REGISTERED_TARGET_STATUSES),
+      architectureOrigin: z.enum(EPIC_ARCHITECTURE_ORIGINS).optional(),
+      repositoryId: NonEmptyIdSchema,
+      repositorySlug: z.string().trim().min(1).max(200),
+      branch: z.string().trim().min(1).max(200).optional(),
+      commitSha: Sha1DtoSchema.optional(),
+      repositorySnapshotId: NonEmptyIdSchema.optional(),
+      repositorySnapshotManifestDigest: Sha256DtoSchema.optional(),
+      verifiedSeedEvidenceRef: VerifiedGreenfieldSeedEvidenceRefDtoSchema.optional(),
+      blockingReason: z.string().max(500).optional()
+    }),
+    z.object({
+      mode: z.literal('greenfield-planning-only'),
+      targetStatus: z.enum(GREENFIELD_TARGET_STATUSES),
+      prospectiveRepositorySlug: SlugDtoSchema,
+      repositoryId: NonEmptyIdSchema.optional(),
+      seedEvidenceRef: GreenfieldSeedEvidenceRefDtoSchema.optional()
+    })
+  ])
+  .superRefine((val, ctx) => {
+    if (val.mode !== 'registered-execution') {
+      return;
+    }
+    if (val.architectureOrigin === 'greenfield-seeded' && !val.verifiedSeedEvidenceRef) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "registered-execution target with architectureOrigin 'greenfield-seeded' requires verifiedSeedEvidenceRef"
+      });
+    }
+    if (
+      val.architectureOrigin !== 'greenfield-seeded' &&
+      val.verifiedSeedEvidenceRef !== undefined
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "registered-execution target without architectureOrigin 'greenfield-seeded' must not carry verifiedSeedEvidenceRef"
+      });
+    }
+    if (
+      val.targetStatus === 'pinned-verified' &&
+      val.architectureOrigin === 'greenfield-seeded' &&
+      val.verifiedSeedEvidenceRef
+    ) {
+      if (
+        val.verifiedSeedEvidenceRef.repositoryId !== val.repositoryId ||
+        val.verifiedSeedEvidenceRef.repositorySnapshotId !== val.repositorySnapshotId ||
+        val.verifiedSeedEvidenceRef.commitSha !== val.commitSha ||
+        val.verifiedSeedEvidenceRef.manifestDigest !== val.repositorySnapshotManifestDigest
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            'verifiedSeedEvidenceRef must match pinned-verified target repositoryId, repositorySnapshotId, commitSha, and repositorySnapshotManifestDigest'
+        });
+      }
+    }
+  });
 
 export const EpicDesignBranchConfigDtoSchema = z.object({
   mode: EpicDesignBranchModeSchema,
@@ -520,6 +574,518 @@ export const GetEpicBehavioralSpecResponseDtoSchema = z.object({
   staleness: EpicBehavioralSpecStalenessReportDtoSchema.optional()
 });
 
+export const ArchitectureFoundationStatusSchema = z.enum(ARCHITECTURE_FOUNDATION_STATUSES);
+export const ArchitectureFoundationAuthorityClassificationSchema = z.enum(
+  ARCHITECTURE_FOUNDATION_AUTHORITY_CLASSIFICATIONS
+);
+export const ArchitectureFoundationPlanningModeSchema = z.enum(
+  ARCHITECTURE_FOUNDATION_PLANNING_MODES
+);
+export const ArchitectureFoundationModelingProfileSchema = z.enum(
+  ARCHITECTURE_FOUNDATION_MODELING_PROFILES
+);
+export const FoundationDomainModelingStyleSchema = z.enum(FOUNDATION_DOMAIN_MODELING_STYLES);
+export const FoundationLayerKindSchema = z.enum(FOUNDATION_LAYER_KINDS);
+
+export const EpicArchitectureFoundationApprovalRecordDtoSchema = z.object({
+  approvedBy: NonEmptyIdSchema,
+  actorType: z.literal('human'),
+  approvedAt: InstantDtoSchema,
+  rationale: z.string().trim().min(1).max(2000),
+  pinnedFoundationContentDigest: Sha256DtoSchema
+});
+
+export const FoundationPinnedTargetContextDtoSchema = z.object({
+  targetMode: z.enum(['registered-execution', 'greenfield-planning-only']),
+  targetStatus: z.enum([...REGISTERED_TARGET_STATUSES, ...GREENFIELD_TARGET_STATUSES]),
+  architectureOrigin: z.enum(['greenfield', ...EPIC_ARCHITECTURE_ORIGINS]),
+  repoEvidenceState: z.enum(['declared-unseeded-empty', 'verified-snapshot']),
+  prospectiveRepositorySlug: SlugDtoSchema.optional(),
+  repositoryId: NonEmptyIdSchema.optional(),
+  repositorySlug: z.string().trim().min(1).max(200).optional(),
+  repositorySnapshotId: NonEmptyIdSchema.optional(),
+  commitSha: Sha1DtoSchema.optional(),
+  repositorySnapshotManifestDigest: Sha256DtoSchema.optional(),
+  seedEvidenceId: NonEmptyIdSchema.optional(),
+  seedEvidenceDigest: Sha256DtoSchema.optional()
+});
+
+export const FoundationPinnedInputsDtoSchema = z.object({
+  policyId: NonEmptyIdSchema,
+  policyRevisionId: NonEmptyIdSchema,
+  policyRevisionNumber: z.number().int().positive(),
+  policyDigest: Sha256DtoSchema,
+  effectivePolicyDigest: Sha256DtoSchema,
+  policyProfileKind: z.enum([
+    'clean-architecture-pragmatic-ddd-modular-monolith',
+    'lightweight-layered',
+    'preserve-existing',
+    'custom'
+  ]),
+  appliedExceptionRefs: z.array(ArchitecturePolicyExceptionRefDtoSchema),
+  approvedBaselineId: NonEmptyIdSchema,
+  approvedBaselineDigest: Sha256DtoSchema,
+  behavioralSpecRevisionId: NonEmptyIdSchema.optional(),
+  behavioralSpecContentDigest: Sha256DtoSchema.optional(),
+  contextManifestId: NonEmptyIdSchema.optional(),
+  contextManifestHash: Sha256DtoSchema.optional(),
+  pinnedSourceRevisions: z.array(PinnedSourceRevisionRefDtoSchema),
+  pinnedDecisionRevisions: z.array(PinnedDecisionRevisionRefDtoSchema),
+  targetContext: FoundationPinnedTargetContextDtoSchema
+});
+
+export const FoundationTechnologyChoiceDtoSchema = z.object({
+  choiceKey: NonEmptyIdSchema,
+  category: z.enum(['language', 'framework', 'storage', 'tooling', 'testing', 'boundary-check']),
+  selection: z.string().min(1).max(500),
+  materiality: z.enum(['material', 'advisory']),
+  alignedWithPolicy: z.boolean(),
+  requiresFounderApproval: z.boolean(),
+  rationale: z.string().min(1).max(2000),
+  policyRuleKeys: z.array(NonEmptyIdSchema)
+});
+
+export const UbiquitousLanguageEntryDtoSchema = z.object({
+  term: z.string().min(1).max(200),
+  definition: z.string().min(1).max(2000),
+  contextKey: NonEmptyIdSchema,
+  requirementRevisionIds: z.array(NonEmptyIdSchema)
+});
+
+export const BoundedContextSpecDtoSchema = z.object({
+  contextKey: NonEmptyIdSchema,
+  name: z.string().min(1).max(200),
+  responsibility: z.string().min(1).max(2000),
+  ownership: z.string().min(1).max(500),
+  requirementRevisionIds: z.array(NonEmptyIdSchema)
+});
+
+export const ContextInteractionContractDtoSchema = z.object({
+  contractKey: NonEmptyIdSchema,
+  fromContextKey: NonEmptyIdSchema,
+  toContextKey: NonEmptyIdSchema,
+  mechanism: z.string().min(1).max(300),
+  contractSummary: z.string().min(1).max(2000),
+  allowedByPolicyRuleKeys: z.array(NonEmptyIdSchema),
+  forbiddenCouplings: z.array(z.string().min(1).max(500))
+});
+
+export const DomainEntitySpecDtoSchema = z.object({
+  name: z.string().min(1).max(200),
+  contextKey: NonEmptyIdSchema,
+  responsibility: z.string().min(1).max(2000),
+  keyAttributes: z.array(z.string().min(1).max(200)),
+  requirementRevisionIds: z.array(NonEmptyIdSchema)
+});
+
+export const DomainValueObjectSpecDtoSchema = z.object({
+  name: z.string().min(1).max(200),
+  contextKey: NonEmptyIdSchema,
+  purpose: z.string().min(1).max(1000),
+  validationRule: z.string().min(1).max(1000)
+});
+
+export const DomainAggregateSpecDtoSchema = z.object({
+  name: z.string().min(1).max(200),
+  contextKey: NonEmptyIdSchema,
+  rootEntity: z.string().min(1).max(200),
+  memberNames: z.array(z.string().min(1).max(200)),
+  transactionBoundary: z.string().min(1).max(1000)
+});
+
+export const DomainInvariantSpecDtoSchema = z.object({
+  invariantId: NonEmptyIdSchema,
+  contextKey: NonEmptyIdSchema,
+  statement: z.string().min(1).max(2000),
+  enforcementPoint: z.string().min(1).max(500),
+  testableCondition: z.string().min(1).max(2000),
+  requirementRevisionIds: z.array(NonEmptyIdSchema)
+});
+
+export const OwnershipAndTransactionBoundarySpecDtoSchema = z.object({
+  boundaryKey: NonEmptyIdSchema,
+  contextKey: NonEmptyIdSchema,
+  owner: z.string().min(1).max(300),
+  transactionScope: z.string().min(1).max(1000),
+  consistencyRule: z.string().min(1).max(1000)
+});
+
+export const DomainModelSpecDtoSchema = z.object({
+  modelingStyle: FoundationDomainModelingStyleSchema,
+  entities: z.array(DomainEntitySpecDtoSchema),
+  valueObjects: z.array(DomainValueObjectSpecDtoSchema),
+  aggregates: z.array(DomainAggregateSpecDtoSchema),
+  invariants: z.array(DomainInvariantSpecDtoSchema),
+  ownershipAndTransactionBoundaries: z.array(OwnershipAndTransactionBoundarySpecDtoSchema)
+});
+
+export const LayerResponsibilitySpecDtoSchema = z.object({
+  layer: FoundationLayerKindSchema,
+  responsibilities: z.array(z.string().min(1).max(500)),
+  allowedDependencies: z.array(FoundationLayerKindSchema),
+  forbiddenDependencies: z.array(FoundationLayerKindSchema)
+});
+
+export const ApplicationPortSpecDtoSchema = z.object({
+  portName: z.string().min(1).max(200),
+  direction: z.enum(['inbound', 'outbound']),
+  contextKey: NonEmptyIdSchema,
+  purpose: z.string().min(1).max(1000)
+});
+
+export const CompositionRootSpecDtoSchema = z.object({
+  rootName: z.string().min(1).max(200),
+  responsibility: z.string().min(1).max(1000),
+  wiredAdapters: z.array(z.string().min(1).max(300))
+});
+
+export const DependencyRestrictionSpecDtoSchema = z.object({
+  restrictionKey: NonEmptyIdSchema,
+  rule: z.string().min(1).max(1000),
+  policyRuleKeys: z.array(NonEmptyIdSchema),
+  deterministicCheckable: z.boolean()
+});
+
+export const LayerArchitectureSpecDtoSchema = z.object({
+  layers: z.array(LayerResponsibilitySpecDtoSchema),
+  applicationPorts: z.array(ApplicationPortSpecDtoSchema),
+  compositionRoots: z.array(CompositionRootSpecDtoSchema),
+  packageModuleDirection: z.object({
+    allowedDirections: z.array(z.string().min(1).max(500)),
+    forbiddenDirections: z.array(z.string().min(1).max(500))
+  }),
+  dependencyRestrictions: z.array(DependencyRestrictionSpecDtoSchema)
+});
+
+export const TestStrategySpecDtoSchema = z.object({
+  unit: z.array(z.string().min(1).max(500)),
+  contract: z.array(z.string().min(1).max(500)),
+  integration: z.array(z.string().min(1).max(500)),
+  boundaryCheck: z.array(z.string().min(1).max(500)),
+  adversarialAndRegression: z.array(z.string().min(1).max(500))
+});
+
+export const AdrDraftSpecDtoSchema = z.object({
+  adrKey: NonEmptyIdSchema,
+  title: z.string().min(1).max(300),
+  status: z.enum(['proposed', 'accepted', 'superseded']),
+  context: z.string().min(1).max(4000),
+  decision: z.string().min(1).max(4000),
+  consequences: z.array(z.string().min(1).max(1000)),
+  materiality: z.enum(['material', 'advisory']),
+  policyRuleKeys: z.array(NonEmptyIdSchema),
+  requirementRevisionIds: z.array(NonEmptyIdSchema),
+  requiresFounderApproval: z.boolean()
+});
+
+export const ObservedRepoFileRefDtoSchema = z.object({
+  snapshotId: NonEmptyIdSchema,
+  commitSha: Sha1DtoSchema,
+  filePath: z.string().min(1).max(500),
+  contentHash: z.string().min(1).max(128).optional()
+});
+
+export const BrownfieldDeltaSpecDtoSchema = z.object({
+  observedSnapshotRef: z.object({
+    repositoryId: NonEmptyIdSchema,
+    repositorySlug: z.string().min(1).max(200),
+    snapshotId: NonEmptyIdSchema,
+    commitSha: Sha1DtoSchema,
+    manifestDigest: Sha256DtoSchema,
+    completeness: z.enum(['complete', 'partial'])
+  }),
+  observedArchitectureSummary: z.string().min(1).max(4000),
+  observedConventions: z.array(
+    z.object({
+      conventionKey: NonEmptyIdSchema,
+      authorityClassification: z.literal('observed-repository-convention'),
+      summary: z.string().min(1).max(2000),
+      observedRepoRefs: z.array(ObservedRepoFileRefDtoSchema)
+    })
+  ),
+  observedRepoRefs: z.array(ObservedRepoFileRefDtoSchema),
+  deltaChanges: z.array(z.string().min(1).max(2000)),
+  policyConflicts: z.array(
+    z.object({
+      conflictKey: NonEmptyIdSchema,
+      policyRuleKey: NonEmptyIdSchema,
+      description: z.string().min(1).max(2000),
+      materiality: z.enum(['material', 'advisory']),
+      resolutionStatus: z.enum(['open', 'resolved-by-exception', 'resolved-by-decision']),
+      linkedDecisionOrExceptionId: NonEmptyIdSchema.optional()
+    })
+  ),
+  unknownEvidenceFlags: z.array(
+    z.object({
+      flagKey: NonEmptyIdSchema,
+      reason: z.string().min(1).max(1000),
+      snapshotCompleteness: z.string().min(1).max(100),
+      missingDetails: z.array(z.string().min(1).max(500))
+    })
+  )
+});
+
+export const BootstrapSpecificationDtoSchema = z.object({
+  applicable: z.boolean(),
+  notApplicableRationale: z.string().min(1).max(1000).optional(),
+  onboardingGuideReference: z.string().min(1).max(500),
+  planningOnlyDisclaimer: z.string().min(1).max(1000),
+  recommendedTooling: z
+    .object({
+      primaryLanguage: z.string().min(1).max(100),
+      packageManagerOrBuildTool: z.string().min(1).max(200),
+      boundaryChecker: z.string().min(1).max(200),
+      linter: z.string().min(1).max(200),
+      typechecker: z.string().min(1).max(200),
+      testRunner: z.string().min(1).max(200),
+      recommendedCommands: z.object({
+        build: z.string().min(1).max(300),
+        lint: z.string().min(1).max(300),
+        typecheck: z.string().min(1).max(300),
+        test: z.string().min(1).max(300),
+        boundaryCheck: z.string().min(1).max(300)
+      }),
+      selectionRationale: z.string().min(1).max(1000)
+    })
+    .optional(),
+  checklistItems: z.array(
+    z.object({
+      stepId: NonEmptyIdSchema,
+      order: z.number().int().positive(),
+      title: z.string().min(1).max(300),
+      instructions: z.string().min(1).max(2000),
+      onboardingGuideSection: z.string().min(1).max(300),
+      verificationExpectation: z.string().min(1).max(1000),
+      executionOwner: z.literal('operator-manual-outside-studio'),
+      executableInSdlcGraph: z.literal(false)
+    })
+  ),
+  evidenceLimitations: z.string().min(1).max(2000)
+});
+
+export const FoundationWorkPlanDtoSchema = z.object({
+  operatorPreAdmissionGate: z.object({
+    checklistStepIds: z.array(NonEmptyIdSchema),
+    executableInSdlcGraph: z.literal(false),
+    note: z.string().min(1).max(1000)
+  }),
+  executableFoundationStories: z.array(
+    z.object({
+      storyKey: NonEmptyIdSchema,
+      title: z.string().min(1).max(300),
+      intent: z.string().min(1).max(2000),
+      boundedContextKey: NonEmptyIdSchema,
+      layerScope: z.array(FoundationLayerKindSchema),
+      prerequisites: z.array(NonEmptyIdSchema),
+      requiredPolicyRuleKeys: z.array(NonEmptyIdSchema),
+      requiredInvariantIds: z.array(NonEmptyIdSchema),
+      acceptanceCriteriaSeeds: z.array(z.string().min(1).max(1000)),
+      postSeedOnly: z.literal(true)
+    })
+  )
+});
+
+export const EpicArchitectureFoundationRevisionDtoSchema = z
+  .object({
+    id: NonEmptyIdSchema,
+    foundationId: NonEmptyIdSchema,
+    productId: NonEmptyIdSchema,
+    initiativeId: NonEmptyIdSchema,
+    candidateId: NonEmptyIdSchema,
+    revisionNumber: z.number().int().positive(),
+    supersedesRevisionId: NonEmptyIdSchema.optional(),
+    supersededByRevisionId: NonEmptyIdSchema.optional(),
+    status: ArchitectureFoundationStatusSchema,
+    authorityClassification: ArchitectureFoundationAuthorityClassificationSchema,
+    planningMode: ArchitectureFoundationPlanningModeSchema,
+    modelingProfile: ArchitectureFoundationModelingProfileSchema,
+    pinnedInputs: FoundationPinnedInputsDtoSchema,
+    rationaleSummary: z.string().min(1).max(4000),
+    modelingSizingRationale: z.string().min(1).max(4000),
+    technologyChoices: z.array(FoundationTechnologyChoiceDtoSchema),
+    ubiquitousLanguage: z.array(UbiquitousLanguageEntryDtoSchema),
+    boundedContexts: z.array(BoundedContextSpecDtoSchema),
+    interactionContracts: z.array(ContextInteractionContractDtoSchema),
+    domainModel: DomainModelSpecDtoSchema,
+    layerArchitecture: LayerArchitectureSpecDtoSchema,
+    testStrategy: TestStrategySpecDtoSchema,
+    adrDrafts: z.array(AdrDraftSpecDtoSchema),
+    brownfieldDelta: BrownfieldDeltaSpecDtoSchema.optional(),
+    bootstrapSpecification: BootstrapSpecificationDtoSchema,
+    foundationWorkPlan: FoundationWorkPlanDtoSchema,
+    staleReasons: z.array(z.string().min(1).max(1000)).optional(),
+    approvalRecord: EpicArchitectureFoundationApprovalRecordDtoSchema.optional(),
+    foundationInputDigest: Sha256DtoSchema,
+    domainModelDigest: Sha256DtoSchema,
+    adrBundleDigest: Sha256DtoSchema,
+    bootstrapSpecDigest: Sha256DtoSchema,
+    foundationContentDigest: Sha256DtoSchema,
+    createdBy: NonEmptyIdSchema,
+    createdAt: InstantDtoSchema
+  })
+  .superRefine((val, ctx) => {
+    if (val.status === 'APPROVED') {
+      if (!val.approvalRecord || val.authorityClassification !== 'founder-approved-foundation') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "APPROVED foundation requires human approvalRecord and 'founder-approved-foundation' authorityClassification"
+        });
+      }
+    } else if (
+      val.status === 'DRAFT' ||
+      val.status === 'PENDING_DECISIONS' ||
+      val.status === 'READY_FOR_APPROVAL'
+    ) {
+      if (val.approvalRecord !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `status '${val.status}' must not carry approvalRecord`
+        });
+      }
+    }
+  });
+
+export const ArchitectureFoundationStalenessReportDtoSchema = z.object({
+  isStale: z.boolean(),
+  reasons: z.array(
+    z.object({
+      code: z.enum([
+        'POLICY_REVISION_CHANGED',
+        'POLICY_EXCEPTIONS_CHANGED',
+        'BASELINE_CHANGED',
+        'BEHAVIORAL_SPEC_CHANGED',
+        'REPOSITORY_SNAPSHOT_CHANGED',
+        'SEED_EVIDENCE_CHANGED',
+        'DECISION_REVISIONS_CHANGED'
+      ]),
+      message: z.string().min(1).max(1000),
+      refId: NonEmptyIdSchema.optional()
+    })
+  )
+});
+
+export const ArchitectureFoundationReadinessReportDtoSchema = z.object({
+  isReadyForApproval: z.boolean(),
+  blockers: z.array(z.string().min(1).max(1000))
+});
+
+export const GreenfieldSeedGateOutcomeDtoSchema = z.object({
+  command: z.string().trim().min(1).max(500),
+  passed: z.boolean(),
+  executedAt: InstantDtoSchema,
+  summary: z.string().trim().min(1).max(1000)
+});
+
+export const GreenfieldSeedEvidenceDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  observedFacts: z.object({
+    repositoryId: NonEmptyIdSchema,
+    repositorySlug: z.string().min(1).max(200),
+    repositorySnapshotId: NonEmptyIdSchema,
+    commitSha: Sha1DtoSchema,
+    manifestDigest: Sha256DtoSchema,
+    observedFiles: z.array(z.string().min(1).max(500)),
+    observedLockfilePresent: z.boolean(),
+    observedTestFilePresent: z.boolean(),
+    observedBoundaryConfigPresent: z.boolean()
+  }),
+  gateRunEvidence: z.object({
+    build: GreenfieldSeedGateOutcomeDtoSchema,
+    lint: GreenfieldSeedGateOutcomeDtoSchema,
+    typecheck: GreenfieldSeedGateOutcomeDtoSchema,
+    test: GreenfieldSeedGateOutcomeDtoSchema.extend({
+      executedTestCount: z.number().int().nonnegative()
+    }),
+    boundaryCheck: GreenfieldSeedGateOutcomeDtoSchema,
+    boundaryViolationSmokeTest: z.object({
+      deliberateViolationCommand: z.string().trim().min(1).max(500),
+      deliberateViolationFailedAsExpected: z.boolean(),
+      restoredSeedPassed: z.boolean(),
+      summary: z.string().trim().min(1).max(1000)
+    })
+  }),
+  operatorAttestation: z.object({
+    attestedBy: NonEmptyIdSchema,
+    actorType: z.literal('human'),
+    attestedAt: InstantDtoSchema,
+    ciWorkflowConfigured: z.boolean(),
+    ciRequiredCheckName: z.string().min(1).max(200),
+    branchProtectionConfigured: z.boolean(),
+    requiredSdlcLabelsPresent: z.boolean(),
+    cleanWorkingTreeVerified: z.boolean(),
+    repositoryRegisteredInSdlc: z.boolean(),
+    notes: z.string().max(1000).optional()
+  }),
+  evidenceLimitations: z.string().min(1).max(2000),
+  seedEvidenceDigest: Sha256DtoSchema,
+  recordedAt: InstantDtoSchema
+});
+
+export const CompileEpicArchitectureFoundationRequestDtoSchema = z.object({
+  forceRecompile: z.boolean().optional()
+});
+
+export const CompileEpicArchitectureFoundationResponseDtoSchema = z.object({
+  foundationRevision: EpicArchitectureFoundationRevisionDtoSchema,
+  readiness: ArchitectureFoundationReadinessReportDtoSchema,
+  staleness: ArchitectureFoundationStalenessReportDtoSchema,
+  reusedExisting: z.boolean(),
+  newFindingsCount: z.number().int().nonnegative(),
+  newProposalsCount: z.number().int().nonnegative()
+});
+
+export const ApproveEpicArchitectureFoundationRequestDtoSchema = z.object({
+  rationale: z.string().trim().min(1).max(2000)
+});
+
+export const ApproveEpicArchitectureFoundationResponseDtoSchema = z.object({
+  foundationRevision: EpicArchitectureFoundationRevisionDtoSchema,
+  readiness: ArchitectureFoundationReadinessReportDtoSchema,
+  staleness: ArchitectureFoundationStalenessReportDtoSchema,
+  candidate: EpicCompilationCandidateDtoSchema.optional()
+});
+
+export const GetEpicArchitectureFoundationResponseDtoSchema = z.object({
+  latestRevision: EpicArchitectureFoundationRevisionDtoSchema.optional(),
+  revisions: z.array(EpicArchitectureFoundationRevisionDtoSchema),
+  readiness: ArchitectureFoundationReadinessReportDtoSchema.optional(),
+  staleness: ArchitectureFoundationStalenessReportDtoSchema.optional(),
+  latestSeedEvidence: GreenfieldSeedEvidenceDtoSchema.optional()
+});
+
+export const ArchitectureFoundationExportBundleDtoSchema = z.object({
+  isPlanningOnly: z.boolean(),
+  watermark: z.string().min(1),
+  files: z.array(
+    z.object({
+      path: z.string().min(1),
+      content: z.string()
+    })
+  )
+});
+
+export const RecordGreenfieldSeedEvidenceRequestDtoSchema = z.object({
+  repositoryId: NonEmptyIdSchema,
+  gateRunEvidence: GreenfieldSeedEvidenceDtoSchema.shape.gateRunEvidence,
+  ciWorkflowConfigured: z.boolean(),
+  ciRequiredCheckName: z.string().trim().min(1).max(200),
+  branchProtectionConfigured: z.boolean(),
+  requiredSdlcLabelsPresent: z.boolean(),
+  cleanWorkingTreeVerified: z.boolean(),
+  repositoryRegisteredInSdlc: z.boolean(),
+  notes: z.string().trim().max(1000).optional(),
+  evidenceLimitations: z.string().trim().min(1).max(2000).optional()
+});
+
+export const RecordGreenfieldSeedEvidenceResponseDtoSchema = z.object({
+  seedEvidence: GreenfieldSeedEvidenceDtoSchema,
+  candidate: EpicCompilationCandidateDtoSchema
+});
+
 export const EpicCompilationCandidateDetailResponseDtoSchema = z.object({
   candidate: EpicCompilationCandidateDtoSchema,
   job: BackgroundJobDtoSchema,
@@ -527,5 +1093,9 @@ export const EpicCompilationCandidateDetailResponseDtoSchema = z.object({
   invalidatedStages: z.array(EpicCompilationStageKeySchema).optional(),
   latestBehavioralSpec: EpicBehavioralSpecRevisionDtoSchema.optional(),
   behavioralSpecReadiness: EpicBehavioralSpecReadinessReportDtoSchema.optional(),
-  behavioralSpecStaleness: EpicBehavioralSpecStalenessReportDtoSchema.optional()
+  behavioralSpecStaleness: EpicBehavioralSpecStalenessReportDtoSchema.optional(),
+  latestArchitectureFoundation: EpicArchitectureFoundationRevisionDtoSchema.optional(),
+  architectureFoundationReadiness: ArchitectureFoundationReadinessReportDtoSchema.optional(),
+  architectureFoundationStaleness: ArchitectureFoundationStalenessReportDtoSchema.optional(),
+  latestSeedEvidence: GreenfieldSeedEvidenceDtoSchema.optional()
 });

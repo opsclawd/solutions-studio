@@ -79,7 +79,9 @@ export const JOB_RESULT_REFERENCE_KINDS = [
   'clarification-proposal',
   'epic-compilation-candidate',
   'epic-stage-output',
-  'epic-behavioral-spec'
+  'epic-behavioral-spec',
+  'epic-architecture-foundation',
+  'greenfield-seed-evidence'
 ] as const;
 export type JobResultReferenceKind = (typeof JOB_RESULT_REFERENCE_KINDS)[number];
 

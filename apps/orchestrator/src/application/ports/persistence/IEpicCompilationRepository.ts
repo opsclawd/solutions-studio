@@ -3,6 +3,8 @@ import type {
   BackgroundJob,
   BackgroundJobId,
   ConfirmedDesignObservation,
+  EpicArchitectureFoundationRevision,
+  EpicArchitectureFoundationRevisionId,
   EpicBehavioralSpecRevision,
   EpicBehavioralSpecRevisionId,
   EpicCompilationCandidate,
@@ -14,12 +16,14 @@ import type {
   EpicCompilationStageOutputId,
   EpicCompilationStageOutputRecord,
   EpicCompilationStageStatus,
+  GreenfieldSeedEvidence,
   InitiativeId,
   Instant,
   JobAttemptId,
   JobInputManifest,
   JobResultReference,
   ProductId,
+  RegisteredRepositoryId,
   RequirementsBaselineId
 } from '@solutions-studio/domain';
 
@@ -208,4 +212,42 @@ export interface IEpicCompilationRepository {
     candidateId: EpicCompilationCandidateId,
     productId: ProductId
   ): Promise<readonly ConfirmedDesignObservation[]>;
+
+  createArchitectureFoundationRevision(
+    revision: EpicArchitectureFoundationRevision
+  ): Promise<EpicArchitectureFoundationRevision>;
+
+  getLatestArchitectureFoundationRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicArchitectureFoundationRevision | undefined>;
+
+  getArchitectureFoundationRevision(
+    revisionId: EpicArchitectureFoundationRevisionId,
+    productId: ProductId
+  ): Promise<EpicArchitectureFoundationRevision | undefined>;
+
+  listArchitectureFoundationRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicArchitectureFoundationRevision[]>;
+
+  approveArchitectureFoundationRevision(input: {
+    readonly revisionId: EpicArchitectureFoundationRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicArchitectureFoundationRevision;
+  }): Promise<EpicArchitectureFoundationRevision>;
+
+  recordGreenfieldSeedEvidence(evidence: GreenfieldSeedEvidence): Promise<GreenfieldSeedEvidence>;
+
+  getLatestGreenfieldSeedEvidence(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly repositoryId?: RegisteredRepositoryId;
+  }): Promise<GreenfieldSeedEvidence | undefined>;
+
+  listGreenfieldSeedEvidence(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly GreenfieldSeedEvidence[]>;
 }

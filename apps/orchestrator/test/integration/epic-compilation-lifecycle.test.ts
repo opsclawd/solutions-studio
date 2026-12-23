@@ -196,12 +196,27 @@ describe('Epic compilation durable lifecycle integration (#139)', () => {
         manifest: {
           commitSha: SHA1_A,
           selectionPolicyVersion: '1.0',
-          treeEntryCount: 1,
+          treeEntryCount: 6,
           treeTruncated: false,
           omittedSecretPathCount: 0,
-          collectedFiles: [],
+          collectedFiles: [
+            'package.json',
+            'pnpm-lock.yaml',
+            '.dependency-cruiser.cjs',
+            '.ai-orchestrator.json',
+            'src/index.ts',
+            'test/domain.test.ts'
+          ].map((filePath) => ({
+            path: filePath,
+            blobSha: SHA1_A,
+            contentHash: SHA256_A,
+            byteCount: 120,
+            lineCount: 10,
+            category: (filePath.includes('test') ? 'test' : 'other') as 'test' | 'other',
+            untrusted: true as const
+          })),
           omissions: [],
-          totalBytesRead: 0,
+          totalBytesRead: 720,
           bounds: {
             maxTreeEntries: 100,
             maxFiles: 40,
@@ -246,6 +261,52 @@ describe('Epic compilation durable lifecycle integration (#139)', () => {
         }
       })
     );
+
+    const seedEvidenceRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/prod-1/initiatives/init-1/epic-compilation/candidates/${started.candidate.id}/seed-evidence`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        repositoryId: 'repo-seed-1',
+        gateRunEvidence: {
+          build: { command: 'pnpm build', passed: true, executedAt: NOW, summary: 'Build passed' },
+          lint: { command: 'pnpm lint', passed: true, executedAt: NOW, summary: 'Lint passed' },
+          typecheck: {
+            command: 'pnpm typecheck',
+            passed: true,
+            executedAt: NOW,
+            summary: 'Typecheck passed'
+          },
+          test: {
+            command: 'pnpm test',
+            passed: true,
+            executedAt: NOW,
+            summary: '4 tests passed',
+            executedTestCount: 4
+          },
+          boundaryCheck: {
+            command: 'pnpm boundaries',
+            passed: true,
+            executedAt: NOW,
+            summary: 'Boundaries passed'
+          },
+          boundaryViolationSmokeTest: {
+            deliberateViolationCommand: 'pnpm boundaries',
+            deliberateViolationFailedAsExpected: true,
+            restoredSeedPassed: true,
+            summary: 'Deliberate boundary violation failed and restored seed passed'
+          }
+        },
+        ciWorkflowConfigured: true,
+        ciRequiredCheckName: 'ci / verify',
+        branchProtectionConfigured: true,
+        requiredSdlcLabelsPresent: true,
+        cleanWorkingTreeVerified: true,
+        repositoryRegisteredInSdlc: true,
+        evidenceLimitations: 'CI/branch protection attested by operator.'
+      }
+    });
+    expect(seedEvidenceRes.statusCode).toBe(201);
 
     const resumeRes = await app.inject({
       method: 'POST',

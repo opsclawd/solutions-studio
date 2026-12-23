@@ -56,7 +56,20 @@ import type {
   SpecUiInteractionDtoSchema,
   StartEpicCompilationRequestDtoSchema,
   StartEpicCompilationResponseDtoSchema,
-  UiBehavioralGapKindSchema
+  UiBehavioralGapKindSchema,
+  VerifiedGreenfieldSeedEvidenceRefDtoSchema,
+  EpicArchitectureFoundationRevisionDtoSchema,
+  ArchitectureFoundationReadinessReportDtoSchema,
+  ArchitectureFoundationStalenessReportDtoSchema,
+  GreenfieldSeedEvidenceDtoSchema,
+  CompileEpicArchitectureFoundationRequestDtoSchema,
+  CompileEpicArchitectureFoundationResponseDtoSchema,
+  ApproveEpicArchitectureFoundationRequestDtoSchema,
+  ApproveEpicArchitectureFoundationResponseDtoSchema,
+  GetEpicArchitectureFoundationResponseDtoSchema,
+  ArchitectureFoundationExportBundleDtoSchema,
+  RecordGreenfieldSeedEvidenceRequestDtoSchema,
+  RecordGreenfieldSeedEvidenceResponseDtoSchema
 } from './schemas.js';
 
 export type EpicCompilationStageKeyDto = z.infer<typeof EpicCompilationStageKeySchema>;
@@ -154,4 +167,41 @@ export type ApproveEpicBehavioralSpecResponseDto = z.infer<
 >;
 export type GetEpicBehavioralSpecResponseDto = z.infer<
   typeof GetEpicBehavioralSpecResponseDtoSchema
+>;
+export type VerifiedGreenfieldSeedEvidenceRefDto = z.infer<
+  typeof VerifiedGreenfieldSeedEvidenceRefDtoSchema
+>;
+export type EpicArchitectureFoundationRevisionDto = z.infer<
+  typeof EpicArchitectureFoundationRevisionDtoSchema
+>;
+export type ArchitectureFoundationReadinessReportDto = z.infer<
+  typeof ArchitectureFoundationReadinessReportDtoSchema
+>;
+export type ArchitectureFoundationStalenessReportDto = z.infer<
+  typeof ArchitectureFoundationStalenessReportDtoSchema
+>;
+export type GreenfieldSeedEvidenceDto = z.infer<typeof GreenfieldSeedEvidenceDtoSchema>;
+export type CompileEpicArchitectureFoundationRequestDto = z.infer<
+  typeof CompileEpicArchitectureFoundationRequestDtoSchema
+>;
+export type CompileEpicArchitectureFoundationResponseDto = z.infer<
+  typeof CompileEpicArchitectureFoundationResponseDtoSchema
+>;
+export type ApproveEpicArchitectureFoundationRequestDto = z.infer<
+  typeof ApproveEpicArchitectureFoundationRequestDtoSchema
+>;
+export type ApproveEpicArchitectureFoundationResponseDto = z.infer<
+  typeof ApproveEpicArchitectureFoundationResponseDtoSchema
+>;
+export type GetEpicArchitectureFoundationResponseDto = z.infer<
+  typeof GetEpicArchitectureFoundationResponseDtoSchema
+>;
+export type ArchitectureFoundationExportBundleDto = z.infer<
+  typeof ArchitectureFoundationExportBundleDtoSchema
+>;
+export type RecordGreenfieldSeedEvidenceRequestDto = z.infer<
+  typeof RecordGreenfieldSeedEvidenceRequestDtoSchema
+>;
+export type RecordGreenfieldSeedEvidenceResponseDto = z.infer<
+  typeof RecordGreenfieldSeedEvidenceResponseDtoSchema
 >;

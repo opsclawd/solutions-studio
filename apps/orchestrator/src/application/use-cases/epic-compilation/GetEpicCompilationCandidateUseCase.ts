@@ -4,14 +4,18 @@ import {
   createProductId,
   EpicCompilationCandidateNotFoundError,
   now as nowInstant,
+  type ArchitectureFoundationReadinessReport,
+  type ArchitectureFoundationStalenessReport,
   type AuthenticatedActor,
   type BackgroundJob,
   type BackgroundJobAttempt,
+  type EpicArchitectureFoundationRevision,
   type EpicBehavioralSpecReadinessReport,
   type EpicBehavioralSpecRevision,
   type EpicBehavioralSpecStalenessReport,
   type EpicCompilationCandidate,
-  type EpicCompilationStageKey
+  type EpicCompilationStageKey,
+  type GreenfieldSeedEvidence
 } from '@solutions-studio/domain';
 import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
 import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
@@ -26,6 +30,10 @@ import {
   evaluateBehavioralSpecLiveReports,
   loadBehavioralSpecLiveInputs
 } from './resolveBehavioralSpecLiveState.js';
+import {
+  evaluateArchitectureFoundationLiveReports,
+  loadArchitectureFoundationLiveInputs
+} from './resolveArchitectureFoundationLiveState.js';
 import { evaluateLiveCandidateReadiness } from './resolveEpicCompilationInputs.js';
 
 export interface EpicCompilationCandidateDetail {
@@ -36,6 +44,10 @@ export interface EpicCompilationCandidateDetail {
   readonly latestBehavioralSpec?: EpicBehavioralSpecRevision;
   readonly behavioralSpecReadiness?: EpicBehavioralSpecReadinessReport;
   readonly behavioralSpecStaleness?: EpicBehavioralSpecStalenessReport;
+  readonly latestArchitectureFoundation?: EpicArchitectureFoundationRevision;
+  readonly architectureFoundationReadiness?: ArchitectureFoundationReadinessReport;
+  readonly architectureFoundationStaleness?: ArchitectureFoundationStalenessReport;
+  readonly latestSeedEvidence?: GreenfieldSeedEvidence;
 }
 
 export class GetEpicCompilationCandidateUseCase {
@@ -116,6 +128,48 @@ export class GetEpicCompilationCandidateUseCase {
       }
     }
 
+    const latestFoundation = await this.epicCompilationRepo.getLatestArchitectureFoundationRevision(
+      candidate.id,
+      productId
+    );
+    let architectureFoundationReadiness: ArchitectureFoundationReadinessReport | undefined;
+    let architectureFoundationStaleness: ArchitectureFoundationStalenessReport | undefined;
+    let displayedLatestFoundation: EpicArchitectureFoundationRevision | undefined =
+      latestFoundation;
+    if (latestFoundation) {
+      const liveFoundationInputs = await loadArchitectureFoundationLiveInputs({
+        candidate,
+        requirementsRepo: this.requirementsRepo,
+        epicCompilationRepo: this.epicCompilationRepo,
+        ...(this.architecturePolicyRepo
+          ? { architecturePolicyRepo: this.architecturePolicyRepo }
+          : {}),
+        jobRepo: this.jobRepo,
+        now: nowInstant()
+      });
+      const fReports = evaluateArchitectureFoundationLiveReports({
+        revision: latestFoundation,
+        live: liveFoundationInputs
+      });
+      architectureFoundationReadiness = fReports.readiness;
+      architectureFoundationStaleness = fReports.staleness;
+      if (fReports.staleness.isStale && latestFoundation.status !== 'SUPERSEDED') {
+        displayedLatestFoundation = Object.freeze({
+          ...latestFoundation,
+          status: 'STALE' as const,
+          staleReasons: fReports.staleness.reasons.map((r) => r.message)
+        });
+      }
+    }
+
+    const latestSeedEvidence = await this.epicCompilationRepo.getLatestGreenfieldSeedEvidence({
+      candidateId: candidate.id,
+      productId,
+      ...(candidate.inputManifest.target.repositoryId
+        ? { repositoryId: candidate.inputManifest.target.repositoryId }
+        : {})
+    });
+
     const invalidatedStages = candidate.stages
       .filter((s) => s.status === 'invalidated')
       .map((s) => s.stageKey);
@@ -124,7 +178,8 @@ export class GetEpicCompilationCandidateUseCase {
       (b) =>
         b.code === 'STALE_ARCHITECTURE_POLICY' ||
         b.code === 'INVALID_OR_STALE_POLICY_EXCEPTION' ||
-        b.code === 'INAPPLICABLE_ARCHITECTURE_POLICY'
+        b.code === 'INAPPLICABLE_ARCHITECTURE_POLICY' ||
+        b.code === 'ARCHITECTURE_FOUNDATION_STALE'
     );
     const projectedApprovalStatus =
       candidate.approvalStatus === 'approved' && policyStaleBlockers.length > 0
@@ -147,7 +202,13 @@ export class GetEpicCompilationCandidateUseCase {
       invalidatedStages,
       ...(displayedLatestSpec ? { latestBehavioralSpec: displayedLatestSpec } : {}),
       ...(behavioralSpecReadiness ? { behavioralSpecReadiness } : {}),
-      ...(behavioralSpecStaleness ? { behavioralSpecStaleness } : {})
+      ...(behavioralSpecStaleness ? { behavioralSpecStaleness } : {}),
+      ...(displayedLatestFoundation
+        ? { latestArchitectureFoundation: displayedLatestFoundation }
+        : {}),
+      ...(architectureFoundationReadiness ? { architectureFoundationReadiness } : {}),
+      ...(architectureFoundationStaleness ? { architectureFoundationStaleness } : {}),
+      ...(latestSeedEvidence ? { latestSeedEvidence } : {})
     };
   }
 }

@@ -261,6 +261,23 @@ describe('Epic behavioral specification integration (#140)', () => {
     expect(approved.specRevision.authorityClassification).toBe('founder-approved-specification');
     expect(approved.frozenBaselineId).toBe('base-1');
 
+    // Compile and approve architecture foundation so greenfield candidate reaches planning-only
+    const foundationCompileRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${started.candidate.id}/architecture-foundation/compile`,
+      headers: FOUNDER_HEADERS,
+      payload: {}
+    });
+    expect(foundationCompileRes.statusCode).toBe(201);
+    const compiledFoundation = foundationCompileRes.json();
+    const foundationApproveRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${started.candidate.id}/architecture-foundation/revisions/${compiledFoundation.foundationRevision.id}/approve`,
+      headers: FOUNDER_HEADERS,
+      payload: { rationale: 'Approved greenfield architecture foundation' }
+    });
+    expect(foundationApproveRes.statusCode).toBe(200);
+
     // Run compilation worker to complete all stages for the greenfield candidate
     await backgroundJobWorker.runOnce();
 
