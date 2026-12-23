@@ -15,7 +15,9 @@ import {
   type EpicBehavioralSpecStalenessReport,
   type EpicCompilationCandidate,
   type EpicCompilationStageKey,
+  type EpicDesignBriefRevision,
   type EpicSharedSolutionDesignRevision,
+  type EpicVisualIntentContractRevision,
   type GreenfieldSeedEvidence,
   type SharedSolutionDesignReadinessReport,
   type SharedSolutionDesignStalenessReport
@@ -41,6 +43,7 @@ import {
   evaluateSharedSolutionDesignLiveReports,
   loadSharedSolutionDesignLiveInputs
 } from './resolveSharedSolutionDesignLiveState.js';
+import { resolveVisualIntentContractLiveState } from './resolveVisualIntentContractLiveState.js';
 import { evaluateLiveCandidateReadiness } from './resolveEpicCompilationInputs.js';
 
 export interface EpicCompilationCandidateDetail {
@@ -58,6 +61,17 @@ export interface EpicCompilationCandidateDetail {
   readonly latestSharedSolutionDesign?: EpicSharedSolutionDesignRevision;
   readonly sharedSolutionDesignReadiness?: SharedSolutionDesignReadinessReport;
   readonly sharedSolutionDesignStaleness?: SharedSolutionDesignStalenessReport;
+  readonly latestDesignBrief?: EpicDesignBriefRevision;
+  readonly latestVisualIntentContract?: EpicVisualIntentContractRevision;
+  readonly visualIntentContractLiveReport?: {
+    readonly exists: boolean;
+    readonly isApproved: boolean;
+    readonly isStale: boolean;
+    readonly staleReasons: readonly string[];
+    readonly openFindingsCount: number;
+    readonly unverifiedVisualClaimsCount: number;
+    readonly readinessBlockerMessages: readonly string[];
+  };
 }
 
 export class GetEpicCompilationCandidateUseCase {
@@ -211,6 +225,40 @@ export class GetEpicCompilationCandidateUseCase {
       }
     }
 
+    const [latestDesignBrief, latestVisualContract] = await Promise.all([
+      this.epicCompilationRepo.getLatestDesignBriefRevision(candidate.id, productId),
+      this.epicCompilationRepo.getLatestVisualIntentContractRevision(candidate.id, productId)
+    ]);
+    let displayedLatestVisualContract = latestVisualContract;
+    let visualIntentContractLiveReport: EpicCompilationCandidateDetail['visualIntentContractLiveReport'];
+    if (latestVisualContract) {
+      const vState = await resolveVisualIntentContractLiveState({
+        candidate,
+        contract: latestVisualContract,
+        requirementsRepo: this.requirementsRepo,
+        epicCompilationRepo: this.epicCompilationRepo,
+        ...(this.architecturePolicyRepo
+          ? { architecturePolicyRepo: this.architecturePolicyRepo }
+          : {})
+      });
+      if (vState.staleness.isStale && latestVisualContract.status !== 'SUPERSEDED') {
+        displayedLatestVisualContract = Object.freeze({
+          ...latestVisualContract,
+          status: 'STALE' as const
+        });
+      }
+      visualIntentContractLiveReport = {
+        exists: true,
+        isApproved: displayedLatestVisualContract!.status === 'APPROVED',
+        isStale: vState.staleness.isStale,
+        staleReasons: vState.staleness.staleReasons,
+        openFindingsCount: vState.liveInputs.openBlockingFindingsCount,
+        unverifiedVisualClaimsCount:
+          displayedLatestVisualContract!.reconciliationSummary.unverifiedVisualClaims.length,
+        readinessBlockerMessages: vState.readiness.blockerMessages
+      };
+    }
+
     const invalidatedStages = candidate.stages
       .filter((s) => s.status === 'invalidated')
       .map((s) => s.stageKey);
@@ -253,7 +301,12 @@ export class GetEpicCompilationCandidateUseCase {
       ...(latestSeedEvidence ? { latestSeedEvidence } : {}),
       ...(displayedLatestDesign ? { latestSharedSolutionDesign: displayedLatestDesign } : {}),
       ...(sharedSolutionDesignReadiness ? { sharedSolutionDesignReadiness } : {}),
-      ...(sharedSolutionDesignStaleness ? { sharedSolutionDesignStaleness } : {})
+      ...(sharedSolutionDesignStaleness ? { sharedSolutionDesignStaleness } : {}),
+      ...(latestDesignBrief ? { latestDesignBrief } : {}),
+      ...(displayedLatestVisualContract
+        ? { latestVisualIntentContract: displayedLatestVisualContract }
+        : {}),
+      ...(visualIntentContractLiveReport ? { visualIntentContractLiveReport } : {})
     };
   }
 }

@@ -14,6 +14,8 @@ import {
   EpicCompilationCandidateNotFoundError,
   EpicSharedSolutionDesignApprovalBlockedError,
   EpicSharedSolutionDesignNotFoundError,
+  EpicVisualIntentContractApprovalBlockedError,
+  EpicVisualIntentContractNotFoundError,
   IdempotencyConflictError,
   isActiveEpicCompilationLifecycleStatus,
   StaleJobAttemptError,
@@ -29,15 +31,23 @@ import {
   type EpicCompilationReadinessReport,
   type EpicCompilationStageKey,
   type EpicCompilationStageOutputRecord,
+  type EpicDesignBriefRevision,
+  type EpicDesignBriefRevisionId,
   type EpicSharedSolutionDesignRevision,
   type EpicSharedSolutionDesignRevisionId,
+  type EpicVisualIntentContractRevision,
+  type EpicVisualIntentContractRevisionId,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
   type JobAttemptId,
   type ProductId,
   type RegisteredRepositoryId,
-  type RequirementsBaselineId
+  type RequirementsBaselineId,
+  type VisualInspectionRecord,
+  type VisualInspectionRecordId,
+  type VisualTransmissionConsent,
+  type VisualTransmissionConsentId
 } from '@solutions-studio/domain';
 import {
   BackgroundJobNotFoundError,
@@ -105,6 +115,45 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       'shared-solution-designs'
     );
     this.seedEvidenceDir = path.join(baseDir, 'epic-compilation', 'seed-evidence');
+    this.designBriefsDir = path.join(baseDir, 'epic-compilation', 'design-briefs');
+    this.visualInspectionsDir = path.join(baseDir, 'epic-compilation', 'visual-inspections');
+    this.visualIntentContractsDir = path.join(
+      baseDir,
+      'epic-compilation',
+      'visual-intent-contracts'
+    );
+  }
+
+  private readonly designBriefsDir: string;
+  private readonly visualInspectionsDir: string;
+  private readonly visualIntentContractsDir: string;
+
+  private designBriefFilePath(candidateId: string): string {
+    return path.join(this.designBriefsDir, `${encodeURIComponent(candidateId)}.json`);
+  }
+
+  private visualInspectionFilePath(candidateId: string): string {
+    return path.join(this.visualInspectionsDir, `${encodeURIComponent(candidateId)}.json`);
+  }
+
+  private visualIntentContractFilePath(candidateId: string): string {
+    return path.join(this.visualIntentContractsDir, `${encodeURIComponent(candidateId)}.json`);
+  }
+
+  private async readAllFromDir<T>(dir: string): Promise<T[]> {
+    try {
+      const entries = await fs.readdir(dir);
+      const out: T[] = [];
+      for (const entry of entries) {
+        if (!entry.endsWith('.json')) continue;
+        const list = await readJson<T[]>(path.join(dir, entry));
+        if (list) out.push(...list);
+      }
+      return out;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw err;
+    }
   }
 
   private architectureFoundationFilePath(candidateId: string): string {
@@ -939,6 +988,179 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
         throw new EpicSharedSolutionDesignApprovalBlockedError(input.revisionId, [
           `Shared solution design revision in status '${current.status}' cannot be approved`
+        ]);
+      }
+      const next = [...existing];
+      next[idx] = input.updatedRevision;
+      await writeJsonAtomic(filePath, next);
+      return input.updatedRevision;
+    });
+  }
+
+  async createDesignBriefRevision(
+    revision: EpicDesignBriefRevision
+  ): Promise<EpicDesignBriefRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.designBriefFilePath(revision.candidateId);
+      const existing = (await readJson<EpicDesignBriefRevision[]>(filePath)) ?? [];
+      const updated = existing.map((item) => {
+        if (
+          revision.supersedesRevisionId &&
+          item.id === revision.supersedesRevisionId &&
+          item.productId === revision.productId
+        ) {
+          return Object.freeze({ ...item, status: 'SUPERSEDED' as const });
+        }
+        return item;
+      });
+      updated.push(revision);
+      await writeJsonAtomic(filePath, updated);
+      return revision;
+    });
+  }
+
+  async getLatestDesignBriefRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicDesignBriefRevision | undefined> {
+    const items = await this.listDesignBriefRevisions(candidateId, productId);
+    return items[0];
+  }
+
+  async getDesignBriefRevision(
+    revisionId: EpicDesignBriefRevisionId,
+    productId: ProductId
+  ): Promise<EpicDesignBriefRevision | undefined> {
+    const all = await this.readAllFromDir<EpicDesignBriefRevision>(this.designBriefsDir);
+    return all.find((item) => item.id === revisionId && item.productId === productId);
+  }
+
+  async listDesignBriefRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicDesignBriefRevision[]> {
+    const existing =
+      (await readJson<EpicDesignBriefRevision[]>(this.designBriefFilePath(candidateId))) ?? [];
+    return existing
+      .filter((item) => item.productId === productId && item.candidateId === candidateId)
+      .sort((a, b) => b.revisionNumber - a.revisionNumber);
+  }
+
+  async recordVisualInspection(record: VisualInspectionRecord): Promise<VisualInspectionRecord> {
+    return this.withMutex(async () => {
+      const filePath = this.visualInspectionFilePath(record.candidateId);
+      const existing = (await readJson<VisualInspectionRecord[]>(filePath)) ?? [];
+      existing.push(record);
+      await writeJsonAtomic(filePath, existing);
+      return record;
+    });
+  }
+
+  async getVisualInspectionRecord(
+    recordId: VisualInspectionRecordId,
+    productId: ProductId
+  ): Promise<VisualInspectionRecord | undefined> {
+    const all = await this.readAllFromDir<VisualInspectionRecord>(this.visualInspectionsDir);
+    return all.find((item) => item.id === recordId && item.productId === productId);
+  }
+
+  async listVisualInspectionRecords(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly VisualInspectionRecord[]> {
+    const existing =
+      (await readJson<VisualInspectionRecord[]>(this.visualInspectionFilePath(candidateId))) ?? [];
+    return existing
+      .filter((item) => item.productId === productId && item.candidateId === candidateId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async findVisualTransmissionConsent(
+    consentId: VisualTransmissionConsentId,
+    productId: ProductId
+  ): Promise<VisualTransmissionConsent | undefined> {
+    const all = await this.readAllFromDir<VisualInspectionRecord>(this.visualInspectionsDir);
+    const match = all.find(
+      (item) => item.consent.consentId === consentId && item.productId === productId
+    );
+    return match?.consent;
+  }
+
+  async createVisualIntentContractRevision(
+    revision: EpicVisualIntentContractRevision
+  ): Promise<EpicVisualIntentContractRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.visualIntentContractFilePath(revision.candidateId);
+      const existing = (await readJson<EpicVisualIntentContractRevision[]>(filePath)) ?? [];
+      const updated = existing.map((item) => {
+        if (
+          revision.supersedesRevisionId &&
+          item.id === revision.supersedesRevisionId &&
+          item.productId === revision.productId
+        ) {
+          return Object.freeze({
+            ...item,
+            status: 'SUPERSEDED' as const,
+            authorityClassification: 'superseded-visual-intent-contract' as const
+          });
+        }
+        return item;
+      });
+      updated.push(revision);
+      await writeJsonAtomic(filePath, updated);
+      return revision;
+    });
+  }
+
+  async getLatestVisualIntentContractRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicVisualIntentContractRevision | undefined> {
+    const items = await this.listVisualIntentContractRevisions(candidateId, productId);
+    return items[0];
+  }
+
+  async getVisualIntentContractRevision(
+    revisionId: EpicVisualIntentContractRevisionId,
+    productId: ProductId
+  ): Promise<EpicVisualIntentContractRevision | undefined> {
+    const all = await this.readAllFromDir<EpicVisualIntentContractRevision>(
+      this.visualIntentContractsDir
+    );
+    return all.find((item) => item.id === revisionId && item.productId === productId);
+  }
+
+  async listVisualIntentContractRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicVisualIntentContractRevision[]> {
+    const existing =
+      (await readJson<EpicVisualIntentContractRevision[]>(
+        this.visualIntentContractFilePath(candidateId)
+      )) ?? [];
+    return existing
+      .filter((item) => item.productId === productId && item.candidateId === candidateId)
+      .sort((a, b) => b.revisionNumber - a.revisionNumber);
+  }
+
+  async approveVisualIntentContractRevision(input: {
+    readonly revisionId: EpicVisualIntentContractRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicVisualIntentContractRevision;
+  }): Promise<EpicVisualIntentContractRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.visualIntentContractFilePath(input.updatedRevision.candidateId);
+      const existing = (await readJson<EpicVisualIntentContractRevision[]>(filePath)) ?? [];
+      const idx = existing.findIndex(
+        (item) => item.id === input.revisionId && item.productId === input.productId
+      );
+      if (idx === -1) {
+        throw new EpicVisualIntentContractNotFoundError(input.revisionId, input.productId);
+      }
+      const current = existing[idx];
+      if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
+        throw new EpicVisualIntentContractApprovalBlockedError(input.revisionId, [
+          `Visual intent contract revision in status '${current.status}' cannot be approved`
         ]);
       }
       const next = [...existing];

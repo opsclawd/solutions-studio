@@ -5,6 +5,7 @@ import type {
 } from '../../application/ports/generation/IGenerationGateway.js';
 
 export class DeterministicFallbackGateway implements IGenerationGateway {
+  readonly capabilities = Object.freeze({ supportsImageInput: false as const });
   private defaultResponse: string =
     'graph TD;\n  Start([Start Request]) --> Step1[Validate];\n  Step1 --> Complete([Complete]);';
 

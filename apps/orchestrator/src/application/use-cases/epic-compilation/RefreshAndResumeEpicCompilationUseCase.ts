@@ -1,5 +1,6 @@
 import {
   computeSelectiveStageInvalidation,
+  createConfirmedDesignObservation,
   createEpicCompilationCandidateId,
   createEpicCompilationInputManifest,
   createEpicCompilationTarget,
@@ -12,6 +13,7 @@ import {
   createRequirementsBaselineId,
   EpicCompilationCandidateNotFoundError,
   EpicCompilationInvalidStateError,
+  EpicDesignBriefValidationError,
   evaluateEpicCompilationReadiness,
   InvalidEpicCompilationTargetError,
   InvalidGreenfieldSeedEvidenceError,
@@ -36,6 +38,7 @@ import {
   resolveDesignBranchConfig,
   resolveExecutionTarget
 } from './resolveEpicCompilationInputs.js';
+import type { ConfirmedDesignObservationInput } from './UpsertCandidateDesignObservationsUseCase.js';
 
 export interface RefreshAndResumeEpicCompilationInput {
   readonly productId: string;
@@ -50,9 +53,12 @@ export interface RefreshAndResumeEpicCompilationInput {
   readonly approvedBaselineId?: string;
   readonly designBranchMode?: EpicDesignBranchMode;
   readonly requireDesignArtifacts?: boolean;
+  readonly designApplicabilityRationale?: string;
   readonly productDesignSystemRevisionId?: string;
   readonly initiativeDesignPackageRevisionId?: string;
   readonly designBriefRef?: string;
+  readonly designBriefRevisionId?: string;
+  readonly confirmedDesignObservations?: readonly ConfirmedDesignObservationInput[];
   readonly architecturePolicyRef?: ArchitecturePolicyRef;
   readonly decisionRef?: string;
 }
@@ -291,15 +297,48 @@ export class RefreshAndResumeEpicCompilationUseCase {
     });
 
     // 3. Resolve design branch
+    if (input.confirmedDesignObservations && input.confirmedDesignObservations.length > 0) {
+      if (input.actor.actorType !== 'human') {
+        throw new EpicDesignBriefValidationError(
+          'Only an authenticated human actor may supply confirmedDesignObservations'
+        );
+      }
+      const domainObs = input.confirmedDesignObservations.map((o) =>
+        createConfirmedDesignObservation({
+          observationId: o.observationId,
+          designArtifactId: o.designArtifactId,
+          designRevisionId: o.designRevisionId,
+          screenId: o.screenId,
+          ...(o.regionRef ? { regionRef: o.regionRef } : {}),
+          observedElement: o.observedElement,
+          ...(o.behavioralNote ? { behavioralNote: o.behavioralNote } : {}),
+          confirmedBy: input.actor.id,
+          confirmedAt: now
+        })
+      );
+      await this.epicCompilationRepo.upsertCandidateConfirmedDesignObservations({
+        candidateId: candidate.id,
+        productId: candidate.productId,
+        observations: domainObs
+      });
+    }
+
     const nextDesignMode = input.designBranchMode ?? prevManifest.designBranch.mode;
     const nextDesignBranch = await resolveDesignBranchConfig({
       requirementsRepo: this.requirementsRepo,
+      epicCompilationRepo: this.epicCompilationRepo,
+      candidateId: candidate.id,
       productId,
       initiativeId,
       mode: nextDesignMode,
       ...(input.requireDesignArtifacts !== undefined
         ? { requireDesignArtifacts: input.requireDesignArtifacts }
         : { requireDesignArtifacts: prevManifest.designBranch.required }),
+      ...(input.designApplicabilityRationale !== undefined
+        ? { applicabilityRationale: input.designApplicabilityRationale }
+        : prevManifest.designBranch.applicabilityRationale
+          ? { applicabilityRationale: prevManifest.designBranch.applicabilityRationale }
+          : {}),
       ...(input.productDesignSystemRevisionId !== undefined
         ? { productDesignSystemRevisionId: input.productDesignSystemRevisionId }
         : prevManifest.designBranch.productDesignSystemRevisionId
@@ -319,6 +358,11 @@ export class RefreshAndResumeEpicCompilationUseCase {
         ? { designBriefRef: input.designBriefRef }
         : prevManifest.designBranch.designBriefRef
           ? { designBriefRef: prevManifest.designBranch.designBriefRef }
+          : {}),
+      ...(input.designBriefRevisionId !== undefined
+        ? { designBriefRevisionId: input.designBriefRevisionId }
+        : prevManifest.designBranch.designBriefRevisionId
+          ? { designBriefRevisionId: prevManifest.designBranch.designBriefRevisionId }
           : {}),
       now
     });

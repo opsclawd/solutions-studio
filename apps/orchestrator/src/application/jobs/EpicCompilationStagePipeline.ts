@@ -24,11 +24,14 @@ import {
   computeArchitectureFoundationReadinessState,
   computeArchitecturePolicyReadinessState,
   computeGreenfieldSeedReadinessState,
-  computeSharedSolutionDesignReadinessState
+  computeSharedSolutionDesignReadinessState,
+  computeVisualIntentContractReadinessState
 } from '../use-cases/epic-compilation/resolveEpicCompilationInputs.js';
 import type { CompileEpicBehavioralSpecUseCase } from '../use-cases/epic-compilation/CompileEpicBehavioralSpecUseCase.js';
 import type { CompileEpicArchitectureFoundationUseCase } from '../use-cases/epic-compilation/CompileEpicArchitectureFoundationUseCase.js';
 import type { CompileEpicSharedSolutionDesignUseCase } from '../use-cases/epic-compilation/CompileEpicSharedSolutionDesignUseCase.js';
+import type { GenerateEpicDesignBriefUseCase } from '../use-cases/epic-compilation/GenerateEpicDesignBriefUseCase.js';
+import type { ReconcileEpicDesignUseCase } from '../use-cases/epic-compilation/ReconcileEpicDesignUseCase.js';
 import {
   evaluateBehavioralSpecLiveReports,
   loadBehavioralSpecLiveInputs
@@ -56,6 +59,8 @@ export interface EpicCompilationStagePipelineDeps {
   readonly compileEpicBehavioralSpecUseCase?: CompileEpicBehavioralSpecUseCase;
   readonly compileEpicArchitectureFoundationUseCase?: CompileEpicArchitectureFoundationUseCase;
   readonly compileEpicSharedSolutionDesignUseCase?: CompileEpicSharedSolutionDesignUseCase;
+  readonly generateEpicDesignBriefUseCase?: GenerateEpicDesignBriefUseCase;
+  readonly reconcileEpicDesignUseCase?: ReconcileEpicDesignUseCase;
   readonly getAuthorityBundleUseCase: GetAuthorityBundleUseCase;
   readonly getEngineeringHandoffBundleUseCase: GetEngineeringHandoffBundleUseCase;
   readonly getStoriesUseCase: GetStoriesUseCase;
@@ -790,12 +795,21 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
     context: JobStageExecutionContext
   ): Promise<JobStageOutcome> {
     const designBranch = candidate.inputManifest.designBranch;
+    const systemActor = createAuthenticatedActor({
+      id: 'system-epic-compiler',
+      name: 'System Epic Compiler',
+      actorType: 'system',
+      capabilities: ['product:manage']
+    });
 
     if (designBranch.mode === 'no-design') {
+      const rationale =
+        designBranch.applicabilityRationale || 'Design branch skipped (no-design mode)';
       const outputDigest = sha256({
         stageKey: stage.stageKey,
         stageInputDigest,
-        mode: 'no-design'
+        mode: 'no-design',
+        rationale
       });
       return this.commitCompletedStage({
         candidate,
@@ -803,9 +817,24 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
         stageInputDigest,
         outputDigest,
         resultRefs: [],
-        summary: 'Design branch skipped (no-design mode)',
+        summary: rationale,
         status: 'skipped',
         context
+      });
+    }
+
+    const resultRefs: JobResultReference[] = [];
+    if (this.deps.generateEpicDesignBriefUseCase && candidate.inputManifest.approvedBaselineId) {
+      const briefOutcome = await this.deps.generateEpicDesignBriefUseCase.execute({
+        productId: candidate.productId,
+        candidateId: candidate.id,
+        actor: systemActor
+      });
+      resultRefs.push({
+        kind: 'epic-design-brief',
+        id: briefOutcome.designBrief.id,
+        digest: briefOutcome.designBrief.briefContentDigest,
+        revision: briefOutcome.designBrief.revisionNumber
       });
     }
 
@@ -818,7 +847,8 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       const outputDigest = sha256({
         stageKey: stage.stageKey,
         stageInputDigest,
-        waiting: 'waiting-for-design'
+        waiting: 'waiting-for-design',
+        resultRefs
       });
 
       await this.deps.epicCompilationRepo.commitStageOutputFenced({
@@ -832,7 +862,7 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
         stageInputDigest,
         outputDigest,
         status: 'waiting-for-design',
-        resultRefs: [],
+        resultRefs,
         summary: waitingReason,
         now
       });
@@ -855,16 +885,80 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
         kind: 'waiting-for-design',
         outputDigest,
         waitingReason,
-        resultRefs: [],
+        resultRefs,
         summary: waitingReason
       };
+    }
+
+    if (this.deps.reconcileEpicDesignUseCase && candidate.inputManifest.approvedBaselineId) {
+      const reconciled = await this.deps.reconcileEpicDesignUseCase.execute({
+        productId: candidate.productId,
+        candidateId: candidate.id,
+        actor: systemActor
+      });
+      resultRefs.push({
+        kind: 'epic-visual-intent-contract',
+        id: reconciled.contractRevision.id,
+        digest: reconciled.contractRevision.contractContentDigest,
+        revision: reconciled.contractRevision.revisionNumber
+      });
+
+      if (reconciled.contractRevision.status === 'PENDING_DECISIONS') {
+        const now = nowInstant();
+        const waitingReason = `External design reconciliation requires founder decisions (${reconciled.liveReport.openFindingsCount} open findings, ${reconciled.liveReport.unverifiedVisualClaimsCount} unverified visual claims)`;
+        const outputDigest = sha256({
+          stageKey: stage.stageKey,
+          stageInputDigest,
+          contractRevisionId: reconciled.contractRevision.id,
+          waiting: 'waiting-for-decision'
+        });
+
+        await this.deps.epicCompilationRepo.commitStageOutputFenced({
+          stageOutputId: `ecso-${randomUUID()}` as never,
+          candidateId: candidate.id,
+          productId: candidate.productId,
+          initiativeId: candidate.initiativeId,
+          attemptId: context.attemptId,
+          stageKey: stage.stageKey as EpicCompilationStageKey,
+          stageOrder: stage.stageOrder,
+          stageInputDigest,
+          outputDigest,
+          status: 'waiting-for-decision',
+          resultRefs,
+          summary: waitingReason,
+          now
+        });
+
+        const readiness = evaluateEpicCompilationReadiness({
+          inputManifest: candidate.inputManifest,
+          evaluatedAt: now
+        });
+
+        await this.deps.epicCompilationRepo.transitionCandidateWaitingFenced({
+          candidateId: candidate.id,
+          productId: candidate.productId,
+          attemptId: context.attemptId,
+          lifecycleStatus: 'waiting-for-decision',
+          readiness,
+          now
+        });
+
+        return {
+          kind: 'waiting-for-decision',
+          outputDigest,
+          waitingReason,
+          resultRefs,
+          summary: waitingReason
+        };
+      }
     }
 
     const outputDigest = sha256({
       stageKey: stage.stageKey,
       stageInputDigest,
       productDesignSystemRevisionId: designBranch.productDesignSystemRevisionId ?? null,
-      initiativeDesignPackageRevisionId: designBranch.initiativeDesignPackageRevisionId ?? null
+      initiativeDesignPackageRevisionId: designBranch.initiativeDesignPackageRevisionId ?? null,
+      resultRefs
     });
 
     return this.commitCompletedStage({
@@ -872,7 +966,7 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       stage,
       stageInputDigest,
       outputDigest,
-      resultRefs: [],
+      resultRefs,
       summary: `Resolved design branch (${designBranch.mode})`,
       context
     });
@@ -1301,6 +1395,15 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       now
     });
 
+    const visualIntentContractState = await computeVisualIntentContractReadinessState({
+      candidate: updatedCandidate,
+      epicCompilationRepo: this.deps.epicCompilationRepo,
+      requirementsRepo: this.deps.requirementsRepo,
+      ...(this.deps.architecturePolicyRepo
+        ? { architecturePolicyRepo: this.deps.architecturePolicyRepo }
+        : {})
+    });
+
     const readiness = evaluateEpicCompilationReadiness({
       inputManifest: updatedCandidate.inputManifest,
       stages: updatedCandidate.stages,
@@ -1319,6 +1422,7 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       ...(architectureFoundationState ? { architectureFoundationState } : {}),
       ...(greenfieldSeedState ? { greenfieldSeedState } : {}),
       ...(sharedSolutionDesignState ? { sharedSolutionDesignState } : {}),
+      ...(visualIntentContractState ? { visualIntentContractState } : {}),
       evaluatedAt: now
     });
 

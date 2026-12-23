@@ -793,6 +793,32 @@ export class CompileEpicSharedSolutionDesignUseCase {
           }))
       );
 
+    const contract = live.latestVisualIntentContract;
+    const activeContract =
+      contract &&
+      contract.applicability === 'applicable' &&
+      contract.status !== 'STALE' &&
+      contract.status !== 'SUPERSEDED'
+        ? contract
+        : undefined;
+
+    if (activeContract) {
+      for (const refAsset of activeContract.referenceOnlyAssets) {
+        if (!externalReferenceArtifacts.some((e) => e.digest === refAsset.contentHash)) {
+          externalReferenceArtifacts.push({
+            designArtifactRevisionId:
+              activeContract.pinnedInputs.initiativeDesignPackage?.revisionId ??
+              activeContract.pinnedInputs.productDesignSystem?.revisionId ??
+              (activeContract.id as unknown as DesignArtifactRevision['id']),
+            role: refAsset.assetRole,
+            digest: refAsset.contentHash,
+            referenceOnly: true as const,
+            summary: `Visual intent contract '${activeContract.id}' ${refAsset.assetRole} '${refAsset.relativePath}' (reference only; target repo owns implementation)`
+          });
+        }
+      }
+    }
+
     const hasObservedUi =
       de !== undefined &&
       de.status !== 'missing' &&
@@ -803,25 +829,57 @@ export class CompileEpicSharedSolutionDesignUseCase {
         de.contradictions.length > 0);
 
     const hasExternalDesign =
-      Boolean(live.productDesignSystem) || Boolean(live.initiativeDesignPackage);
+      Boolean(live.productDesignSystem) ||
+      Boolean(live.initiativeDesignPackage) ||
+      Boolean(activeContract);
 
     const applicable = hasObservedUi || hasExternalDesign;
 
-    const divergences: UiDesignDivergence[] = (proposedDivergences ?? []).map((d, idx) => ({
-      divergenceKey: d.divergenceKey ?? `ui-div-${idx + 1}`,
-      category: d.category ?? 'layout-pattern-divergence',
-      materiality: d.materiality ?? 'material',
-      summary: d.summary ?? 'UI design divergence detected',
-      observedRepoRefs: filterObservedRefs(d.observedRepoRefs),
-      ...(d.externalDesignRevisionId
-        ? { externalDesignRevisionId: d.externalDesignRevisionId }
-        : {}),
-      resolutionStatus: d.resolutionStatus ?? 'open',
-      ...(d.resolvedByRef ? { resolvedByRef: d.resolvedByRef } : {}),
-      ...(d.linkedFindingOrDecisionId
-        ? { linkedFindingOrDecisionId: d.linkedFindingOrDecisionId }
-        : {})
-    }));
+    const resolvedContractKeys = new Set(
+      activeContract?.reconciliationSummary.resolvedSharedDesignDivergenceKeys ?? []
+    );
+    const resolvedDeviationKeys = new Set(
+      (activeContract?.deviationsAndUnknowns ?? [])
+        .filter((d) => d.resolutionStatus === 'resolved-by-decision')
+        .map((d) => d.deviationKey)
+    );
+
+    const divergences: UiDesignDivergence[] = (proposedDivergences ?? []).map((d, idx) => {
+      const divergenceKey = d.divergenceKey ?? `ui-div-${idx + 1}`;
+      const isResolvedByContract =
+        activeContract !== undefined &&
+        (resolvedContractKeys.has(divergenceKey) ||
+          resolvedDeviationKeys.has(`ssd-${divergenceKey}`) ||
+          (activeContract.status === 'APPROVED' &&
+            d.resolutionStatus === 'deferred-to-design-reconciliation-161'));
+      return {
+        divergenceKey,
+        category: d.category ?? 'layout-pattern-divergence',
+        materiality: d.materiality ?? 'material',
+        summary: d.summary ?? 'UI design divergence detected',
+        observedRepoRefs: filterObservedRefs(d.observedRepoRefs),
+        ...(d.externalDesignRevisionId
+          ? { externalDesignRevisionId: d.externalDesignRevisionId }
+          : {}),
+        resolutionStatus: isResolvedByContract
+          ? 'resolved-by-decision'
+          : (d.resolutionStatus ?? 'open'),
+        ...(isResolvedByContract && activeContract
+          ? {
+              resolvedByRef: {
+                kind: 'founder-decision' as const,
+                id: activeContract.id,
+                digest: activeContract.contractContentDigest
+              }
+            }
+          : d.resolvedByRef
+            ? { resolvedByRef: d.resolvedByRef }
+            : {}),
+        ...(d.linkedFindingOrDecisionId
+          ? { linkedFindingOrDecisionId: d.linkedFindingOrDecisionId }
+          : {})
+      };
+    });
 
     if (de && (de.contradictions.length > 0 || de.status === 'contradictory')) {
       for (let i = 0; i < de.contradictions.length; i++) {

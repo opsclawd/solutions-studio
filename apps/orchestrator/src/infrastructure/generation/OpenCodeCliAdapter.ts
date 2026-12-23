@@ -50,6 +50,7 @@ interface OpenCodeEvent {
 }
 
 export class OpenCodeCliAdapter implements IGenerationGateway {
+  readonly capabilities = Object.freeze({ supportsImageInput: false as const });
   private readonly executablePath: string;
   private readonly defaultTimeoutMs: number;
   private readonly cwd?: string;

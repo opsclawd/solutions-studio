@@ -42,7 +42,16 @@ import {
   UI_BEHAVIORAL_GAP_KINDS,
   UI_DESIGN_DIVERGENCE_CATEGORIES,
   UI_DESIGN_DIVERGENCE_RESOLUTION_STATUSES,
-  VISUAL_INTENT_STATUSES
+  VISUAL_INTENT_STATUSES,
+  EPIC_DESIGN_BRIEF_STATUSES,
+  DESIGN_BRIEF_KNOWN_STATE_KINDS,
+  EPIC_VISUAL_INTENT_CONTRACT_STATUSES,
+  VISUAL_INTENT_AUTHORITY_CLASSIFICATIONS,
+  VISUAL_INTENT_APPLICABILITY_VALUES,
+  VISUAL_EVIDENCE_MODES,
+  VISUAL_PROVIDER_MODES,
+  VISUAL_ASSET_OMISSION_REASONS,
+  VISUAL_STATE_COVERAGE_STATUSES
 } from '@solutions-studio/domain';
 import {
   BackgroundJobAttemptDtoSchema,
@@ -156,12 +165,16 @@ export const EpicCompilationTargetDtoSchema = z
 export const EpicDesignBranchConfigDtoSchema = z.object({
   mode: EpicDesignBranchModeSchema,
   required: z.boolean(),
+  applicabilityRationale: z.string().trim().min(1).max(500).optional(),
   productDesignSystemRevisionId: NonEmptyIdSchema.optional(),
   productDesignSystemDigest: Sha256DtoSchema.optional(),
   initiativeDesignPackageRevisionId: NonEmptyIdSchema.optional(),
   initiativeDesignPackageDigest: Sha256DtoSchema.optional(),
   visualIntentStatus: z.enum(VISUAL_INTENT_STATUSES).optional(),
   designBriefRef: z.string().trim().min(1).max(200).optional(),
+  designBriefRevisionId: NonEmptyIdSchema.optional(),
+  designBriefDigest: Sha256DtoSchema.optional(),
+  confirmedDesignObservationsDigest: Sha256DtoSchema.optional(),
   waitingSince: InstantDtoSchema.optional()
 });
 
@@ -285,6 +298,12 @@ export const EpicCompilationCandidateDtoSchema = z.object({
   version: z.number().int().positive()
 });
 
+export const VisualTransmissionConsentInputDtoSchema = z.object({
+  consentedAssetHashes: z.array(Sha256DtoSchema).min(1),
+  providerName: z.string().trim().min(1).max(120),
+  disclosureSummary: z.string().trim().min(1).max(1000)
+});
+
 export const StartEpicCompilationRequestDtoSchema = z.object({
   idempotencyKey: IdempotencyKeyDtoSchema.optional(),
   selectionId: NonEmptyIdSchema.optional(),
@@ -296,9 +315,12 @@ export const StartEpicCompilationRequestDtoSchema = z.object({
   sessionId: NonEmptyIdSchema.optional(),
   designBranchMode: EpicDesignBranchModeSchema.optional(),
   requireDesignArtifacts: z.boolean().optional(),
+  designApplicabilityRationale: z.string().trim().min(1).max(500).optional(),
   productDesignSystemRevisionId: NonEmptyIdSchema.optional(),
   initiativeDesignPackageRevisionId: NonEmptyIdSchema.optional(),
   designBriefRef: z.string().trim().min(1).max(200).optional(),
+  designBriefRevisionId: NonEmptyIdSchema.optional(),
+  confirmedDesignObservations: z.array(ConfirmedDesignObservationInputDtoSchema).optional(),
   architecturePolicyRef: ArchitecturePolicyRefDtoSchema.optional()
 });
 
@@ -311,9 +333,12 @@ export const RefreshAndResumeEpicCompilationRequestDtoSchema = z.object({
   approvedBaselineId: NonEmptyIdSchema.optional(),
   designBranchMode: EpicDesignBranchModeSchema.optional(),
   requireDesignArtifacts: z.boolean().optional(),
+  designApplicabilityRationale: z.string().trim().min(1).max(500).optional(),
   productDesignSystemRevisionId: NonEmptyIdSchema.optional(),
   initiativeDesignPackageRevisionId: NonEmptyIdSchema.optional(),
   designBriefRef: z.string().trim().min(1).max(200).optional(),
+  designBriefRevisionId: NonEmptyIdSchema.optional(),
+  confirmedDesignObservations: z.array(ConfirmedDesignObservationInputDtoSchema).optional(),
   architecturePolicyRef: ArchitecturePolicyRefDtoSchema.optional(),
   decisionRef: z.string().trim().min(1).max(200).optional()
 });
@@ -1627,6 +1652,548 @@ export const TransitionSharedSolutionDesignDecisionResponseDtoSchema = z.object(
   engineeringDecisionId: NonEmptyIdSchema
 });
 
+// ---------------------------------------------------------------------------
+// Design Brief & Visual Intent Contract (#161)
+// ---------------------------------------------------------------------------
+
+export const EpicDesignBriefStatusSchema = z.enum(EPIC_DESIGN_BRIEF_STATUSES);
+export const DesignBriefKnownStateKindSchema = z.enum(DESIGN_BRIEF_KNOWN_STATE_KINDS);
+
+export const EpicDesignBriefRevisionDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  briefId: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  scope: z.object({
+    kind: z.literal('initiative'),
+    productId: NonEmptyIdSchema,
+    initiativeId: NonEmptyIdSchema
+  }),
+  revisionNumber: z.number().int().positive(),
+  supersedesRevisionId: NonEmptyIdSchema.optional(),
+  status: EpicDesignBriefStatusSchema,
+  title: z.string().min(1),
+  summary: z.string().min(1),
+  pinnedInputs: z.object({
+    approvedBaselineId: NonEmptyIdSchema,
+    approvedBaselineDigest: Sha256DtoSchema,
+    behavioralSpecRevisionId: NonEmptyIdSchema.optional(),
+    behavioralSpecDigest: Sha256DtoSchema.optional(),
+    architecturePolicyRef: ArchitecturePolicyRefDtoSchema.optional(),
+    architectureFoundationRevisionId: NonEmptyIdSchema.optional(),
+    sharedSolutionDesignRevisionId: NonEmptyIdSchema.optional(),
+    repositorySnapshot: z
+      .object({
+        repositoryId: NonEmptyIdSchema,
+        snapshotId: NonEmptyIdSchema,
+        commitSha: z.string().min(1)
+      })
+      .optional(),
+    productDesignSystem: z
+      .object({
+        artifactId: NonEmptyIdSchema,
+        revisionId: NonEmptyIdSchema,
+        revisionNumber: z.number().int().positive(),
+        manifestDigest: Sha256DtoSchema
+      })
+      .optional(),
+    pinnedSourceRevisions: z.array(PinnedSourceRevisionRefDtoSchema),
+    contextManifestId: NonEmptyIdSchema.optional(),
+    contextManifestHash: Sha256DtoSchema.optional()
+  }),
+  actors: z.array(
+    z.object({
+      actorKey: z.string().min(1),
+      label: z.string().min(1),
+      permissionsSummary: z.string().min(1),
+      sourceRequirementIds: z.array(z.string())
+    })
+  ),
+  journeys: z.array(
+    z.object({
+      journeyKey: z.string().min(1),
+      title: z.string().min(1),
+      actors: z.array(z.string()),
+      steps: z.array(z.string()),
+      sourceRequirementIds: z.array(z.string())
+    })
+  ),
+  screensAndRoutes: z.array(
+    z.object({
+      screenKey: z.string().min(1),
+      label: z.string().min(1),
+      route: z.string().min(1),
+      purpose: z.string().min(1),
+      primaryActors: z.array(z.string()),
+      linkedRequirementIds: z.array(z.string())
+    })
+  ),
+  knownStates: z.array(
+    z.object({
+      screenKey: z.string().min(1),
+      stateKind: DesignBriefKnownStateKindSchema,
+      stateLabel: z.string().min(1),
+      behaviorSummary: z.string().min(1),
+      recoveryOrCta: z.string().optional()
+    })
+  ),
+  interactions: z.array(
+    z.object({
+      interactionKey: z.string().min(1),
+      screenKey: z.string().min(1),
+      trigger: z.string().min(1),
+      expectedOutcome: z.string().min(1),
+      isDestructive: z.boolean(),
+      authorizationRule: z.string().optional()
+    })
+  ),
+  responsiveExpectations: z.array(
+    z.object({
+      breakpoint: z.string().min(1),
+      viewportRange: z.string().min(1),
+      layoutExpectation: z.string().min(1)
+    })
+  ),
+  accessibilityExpectations: z.array(
+    z.object({
+      standard: z.string().min(1),
+      requirement: z.string().min(1),
+      verificationHint: z.string().min(1)
+    })
+  ),
+  productDesignSystemConstraints: z.array(
+    z.object({
+      constraintKey: z.string().min(1),
+      source: z.enum(['product-design-system', 'architecture-policy']),
+      rule: z.string().min(1),
+      tokensOrComponents: z.array(z.string())
+    })
+  ),
+  repositoryUiConventions: z.array(
+    z.object({
+      conventionKey: z.string().min(1),
+      authority: z.literal('observed-repository-convention'),
+      observation: z.string().min(1),
+      evidencePaths: z.array(z.string())
+    })
+  ),
+  businessAndPolicyBoundaries: z.array(
+    z.object({
+      boundaryKey: z.string().min(1),
+      category: z.enum(['business-logic', 'policy', 'reference-artifact-boundary']),
+      statement: z.string().min(1),
+      sourceRefs: z.array(z.string())
+    })
+  ),
+  assumptions: z.array(
+    z.object({
+      assumptionKey: z.string().min(1),
+      statement: z.string().min(1),
+      impactIfWrong: z.string().min(1)
+    })
+  ),
+  unresolvedDecisions: z.array(
+    z.object({
+      decisionKey: z.string().min(1),
+      title: z.string().min(1),
+      question: z.string().min(1),
+      blocking: z.boolean()
+    })
+  ),
+  disclosurePreview: z.object({
+    includedSections: z.array(z.string()),
+    includedRevisions: z.array(z.string()),
+    omittedItems: z.array(z.string()),
+    containsCredentials: z.literal(false),
+    safeForExternalManualTransfer: z.literal(true),
+    transferNotice: z.string().min(1)
+  }),
+  briefMarkdown: z.string().min(1),
+  inputDigest: Sha256DtoSchema,
+  briefContentDigest: Sha256DtoSchema,
+  createdAt: InstantDtoSchema,
+  createdBy: NonEmptyIdSchema
+});
+
+export const GenerateDesignBriefRequestDtoSchema = z.object({
+  forceRegenerate: z.boolean().optional(),
+  enterWaitingForDesign: z.boolean().optional()
+});
+
+export const GenerateDesignBriefResponseDtoSchema = z.object({
+  designBrief: EpicDesignBriefRevisionDtoSchema,
+  reusedExisting: z.boolean(),
+  candidate: EpicCompilationCandidateDtoSchema.optional()
+});
+
+export const GetEpicDesignBriefResponseDtoSchema = z.object({
+  latestRevision: EpicDesignBriefRevisionDtoSchema.optional(),
+  revisions: z.array(EpicDesignBriefRevisionDtoSchema)
+});
+
+export const DesignBriefMarkdownResponseDtoSchema = z.object({
+  revisionId: NonEmptyIdSchema,
+  briefId: NonEmptyIdSchema,
+  revisionNumber: z.number().int().positive(),
+  briefContentDigest: Sha256DtoSchema,
+  fileName: z.string().min(1),
+  markdown: z.string().min(1),
+  disclosurePreview: EpicDesignBriefRevisionDtoSchema.shape.disclosurePreview
+});
+
+export const VisualTransmissionConsentDtoSchema = z.object({
+  consentId: NonEmptyIdSchema,
+  actorType: z.literal('human'),
+  actorId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  consentedAssetHashes: z.array(Sha256DtoSchema).min(1),
+  providerName: z.string().min(1),
+  disclosureSummary: z.string().min(1),
+  consentedAt: InstantDtoSchema
+});
+
+export const VisualInspectedAssetRefDtoSchema = z.object({
+  assetId: NonEmptyIdSchema,
+  relativePath: z.string().min(1),
+  contentHash: Sha256DtoSchema,
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+  byteCount: z.number().int().positive()
+});
+
+export const VisualOmittedAssetRefDtoSchema = z.object({
+  assetId: NonEmptyIdSchema,
+  relativePath: z.string().min(1),
+  reason: z.enum(VISUAL_ASSET_OMISSION_REASONS)
+});
+
+export const VisualInspectionRecordDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  providerName: z.string().min(1),
+  providerMode: z.enum(VISUAL_PROVIDER_MODES),
+  consent: VisualTransmissionConsentDtoSchema,
+  inspectedAssets: z.array(VisualInspectedAssetRefDtoSchema),
+  omittedAssets: z.array(VisualOmittedAssetRefDtoSchema),
+  observations: z.array(
+    z.object({
+      observationKey: z.string().min(1),
+      screenId: z.string().optional(),
+      assetRelativePath: z.string().min(1),
+      assetContentHash: Sha256DtoSchema,
+      observedElements: z.array(z.string()),
+      potentialIssues: z.array(z.string())
+    })
+  ),
+  summary: z.string().min(1),
+  createdAt: InstantDtoSchema,
+  createdBy: NonEmptyIdSchema
+});
+
+export const VisualAnalysisDisclosureDtoSchema = z
+  .object({
+    visualEvidenceMode: z.enum(VISUAL_EVIDENCE_MODES),
+    providerName: z.string().min(1),
+    providerSupportsImageInput: z.boolean(),
+    providerMode: z.enum(VISUAL_PROVIDER_MODES).optional(),
+    consentRecordRef: NonEmptyIdSchema.optional(),
+    inspectedAssets: z.array(VisualInspectedAssetRefDtoSchema),
+    omittedAssets: z.array(VisualOmittedAssetRefDtoSchema),
+    confirmedObservationIds: z.array(z.string()),
+    limitationsNotice: z.string().min(1)
+  })
+  .superRefine((val, ctx) => {
+    if (!val.providerSupportsImageInput) {
+      if (val.inspectedAssets.length > 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'inspectedAssets must be empty when providerSupportsImageInput is false',
+          path: ['inspectedAssets']
+        });
+      }
+      if (
+        val.visualEvidenceMode === 'provider-visual-inspection' ||
+        val.visualEvidenceMode === 'hybrid-provider-and-confirmed-observations'
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `visualEvidenceMode '${val.visualEvidenceMode}' is forbidden when providerSupportsImageInput is false`,
+          path: ['visualEvidenceMode']
+        });
+      }
+    }
+    if (val.inspectedAssets.length > 0) {
+      if (!val.consentRecordRef) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'consentRecordRef is required when inspectedAssets is non-empty',
+          path: ['consentRecordRef']
+        });
+      }
+      if (!val.providerMode) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'providerMode is required when inspectedAssets is non-empty',
+          path: ['providerMode']
+        });
+      }
+    }
+    if (val.visualEvidenceMode === 'provider-visual-inspection') {
+      if (!val.providerSupportsImageInput || val.inspectedAssets.length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            'provider-visual-inspection requires providerSupportsImageInput=true and non-empty inspectedAssets',
+          path: ['visualEvidenceMode']
+        });
+      }
+    } else if (val.visualEvidenceMode === 'founder-confirmed-observations') {
+      if (val.confirmedObservationIds.length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'founder-confirmed-observations requires non-empty confirmedObservationIds',
+          path: ['confirmedObservationIds']
+        });
+      }
+    } else if (val.visualEvidenceMode === 'hybrid-provider-and-confirmed-observations') {
+      if (
+        !val.providerSupportsImageInput ||
+        val.inspectedAssets.length === 0 ||
+        !val.consentRecordRef ||
+        !val.providerMode ||
+        val.confirmedObservationIds.length === 0
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            'hybrid-provider-and-confirmed-observations requires capable provider, inspectedAssets, consentRecordRef, providerMode, and confirmedObservationIds',
+          path: ['visualEvidenceMode']
+        });
+      }
+    } else if (
+      val.visualEvidenceMode === 'metadata-and-text-only' &&
+      val.inspectedAssets.length > 0
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'metadata-and-text-only requires empty inspectedAssets',
+        path: ['inspectedAssets']
+      });
+    }
+  });
+
+export const EpicVisualIntentContractRevisionDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  contractId: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  scope: z.object({
+    kind: z.literal('initiative'),
+    productId: NonEmptyIdSchema,
+    initiativeId: NonEmptyIdSchema
+  }),
+  revisionNumber: z.number().int().positive(),
+  supersedesRevisionId: NonEmptyIdSchema.optional(),
+  status: z.enum(EPIC_VISUAL_INTENT_CONTRACT_STATUSES),
+  authorityClassification: z.enum(VISUAL_INTENT_AUTHORITY_CLASSIFICATIONS),
+  applicability: z.enum(VISUAL_INTENT_APPLICABILITY_VALUES),
+  applicabilityRationale: z.string().optional(),
+  pinnedInputs: z.object({
+    approvedBaselineId: NonEmptyIdSchema,
+    approvedBaselineDigest: Sha256DtoSchema,
+    behavioralSpecRevisionId: NonEmptyIdSchema.optional(),
+    behavioralSpecDigest: Sha256DtoSchema.optional(),
+    architecturePolicyRef: ArchitecturePolicyRefDtoSchema.optional(),
+    architectureFoundationRevisionId: NonEmptyIdSchema.optional(),
+    sharedSolutionDesignRevisionId: NonEmptyIdSchema.optional(),
+    repositorySnapshot: z
+      .object({
+        repositoryId: NonEmptyIdSchema,
+        snapshotId: NonEmptyIdSchema,
+        commitSha: z.string().min(1)
+      })
+      .optional(),
+    productDesignSystem: z
+      .object({
+        artifactId: NonEmptyIdSchema,
+        revisionId: NonEmptyIdSchema,
+        revisionNumber: z.number().int().positive(),
+        manifestDigest: Sha256DtoSchema
+      })
+      .optional(),
+    initiativeDesignPackage: z
+      .object({
+        artifactId: NonEmptyIdSchema,
+        revisionId: NonEmptyIdSchema,
+        revisionNumber: z.number().int().positive(),
+        manifestDigest: Sha256DtoSchema
+      })
+      .optional(),
+    designBriefRevisionId: NonEmptyIdSchema.optional(),
+    designBriefDigest: Sha256DtoSchema.optional(),
+    contextManifestId: NonEmptyIdSchema.optional(),
+    contextManifestHash: Sha256DtoSchema.optional(),
+    confirmedDesignObservationsDigest: Sha256DtoSchema,
+    visualInspectionRecordIds: z.array(NonEmptyIdSchema)
+  }),
+  visualAnalysisDisclosure: VisualAnalysisDisclosureDtoSchema,
+  screens: z.array(
+    z.object({
+      screenId: z.string().min(1),
+      label: z.string().min(1),
+      route: z.string().min(1),
+      viewports: z.array(z.string()),
+      states: z.array(
+        z.object({
+          stateKind: DesignBriefKnownStateKindSchema,
+          stateLabel: z.string().min(1),
+          coverageStatus: z.enum(VISUAL_STATE_COVERAGE_STATUSES),
+          notes: z.string().optional()
+        })
+      ),
+      layoutExpectations: z.array(z.string()),
+      interactionExpectations: z.array(z.string()),
+      accessibilityExpectations: z.array(z.string()),
+      sourceReferences: z.array(
+        z.object({
+          locator: z.string().min(1),
+          assetRelativePath: z.string().min(1),
+          contentHash: Sha256DtoSchema,
+          evidenceKind: z.enum([
+            'screen-metadata',
+            'provider-visual-inspection',
+            'founder-confirmed-observation',
+            'design-rules'
+          ])
+        })
+      ),
+      linkedRequirementRevisionIds: z.array(NonEmptyIdSchema),
+      applicableStoryKeys: z.array(z.string()),
+      objectiveVerificationCriteria: z.array(z.string())
+    })
+  ),
+  componentAndTokenRules: z.object({
+    rules: z.array(
+      z.object({
+        ruleKey: z.string().min(1),
+        source: z.enum([
+          'product-design-system',
+          'initiative-design-package',
+          'observed-repository-convention'
+        ]),
+        normative: z.boolean(),
+        rule: z.string().min(1),
+        tokensOrComponents: z.array(z.string())
+      })
+    ),
+    referenceHtmlCssPolicy: z.literal('reference-only-never-auto-implement')
+  }),
+  referenceOnlyAssets: z.array(
+    z.object({
+      assetId: NonEmptyIdSchema,
+      relativePath: z.string().min(1),
+      assetRole: z.enum(['reference-html', 'reference-css']),
+      contentHash: Sha256DtoSchema,
+      inertOnly: z.literal(true),
+      autoImplementForbidden: z.literal(true)
+    })
+  ),
+  deviationsAndUnknowns: z.array(
+    z.object({
+      deviationKey: z.string().min(1),
+      category: z.enum(['deviation', 'unknown']),
+      description: z.string().min(1),
+      resolutionStatus: z.enum(['unresolved', 'resolved-by-decision', 'accepted-unknown']),
+      decisionId: NonEmptyIdSchema.optional(),
+      rationale: z.string().optional()
+    })
+  ),
+  reconciliationSummary: z.object({
+    linkedFindingIds: z.array(NonEmptyIdSchema),
+    linkedProposalIds: z.array(NonEmptyIdSchema),
+    derivedCandidates: z.array(
+      z.object({
+        requirementId: z.string().min(1),
+        evidenceBasis: z.enum(['design-observed-element', 'design-inferred-behavior']),
+        locator: z.string().min(1)
+      })
+    ),
+    resolvedSharedDesignDivergenceKeys: z.array(z.string()),
+    unverifiedVisualClaims: z.array(z.string())
+  }),
+  inputDigest: Sha256DtoSchema,
+  screensDigest: Sha256DtoSchema,
+  contractContentDigest: Sha256DtoSchema,
+  downstreamBundleDigest: Sha256DtoSchema,
+  approvalRecord: z
+    .object({
+      actorId: NonEmptyIdSchema,
+      actorType: z.literal('human'),
+      exactRevisionId: NonEmptyIdSchema,
+      exactContractContentDigest: Sha256DtoSchema,
+      rationale: z.string().min(1),
+      scopeBoundaryAck: z.literal('visual-intent-only-not-business-logic'),
+      approvedAt: InstantDtoSchema
+    })
+    .optional(),
+  createdAt: InstantDtoSchema,
+  createdBy: NonEmptyIdSchema
+});
+
+export const VisualIntentContractLiveReportDtoSchema = z.object({
+  exists: z.boolean(),
+  isApproved: z.boolean(),
+  isStale: z.boolean(),
+  staleReasons: z.array(z.string()),
+  openFindingsCount: z.number().int().nonnegative(),
+  unverifiedVisualClaimsCount: z.number().int().nonnegative(),
+  readinessBlockerMessages: z.array(z.string())
+});
+
+export const ReconcileEpicDesignRequestDtoSchema = z.object({
+  forceReconcile: z.boolean().optional(),
+  visualTransmissionConsent: VisualTransmissionConsentInputDtoSchema.optional()
+});
+
+export const ReconcileEpicDesignResponseDtoSchema = z.object({
+  contractRevision: EpicVisualIntentContractRevisionDtoSchema,
+  liveReport: VisualIntentContractLiveReportDtoSchema,
+  reusedExisting: z.boolean(),
+  newFindingsCount: z.number().int().nonnegative(),
+  newProposalsCount: z.number().int().nonnegative(),
+  visualInspectionRecord: VisualInspectionRecordDtoSchema.optional()
+});
+
+export const GetEpicVisualIntentContractResponseDtoSchema = z.object({
+  latestRevision: EpicVisualIntentContractRevisionDtoSchema.optional(),
+  revisions: z.array(EpicVisualIntentContractRevisionDtoSchema),
+  liveReport: VisualIntentContractLiveReportDtoSchema.optional()
+});
+
+export const ApproveEpicVisualIntentContractRequestDtoSchema = z.object({
+  rationale: z.string().trim().min(1).max(2000),
+  scopeBoundaryAck: z.literal('visual-intent-only-not-business-logic')
+});
+
+export const ApproveEpicVisualIntentContractResponseDtoSchema = z.object({
+  contractRevision: EpicVisualIntentContractRevisionDtoSchema,
+  liveReport: VisualIntentContractLiveReportDtoSchema,
+  candidate: EpicCompilationCandidateDtoSchema.optional()
+});
+
+export const UpsertCandidateDesignObservationsRequestDtoSchema = z.object({
+  observations: z.array(ConfirmedDesignObservationInputDtoSchema)
+});
+
+export const UpsertCandidateDesignObservationsResponseDtoSchema = z.object({
+  observations: z.array(ConfirmedDesignObservationDtoSchema),
+  confirmedDesignObservationsDigest: Sha256DtoSchema
+});
+
 export const EpicCompilationCandidateDetailResponseDtoSchema = z.object({
   candidate: EpicCompilationCandidateDtoSchema,
   job: BackgroundJobDtoSchema,
@@ -1641,5 +2208,8 @@ export const EpicCompilationCandidateDetailResponseDtoSchema = z.object({
   latestSeedEvidence: GreenfieldSeedEvidenceDtoSchema.optional(),
   latestSharedSolutionDesign: EpicSharedSolutionDesignRevisionDtoSchema.optional(),
   sharedSolutionDesignReadiness: SharedSolutionDesignReadinessReportDtoSchema.optional(),
-  sharedSolutionDesignStaleness: SharedSolutionDesignStalenessReportDtoSchema.optional()
+  sharedSolutionDesignStaleness: SharedSolutionDesignStalenessReportDtoSchema.optional(),
+  latestDesignBrief: EpicDesignBriefRevisionDtoSchema.optional(),
+  latestVisualIntentContract: EpicVisualIntentContractRevisionDtoSchema.optional(),
+  visualIntentContractLiveReport: VisualIntentContractLiveReportDtoSchema.optional()
 });

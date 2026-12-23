@@ -12,6 +12,7 @@ import {
   type EpicBehavioralSpecRevision,
   type EpicCompilationCandidate,
   type EpicSharedSolutionDesignRevision,
+  type EpicVisualIntentContractRevision,
   type Instant,
   type RepositoryContextSnapshot,
   type RequirementsBaseline,
@@ -50,6 +51,7 @@ export interface SharedSolutionDesignLiveInputs {
   readonly policyConstraints: readonly { readonly revisionId: string; readonly digest: string }[];
   readonly productDesignSystem?: DesignArtifactRevision;
   readonly initiativeDesignPackage?: DesignArtifactRevision;
+  readonly latestVisualIntentContract?: EpicVisualIntentContractRevision;
   readonly openBlockingFindings: readonly CandidateFinding[];
   readonly approvedPolicyExceptionIds: ReadonlySet<string>;
   readonly resolvedFounderDecisionIds: ReadonlySet<string>;
@@ -128,10 +130,15 @@ export async function loadSharedSolutionDesignLiveInputs(input: {
         .digest('hex')
     : undefined;
 
-  const [latestBehavioralSpec, latestArchitectureFoundation] = await Promise.all([
-    epicCompilationRepo.getLatestBehavioralSpecRevision(candidate.id, candidate.productId),
-    epicCompilationRepo.getLatestArchitectureFoundationRevision(candidate.id, candidate.productId)
-  ]);
+  const [latestBehavioralSpec, latestArchitectureFoundation, latestVisualIntentContract] =
+    await Promise.all([
+      epicCompilationRepo.getLatestBehavioralSpecRevision(candidate.id, candidate.productId),
+      epicCompilationRepo.getLatestArchitectureFoundationRevision(
+        candidate.id,
+        candidate.productId
+      ),
+      epicCompilationRepo.getLatestVisualIntentContractRevision(candidate.id, candidate.productId)
+    ]);
 
   let repositorySnapshot: RepositoryContextSnapshot | undefined;
   if (repositoryId) {
@@ -185,6 +192,7 @@ export async function loadSharedSolutionDesignLiveInputs(input: {
     policyConstraints,
     ...(productDesignSystem ? { productDesignSystem } : {}),
     ...(initiativeDesignPackage ? { initiativeDesignPackage } : {}),
+    ...(latestVisualIntentContract ? { latestVisualIntentContract } : {}),
     openBlockingFindings,
     approvedPolicyExceptionIds,
     resolvedFounderDecisionIds

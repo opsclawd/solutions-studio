@@ -80,7 +80,25 @@ import type {
   SharedSolutionDesignReadinessReportDtoSchema,
   SharedSolutionDesignStalenessReportDtoSchema,
   RecordGreenfieldSeedEvidenceRequestDtoSchema,
-  RecordGreenfieldSeedEvidenceResponseDtoSchema
+  RecordGreenfieldSeedEvidenceResponseDtoSchema,
+  VisualTransmissionConsentInputDtoSchema,
+  EpicDesignBriefRevisionDtoSchema,
+  GenerateDesignBriefRequestDtoSchema,
+  GenerateDesignBriefResponseDtoSchema,
+  GetEpicDesignBriefResponseDtoSchema,
+  DesignBriefMarkdownResponseDtoSchema,
+  VisualTransmissionConsentDtoSchema,
+  VisualInspectionRecordDtoSchema,
+  VisualAnalysisDisclosureDtoSchema,
+  EpicVisualIntentContractRevisionDtoSchema,
+  VisualIntentContractLiveReportDtoSchema,
+  ReconcileEpicDesignRequestDtoSchema,
+  ReconcileEpicDesignResponseDtoSchema,
+  GetEpicVisualIntentContractResponseDtoSchema,
+  ApproveEpicVisualIntentContractRequestDtoSchema,
+  ApproveEpicVisualIntentContractResponseDtoSchema,
+  UpsertCandidateDesignObservationsRequestDtoSchema,
+  UpsertCandidateDesignObservationsResponseDtoSchema
 } from './schemas.js';
 
 export type EpicCompilationStageKeyDto = z.infer<typeof EpicCompilationStageKeySchema>;
@@ -248,4 +266,38 @@ export type TransitionSharedSolutionDesignDecisionRequestDto = z.infer<
 >;
 export type TransitionSharedSolutionDesignDecisionResponseDto = z.infer<
   typeof TransitionSharedSolutionDesignDecisionResponseDtoSchema
+>;
+export type VisualTransmissionConsentInputDto = z.infer<
+  typeof VisualTransmissionConsentInputDtoSchema
+>;
+export type EpicDesignBriefRevisionDto = z.infer<typeof EpicDesignBriefRevisionDtoSchema>;
+export type GenerateDesignBriefRequestDto = z.infer<typeof GenerateDesignBriefRequestDtoSchema>;
+export type GenerateDesignBriefResponseDto = z.infer<typeof GenerateDesignBriefResponseDtoSchema>;
+export type GetEpicDesignBriefResponseDto = z.infer<typeof GetEpicDesignBriefResponseDtoSchema>;
+export type DesignBriefMarkdownResponseDto = z.infer<typeof DesignBriefMarkdownResponseDtoSchema>;
+export type VisualTransmissionConsentDto = z.infer<typeof VisualTransmissionConsentDtoSchema>;
+export type VisualInspectionRecordDto = z.infer<typeof VisualInspectionRecordDtoSchema>;
+export type VisualAnalysisDisclosureDto = z.infer<typeof VisualAnalysisDisclosureDtoSchema>;
+export type EpicVisualIntentContractRevisionDto = z.infer<
+  typeof EpicVisualIntentContractRevisionDtoSchema
+>;
+export type VisualIntentContractLiveReportDto = z.infer<
+  typeof VisualIntentContractLiveReportDtoSchema
+>;
+export type ReconcileEpicDesignRequestDto = z.infer<typeof ReconcileEpicDesignRequestDtoSchema>;
+export type ReconcileEpicDesignResponseDto = z.infer<typeof ReconcileEpicDesignResponseDtoSchema>;
+export type GetEpicVisualIntentContractResponseDto = z.infer<
+  typeof GetEpicVisualIntentContractResponseDtoSchema
+>;
+export type ApproveEpicVisualIntentContractRequestDto = z.infer<
+  typeof ApproveEpicVisualIntentContractRequestDtoSchema
+>;
+export type ApproveEpicVisualIntentContractResponseDto = z.infer<
+  typeof ApproveEpicVisualIntentContractResponseDtoSchema
+>;
+export type UpsertCandidateDesignObservationsRequestDto = z.infer<
+  typeof UpsertCandidateDesignObservationsRequestDtoSchema
+>;
+export type UpsertCandidateDesignObservationsResponseDto = z.infer<
+  typeof UpsertCandidateDesignObservationsResponseDtoSchema
 >;

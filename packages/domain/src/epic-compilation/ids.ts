@@ -30,6 +30,24 @@ export type EpicSharedSolutionDesignId = string & {
 export type EpicSharedSolutionDesignRevisionId = string & {
   readonly __brand: 'EpicSharedSolutionDesignRevisionId';
 };
+export type EpicDesignBriefId = string & {
+  readonly __brand: 'EpicDesignBriefId';
+};
+export type EpicDesignBriefRevisionId = string & {
+  readonly __brand: 'EpicDesignBriefRevisionId';
+};
+export type EpicVisualIntentContractId = string & {
+  readonly __brand: 'EpicVisualIntentContractId';
+};
+export type EpicVisualIntentContractRevisionId = string & {
+  readonly __brand: 'EpicVisualIntentContractRevisionId';
+};
+export type VisualInspectionRecordId = string & {
+  readonly __brand: 'VisualInspectionRecordId';
+};
+export type VisualTransmissionConsentId = string & {
+  readonly __brand: 'VisualTransmissionConsentId';
+};
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -107,6 +125,47 @@ export function createEpicSharedSolutionDesignRevisionId(
     value,
     'EpicSharedSolutionDesignRevisionId'
   ) as EpicSharedSolutionDesignRevisionId;
+}
+
+export function createEpicDesignBriefId(value: string): EpicDesignBriefId {
+  return assertValidEpicCompilationId(value, 'EpicDesignBriefId') as EpicDesignBriefId;
+}
+
+export function createEpicDesignBriefRevisionId(value: string): EpicDesignBriefRevisionId {
+  return assertValidEpicCompilationId(
+    value,
+    'EpicDesignBriefRevisionId'
+  ) as EpicDesignBriefRevisionId;
+}
+
+export function createEpicVisualIntentContractId(value: string): EpicVisualIntentContractId {
+  return assertValidEpicCompilationId(
+    value,
+    'EpicVisualIntentContractId'
+  ) as EpicVisualIntentContractId;
+}
+
+export function createEpicVisualIntentContractRevisionId(
+  value: string
+): EpicVisualIntentContractRevisionId {
+  return assertValidEpicCompilationId(
+    value,
+    'EpicVisualIntentContractRevisionId'
+  ) as EpicVisualIntentContractRevisionId;
+}
+
+export function createVisualInspectionRecordId(value: string): VisualInspectionRecordId {
+  return assertValidEpicCompilationId(
+    value,
+    'VisualInspectionRecordId'
+  ) as VisualInspectionRecordId;
+}
+
+export function createVisualTransmissionConsentId(value: string): VisualTransmissionConsentId {
+  return assertValidEpicCompilationId(
+    value,
+    'VisualTransmissionConsentId'
+  ) as VisualTransmissionConsentId;
 }
 
 export function deriveSharedSolutionDesignEngineeringDecisionId(

@@ -147,19 +147,26 @@ import {
   ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
+  ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
   CompileEpicArchitectureFoundationUseCase,
   CompileEpicBehavioralSpecUseCase,
   CompileEpicSharedSolutionDesignUseCase,
   ExportEpicArchitectureFoundationMarkdownUseCase,
+  ExportEpicDesignBriefMarkdownUseCase,
+  GenerateEpicDesignBriefUseCase,
   GetEpicArchitectureFoundationUseCase,
   GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
+  GetEpicDesignBriefUseCase,
   GetEpicSharedSolutionDesignUseCase,
+  GetEpicVisualIntentContractUseCase,
+  ReconcileEpicDesignUseCase,
   RecordGreenfieldSeedEvidenceUseCase,
   RefreshAndResumeEpicCompilationUseCase,
   RetryEpicCompilationUseCase,
-  StartEpicCompilationUseCase
+  StartEpicCompilationUseCase,
+  UpsertCandidateDesignObservationsUseCase
 } from '../application/use-cases/epic-compilation/index.js';
 import { DiscoveryCompilationStagePipeline } from '../application/jobs/DiscoveryCompilationStagePipeline.js';
 import { BackgroundJobWorker } from '../application/jobs/BackgroundJobWorker.js';
@@ -479,6 +486,13 @@ export interface ComposedHttpServer {
   readonly getEpicSharedSolutionDesignUseCase: GetEpicSharedSolutionDesignUseCase;
   readonly approveEpicSharedSolutionDesignUseCase: ApproveEpicSharedSolutionDesignUseCase;
   readonly acceptSharedSolutionDesignDecisionUseCase: AcceptSharedSolutionDesignDecisionUseCase;
+  readonly generateEpicDesignBriefUseCase: GenerateEpicDesignBriefUseCase;
+  readonly getEpicDesignBriefUseCase: GetEpicDesignBriefUseCase;
+  readonly exportEpicDesignBriefMarkdownUseCase: ExportEpicDesignBriefMarkdownUseCase;
+  readonly reconcileEpicDesignUseCase: ReconcileEpicDesignUseCase;
+  readonly getEpicVisualIntentContractUseCase: GetEpicVisualIntentContractUseCase;
+  readonly approveEpicVisualIntentContractUseCase: ApproveEpicVisualIntentContractUseCase;
+  readonly upsertCandidateDesignObservationsUseCase: UpsertCandidateDesignObservationsUseCase;
   readonly architecturePolicyRepository: IArchitecturePolicyRepository;
   readonly listArchitecturePolicyProfilesUseCase: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase: ListArchitecturePoliciesUseCase;
@@ -1100,6 +1114,32 @@ export function composeOrchestratorHttpServer(
     authorizer,
     architecturePolicyRepository
   );
+  const generateEpicDesignBriefUseCase = new GenerateEpicDesignBriefUseCase(
+    epicCompilationRepository,
+    repository
+  );
+  const getEpicDesignBriefUseCase = new GetEpicDesignBriefUseCase(epicCompilationRepository);
+  const exportEpicDesignBriefMarkdownUseCase = new ExportEpicDesignBriefMarkdownUseCase(
+    epicCompilationRepository
+  );
+  const reconcileEpicDesignUseCase = new ReconcileEpicDesignUseCase(
+    epicCompilationRepository,
+    repository,
+    generationGateway
+  );
+  const getEpicVisualIntentContractUseCase = new GetEpicVisualIntentContractUseCase(
+    epicCompilationRepository,
+    repository,
+    architecturePolicyRepository
+  );
+  const approveEpicVisualIntentContractUseCase = new ApproveEpicVisualIntentContractUseCase(
+    epicCompilationRepository,
+    repository,
+    architecturePolicyRepository
+  );
+  const upsertCandidateDesignObservationsUseCase = new UpsertCandidateDesignObservationsUseCase(
+    epicCompilationRepository
+  );
   const epicCompilationPipeline = new EpicCompilationStagePipeline({
     epicCompilationRepo: epicCompilationRepository,
     requirementsRepo: repository,
@@ -1108,6 +1148,8 @@ export function composeOrchestratorHttpServer(
     compileEpicBehavioralSpecUseCase,
     compileEpicArchitectureFoundationUseCase,
     compileEpicSharedSolutionDesignUseCase,
+    generateEpicDesignBriefUseCase,
+    reconcileEpicDesignUseCase,
     getAuthorityBundleUseCase,
     getEngineeringHandoffBundleUseCase,
     getStoriesUseCase,
@@ -1751,6 +1793,13 @@ export function composeOrchestratorHttpServer(
       getEpicSharedSolutionDesignUseCase,
       approveEpicSharedSolutionDesignUseCase,
       acceptSharedSolutionDesignDecisionUseCase,
+      generateEpicDesignBriefUseCase,
+      getEpicDesignBriefUseCase,
+      exportEpicDesignBriefMarkdownUseCase,
+      reconcileEpicDesignUseCase,
+      getEpicVisualIntentContractUseCase,
+      approveEpicVisualIntentContractUseCase,
+      upsertCandidateDesignObservationsUseCase,
       listArchitecturePolicyProfilesUseCase,
       listArchitecturePoliciesUseCase,
       getArchitecturePolicyUseCase,
@@ -1896,6 +1945,13 @@ export function composeOrchestratorHttpServer(
     getEpicSharedSolutionDesignUseCase,
     approveEpicSharedSolutionDesignUseCase,
     acceptSharedSolutionDesignDecisionUseCase,
+    generateEpicDesignBriefUseCase,
+    getEpicDesignBriefUseCase,
+    exportEpicDesignBriefMarkdownUseCase,
+    reconcileEpicDesignUseCase,
+    getEpicVisualIntentContractUseCase,
+    approveEpicVisualIntentContractUseCase,
+    upsertCandidateDesignObservationsUseCase,
     architecturePolicyRepository,
     listArchitecturePolicyProfilesUseCase,
     listArchitecturePoliciesUseCase,

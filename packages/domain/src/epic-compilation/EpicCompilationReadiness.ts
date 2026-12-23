@@ -44,7 +44,12 @@ export const EPIC_COMPILATION_BLOCKER_CODES = [
   'SHARED_SOLUTION_DESIGN_STALE',
   'SHARED_SOLUTION_DESIGN_UNRESOLVED_CONFLICTS',
   'SHARED_SOLUTION_DESIGN_UNACCEPTED_ASSUMPTIONS',
-  'SHARED_SOLUTION_DESIGN_INCOMPATIBLE_CONTRACTS'
+  'SHARED_SOLUTION_DESIGN_INCOMPATIBLE_CONTRACTS',
+  'VISUAL_INTENT_CONTRACT_MISSING',
+  'VISUAL_INTENT_CONTRACT_NOT_APPROVED',
+  'VISUAL_INTENT_CONTRACT_STALE',
+  'VISUAL_INTENT_CONTRACT_UNRESOLVED_FINDINGS',
+  'VISUAL_INTENT_UNVERIFIED_VISUAL_CLAIMS'
 ] as const;
 export type EpicCompilationBlockerCode = (typeof EPIC_COMPILATION_BLOCKER_CODES)[number];
 
@@ -125,6 +130,15 @@ export interface EvaluateEpicCompilationReadinessInput {
     readonly openConflictsCount?: number;
     readonly unacceptedAssumptionsCount?: number;
     readonly incompatibleContractsCount?: number;
+    readonly readinessBlockerMessages?: readonly string[];
+  };
+  readonly visualIntentContractState?: {
+    readonly exists: boolean;
+    readonly isApproved: boolean;
+    readonly isStale: boolean;
+    readonly staleReasons?: readonly string[];
+    readonly openFindingsCount?: number;
+    readonly unverifiedVisualClaimsCount?: number;
     readonly readinessBlockerMessages?: readonly string[];
   };
   readonly evaluatedAt: Instant;
@@ -545,6 +559,64 @@ export function evaluateEpicCompilationReadiness(
           Object.freeze({
             code: 'SHARED_SOLUTION_DESIGN_NOT_APPROVED',
             message: `Shared solution design is not approved${detail}`
+          })
+        );
+      }
+    }
+  }
+
+  // 12. Visual intent contract readiness & staleness (only when design branch is active with a package or design-first)
+  if (
+    input.visualIntentContractState &&
+    designBranch.mode !== 'no-design' &&
+    (designBranch.mode !== 'design-brief-return' ||
+      Boolean(designBranch.initiativeDesignPackageRevisionId))
+  ) {
+    const visualState = input.visualIntentContractState;
+    if (!visualState.exists) {
+      blockers.push(
+        Object.freeze({
+          code: 'VISUAL_INTENT_CONTRACT_MISSING',
+          message: 'Visual intent contract has not been compiled for this design branch'
+        })
+      );
+    } else {
+      if (visualState.isStale) {
+        blockers.push(
+          Object.freeze({
+            code: 'VISUAL_INTENT_CONTRACT_STALE',
+            message:
+              visualState.staleReasons && visualState.staleReasons.length > 0
+                ? `Visual intent contract is stale: ${visualState.staleReasons.join('; ')}`
+                : 'Visual intent contract is stale and requires reconciliation'
+          })
+        );
+      }
+      if ((visualState.openFindingsCount ?? 0) > 0) {
+        blockers.push(
+          Object.freeze({
+            code: 'VISUAL_INTENT_CONTRACT_UNRESOLVED_FINDINGS',
+            message: `Visual intent contract has ${visualState.openFindingsCount} unresolved blocking design finding(s)`
+          })
+        );
+      }
+      if ((visualState.unverifiedVisualClaimsCount ?? 0) > 0) {
+        blockers.push(
+          Object.freeze({
+            code: 'VISUAL_INTENT_UNVERIFIED_VISUAL_CLAIMS',
+            message: `Visual intent contract has ${visualState.unverifiedVisualClaimsCount} unverified material visual claim(s)`
+          })
+        );
+      }
+      if (!visualState.isApproved) {
+        const detail =
+          visualState.readinessBlockerMessages && visualState.readinessBlockerMessages.length > 0
+            ? `: ${visualState.readinessBlockerMessages.join('; ')}`
+            : '';
+        blockers.push(
+          Object.freeze({
+            code: 'VISUAL_INTENT_CONTRACT_NOT_APPROVED',
+            message: `Visual intent contract is not approved${detail}`
           })
         );
       }

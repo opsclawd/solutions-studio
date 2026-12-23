@@ -159,6 +159,9 @@ export class RestoreService {
         DELETE FROM architecture_policy_exceptions;
         DELETE FROM architecture_policy_revisions;
         DELETE FROM product_architecture_policies;
+        DELETE FROM epic_visual_intent_contract_revisions;
+        DELETE FROM epic_visual_inspection_records;
+        DELETE FROM epic_design_brief_revisions;
         DELETE FROM epic_shared_solution_design_revisions;
         DELETE FROM epic_greenfield_seed_evidence;
         DELETE FROM epic_architecture_foundation_revisions;
@@ -2700,6 +2703,96 @@ export class RestoreService {
             row.ui_constraints_digest,
             row.downstream_bundle_digest,
             row.design_content_digest,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 50. epic_design_brief_revisions
+      const designBriefRevisions = [...(await loadRows('epic_design_brief_revisions'))].sort(
+        (a, b) => Number(a.revision_number) - Number(b.revision_number)
+      );
+      for (const row of designBriefRevisions) {
+        await tx.query(
+          `INSERT INTO epic_design_brief_revisions (
+             id, brief_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, input_digest, brief_content_digest,
+             created_by, created_at, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb);`,
+          [
+            row.id,
+            row.brief_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.input_digest,
+            row.brief_content_digest,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 51. epic_visual_inspection_records
+      for (const row of await loadRows('epic_visual_inspection_records')) {
+        await tx.query(
+          `INSERT INTO epic_visual_inspection_records (
+             id, product_id, initiative_id, candidate_id, design_revision_id,
+             provider_name, provider_mode, consent_record_id, consent_json,
+             created_by, created_at, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.design_revision_id,
+            row.provider_name,
+            row.provider_mode,
+            row.consent_record_id,
+            jsonCol(row.consent_json),
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 52. epic_visual_intent_contract_revisions
+      const visualIntentRevisions = [
+        ...(await loadRows('epic_visual_intent_contract_revisions'))
+      ].sort((a, b) => Number(a.revision_number) - Number(b.revision_number));
+      for (const row of visualIntentRevisions) {
+        await tx.query(
+          `INSERT INTO epic_visual_intent_contract_revisions (
+             id, contract_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, authority_classification, applicability,
+             input_digest, screens_digest, contract_content_digest, downstream_bundle_digest,
+             created_by, created_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13, $14,
+             $15, $16, $17::jsonb
+           );`,
+          [
+            row.id,
+            row.contract_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.authority_classification,
+            row.applicability,
+            row.input_digest,
+            row.screens_digest,
+            row.contract_content_digest,
+            row.downstream_bundle_digest,
             row.created_by,
             row.created_at,
             jsonCol(row.payload_json)

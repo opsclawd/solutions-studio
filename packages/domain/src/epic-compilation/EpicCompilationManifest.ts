@@ -24,6 +24,7 @@ import { sha256Hex } from '../roadmap/sha256.js';
 import type { EpicCompilationTarget } from './EpicCompilationTarget.js';
 import { createEpicCompilationTarget } from './EpicCompilationTarget.js';
 import { EpicCompilationInvalidStateError } from './errors.js';
+import type { EpicDesignBriefRevisionId } from './ids.js';
 import type {
   ArchitecturePolicyExceptionId,
   ArchitecturePolicyId,
@@ -43,12 +44,16 @@ export type EpicDesignBranchMode = (typeof EPIC_DESIGN_BRANCH_MODES)[number];
 export interface EpicDesignBranchConfig {
   readonly mode: EpicDesignBranchMode;
   readonly required: boolean;
+  readonly applicabilityRationale?: string;
   readonly productDesignSystemRevisionId?: DesignArtifactRevisionId;
   readonly productDesignSystemDigest?: string;
   readonly initiativeDesignPackageRevisionId?: DesignArtifactRevisionId;
   readonly initiativeDesignPackageDigest?: string;
   readonly visualIntentStatus?: VisualIntentStatus;
   readonly designBriefRef?: string;
+  readonly designBriefRevisionId?: EpicDesignBriefRevisionId;
+  readonly designBriefDigest?: string;
+  readonly confirmedDesignObservationsDigest?: string;
   readonly waitingSince?: Instant;
 }
 
@@ -274,9 +279,25 @@ export function normalizeDesignBranchConfig(
       `Invalid EpicDesignBranchMode '${String(config.mode)}'`
     );
   }
+  if (config.designBriefDigest !== undefined && !SHA256_64_REGEX.test(config.designBriefDigest)) {
+    throw new EpicCompilationInvalidStateError(
+      'designBranch.designBriefDigest must be a 64-char lowercase SHA-256 hex digest'
+    );
+  }
+  if (
+    config.confirmedDesignObservationsDigest !== undefined &&
+    !SHA256_64_REGEX.test(config.confirmedDesignObservationsDigest)
+  ) {
+    throw new EpicCompilationInvalidStateError(
+      'designBranch.confirmedDesignObservationsDigest must be a 64-char lowercase SHA-256 hex digest'
+    );
+  }
   return Object.freeze({
     mode: config.mode,
     required: config.mode === 'no-design' ? false : Boolean(config.required),
+    ...(config.applicabilityRationale?.trim()
+      ? { applicabilityRationale: config.applicabilityRationale.trim() }
+      : {}),
     ...(config.productDesignSystemRevisionId
       ? { productDesignSystemRevisionId: config.productDesignSystemRevisionId }
       : {}),
@@ -291,6 +312,13 @@ export function normalizeDesignBranchConfig(
       : {}),
     ...(config.visualIntentStatus ? { visualIntentStatus: config.visualIntentStatus } : {}),
     ...(config.designBriefRef ? { designBriefRef: config.designBriefRef } : {}),
+    ...(config.designBriefRevisionId
+      ? { designBriefRevisionId: config.designBriefRevisionId }
+      : {}),
+    ...(config.designBriefDigest ? { designBriefDigest: config.designBriefDigest } : {}),
+    ...(config.confirmedDesignObservationsDigest
+      ? { confirmedDesignObservationsDigest: config.confirmedDesignObservationsDigest }
+      : {}),
     ...(config.waitingSince ? { waitingSince: config.waitingSince } : {})
   });
 }

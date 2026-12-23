@@ -147,3 +147,80 @@ export class EpicSharedSolutionDesignAuthorityViolationError extends DomainError
     super(message);
   }
 }
+
+export class EpicDesignBriefNotFoundError extends DomainError {
+  constructor(
+    public readonly identifier: string,
+    public readonly productId?: string
+  ) {
+    super(
+      `Epic design brief '${identifier}' not found` +
+        (productId ? ` in product '${productId}'` : '')
+    );
+  }
+}
+
+export class EpicDesignBriefValidationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class EpicVisualIntentContractNotFoundError extends DomainError {
+  constructor(
+    public readonly identifier: string,
+    public readonly productId?: string
+  ) {
+    super(
+      `Epic visual intent contract '${identifier}' not found` +
+        (productId ? ` in product '${productId}'` : '')
+    );
+  }
+}
+
+export class EpicVisualIntentContractValidationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class EpicVisualIntentContractApprovalBlockedError extends DomainError {
+  constructor(
+    public readonly contractRevisionId: string,
+    public readonly reasons: readonly string[]
+  ) {
+    super(
+      `Epic visual intent contract '${contractRevisionId}' cannot be approved: ${reasons.join('; ')}`
+    );
+  }
+}
+
+export class EpicVisualIntentContractAuthorityViolationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class VisualInspectionConsentRequiredError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class VisualInspectionUnsupportedProviderError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class VisualInspectionBoundsExceededError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class FabricatedVisualObservationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}

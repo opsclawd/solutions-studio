@@ -78,19 +78,26 @@ import type {
   ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
+  ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
   CompileEpicArchitectureFoundationUseCase,
   CompileEpicBehavioralSpecUseCase,
   CompileEpicSharedSolutionDesignUseCase,
   ExportEpicArchitectureFoundationMarkdownUseCase,
+  ExportEpicDesignBriefMarkdownUseCase,
+  GenerateEpicDesignBriefUseCase,
   GetEpicArchitectureFoundationUseCase,
   GetEpicBehavioralSpecUseCase,
   GetEpicCompilationCandidateUseCase,
+  GetEpicDesignBriefUseCase,
   GetEpicSharedSolutionDesignUseCase,
+  GetEpicVisualIntentContractUseCase,
+  ReconcileEpicDesignUseCase,
   RecordGreenfieldSeedEvidenceUseCase,
   RefreshAndResumeEpicCompilationUseCase,
   RetryEpicCompilationUseCase,
-  StartEpicCompilationUseCase
+  StartEpicCompilationUseCase,
+  UpsertCandidateDesignObservationsUseCase
 } from '../application/use-cases/epic-compilation/index.js';
 import type {
   ApproveRoadmapRevisionUseCase,
@@ -447,6 +454,13 @@ export interface OrchestratorServerDependencies {
   readonly getEpicSharedSolutionDesignUseCase?: GetEpicSharedSolutionDesignUseCase;
   readonly approveEpicSharedSolutionDesignUseCase?: ApproveEpicSharedSolutionDesignUseCase;
   readonly acceptSharedSolutionDesignDecisionUseCase?: AcceptSharedSolutionDesignDecisionUseCase;
+  readonly generateEpicDesignBriefUseCase?: GenerateEpicDesignBriefUseCase;
+  readonly getEpicDesignBriefUseCase?: GetEpicDesignBriefUseCase;
+  readonly exportEpicDesignBriefMarkdownUseCase?: ExportEpicDesignBriefMarkdownUseCase;
+  readonly reconcileEpicDesignUseCase?: ReconcileEpicDesignUseCase;
+  readonly getEpicVisualIntentContractUseCase?: GetEpicVisualIntentContractUseCase;
+  readonly approveEpicVisualIntentContractUseCase?: ApproveEpicVisualIntentContractUseCase;
+  readonly upsertCandidateDesignObservationsUseCase?: UpsertCandidateDesignObservationsUseCase;
   readonly listArchitecturePolicyProfilesUseCase?: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase?: ListArchitecturePoliciesUseCase;
   readonly getArchitecturePolicyUseCase?: GetArchitecturePolicyUseCase;
@@ -1323,6 +1337,31 @@ export function buildServer(
         ? {
             acceptSharedSolutionDesignDecisionUseCase:
               deps.acceptSharedSolutionDesignDecisionUseCase
+          }
+        : {}),
+      ...(deps.generateEpicDesignBriefUseCase
+        ? { generateEpicDesignBriefUseCase: deps.generateEpicDesignBriefUseCase }
+        : {}),
+      ...(deps.getEpicDesignBriefUseCase
+        ? { getEpicDesignBriefUseCase: deps.getEpicDesignBriefUseCase }
+        : {}),
+      ...(deps.exportEpicDesignBriefMarkdownUseCase
+        ? { exportEpicDesignBriefMarkdownUseCase: deps.exportEpicDesignBriefMarkdownUseCase }
+        : {}),
+      ...(deps.reconcileEpicDesignUseCase
+        ? { reconcileEpicDesignUseCase: deps.reconcileEpicDesignUseCase }
+        : {}),
+      ...(deps.getEpicVisualIntentContractUseCase
+        ? { getEpicVisualIntentContractUseCase: deps.getEpicVisualIntentContractUseCase }
+        : {}),
+      ...(deps.approveEpicVisualIntentContractUseCase
+        ? {
+            approveEpicVisualIntentContractUseCase: deps.approveEpicVisualIntentContractUseCase
+          }
+        : {}),
+      ...(deps.upsertCandidateDesignObservationsUseCase
+        ? {
+            upsertCandidateDesignObservationsUseCase: deps.upsertCandidateDesignObservationsUseCase
           }
         : {})
     });

@@ -11,3 +11,7 @@ export * from './EpicArchitectureFoundationValidator.js';
 export * from './EpicArchitectureFoundationMarkdown.js';
 export * from './EpicSharedSolutionDesign.js';
 export * from './EpicSharedSolutionDesignValidator.js';
+export * from './EpicDesignBrief.js';
+export * from './EpicDesignBriefMarkdown.js';
+export * from './EpicVisualIntentContract.js';
+export * from './EpicVisualIntentContractValidator.js';
