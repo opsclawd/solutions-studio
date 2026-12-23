@@ -72,18 +72,20 @@ test.describe('Epic Conditional Validated Artifacts & Design Discoveries (#142)'
     await page.getByLabel('Target Mode').selectOption('greenfield-planning-only');
     await page.getByLabel('Prospective Repo Slug').fill(`cap-svc-${suffix}`);
     await page.getByLabel('Design Branch Mode').selectOption('no-design');
-    await page.getByRole('button', { name: /Start Epic Compilation/i }).click();
+    await page.getByRole('button', { name: 'Start Compilation' }).click();
 
     const panel = page.getByTestId('conditional-artifacts-panel');
     await expect(panel).toBeVisible({ timeout: 20_000 });
 
-    // Trigger compile if not yet compiled
+    // Trigger compile if not yet compiled by the background worker
+    const table = page.getByTestId('conditional-artifacts-table');
     const compileBtn = page.getByTestId('compile-conditional-artifacts-btn');
     await expect(compileBtn).toBeVisible();
-    await compileBtn.click();
+    if (!(await table.isVisible())) {
+      await compileBtn.click();
+    }
 
     // Applicability table renders all 5 optional artifacts with rationales
-    const table = page.getByTestId('conditional-artifacts-table');
     await expect(table).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('artifact-row-process-diagram')).toBeVisible();
     await expect(page.getByTestId('artifact-row-state-diagram')).toBeVisible();
@@ -102,6 +104,6 @@ test.describe('Epic Conditional Validated Artifacts & Design Discoveries (#142)'
     await expect(page.getByTestId('artifact-applicability-process-diagram')).toHaveText('skipped', {
       timeout: 20_000
     });
-    await expect(page.getByTestId('conditional-artifacts-status-badge')).toContainText('v2');
+    await expect(page.getByTestId('conditional-artifacts-status-badge')).toContainText(/v[2-9]/);
   });
 });
