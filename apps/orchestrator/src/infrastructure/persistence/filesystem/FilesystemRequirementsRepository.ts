@@ -163,6 +163,8 @@ import {
   type RequirementReconciliationRecord,
   type ProjectionRecord,
   type StoryRecord,
+  type PromoteStorySetAtomicInput,
+  type PromoteStorySetAtomicResult,
   type ScopedBinaryObjectRecord,
   type SaveScopedBinaryObjectInput,
   type LegacyMigrationCounts
@@ -4037,6 +4039,155 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
       }
       throw err;
     }
+  }
+
+  async promoteStorySetAtomic(
+    params: PromoteStorySetAtomicInput
+  ): Promise<PromoteStorySetAtomicResult> {
+    assertSafeIdentifier(params.baselineId, 'baselineId');
+    const effectiveScope = resolveEffectiveInitiativeScope(params.scope);
+
+    return this.acquireFileLock(getBaselineLockKey(params.baselineId, params.scope), async () => {
+      const snapshots = new Map<string, string | null>();
+      const createdPaths: string[] = [];
+      const promotedStoryIds: StoryId[] = [];
+      let createdCount = 0;
+      let updatedCount = 0;
+      let noopCount = 0;
+
+      const snapshotPath = async (filePath: string) => {
+        if (!snapshots.has(filePath)) {
+          const existing = await fs.readFile(filePath, 'utf8').catch(() => null);
+          snapshots.set(filePath, existing);
+        }
+      };
+
+      try {
+        for (const item of params.items) {
+          const { story, projection, mode } = item;
+          assertSafeIdentifier(story.id, 'storyId');
+          assertSafeIdentifier(story.baselineId, 'baselineId');
+          assertSafeIdentifier(projection.id, 'projectionId');
+          assertSafeIdentifier(projection.baselineId, 'baselineId');
+
+          const storyScope = resolveEffectiveInitiativeScope(story.scope ?? params.scope);
+          const projScope = resolveEffectiveInitiativeScope(projection.scope ?? params.scope);
+          if (
+            !isInitiativeScopeMatch(storyScope, effectiveScope) ||
+            !isInitiativeScopeMatch(projScope, effectiveScope)
+          ) {
+            throw new CrossScopeOwnershipError(
+              `Story '${story.id}' or projection '${projection.id}' scope does not match promotion scope`
+            );
+          }
+
+          promotedStoryIds.push(story.id);
+          if (mode === 'noop') {
+            noopCount++;
+            continue;
+          }
+
+          const storyPath = resolveStorePath(this.baseDir, 'stories', `${story.id}.json`);
+          const projectionPath = resolveStorePath(
+            this.baseDir,
+            'projections',
+            `${projection.id}.json`
+          );
+
+          await snapshotPath(storyPath);
+          await snapshotPath(projectionPath);
+
+          if (mode === 'create') {
+            const existingStory = await this.getStory(story.id, storyScope);
+            if (existingStory) {
+              throw new OptimisticConcurrencyConflictError(
+                `Story '${story.id}' already exists during create promotion`
+              );
+            }
+            const existingProj = await this.getProjectionRecord(projection.id, projScope);
+            if (existingProj) {
+              throw new OptimisticConcurrencyConflictError(
+                `Projection '${projection.id}' already exists during create promotion`
+              );
+            }
+
+            await writeJsonAtomic(projectionPath, {
+              ...projection,
+              version: 1,
+              scope: projScope
+            });
+            createdPaths.push(projectionPath);
+            await writeJsonAtomic(storyPath, {
+              ...story,
+              version: 1,
+              scope: storyScope
+            });
+            createdPaths.push(storyPath);
+            createdCount++;
+          } else {
+            const existingStory = await this.getStory(story.id, storyScope);
+            if (!existingStory) {
+              throw new Error(`Story '${story.id}' not found during update promotion`);
+            }
+            const expStoryVer = item.expectedStoryVersion ?? story.version;
+            if (
+              expStoryVer !== undefined &&
+              existingStory.version !== undefined &&
+              existingStory.version !== expStoryVer
+            ) {
+              throw new OptimisticConcurrencyConflictError(
+                `Concurrency conflict updating story '${story.id}': expected version ${expStoryVer}, found ${existingStory.version}`
+              );
+            }
+
+            const existingProj = await this.getProjectionRecord(projection.id, projScope);
+            if (!existingProj) {
+              throw new Error(`Projection '${projection.id}' not found during update promotion`);
+            }
+            const expProjVer = item.expectedProjectionVersion ?? projection.version;
+            if (
+              expProjVer !== undefined &&
+              existingProj.version !== undefined &&
+              existingProj.version !== expProjVer
+            ) {
+              throw new OptimisticConcurrencyConflictError(
+                `Concurrency conflict updating projection '${projection.id}': expected version ${expProjVer}, found ${existingProj.version}`
+              );
+            }
+
+            await writeJsonAtomic(projectionPath, {
+              ...projection,
+              version: (existingProj.version ?? 1) + 1,
+              scope: projScope
+            });
+            await writeJsonAtomic(storyPath, {
+              ...story,
+              version: (existingStory.version ?? 1) + 1,
+              scope: storyScope
+            });
+            updatedCount++;
+          }
+        }
+
+        return {
+          promotedStoryIds,
+          createdCount,
+          updatedCount,
+          noopCount
+        };
+      } catch (err) {
+        // Rollback all overwritten files and remove newly created files
+        for (const [filePath, originalRaw] of snapshots.entries()) {
+          if (originalRaw !== null) {
+            await fs.writeFile(filePath, originalRaw, 'utf8').catch(() => {});
+          }
+        }
+        for (const createdPath of createdPaths) {
+          await fs.unlink(createdPath).catch(() => {});
+        }
+        throw err;
+      }
+    });
   }
 
   async getStory(id: StoryId, scope?: InitiativeScope): Promise<StoryRecord | undefined> {

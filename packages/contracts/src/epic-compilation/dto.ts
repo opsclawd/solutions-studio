@@ -114,7 +114,34 @@ import type {
   ApplyArtifactApplicabilityOverrideResponseDtoSchema,
   GetEpicConditionalArtifactPlanResponseDtoSchema,
   ApproveEpicConditionalArtifactPlanRequestDtoSchema,
-  ApproveEpicConditionalArtifactPlanResponseDtoSchema
+  ApproveEpicConditionalArtifactPlanResponseDtoSchema,
+  EpicStorySetStatusSchema,
+  StorySetAuthorityClassificationSchema,
+  StorySetPromotionStatusSchema,
+  StorySliceKindSchema,
+  StorySetSlicingStrategySchema,
+  StagedStoryStatusSchema,
+  StorySetPinnedInputsDtoSchema,
+  StoryArchitectureTraceabilityDtoSchema,
+  StorySharedDesignRefsDtoSchema,
+  StoryUiDesignScreenRefDtoSchema,
+  StoryUiDesignRefsDtoSchema,
+  EpicStorySliceSpecDtoSchema,
+  UncoveredRequirementReportDtoSchema,
+  SliceSplitDecisionDtoSchema,
+  EpicDecompositionPlanDtoSchema,
+  StagedCompiledStoryDtoSchema,
+  StorySetCoverageReportDtoSchema,
+  StorySetValidationIssueDtoSchema,
+  StorySetValidationReportDtoSchema,
+  EpicStorySetApprovalRecordDtoSchema,
+  EpicStorySetRevisionDtoSchema,
+  StorySetLiveReportDtoSchema,
+  CompileEpicStorySetRequestDtoSchema,
+  CompileEpicStorySetResponseDtoSchema,
+  GetEpicStorySetResponseDtoSchema,
+  ApproveEpicStorySetRequestDtoSchema,
+  ApproveEpicStorySetResponseDtoSchema
 } from './schemas.js';
 
 export type EpicCompilationStageKeyDto = z.infer<typeof EpicCompilationStageKeySchema>;
@@ -359,3 +386,34 @@ export type ApproveEpicConditionalArtifactPlanRequestDto = z.infer<
 export type ApproveEpicConditionalArtifactPlanResponseDto = z.infer<
   typeof ApproveEpicConditionalArtifactPlanResponseDtoSchema
 >;
+export type EpicStorySetStatusDto = z.infer<typeof EpicStorySetStatusSchema>;
+export type StorySetAuthorityClassificationDto = z.infer<
+  typeof StorySetAuthorityClassificationSchema
+>;
+export type StorySetPromotionStatusDto = z.infer<typeof StorySetPromotionStatusSchema>;
+export type StorySliceKindDto = z.infer<typeof StorySliceKindSchema>;
+export type StorySetSlicingStrategyDto = z.infer<typeof StorySetSlicingStrategySchema>;
+export type StagedStoryStatusDto = z.infer<typeof StagedStoryStatusSchema>;
+export type StorySetPinnedInputsDto = z.infer<typeof StorySetPinnedInputsDtoSchema>;
+export type StoryArchitectureTraceabilityDto = z.infer<
+  typeof StoryArchitectureTraceabilityDtoSchema
+>;
+export type StorySharedDesignRefsDto = z.infer<typeof StorySharedDesignRefsDtoSchema>;
+export type StoryUiDesignScreenRefDto = z.infer<typeof StoryUiDesignScreenRefDtoSchema>;
+export type StoryUiDesignRefsDto = z.infer<typeof StoryUiDesignRefsDtoSchema>;
+export type EpicStorySliceSpecDto = z.infer<typeof EpicStorySliceSpecDtoSchema>;
+export type UncoveredRequirementReportDto = z.infer<typeof UncoveredRequirementReportDtoSchema>;
+export type SliceSplitDecisionDto = z.infer<typeof SliceSplitDecisionDtoSchema>;
+export type EpicDecompositionPlanDto = z.infer<typeof EpicDecompositionPlanDtoSchema>;
+export type StagedCompiledStoryDto = z.infer<typeof StagedCompiledStoryDtoSchema>;
+export type StorySetCoverageReportDto = z.infer<typeof StorySetCoverageReportDtoSchema>;
+export type StorySetValidationIssueDto = z.infer<typeof StorySetValidationIssueDtoSchema>;
+export type StorySetValidationReportDto = z.infer<typeof StorySetValidationReportDtoSchema>;
+export type EpicStorySetApprovalRecordDto = z.infer<typeof EpicStorySetApprovalRecordDtoSchema>;
+export type EpicStorySetRevisionDto = z.infer<typeof EpicStorySetRevisionDtoSchema>;
+export type StorySetLiveReportDto = z.infer<typeof StorySetLiveReportDtoSchema>;
+export type CompileEpicStorySetRequestDto = z.infer<typeof CompileEpicStorySetRequestDtoSchema>;
+export type CompileEpicStorySetResponseDto = z.infer<typeof CompileEpicStorySetResponseDtoSchema>;
+export type GetEpicStorySetResponseDto = z.infer<typeof GetEpicStorySetResponseDtoSchema>;
+export type ApproveEpicStorySetRequestDto = z.infer<typeof ApproveEpicStorySetRequestDtoSchema>;
+export type ApproveEpicStorySetResponseDto = z.infer<typeof ApproveEpicStorySetResponseDtoSchema>;

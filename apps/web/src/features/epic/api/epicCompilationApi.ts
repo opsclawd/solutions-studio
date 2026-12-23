@@ -43,7 +43,12 @@ import type {
   ApplyArtifactApplicabilityOverrideRequestDto,
   ApplyArtifactApplicabilityOverrideResponseDto,
   ApproveEpicConditionalArtifactPlanRequestDto,
-  ApproveEpicConditionalArtifactPlanResponseDto
+  ApproveEpicConditionalArtifactPlanResponseDto,
+  CompileEpicStorySetRequestDto,
+  CompileEpicStorySetResponseDto,
+  GetEpicStorySetResponseDto,
+  ApproveEpicStorySetRequestDto,
+  ApproveEpicStorySetResponseDto
 } from '@solutions-studio/contracts';
 import { apiClient } from '../../review/api/client';
 
@@ -490,6 +495,53 @@ export async function approveEpicConditionalArtifactPlan(
 ): Promise<ApproveEpicConditionalArtifactPlanResponseDto> {
   return apiClient<ApproveEpicConditionalArtifactPlanResponseDto>(
     `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/conditional-artifacts/revisions/${encodeURIComponent(revisionId)}/approve`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function getEpicStorySet(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<GetEpicStorySetResponseDto> {
+  return apiClient<GetEpicStorySetResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/story-set`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function compileEpicStorySet(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: CompileEpicStorySetRequestDto = {}
+): Promise<CompileEpicStorySetResponseDto> {
+  return apiClient<CompileEpicStorySetResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/story-set/compile`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function approveEpicStorySet(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  revisionId: string,
+  input: ApproveEpicStorySetRequestDto
+): Promise<ApproveEpicStorySetResponseDto> {
+  return apiClient<ApproveEpicStorySetResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/story-set/revisions/${encodeURIComponent(revisionId)}/approve`,
     {
       method: 'POST',
       body: JSON.stringify(input),

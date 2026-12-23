@@ -13,11 +13,13 @@ import {
   createRequirementsBaseline,
   createRequirementRevision,
   createPolicyConstraintRevision,
+  createStoryId,
   EmptyBaselineError
 } from '@solutions-studio/domain';
 import { FilesystemRequirementsRepository } from '../../src/infrastructure/persistence/filesystem/FilesystemRequirementsRepository.js';
 import { FakeGenerationGateway } from '../fakes/FakeGenerationGateway.js';
 import { FakeGherkinValidatorGateway } from '../fakes/FakeGherkinValidatorGateway.js';
+import { GherkinValidatorAdapter } from '../../src/infrastructure/validation/GherkinValidatorAdapter.js';
 import { GenerateStoriesProjectionUseCase } from '../../src/application/use-cases/GenerateStoriesProjectionUseCase.js';
 import { UnknownRequirementsBaselineError } from '../../src/application/use-cases/ReconciliationErrors.js';
 import { RepairRetryExhaustionError } from '../../src/application/use-cases/SqlSchemaProjectionErrors.js';
@@ -400,5 +402,78 @@ Feature: Audit Logging
         baselineId: 'BASE-NONEXISTENT'
       })
     ).rejects.toThrow(UnknownRequirementsBaselineError);
+  });
+
+  it('supports persist: false, targetRequirementRevisionIds scoping with repair on out-of-slice leakage, and additionalExistingStories', async () => {
+    const scopedUseCase = new GenerateStoriesProjectionUseCase(
+      fakeGateway,
+      new GherkinValidatorAdapter(),
+      repo,
+      'fake'
+    );
+    const rev1 = createRequirementRevision({
+      id: createRequirementRevisionId('REQ-001-R1'),
+      requirementId: createRequirementId('REQ-001'),
+      revision: 1,
+      statement: 'Users must register with email',
+      category: 'business-rule',
+      origin: 'ASSUMED',
+      reviewState: 'ACCEPTED',
+      resolutionState: 'CLEAR'
+    });
+    const rev2 = createRequirementRevision({
+      id: createRequirementRevisionId('REQ-002-R1'),
+      requirementId: createRequirementId('REQ-002'),
+      revision: 1,
+      statement: 'Users can view billing invoices',
+      category: 'business-rule',
+      origin: 'ASSUMED',
+      reviewState: 'ACCEPTED',
+      resolutionState: 'CLEAR'
+    });
+    await repo.saveRequirementRevision(rev1);
+    await repo.saveRequirementRevision(rev2);
+
+    const baseline = createRequirementsBaseline({
+      id: createRequirementsBaselineId('BASE-SCOPED'),
+      requirements: [rev1, rev2],
+      createdBy: createReviewerId('REV-LEAD')
+    });
+    await repo.saveRequirementsBaseline(baseline);
+
+    // Attempt 1 leaks REQ-002-R1; Attempt 2 repairs to only REQ-001-R1
+    fakeGateway.queueResponse(createValidGherkin('BASE-SCOPED', ['REQ-001-R1', 'REQ-002-R1']));
+    fakeGateway.queueResponse(createValidGherkin('BASE-SCOPED', ['REQ-001-R1']));
+
+    const staged1 = await scopedUseCase.execute({
+      baselineId: 'BASE-SCOPED',
+      id: createStoryId('STORY-STAGED-1'),
+      targetRequirementRevisionIds: ['REQ-001-R1'],
+      persist: false,
+      autoRecordDiscoveries: false
+    });
+
+    expect(staged1.story.requirementRevisionIds).toEqual(['REQ-001-R1']);
+    expect(staged1.metadata.measuredVerification.repairsNeeded).toBe(1);
+    expect(await repo.listStories(createRequirementsBaselineId('BASE-SCOPED'))).toHaveLength(0);
+
+    // Second staged story depends on staged1 via additionalExistingStories
+    fakeGateway.queueResponse(
+      createValidGherkin('BASE-SCOPED', ['REQ-002-R1'], {
+        extraComments: ['# @depends-on: STORY-STAGED-1']
+      })
+    );
+
+    const staged2 = await scopedUseCase.execute({
+      baselineId: 'BASE-SCOPED',
+      id: createStoryId('STORY-STAGED-2'),
+      targetRequirementRevisionIds: ['REQ-002-R1'],
+      additionalExistingStories: [staged1.story],
+      persist: false,
+      autoRecordDiscoveries: false
+    });
+
+    expect(staged2.story.dependencies).toEqual(['STORY-STAGED-1']);
+    expect(await repo.listStories(createRequirementsBaselineId('BASE-SCOPED'))).toHaveLength(0);
   });
 });

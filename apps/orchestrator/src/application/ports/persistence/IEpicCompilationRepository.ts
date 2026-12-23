@@ -24,6 +24,8 @@ import type {
   EpicVisualIntentContractRevisionId,
   EpicConditionalArtifactPlanRevision,
   EpicConditionalArtifactPlanRevisionId,
+  EpicStorySetRevision,
+  EpicStorySetRevisionId,
   GreenfieldSeedEvidence,
   InitiativeId,
   Instant,
@@ -371,4 +373,33 @@ export interface IEpicCompilationRepository {
     readonly productId: ProductId;
     readonly updatedRevision: EpicConditionalArtifactPlanRevision;
   }): Promise<EpicConditionalArtifactPlanRevision>;
+
+  createStorySetRevision(revision: EpicStorySetRevision): Promise<EpicStorySetRevision>;
+
+  updateStagedStorySetRevision(input: {
+    readonly revisionId: EpicStorySetRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicStorySetRevision;
+  }): Promise<EpicStorySetRevision>;
+
+  getLatestStorySetRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicStorySetRevision | undefined>;
+
+  getStorySetRevision(
+    revisionId: EpicStorySetRevisionId,
+    productId: ProductId
+  ): Promise<EpicStorySetRevision | undefined>;
+
+  listStorySetRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicStorySetRevision[]>;
+
+  approveStorySetRevision(input: {
+    readonly revisionId: EpicStorySetRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicStorySetRevision;
+  }): Promise<EpicStorySetRevision>;
 }

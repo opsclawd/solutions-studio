@@ -51,7 +51,13 @@ import {
   VISUAL_EVIDENCE_MODES,
   VISUAL_PROVIDER_MODES,
   VISUAL_ASSET_OMISSION_REASONS,
-  VISUAL_STATE_COVERAGE_STATUSES
+  VISUAL_STATE_COVERAGE_STATUSES,
+  EPIC_STORY_SET_STATUSES,
+  STORY_SET_AUTHORITY_CLASSIFICATIONS,
+  STORY_SET_PROMOTION_STATUSES,
+  STORY_SLICE_KINDS,
+  STORY_SET_SLICING_STRATEGIES,
+  STAGED_STORY_STATUSES
 } from '@solutions-studio/domain';
 import {
   BackgroundJobAttemptDtoSchema,
@@ -61,7 +67,7 @@ import {
   JobResultReferenceDtoSchema
 } from '../jobs/schemas.js';
 import { ConfirmedDesignObservationInputDtoSchema } from '../discovery/schemas.js';
-import { EvidenceReferenceDtoSchema } from '../requirements/schemas.js';
+import { EvidenceReferenceDtoSchema, StoryDtoSchema } from '../requirements/schemas.js';
 import { DesignVisualInspectionDisclosureDtoSchema } from '../product/designArtifactSchemas.js';
 import { DesignEvidenceCitationDtoSchema } from '../product/repositorySnapshotSchemas.js';
 
@@ -2491,6 +2497,241 @@ export const ApproveEpicConditionalArtifactPlanResponseDtoSchema = z.object({
   candidate: EpicCompilationCandidateDtoSchema.optional()
 });
 
+// ── Whole-Epic Decomposition & Story-Set Compilation (#143) ───────────
+
+export const EpicStorySetStatusSchema = z.enum(EPIC_STORY_SET_STATUSES);
+export const StorySetAuthorityClassificationSchema = z.enum(STORY_SET_AUTHORITY_CLASSIFICATIONS);
+export const StorySetPromotionStatusSchema = z.enum(STORY_SET_PROMOTION_STATUSES);
+export const StorySliceKindSchema = z.enum(STORY_SLICE_KINDS);
+export const StorySetSlicingStrategySchema = z.enum(STORY_SET_SLICING_STRATEGIES);
+export const StagedStoryStatusSchema = z.enum(STAGED_STORY_STATUSES);
+
+export const StorySetPinnedInputsDtoSchema = z.object({
+  approvedBaselineId: NonEmptyIdSchema,
+  approvedBaselineDigest: Sha256DtoSchema,
+  inScopeRequirementRevisionIds: z.array(NonEmptyIdSchema).min(1),
+  pinnedDecisionRefs: z.array(PinnedDecisionRevisionRefDtoSchema),
+  behavioralSpecRevisionId: NonEmptyIdSchema.optional(),
+  behavioralSpecDigest: Sha256DtoSchema.optional(),
+  architecturePolicyRevisionId: NonEmptyIdSchema.optional(),
+  architecturePolicyDigest: Sha256DtoSchema.optional(),
+  effectivePolicyDigest: Sha256DtoSchema.optional(),
+  approvedExceptionRefs: z.array(ArchitecturePolicyExceptionRefDtoSchema),
+  architectureFoundationRevisionId: NonEmptyIdSchema.optional(),
+  architectureFoundationDigest: Sha256DtoSchema.optional(),
+  sharedSolutionDesignRevisionId: NonEmptyIdSchema.optional(),
+  sharedSolutionDesignDigest: Sha256DtoSchema.optional(),
+  visualIntentContractRevisionId: NonEmptyIdSchema.optional(),
+  visualIntentContractDigest: Sha256DtoSchema.optional(),
+  conditionalArtifactPlanRevisionId: NonEmptyIdSchema.optional(),
+  conditionalArtifactPlanDigest: Sha256DtoSchema.optional(),
+  designBranchMode: EpicDesignBranchModeSchema,
+  designRequired: z.boolean(),
+  repositorySnapshotId: NonEmptyIdSchema.optional(),
+  repositoryCommitSha: z.string().trim().min(1).optional()
+});
+
+export const StoryArchitectureTraceabilityDtoSchema = z.object({
+  policyRevisionId: NonEmptyIdSchema,
+  policyDigest: Sha256DtoSchema,
+  architectureFoundationRevisionId: NonEmptyIdSchema.optional(),
+  architectureFoundationContentDigest: Sha256DtoSchema.optional(),
+  executableFoundationStoryKey: NonEmptyIdSchema.optional(),
+  boundedContextKey: NonEmptyIdSchema.optional(),
+  layerScope: z.array(z.enum(FOUNDATION_LAYER_KINDS)),
+  requiredPolicyRuleKeys: z.array(NonEmptyIdSchema),
+  requiredInvariantIds: z.array(NonEmptyIdSchema),
+  allowedInteractionContractKeys: z.array(NonEmptyIdSchema),
+  adrKeys: z.array(NonEmptyIdSchema),
+  appliedExceptionRefs: z.array(ArchitecturePolicyExceptionRefDtoSchema)
+});
+
+export const StorySharedDesignRefsDtoSchema = z.object({
+  sharedSolutionDesignRevisionId: NonEmptyIdSchema.optional(),
+  sharedSolutionDesignDigest: Sha256DtoSchema.optional(),
+  contractKeys: z.array(NonEmptyIdSchema),
+  dataModelKeys: z.array(NonEmptyIdSchema),
+  integrationBoundaryKeys: z.array(NonEmptyIdSchema),
+  adrKeys: z.array(NonEmptyIdSchema)
+});
+
+export const StoryUiDesignScreenRefDtoSchema = z.object({
+  screenId: NonEmptyIdSchema,
+  coveredStates: z.array(NonEmptyIdSchema),
+  assetHashes: z.array(Sha256DtoSchema),
+  slicingNote: z.string().trim().min(1).optional()
+});
+
+export const StoryUiDesignRefsDtoSchema = z.object({
+  visualIntentContractRevisionId: NonEmptyIdSchema,
+  visualIntentContractDigest: Sha256DtoSchema,
+  designAuthorityDisclaimer: z.literal('visual-intent-only-not-business-authority'),
+  screenRefs: z.array(StoryUiDesignScreenRefDtoSchema),
+  sharedComponentTokenRuleKeys: z.array(NonEmptyIdSchema)
+});
+
+export const EpicStorySliceSpecDtoSchema = z.object({
+  sliceKey: NonEmptyIdSchema,
+  storyId: NonEmptyIdSchema,
+  title: z.string().trim().min(1),
+  sliceKind: StorySliceKindSchema,
+  objective: z.string().trim().min(1),
+  inScope: z.array(z.string().trim().min(1)),
+  outOfScope: z.array(z.string().trim().min(1)),
+  requirementRevisionIds: z.array(NonEmptyIdSchema).min(1),
+  prerequisiteSliceKeys: z.array(NonEmptyIdSchema),
+  prerequisiteStoryIds: z.array(NonEmptyIdSchema),
+  independentVerificationSummary: z.string().trim().min(1),
+  architectureTraceability: StoryArchitectureTraceabilityDtoSchema.optional(),
+  sharedDesignRefs: StorySharedDesignRefsDtoSchema.optional(),
+  uiDesignRefs: StoryUiDesignRefsDtoSchema.optional(),
+  postSeedOnly: z.boolean().optional()
+});
+
+export const UncoveredRequirementReportDtoSchema = z.object({
+  requirementRevisionId: NonEmptyIdSchema,
+  reason: z.string().trim().min(1),
+  blocking: z.boolean()
+});
+
+export const SliceSplitDecisionDtoSchema = z.object({
+  originalSliceKey: NonEmptyIdSchema,
+  resultingSliceKeys: z.array(NonEmptyIdSchema),
+  rationale: z.string().trim().min(1)
+});
+
+export const EpicDecompositionPlanDtoSchema = z.object({
+  strategy: StorySetSlicingStrategySchema,
+  slicingRationale: z.string().trim().min(1),
+  slices: z.array(EpicStorySliceSpecDtoSchema),
+  uncoveredRequirements: z.array(UncoveredRequirementReportDtoSchema),
+  excludedOperatorSeedTaskIds: z.array(NonEmptyIdSchema),
+  splitDecisions: z.array(SliceSplitDecisionDtoSchema)
+});
+
+export const StagedCompiledStoryDtoSchema = z.object({
+  sliceKey: NonEmptyIdSchema,
+  storyId: NonEmptyIdSchema,
+  projectionId: NonEmptyIdSchema,
+  sliceInputDigest: Sha256DtoSchema,
+  status: StagedStoryStatusSchema,
+  story: StoryDtoSchema.optional(),
+  contentHash: Sha256DtoSchema.optional(),
+  provider: z.string().trim().min(1).optional(),
+  model: z.string().trim().min(1).optional(),
+  attemptCount: z.number().int().nonnegative(),
+  repairsNeeded: z.number().int().nonnegative(),
+  declaredBaselineId: NonEmptyIdSchema.optional(),
+  declaredRequirementRevisionIds: z.array(NonEmptyIdSchema),
+  declaredPolicyConstraintRevisionIds: z.array(NonEmptyIdSchema),
+  declaredEngineeringDecisionIds: z.array(NonEmptyIdSchema),
+  validationErrors: z.array(z.string()),
+  verifiedAt: InstantDtoSchema.optional()
+});
+
+export const StorySetCoverageReportDtoSchema = z.object({
+  inScopeRequirementRevisionIds: z.array(NonEmptyIdSchema),
+  assignedRequirementRevisionIds: z.array(NonEmptyIdSchema),
+  uncoveredRequirementRevisionIds: z.array(NonEmptyIdSchema),
+  silentScopeExpansionIds: z.array(NonEmptyIdSchema),
+  overlappingRequirementIds: z.array(NonEmptyIdSchema),
+  coveredUiScreens: z.array(NonEmptyIdSchema),
+  uncoveredUiScreens: z.array(NonEmptyIdSchema),
+  uncoveredUiStates: z.array(NonEmptyIdSchema),
+  coveragePercentage: z.number().min(0).max(100),
+  isComplete: z.boolean()
+});
+
+export const StorySetValidationIssueDtoSchema = z.object({
+  code: NonEmptyIdSchema,
+  severity: z.enum(['error', 'warning']),
+  message: z.string().trim().min(1),
+  sliceKey: NonEmptyIdSchema.optional(),
+  storyId: NonEmptyIdSchema.optional(),
+  refId: NonEmptyIdSchema.optional()
+});
+
+export const StorySetValidationReportDtoSchema = z.object({
+  isValid: z.boolean(),
+  issues: z.array(StorySetValidationIssueDtoSchema),
+  validatedAt: InstantDtoSchema
+});
+
+export const EpicStorySetApprovalRecordDtoSchema = z.object({
+  actorId: NonEmptyIdSchema,
+  actorType: z.literal('human'),
+  actorRole: z.string().trim().min(1).optional(),
+  approvedAt: InstantDtoSchema,
+  rationale: z.string().trim().min(1).optional()
+});
+
+export const EpicStorySetRevisionDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  storySetId: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  revisionNumber: z.number().int().positive(),
+  supersedesRevisionId: NonEmptyIdSchema.optional(),
+  supersededByRevisionId: NonEmptyIdSchema.optional(),
+  status: EpicStorySetStatusSchema,
+  authorityClassification: StorySetAuthorityClassificationSchema,
+  promotionStatus: StorySetPromotionStatusSchema,
+  promotedStoryIds: z.array(NonEmptyIdSchema),
+  pinnedInputs: StorySetPinnedInputsDtoSchema,
+  storySetInputDigest: Sha256DtoSchema,
+  decompositionPlan: EpicDecompositionPlanDtoSchema,
+  decompositionPlanDigest: Sha256DtoSchema,
+  stagedStories: z.array(StagedCompiledStoryDtoSchema),
+  stagedStoriesDigest: Sha256DtoSchema,
+  coverageReport: StorySetCoverageReportDtoSchema,
+  validationReport: StorySetValidationReportDtoSchema,
+  storySetContentDigest: Sha256DtoSchema,
+  staleReasons: z.array(z.string()),
+  approvalRecord: EpicStorySetApprovalRecordDtoSchema.optional(),
+  createdAt: InstantDtoSchema,
+  updatedAt: InstantDtoSchema
+});
+
+export const StorySetLiveReportDtoSchema = z.object({
+  exists: z.boolean(),
+  isApproved: z.boolean(),
+  isStale: z.boolean(),
+  staleReasons: z.array(z.string()),
+  isPartialOrInvalid: z.boolean(),
+  uncoveredCount: z.number().int().nonnegative(),
+  hasOverlapOrOversized: z.boolean(),
+  blockerMessages: z.array(z.string())
+});
+
+export const CompileEpicStorySetRequestDtoSchema = z.object({
+  forceRecompile: z.boolean().optional()
+});
+
+export const CompileEpicStorySetResponseDtoSchema = z.object({
+  storySetRevision: EpicStorySetRevisionDtoSchema,
+  liveReport: StorySetLiveReportDtoSchema,
+  reusedExisting: z.boolean()
+});
+
+export const GetEpicStorySetResponseDtoSchema = z.object({
+  latestRevision: EpicStorySetRevisionDtoSchema.optional(),
+  revisions: z.array(EpicStorySetRevisionDtoSchema),
+  liveReport: StorySetLiveReportDtoSchema.optional()
+});
+
+export const ApproveEpicStorySetRequestDtoSchema = z.object({
+  expectedStorySetContentDigest: Sha256DtoSchema,
+  rationale: z.string().trim().min(1).max(2000).optional()
+});
+
+export const ApproveEpicStorySetResponseDtoSchema = z.object({
+  storySetRevision: EpicStorySetRevisionDtoSchema,
+  liveReport: StorySetLiveReportDtoSchema,
+  promotedStoryIds: z.array(NonEmptyIdSchema),
+  candidate: EpicCompilationCandidateDtoSchema.optional()
+});
+
 export const EpicCompilationCandidateDetailResponseDtoSchema = z.object({
   candidate: EpicCompilationCandidateDtoSchema,
   job: BackgroundJobDtoSchema,
@@ -2510,5 +2751,7 @@ export const EpicCompilationCandidateDetailResponseDtoSchema = z.object({
   latestVisualIntentContract: EpicVisualIntentContractRevisionDtoSchema.optional(),
   visualIntentContractLiveReport: VisualIntentContractLiveReportDtoSchema.optional(),
   latestConditionalArtifactPlan: EpicConditionalArtifactPlanRevisionDtoSchema.optional(),
-  conditionalArtifactPlanLiveReport: ConditionalArtifactPlanLiveReportDtoSchema.optional()
+  conditionalArtifactPlanLiveReport: ConditionalArtifactPlanLiveReportDtoSchema.optional(),
+  latestStorySet: EpicStorySetRevisionDtoSchema.optional(),
+  storySetLiveReport: StorySetLiveReportDtoSchema.optional()
 });

@@ -259,3 +259,41 @@ export class EpicConditionalArtifactPlanAuthorityViolationError extends DomainEr
     super(message);
   }
 }
+
+export class EpicStorySetNotFoundError extends DomainError {
+  constructor(
+    public readonly identifier: string,
+    public readonly productId?: string
+  ) {
+    super(
+      `Epic story set '${identifier}' not found` + (productId ? ` in product '${productId}'` : '')
+    );
+  }
+}
+
+export class EpicStorySetValidationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class EpicStorySetApprovalBlockedError extends DomainError {
+  constructor(
+    public readonly storySetRevisionId: string,
+    public readonly reasons: readonly string[]
+  ) {
+    super(`Epic story set '${storySetRevisionId}' cannot be approved: ${reasons.join('; ')}`);
+  }
+}
+
+export class EpicStorySetAuthorityViolationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class EpicStorySetPromotionError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}

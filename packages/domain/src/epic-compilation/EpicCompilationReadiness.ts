@@ -56,7 +56,13 @@ export const EPIC_COMPILATION_BLOCKER_CODES = [
   'CONDITIONAL_ARTIFACTS_VALIDATION_FAILED',
   'CONDITIONAL_ARTIFACTS_CONFLICT',
   'CONDITIONAL_ARTIFACTS_UNRESOLVED_DISCOVERIES',
-  'CONDITIONAL_ARTIFACTS_EXTERNAL_DESIGN_INVALID'
+  'CONDITIONAL_ARTIFACTS_EXTERNAL_DESIGN_INVALID',
+  'STORY_SET_MISSING',
+  'STORY_SET_NOT_APPROVED',
+  'STORY_SET_STALE',
+  'STORY_SET_PARTIAL_OR_INVALID',
+  'STORY_SET_UNCOVERED_REQUIREMENTS',
+  'STORY_SET_OVERLAP_OR_OVERSIZED'
 ] as const;
 export type EpicCompilationBlockerCode = (typeof EPIC_COMPILATION_BLOCKER_CODES)[number];
 
@@ -157,6 +163,16 @@ export interface EvaluateEpicCompilationReadinessInput {
     readonly conflictCount?: number;
     readonly unresolvedDiscoveryCount?: number;
     readonly externalDesignInvalidCount?: number;
+    readonly readinessBlockerMessages?: readonly string[];
+  };
+  readonly storySetState?: {
+    readonly exists: boolean;
+    readonly isApproved: boolean;
+    readonly isStale: boolean;
+    readonly staleReasons?: readonly string[];
+    readonly isPartialOrInvalid?: boolean;
+    readonly uncoveredCount?: number;
+    readonly hasOverlapOrOversized?: boolean;
     readonly readinessBlockerMessages?: readonly string[];
   };
   readonly evaluatedAt: Instant;
@@ -704,6 +720,67 @@ export function evaluateEpicCompilationReadiness(
           Object.freeze({
             code: 'CONDITIONAL_ARTIFACTS_NOT_APPROVED',
             message: `Conditional artifact plan is not approved${detail}`
+          })
+        );
+      }
+    }
+  }
+
+  // 14. Whole-epic story set readiness & staleness
+  if (input.storySetState) {
+    const storySet = input.storySetState;
+    if (!storySet.exists) {
+      blockers.push(
+        Object.freeze({
+          code: 'STORY_SET_MISSING',
+          message: 'Epic story set has not been compiled'
+        })
+      );
+    } else {
+      if (storySet.isStale) {
+        blockers.push(
+          Object.freeze({
+            code: 'STORY_SET_STALE',
+            message:
+              storySet.staleReasons && storySet.staleReasons.length > 0
+                ? `Epic story set is stale: ${storySet.staleReasons.join('; ')}`
+                : 'Epic story set is stale and requires recompilation'
+          })
+        );
+      }
+      if ((storySet.uncoveredCount ?? 0) > 0) {
+        blockers.push(
+          Object.freeze({
+            code: 'STORY_SET_UNCOVERED_REQUIREMENTS',
+            message: `Epic story set has ${storySet.uncoveredCount} uncovered in-scope requirement(s)`
+          })
+        );
+      }
+      if (storySet.hasOverlapOrOversized) {
+        blockers.push(
+          Object.freeze({
+            code: 'STORY_SET_OVERLAP_OR_OVERSIZED',
+            message: 'Epic story set has overlapping or oversized slices'
+          })
+        );
+      }
+      if (storySet.isPartialOrInvalid) {
+        const detail =
+          storySet.readinessBlockerMessages && storySet.readinessBlockerMessages.length > 0
+            ? `: ${storySet.readinessBlockerMessages.join('; ')}`
+            : '';
+        blockers.push(
+          Object.freeze({
+            code: 'STORY_SET_PARTIAL_OR_INVALID',
+            message: `Epic story set is partial or invalid${detail}`
+          })
+        );
+      }
+      if (!storySet.isApproved) {
+        blockers.push(
+          Object.freeze({
+            code: 'STORY_SET_NOT_APPROVED',
+            message: 'Epic story set has not been approved and promoted'
           })
         );
       }

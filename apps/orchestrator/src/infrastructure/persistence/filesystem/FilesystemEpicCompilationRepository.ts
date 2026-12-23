@@ -18,6 +18,9 @@ import {
   EpicVisualIntentContractNotFoundError,
   EpicConditionalArtifactPlanApprovalBlockedError,
   EpicConditionalArtifactPlanNotFoundError,
+  EpicStorySetApprovalBlockedError,
+  EpicStorySetNotFoundError,
+  EpicStorySetValidationError,
   IdempotencyConflictError,
   isActiveEpicCompilationLifecycleStatus,
   StaleJobAttemptError,
@@ -41,6 +44,8 @@ import {
   type EpicVisualIntentContractRevisionId,
   type EpicConditionalArtifactPlanRevision,
   type EpicConditionalArtifactPlanRevisionId,
+  type EpicStorySetRevision,
+  type EpicStorySetRevisionId,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -131,12 +136,14 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       'epic-compilation',
       'conditional-artifact-plans'
     );
+    this.storySetsDir = path.join(baseDir, 'epic-compilation', 'story-sets');
   }
 
   private readonly designBriefsDir: string;
   private readonly visualInspectionsDir: string;
   private readonly visualIntentContractsDir: string;
   private readonly conditionalArtifactPlansDir: string;
+  private readonly storySetsDir: string;
 
   private designBriefFilePath(candidateId: string): string {
     return path.join(this.designBriefsDir, `${encodeURIComponent(candidateId)}.json`);
@@ -152,6 +159,10 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
 
   private conditionalArtifactPlanFilePath(candidateId: string): string {
     return path.join(this.conditionalArtifactPlansDir, `${encodeURIComponent(candidateId)}.json`);
+  }
+
+  private storySetFilePath(candidateId: string): string {
+    return path.join(this.storySetsDir, `${encodeURIComponent(candidateId)}.json`);
   }
 
   private async readAllFromDir<T>(dir: string): Promise<T[]> {
@@ -1273,6 +1284,130 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
             ...item,
             status: 'SUPERSEDED' as const,
             authorityClassification: 'superseded-artifact-plan' as const
+          });
+        }
+        return item;
+      });
+      await writeJsonAtomic(filePath, next);
+      return input.updatedRevision;
+    });
+  }
+
+  async createStorySetRevision(revision: EpicStorySetRevision): Promise<EpicStorySetRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.storySetFilePath(revision.candidateId);
+      const existing = (await readJson<EpicStorySetRevision[]>(filePath)) ?? [];
+      const updated = existing.map((item) => {
+        if (
+          revision.supersedesRevisionId &&
+          item.id === revision.supersedesRevisionId &&
+          item.productId === revision.productId &&
+          item.status !== 'APPROVED'
+        ) {
+          return Object.freeze({
+            ...item,
+            status: 'SUPERSEDED' as const,
+            authorityClassification: 'superseded-story-set' as const,
+            supersededByRevisionId: revision.id
+          });
+        }
+        return item;
+      });
+      updated.push(revision);
+      await writeJsonAtomic(filePath, updated);
+      return revision;
+    });
+  }
+
+  async updateStagedStorySetRevision(input: {
+    readonly revisionId: EpicStorySetRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicStorySetRevision;
+  }): Promise<EpicStorySetRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.storySetFilePath(input.updatedRevision.candidateId);
+      const existing = (await readJson<EpicStorySetRevision[]>(filePath)) ?? [];
+      const idx = existing.findIndex(
+        (item) => item.id === input.revisionId && item.productId === input.productId
+      );
+      if (idx === -1) {
+        throw new EpicStorySetNotFoundError(input.revisionId, input.productId);
+      }
+      const current = existing[idx];
+      if (
+        (current.status !== 'DRAFT' && current.status !== 'PENDING_DECISIONS') ||
+        current.promotionStatus !== 'staged'
+      ) {
+        throw new EpicStorySetValidationError(
+          `Cannot update staged story set revision '${input.revisionId}' in status '${current.status}' (${current.promotionStatus})`
+        );
+      }
+      const next = [...existing];
+      next[idx] = input.updatedRevision;
+      await writeJsonAtomic(filePath, next);
+      return input.updatedRevision;
+    });
+  }
+
+  async getLatestStorySetRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicStorySetRevision | undefined> {
+    const items = await this.listStorySetRevisions(candidateId, productId);
+    return items[0];
+  }
+
+  async getStorySetRevision(
+    revisionId: EpicStorySetRevisionId,
+    productId: ProductId
+  ): Promise<EpicStorySetRevision | undefined> {
+    const all = await this.readAllFromDir<EpicStorySetRevision>(this.storySetsDir);
+    return all.find((item) => item.id === revisionId && item.productId === productId);
+  }
+
+  async listStorySetRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicStorySetRevision[]> {
+    const existing =
+      (await readJson<EpicStorySetRevision[]>(this.storySetFilePath(candidateId))) ?? [];
+    return existing
+      .filter((item) => item.productId === productId && item.candidateId === candidateId)
+      .sort((a, b) => b.revisionNumber - a.revisionNumber);
+  }
+
+  async approveStorySetRevision(input: {
+    readonly revisionId: EpicStorySetRevisionId;
+    readonly productId: ProductId;
+    readonly updatedRevision: EpicStorySetRevision;
+  }): Promise<EpicStorySetRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.storySetFilePath(input.updatedRevision.candidateId);
+      const existing = (await readJson<EpicStorySetRevision[]>(filePath)) ?? [];
+      const idx = existing.findIndex(
+        (item) => item.id === input.revisionId && item.productId === input.productId
+      );
+      if (idx === -1) {
+        throw new EpicStorySetNotFoundError(input.revisionId, input.productId);
+      }
+      const current = existing[idx];
+      if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
+        throw new EpicStorySetApprovalBlockedError(input.revisionId, [
+          `Story set revision in status '${current.status}' cannot be approved`
+        ]);
+      }
+      const next = existing.map((item, i) => {
+        if (i === idx) return input.updatedRevision;
+        if (
+          item.productId === input.productId &&
+          item.candidateId === current.candidateId &&
+          item.status === 'APPROVED'
+        ) {
+          return Object.freeze({
+            ...item,
+            status: 'SUPERSEDED' as const,
+            authorityClassification: 'superseded-story-set' as const,
+            supersededByRevisionId: input.revisionId
           });
         }
         return item;

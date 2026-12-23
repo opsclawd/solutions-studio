@@ -312,6 +312,26 @@ describe('Epic behavioral specification integration (#140)', () => {
     });
     expect(capApproveRes.statusCode).toBe(200);
 
+    // Compile and approve story set so greenfield candidate reaches planning-only
+    const storySetCompileRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${started.candidate.id}/story-set/compile`,
+      headers: FOUNDER_HEADERS,
+      payload: {}
+    });
+    expect(storySetCompileRes.statusCode).toBe(200);
+    const compiledStorySet = storySetCompileRes.json();
+    const storySetApproveRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${started.candidate.id}/story-set/revisions/${compiledStorySet.storySetRevision.id}/approve`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        expectedStorySetContentDigest: compiledStorySet.storySetRevision.storySetContentDigest,
+        rationale: 'Approved greenfield story set'
+      }
+    });
+    expect(storySetApproveRes.statusCode).toBe(200);
+
     // Run compilation worker to complete all stages for the greenfield candidate
     await backgroundJobWorker.runOnce();
 

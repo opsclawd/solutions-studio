@@ -51,6 +51,7 @@ import { mapStoryRecordToDomainStory } from './BuildStoryDependencyGraphUseCase.
 export interface StoryProjectionResult {
   readonly projectionId: string;
   readonly story: StoryRecord;
+  readonly projectionRecord?: ProjectionRecord;
   readonly content: string;
   readonly metadata: ProjectionMetadataDto;
   readonly repairHistory: readonly RepairAttemptRecord[];
@@ -66,6 +67,9 @@ export interface GenerateStoriesProjectionInput {
   readonly engineeringDecisionIds?: readonly string[];
   readonly autoRecordDiscoveries?: boolean;
   readonly scope?: InitiativeScope;
+  readonly persist?: boolean;
+  readonly additionalExistingStories?: readonly StoryRecord[];
+  readonly targetRequirementRevisionIds?: readonly (RequirementRevisionId | string)[];
 }
 
 export interface DeclaredStoryProvenance {
@@ -104,9 +108,33 @@ export class GenerateStoriesProjectionUseCase {
       throw new EmptyBaselineError();
     }
 
-    // 1. Load exact RequirementRevision records
+    // 1. Validate optional targetRequirementRevisionIds & load exact RequirementRevision records
+    const baselineReqSet = new Set<string>(baseline.requirementRevisions);
+    let scopedRequirementIds: readonly RequirementRevisionId[] = baseline.requirementRevisions;
+    if (input.targetRequirementRevisionIds !== undefined) {
+      if (input.targetRequirementRevisionIds.length === 0) {
+        throw new StoryProvenanceValidationError(
+          'targetRequirementRevisionIds must not be empty when provided',
+          baseline.id
+        );
+      }
+      const dedupedTargetIds: RequirementRevisionId[] = [];
+      const seenTarget = new Set<string>();
+      for (const rawId of input.targetRequirementRevisionIds) {
+        const revId = createRequirementRevisionId(rawId);
+        if (!baselineReqSet.has(revId)) {
+          throw new UnknownRequirementRevisionError(revId);
+        }
+        if (!seenTarget.has(revId)) {
+          seenTarget.add(revId);
+          dedupedTargetIds.push(revId);
+        }
+      }
+      scopedRequirementIds = dedupedTargetIds;
+    }
+
     const revisions: RequirementRevision[] = [];
-    for (const revId of baseline.requirementRevisions) {
+    for (const revId of scopedRequirementIds) {
       const rev = await this.repository.getRequirementRevision(revId, input.scope);
       if (!rev) {
         throw new UnknownRequirementRevisionError(revId);
@@ -153,8 +181,19 @@ export class GenerateStoriesProjectionUseCase {
       acceptedDecisions.push(...decisions);
     }
 
-    // Load existing baseline stories for dependency context
-    const existingStories = await this.repository.listStories(baseline.id, input.scope);
+    // Load existing baseline stories for dependency context (merged with any staged stories)
+    const persistedStories = await this.repository.listStories(baseline.id, input.scope);
+    const mergedStoriesMap = new Map<string, StoryRecord>();
+    for (const st of persistedStories) {
+      mergedStoriesMap.set(st.id, st);
+    }
+    for (const st of input.additionalExistingStories ?? []) {
+      if (!mergedStoriesMap.has(st.id)) {
+        mergedStoriesMap.set(st.id, st);
+      }
+    }
+    const existingStories = Array.from(mergedStoriesMap.values());
+
     const storyId = input.id ? createStoryId(input.id) : createStoryId(`STORY-${randomUUID()}`);
     const projectionId = input.id
       ? input.id.startsWith('PROJ-')
@@ -169,7 +208,8 @@ export class GenerateStoriesProjectionUseCase {
       policyConstraints,
       acceptedDecisions,
       input.prompt,
-      existingStories
+      existingStories,
+      input.targetRequirementRevisionIds ? scopedRequirementIds : undefined
     );
     const initialGeneration = await this.generationGateway.generate({ prompt });
     const initialCandidate = this.extractGherkinContent(initialGeneration.text);
@@ -181,7 +221,8 @@ export class GenerateStoriesProjectionUseCase {
       acceptedDecisions,
       input.options,
       existingStories,
-      storyId
+      storyId,
+      input.targetRequirementRevisionIds ? scopedRequirementIds : undefined
     );
 
     // 6. Discovery Extraction & Lineage Population
@@ -226,7 +267,7 @@ export class GenerateStoriesProjectionUseCase {
 
     const metadata: ProjectionMetadataDto = {
       baselineId: baseline.id,
-      requirementRevisionIds: [...baseline.requirementRevisions],
+      requirementRevisionIds: [...scopedRequirementIds],
       policyConstraintRevisionIds: baseline.policyConstraintRevisions
         ? [...baseline.policyConstraintRevisions]
         : undefined,
@@ -276,7 +317,7 @@ export class GenerateStoriesProjectionUseCase {
     const projectionRecord: ProjectionRecord = {
       id: projectionId,
       baselineId: baseline.id,
-      requirementRevisionIds: baseline.requirementRevisions,
+      requirementRevisionIds: [...scopedRequirementIds],
       policyConstraintRevisionIds: baseline.policyConstraintRevisions,
       engineeringDecisionIds:
         acceptedDecisions.length > 0 ? acceptedDecisions.map((d) => d.id) : undefined,
@@ -287,12 +328,15 @@ export class GenerateStoriesProjectionUseCase {
       scope: input.scope ?? baseline.scope
     };
 
-    await this.repository.saveStory(storyRecord);
-    await this.repository.saveProjectionRecord(projectionRecord);
+    if (input.persist !== false) {
+      await this.repository.saveStory(storyRecord);
+      await this.repository.saveProjectionRecord(projectionRecord);
+    }
 
     return {
       projectionId,
       story: storyRecord,
+      projectionRecord,
       content: story.gherkinText,
       metadata,
       repairHistory: repairResult.repairHistory,
@@ -307,7 +351,8 @@ export class GenerateStoriesProjectionUseCase {
     acceptedDecisions: readonly EngineeringDecision[],
     options?: GenerateArtifactOptions,
     existingStories?: readonly StoryRecord[],
-    targetStoryId?: string
+    targetStoryId?: string,
+    targetRequirementRevisionIds?: readonly RequirementRevisionId[]
   ): Promise<{
     content: string;
     parsedDocument: ParsedGherkinDocument;
@@ -325,7 +370,8 @@ export class GenerateStoriesProjectionUseCase {
       baseline,
       acceptedDecisions,
       existingStories,
-      targetStoryId
+      targetStoryId,
+      targetRequirementRevisionIds
     );
     if (
       initialValidation.isValid &&
@@ -356,7 +402,8 @@ export class GenerateStoriesProjectionUseCase {
         lastError,
         baseline,
         acceptedDecisions,
-        existingStories
+        existingStories,
+        targetRequirementRevisionIds
       );
 
       const repairGeneration = await this.generationGateway.generate({ prompt: repairPrompt });
@@ -367,7 +414,8 @@ export class GenerateStoriesProjectionUseCase {
         baseline,
         acceptedDecisions,
         existingStories,
-        targetStoryId
+        targetStoryId,
+        targetRequirementRevisionIds
       );
       if (validation.isValid && validation.parsedDocument && validation.declaredProvenance) {
         return {
@@ -400,7 +448,8 @@ export class GenerateStoriesProjectionUseCase {
     baseline: RequirementsBaseline,
     acceptedDecisions: readonly EngineeringDecision[],
     existingStories?: readonly StoryRecord[],
-    targetStoryId?: string
+    targetStoryId?: string,
+    targetRequirementRevisionIds?: readonly RequirementRevisionId[]
   ): Promise<StoryValidationCandidateResult> {
     const validationResult = await this.validatorGateway.validate(gherkinText);
     if (!validationResult.isValid || !validationResult.parsedDocument) {
@@ -426,16 +475,29 @@ export class GenerateStoriesProjectionUseCase {
       };
     }
 
-    // Verify story requirement revisions against baseline
-    const baselineReqSet = new Set<string>(baseline.requirementRevisions);
+    // Verify story requirement revisions against baseline (or scoped slice)
+    const allowedReqs = targetRequirementRevisionIds ?? baseline.requirementRevisions;
+    const allowedReqSet = new Set<string>(allowedReqs);
     const invalidReqs = parsedDoc.declaredRequirementRevisionIds.filter(
-      (id) => !baselineReqSet.has(id)
+      (id) => !allowedReqSet.has(id)
     );
     if (invalidReqs.length > 0) {
       return {
         isValid: false,
-        errorMessage: `Requirement revision(s) [${invalidReqs.join(', ')}] are not members of baseline '${baseline.id}'`
+        errorMessage: targetRequirementRevisionIds
+          ? `Requirement revision(s) [${invalidReqs.join(', ')}] are outside target slice requirements [${allowedReqs.join(', ')}]`
+          : `Requirement revision(s) [${invalidReqs.join(', ')}] are not members of baseline '${baseline.id}'`
       };
+    }
+    if (targetRequirementRevisionIds) {
+      const declaredSet = new Set<string>(parsedDoc.declaredRequirementRevisionIds);
+      const missingSliceReqs = allowedReqs.filter((id) => !declaredSet.has(id));
+      if (missingSliceReqs.length > 0) {
+        return {
+          isValid: false,
+          errorMessage: `Target slice requirement revision(s) [${missingSliceReqs.join(', ')}] are missing from '# @requirements'`
+        };
+      }
     }
 
     // Verify policy constraint revisions against baseline
@@ -453,6 +515,7 @@ export class GenerateStoriesProjectionUseCase {
     }
 
     // Verify scenario-level authority traceability
+    const scenarioReferencedReqs = new Set<string>();
     for (const scenario of parsedDoc.scenarios) {
       if (
         !scenario.declaredRequirementRevisionIds ||
@@ -465,13 +528,18 @@ export class GenerateStoriesProjectionUseCase {
       }
 
       const invalidScReqs = scenario.declaredRequirementRevisionIds.filter(
-        (id) => !baselineReqSet.has(id)
+        (id) => !allowedReqSet.has(id)
       );
       if (invalidScReqs.length > 0) {
         return {
           isValid: false,
-          errorMessage: `Scenario '${scenario.title}' references requirement revision(s) [${invalidScReqs.join(', ')}] not in baseline '${baseline.id}'`
+          errorMessage: targetRequirementRevisionIds
+            ? `Scenario '${scenario.title}' references requirement revision(s) [${invalidScReqs.join(', ')}] outside target slice [${allowedReqs.join(', ')}]`
+            : `Scenario '${scenario.title}' references requirement revision(s) [${invalidScReqs.join(', ')}] not in baseline '${baseline.id}'`
         };
+      }
+      for (const reqId of scenario.declaredRequirementRevisionIds) {
+        scenarioReferencedReqs.add(reqId);
       }
 
       if (scenario.declaredPolicyConstraintRevisionIds) {
@@ -484,6 +552,16 @@ export class GenerateStoriesProjectionUseCase {
             errorMessage: `Scenario '${scenario.title}' references policy constraint revision(s) [${invalidScPols.join(', ')}] not in baseline '${baseline.id}'`
           };
         }
+      }
+    }
+
+    if (targetRequirementRevisionIds) {
+      const uncoveredByScenarios = allowedReqs.filter((id) => !scenarioReferencedReqs.has(id));
+      if (uncoveredByScenarios.length > 0) {
+        return {
+          isValid: false,
+          errorMessage: `Target slice requirement revision(s) [${uncoveredByScenarios.join(', ')}] are not referenced by any scenario @requirements:<revId> tag`
+        };
       }
     }
 
@@ -649,13 +727,15 @@ export class GenerateStoriesProjectionUseCase {
     policyConstraints: readonly PolicyConstraintRevision[],
     acceptedDecisions: readonly EngineeringDecision[],
     customPrompt?: string,
-    existingStories?: readonly StoryRecord[]
+    existingStories?: readonly StoryRecord[],
+    targetRequirementRevisionIds?: readonly RequirementRevisionId[]
   ): string {
+    const scopedReqs = targetRequirementRevisionIds ?? baseline.requirementRevisions;
     const lines: string[] = [
       'You are generating an implementation User Story with Gherkin acceptance criteria based on an immutable verified requirements baseline.',
       '',
       `Baseline ID: ${baseline.id}`,
-      `Requirement Revisions: ${baseline.requirementRevisions.join(', ')}`,
+      `Requirement Revisions: ${scopedReqs.join(', ')}`,
       '',
       'Authoritative Requirements to Implement:'
     ];
@@ -697,7 +777,7 @@ export class GenerateStoriesProjectionUseCase {
       '',
       'Mandatory Rules & Provenance Contract:',
       `1. Declare exact baseline at the top: '# @baseline ${baseline.id}'`,
-      `2. Declare exact requirement revisions: '# @requirements ${baseline.requirementRevisions.join(', ')}'`,
+      `2. Declare exact requirement revisions: '# @requirements ${scopedReqs.join(', ')}'`,
       policyConstraints.length > 0
         ? `3. Declare exact policy constraints: '# @policy-constraints ${policyConstraints.map((p) => p.id).join(', ')}'`
         : '',
@@ -733,8 +813,10 @@ export class GenerateStoriesProjectionUseCase {
     errorMessage: string,
     baseline: RequirementsBaseline,
     acceptedDecisions: readonly EngineeringDecision[],
-    existingStories?: readonly StoryRecord[]
+    existingStories?: readonly StoryRecord[],
+    targetRequirementRevisionIds?: readonly RequirementRevisionId[]
   ): string {
+    const scopedReqs = targetRequirementRevisionIds ?? baseline.requirementRevisions;
     const existingStoryLines =
       existingStories && existingStories.length > 0
         ? `Allowed Dependency Story IDs: ${existingStories.map((s) => s.id).join(', ')}`
@@ -750,7 +832,7 @@ export class GenerateStoriesProjectionUseCase {
       '```',
       '',
       `Target Baseline ID: ${baseline.id}`,
-      `Allowed Requirement Revisions: ${baseline.requirementRevisions.join(', ')}`,
+      `Allowed Requirement Revisions: ${scopedReqs.join(', ')}`,
       baseline.policyConstraintRevisions && baseline.policyConstraintRevisions.length > 0
         ? `Allowed Policy Constraint Revisions: ${baseline.policyConstraintRevisions.join(', ')}`
         : '',
@@ -760,7 +842,7 @@ export class GenerateStoriesProjectionUseCase {
       existingStoryLines,
       '',
       'Repair Instructions:',
-      `1. Include '# @baseline ${baseline.id}' and '# @requirements ${baseline.requirementRevisions.join(', ')}'.`,
+      `1. Include '# @baseline ${baseline.id}' and '# @requirements ${scopedReqs.join(', ')}'.`,
       '2. Ensure EVERY Scenario has at least one step and declares at least one exact requirement revision tag (e.g. @requirements:REQ-xxx-Ry) present in the baseline.',
       '3. Ensure all declared references match the baseline.',
       '4. If declaring dependencies, only reference existing story IDs and do NOT introduce circular dependencies.',

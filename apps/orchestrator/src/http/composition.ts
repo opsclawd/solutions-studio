@@ -148,6 +148,9 @@ import {
   ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
   ApproveEpicConditionalArtifactPlanUseCase,
+  CompileEpicStorySetUseCase,
+  GetEpicStorySetUseCase,
+  ApproveEpicStorySetUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
   ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
@@ -501,6 +504,9 @@ export interface ComposedHttpServer {
   readonly getEpicConditionalArtifactPlanUseCase: GetEpicConditionalArtifactPlanUseCase;
   readonly applyArtifactApplicabilityOverrideUseCase: ApplyArtifactApplicabilityOverrideUseCase;
   readonly approveEpicConditionalArtifactPlanUseCase: ApproveEpicConditionalArtifactPlanUseCase;
+  readonly compileEpicStorySetUseCase: CompileEpicStorySetUseCase;
+  readonly getEpicStorySetUseCase: GetEpicStorySetUseCase;
+  readonly approveEpicStorySetUseCase: ApproveEpicStorySetUseCase;
   readonly architecturePolicyRepository: IArchitecturePolicyRepository;
   readonly listArchitecturePolicyProfilesUseCase: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase: ListArchitecturePoliciesUseCase;
@@ -1170,6 +1176,25 @@ export function composeOrchestratorHttpServer(
     repository,
     authorizer
   );
+  const compileEpicStorySetUseCase = new CompileEpicStorySetUseCase(
+    epicCompilationRepository,
+    repository,
+    generateStoriesProjectionUseCase,
+    generationGateway,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const getEpicStorySetUseCase = new GetEpicStorySetUseCase(
+    epicCompilationRepository,
+    repository,
+    architecturePolicyRepository
+  );
+  const approveEpicStorySetUseCase = new ApproveEpicStorySetUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
   const epicCompilationPipeline = new EpicCompilationStagePipeline({
     epicCompilationRepo: epicCompilationRepository,
     requirementsRepo: repository,
@@ -1179,6 +1204,7 @@ export function composeOrchestratorHttpServer(
     compileEpicArchitectureFoundationUseCase,
     compileEpicSharedSolutionDesignUseCase,
     compileEpicConditionalArtifactsUseCase,
+    compileEpicStorySetUseCase,
     generateEpicDesignBriefUseCase,
     reconcileEpicDesignUseCase,
     getAuthorityBundleUseCase,
@@ -1835,6 +1861,9 @@ export function composeOrchestratorHttpServer(
       getEpicConditionalArtifactPlanUseCase,
       applyArtifactApplicabilityOverrideUseCase,
       approveEpicConditionalArtifactPlanUseCase,
+      compileEpicStorySetUseCase,
+      getEpicStorySetUseCase,
+      approveEpicStorySetUseCase,
       listArchitecturePolicyProfilesUseCase,
       listArchitecturePoliciesUseCase,
       getArchitecturePolicyUseCase,
@@ -1991,6 +2020,9 @@ export function composeOrchestratorHttpServer(
     getEpicConditionalArtifactPlanUseCase,
     applyArtifactApplicabilityOverrideUseCase,
     approveEpicConditionalArtifactPlanUseCase,
+    compileEpicStorySetUseCase,
+    getEpicStorySetUseCase,
+    approveEpicStorySetUseCase,
     architecturePolicyRepository,
     listArchitecturePolicyProfilesUseCase,
     listArchitecturePoliciesUseCase,
