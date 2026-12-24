@@ -6,7 +6,10 @@ import {
   createProduct,
   createInitiative
 } from '@solutions-studio/domain';
-import type { IAuthenticator } from '../../src/application/ports/identity/index.js';
+import {
+  AuthenticationError,
+  type IAuthenticator
+} from '../../src/application/ports/identity/index.js';
 import { composeOrchestratorHttpServerAsync } from '../../src/http/composition.js';
 import { DeterministicFallbackGateway } from '../../src/infrastructure/generation/DeterministicFallbackGateway.js';
 import { InMemoryObjectStore } from '../../src/infrastructure/persistence/object-store/InMemoryObjectStore.js';
@@ -38,7 +41,7 @@ describe('GET /api/products/:productId/workflow-status integration', () => {
             capabilities: ['product:manage', 'baseline:create']
           });
         }
-        throw new Error('Unauthorized');
+        throw new AuthenticationError('Unauthorized');
       }
     };
 

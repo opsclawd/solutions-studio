@@ -7,6 +7,7 @@ import {
   createCandidateFinding,
   createFindingId,
   createInitiativeId,
+  createInstant,
   createJobAttemptId,
   createProductId,
   createRequirementId,
@@ -19,8 +20,8 @@ import { RestoreService } from '../../../infrastructure/persistence/backup/Resto
 import { PostgresBackgroundJobRepository } from '../../../infrastructure/persistence/postgres/PostgresBackgroundJobRepository.js';
 import {
   AGENT_TOKEN,
-  ARCHITECT_TOKEN,
   bootScenarioServer,
+  compileAndApproveEpicStages,
   createAndApproveArchitecturePolicy,
   createProductAndInitiative,
   EXPORTER_TOKEN,
@@ -28,6 +29,7 @@ import {
   productHeaders,
   REVIEWER_TOKEN,
   runBackgroundJobsUntilIdle,
+  seedApprovedBaseline,
   VIEWER_TOKEN
 } from './harnessHelpers.js';
 import type { CoreNoDesignOutcome, FounderMvpExitGateAdapter } from './types.js';
@@ -135,21 +137,23 @@ export async function runCoreNoDesignScenario(
       expectedStatus: 201
     });
 
-    await injectJson(app, {
-      method: 'POST',
-      url: `/api/products/${prodA.productId}/sources`,
-      headers: productHeaders(prodA.productId),
-      payload: {
-        initiativeId: prodA.initiativeId,
-        title: 'Founder Wish List',
-        category: 'feature-intent',
-        content:
-          '# Wish List\n1. Scoped product isolation.\n2. Human-in-the-loop approval gates.\n3. Idempotent GitHub backlog export.'
-      },
-      expectedStatus: 201
-    });
+    const wishListRes = await injectJson<{ source: { id: string }; revision: { id: string } }>(
+      app,
+      {
+        method: 'POST',
+        url: `/api/products/${prodA.productId}/sources`,
+        headers: productHeaders(prodA.productId),
+        payload: {
+          title: 'Founder Wish List',
+          category: 'feature-intent',
+          content:
+            '# Wish List\n1. Scoped product isolation.\n2. Human-in-the-loop approval gates.\n3. Idempotent GitHub backlog export.'
+        },
+        expectedStatus: 201
+      }
+    );
 
-    const repoRegRes = await injectJson<{ id: string }>(app, {
+    const repoRegRes = await injectJson<{ repository: { id: string } }>(app, {
       method: 'POST',
       url: `/api/products/${prodA.productId}/repositories`,
       headers: productHeaders(prodA.productId),
@@ -160,7 +164,7 @@ export async function runCoreNoDesignScenario(
       },
       expectedStatus: 201
     });
-    const repositoryId = repoRegRes.body.id;
+    const repositoryId = repoRegRes.body.repository.id;
 
     await injectJson(app, {
       method: 'PUT',
@@ -186,7 +190,9 @@ export async function runCoreNoDesignScenario(
       headers: productHeaders(prodA.productId),
       payload: {
         initiativeId: prodA.initiativeId,
-        title: 'Core MVP Discovery'
+        title: 'Core MVP Discovery',
+        featureIntent:
+          'Compile scoped core MVP requirements with founder decision authority and idempotent GitHub export.'
       },
       expectedStatus: 201
     });
@@ -199,7 +205,7 @@ export async function runCoreNoDesignScenario(
       payload: {
         sourceIds: [bizPlanRes.body.source.id]
       },
-      expectedStatus: [200, 202]
+      expectedStatus: [200, 201, 202]
     });
     await runBackgroundJobsUntilIdle(composed);
 
@@ -254,10 +260,32 @@ export async function runCoreNoDesignScenario(
       method: 'POST',
       url: `/api/products/${prodA.productId}/feature-inventory/extract`,
       headers: productHeaders(prodA.productId),
-      payload: { initiativeId: prodA.initiativeId },
+      payload: { sourceIds: [wishListRes.body.source.id] },
       expectedStatus: [200, 201, 202]
     });
     await runBackgroundJobsUntilIdle(composed);
+
+    const inventoryRes = await injectJson<{
+      features: Array<{
+        item: { id: string; version: number; lifecycleState: string };
+      }>;
+    }>(app, {
+      method: 'GET',
+      url: `/api/products/${prodA.productId}/feature-inventory`,
+      headers: productHeaders(prodA.productId),
+      expectedStatus: 200
+    });
+    for (const entry of inventoryRes.body.features) {
+      if (entry.item.lifecycleState === 'proposed') {
+        await injectJson(app, {
+          method: 'POST',
+          url: `/api/products/${prodA.productId}/feature-inventory/${entry.item.id}/lifecycle`,
+          headers: productHeaders(prodA.productId, REVIEWER_TOKEN),
+          payload: { expectedVersion: entry.item.version, action: 'accept' },
+          expectedStatus: 200
+        });
+      }
+    }
 
     await injectJson(app, {
       method: 'POST',
@@ -306,6 +334,12 @@ export async function runCoreNoDesignScenario(
 
     // 5. Compile no-design epic & test planted blocker + remediation
     log?.('[Scenario A] Compiling no-design epic & testing planted blocker rejection...');
+    const approvedBaselineId = await seedApprovedBaseline(
+      composed,
+      prodA.productId,
+      prodA.initiativeId,
+      'CORE'
+    );
     const startEpicRes = await injectJson<{
       candidate: { id: string; version: number };
       job: { id: string };
@@ -314,6 +348,7 @@ export async function runCoreNoDesignScenario(
       url: `/api/products/${prodA.productId}/initiatives/${prodA.initiativeId}/epic-compilation/start`,
       headers: productHeaders(prodA.productId),
       payload: {
+        approvedBaselineId,
         designBranchMode: 'no-design'
       },
       expectedStatus: 201
@@ -331,6 +366,18 @@ export async function runCoreNoDesignScenario(
       throw new Error(`Expected background job '${jobId}' to exist`);
     }
     const attemptId = createJobAttemptId('attempt-interrupted-1');
+    const claimNow = nowInstant();
+    const claimLease = createInstant(new Date(Date.parse(claimNow) + 60_000).toISOString());
+    const claimed = await bgJobRepo.claimNextQueuedJob({
+      workerId: 'simulated-worker-1',
+      attemptId,
+      now: claimNow,
+      leaseExpiresAt: claimLease,
+      allowedKinds: ['epic-compilation']
+    });
+    if (!claimed || claimed.id !== interruptedJob.id) {
+      throw new Error(`Expected to claim background job '${jobId}' for interruption test`);
+    }
     await bgJobRepo.failOrRetryJob({
       jobId: interruptedJob.id,
       productId: prodAId,
@@ -349,13 +396,15 @@ export async function runCoreNoDesignScenario(
       method: 'POST',
       url: `/api/products/${prodA.productId}/initiatives/${prodA.initiativeId}/epic-compilation/candidates/${candidateId}/retry`,
       headers: productHeaders(prodA.productId),
-      payload: {},
+      payload: { rationale: '[SYNTHETIC FIXTURE] Recover interrupted epic compilation job' },
       expectedStatus: 200
     });
     await runBackgroundJobsUntilIdle(composed);
     const recoveredJob = await bgJobRepo.getJob(createBackgroundJobId(jobId), prodAId);
     const interruptedJobRecovered =
       retryRes.statusCode === 200 && recoveredJob?.status === 'succeeded';
+
+    await compileAndApproveEpicStages(app, prodA.productId, prodA.initiativeId, candidateId);
 
     // Plant a blocking finding on the baseline/candidate to prove fail-closed rejection
     const plantedReqRevId = createRequirementRevisionId('req-rev-planted-1');
@@ -384,71 +433,6 @@ export async function runCoreNoDesignScenario(
         scope: scopeA
       })
     );
-
-    // Approve required sub-artifacts if waiting
-    const detailBeforeApproval = await injectJson<{
-      candidate: {
-        id: string;
-        version: number;
-        behavioralSpecRevisionId?: string;
-        architectureFoundationRevisionId?: string;
-        sharedSolutionDesignRevisionId?: string;
-        conditionalArtifactPlanRevisionId?: string;
-        storySetRevisionId?: string;
-      };
-    }>(app, {
-      method: 'GET',
-      url: `/api/products/${prodA.productId}/initiatives/${prodA.initiativeId}/epic-compilation/candidates/${candidateId}`,
-      headers: productHeaders(prodA.productId),
-      expectedStatus: 200
-    });
-
-    const c = detailBeforeApproval.body.candidate;
-    if (c.behavioralSpecRevisionId) {
-      await injectJson(app, {
-        method: 'POST',
-        url: `/api/products/${prodA.productId}/initiatives/${prodA.initiativeId}/epic-compilation/candidates/${candidateId}/behavioral-spec/revisions/${c.behavioralSpecRevisionId}/approve`,
-        headers: productHeaders(prodA.productId, REVIEWER_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve behavioral spec' },
-        expectedStatus: 200
-      });
-    }
-    if (c.architectureFoundationRevisionId) {
-      await injectJson(app, {
-        method: 'POST',
-        url: `/api/products/${prodA.productId}/initiatives/${prodA.initiativeId}/epic-compilation/candidates/${candidateId}/architecture-foundation/revisions/${c.architectureFoundationRevisionId}/approve`,
-        headers: productHeaders(prodA.productId, ARCHITECT_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve architecture foundation' },
-        expectedStatus: 200
-      });
-    }
-    if (c.sharedSolutionDesignRevisionId) {
-      await injectJson(app, {
-        method: 'POST',
-        url: `/api/products/${prodA.productId}/initiatives/${prodA.initiativeId}/epic-compilation/candidates/${candidateId}/shared-solution-design/revisions/${c.sharedSolutionDesignRevisionId}/approve`,
-        headers: productHeaders(prodA.productId, ARCHITECT_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve shared solution design' },
-        expectedStatus: 200
-      });
-    }
-    if (c.conditionalArtifactPlanRevisionId) {
-      await injectJson(app, {
-        method: 'POST',
-        url: `/api/products/${prodA.productId}/initiatives/${prodA.initiativeId}/epic-compilation/candidates/${candidateId}/conditional-artifacts/revisions/${c.conditionalArtifactPlanRevisionId}/approve`,
-        headers: productHeaders(prodA.productId, ARCHITECT_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve conditional artifacts' },
-        expectedStatus: 200
-      });
-    }
-    if (c.storySetRevisionId) {
-      await injectJson(app, {
-        method: 'POST',
-        url: `/api/products/${prodA.productId}/initiatives/${prodA.initiativeId}/epic-compilation/candidates/${candidateId}/story-set/revisions/${c.storySetRevisionId}/approve`,
-        headers: productHeaders(prodA.productId, REVIEWER_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve story set' },
-        expectedStatus: 200
-      });
-    }
 
     // Run independent review with escalation / blocker check
     const reviewRun = await injectJson<{
@@ -507,20 +491,16 @@ export async function runCoreNoDesignScenario(
       plantedBlockerAttempt.statusCode === 409 || plantedBlockerAttempt.statusCode === 422;
 
     // Resolve the planted finding so remediation completes
-    await composed.repository.saveCandidateFinding(
-      createCandidateFinding({
-        id: createFindingId('finding-planted-blocker'),
-        type: 'contradiction',
-        affectedRequirementRevisions: [plantedReqRevId],
-        discoveredBy: 'heuristic',
+    await injectJson(app, {
+      method: 'POST',
+      url: '/api/findings/finding-planted-blocker/disposition',
+      headers: productHeaders(prodA.productId, REVIEWER_TOKEN, prodA.initiativeId),
+      payload: {
         disposition: 'RESOLVED',
-        rationale: '[SYNTHETIC FIXTURE] Remediated planted blocker',
-        actorId: createActorId('lead-reviewer'),
-        severity: 'blocker',
-        impact: 'Planted semantic blocker for cumulative exit gate',
-        scope: scopeA
-      })
-    );
+        rationale: '[SYNTHETIC FIXTURE] Remediated planted blocker'
+      },
+      expectedStatus: 200
+    });
 
     // Re-run independent review & compile acceptance contract cleanly after remediation
     const remediatedReview = await injectJson<{
@@ -633,7 +613,7 @@ export async function runCoreNoDesignScenario(
       payload: {
         expectedCandidateDigest: exportPreview.body.candidateDigest,
         expectedDisclosurePreviewDigest: exportPreview.body.disclosurePreviewDigest,
-        operationMode: 'create-only',
+        operationMode: 'initial-or-resume',
         expectedConflictPreviewDigest: exportPreview.body.conflictPreviewDigest,
         acknowledgeExternalConflicts: true
       },
@@ -670,15 +650,26 @@ export async function runCoreNoDesignScenario(
 
     // 8. Retry export without duplicates (idempotency)
     log?.('[Scenario A] Verifying idempotent export retry & staleness detection...');
+    const retryPreview = await injectJson<{
+      candidateDigest: string;
+      disclosurePreviewDigest: string;
+      conflictPreviewDigest: string;
+    }>(app, {
+      method: 'POST',
+      url: `/api/products/${prodA.productId}/initiatives/${prodA.initiativeId}/epic-compilation/candidates/${candidateId}/export/preview`,
+      headers: productHeaders(prodA.productId, EXPORTER_TOKEN),
+      payload: {},
+      expectedStatus: 200
+    });
     await injectJson(app, {
       method: 'POST',
       url: `/api/products/${prodA.productId}/initiatives/${prodA.initiativeId}/epic-compilation/candidates/${candidateId}/export/execute`,
       headers: productHeaders(prodA.productId, EXPORTER_TOKEN),
       payload: {
-        expectedCandidateDigest: exportPreview.body.candidateDigest,
-        expectedDisclosurePreviewDigest: exportPreview.body.disclosurePreviewDigest,
-        operationMode: 'create-only',
-        expectedConflictPreviewDigest: exportPreview.body.conflictPreviewDigest,
+        expectedCandidateDigest: retryPreview.body.candidateDigest,
+        expectedDisclosurePreviewDigest: retryPreview.body.disclosurePreviewDigest,
+        operationMode: 'initial-or-resume',
+        expectedConflictPreviewDigest: retryPreview.body.conflictPreviewDigest,
         acknowledgeExternalConflicts: true
       },
       expectedStatus: 200
@@ -700,16 +691,35 @@ export async function runCoreNoDesignScenario(
       expectedStatus: 201
     });
 
-    const stalenessRes = await injectJson<{ isStale?: boolean; status?: string }>(app, {
+    const stalenessRes = await injectJson<{
+      staleCount?: number;
+      impactedCount?: number;
+      isStale?: boolean;
+      status?: string;
+    }>(app, {
       method: 'GET',
       url: `/api/products/${prodA.productId}/initiatives/${prodA.initiativeId}/epic-compilation/candidates/${candidateId}/export/staleness`,
       headers: productHeaders(prodA.productId, EXPORTER_TOKEN),
       expectedStatus: 200
     });
+    const stalePreviewRes = await injectJson<{
+      isReadyToExport?: boolean;
+      blockers?: Array<{ code?: string }>;
+    }>(app, {
+      method: 'POST',
+      url: `/api/products/${prodA.productId}/initiatives/${prodA.initiativeId}/epic-compilation/candidates/${candidateId}/export/preview`,
+      headers: productHeaders(prodA.productId, EXPORTER_TOKEN),
+      payload: {},
+      expectedStatus: 200
+    });
     const stalenessDetectedAfterInputMutation =
+      (stalenessRes.body.staleCount ?? 0) > 0 ||
+      (stalenessRes.body.impactedCount ?? 0) > 0 ||
       Boolean(stalenessRes.body.isStale) ||
       stalenessRes.body.status === 'STALE' ||
-      stalenessRes.body.status === 'IMPACTED';
+      stalenessRes.body.status === 'IMPACTED' ||
+      (stalePreviewRes.body.isReadyToExport === false &&
+        (stalePreviewRes.body.blockers?.length ?? 0) > 0);
 
     const unconfirmedStaleExportRes = await injectJson(app, {
       method: 'POST',
@@ -718,7 +728,7 @@ export async function runCoreNoDesignScenario(
       payload: {
         expectedCandidateDigest: exportPreview.body.candidateDigest,
         expectedDisclosurePreviewDigest: exportPreview.body.disclosurePreviewDigest,
-        operationMode: 'create-only',
+        operationMode: 'initial-or-resume',
         expectedConflictPreviewDigest: exportPreview.body.conflictPreviewDigest,
         acknowledgeExternalConflicts: true
       },
@@ -751,7 +761,7 @@ export async function runCoreNoDesignScenario(
       payload: {
         expectedCandidateDigest: exportPreview.body.candidateDigest,
         expectedDisclosurePreviewDigest: exportPreview.body.disclosurePreviewDigest,
-        operationMode: 'create-only'
+        operationMode: 'initial-or-resume'
       },
       expectedStatus: 403
     });

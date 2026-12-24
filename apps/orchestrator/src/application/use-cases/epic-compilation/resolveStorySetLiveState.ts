@@ -3,6 +3,7 @@ import {
   createInitiativeScope,
   evaluateEpicStorySetReadiness,
   evaluateEpicStorySetStaleness,
+  getTargetArchitectureMode,
   now as nowInstant,
   resolveEffectiveArchitecturePolicy,
   type ArchitecturePolicyException,
@@ -95,7 +96,7 @@ export async function resolveStorySetLiveState(params: {
         productId: candidate.productId,
         initiativeId: candidate.initiativeId,
         target: {
-          mode: manifest.target.mode === 'registered-execution' ? 'brownfield' : 'greenfield',
+          mode: getTargetArchitectureMode(manifest.target),
           ...(manifest.target.mode === 'registered-execution'
             ? { repositoryId: manifest.target.repositoryId }
             : {})

@@ -13,8 +13,9 @@ export function createFounderMvpExitGateAdapter(): FounderMvpExitGateAdapter {
   return {
     createAuthenticator: () => new TestAuthenticator({ allowAnonymousFallback: false }),
     createGenerationGateway: () => new DeterministicFallbackGateway(),
-    createVisualInspectionGateway: () =>
-      new FixtureVisualInspectionGateway({
+    createVisualInspectionGateway: () => {
+      const fallback = new DeterministicFallbackGateway();
+      const visual = new FixtureVisualInspectionGateway({
         observationsByPath: {
           'assets/dashboard.png': {
             screenId: 'dashboard-home',
@@ -23,10 +24,16 @@ export function createFounderMvpExitGateAdapter(): FounderMvpExitGateAdapter {
               'Primary KPI summary cards with status badges',
               'Responsive action toolbar'
             ],
-            potentialIssues: ['Verify mobile breakpoint stacking below 640px for KPI cards']
+            potentialIssues: []
           }
         }
-      }),
+      });
+      return {
+        capabilities: visual.capabilities,
+        generate: (req) => fallback.generate(req),
+        inspectVisuals: (req) => visual.inspectVisuals(req)
+      };
+    },
     createRepositoryReader: (initialRepos?: readonly FounderMvpFakeRepoConfig[]) =>
       new FakeRepositoryReader(initialRepos),
     createBacklogGateway: () => new FakeBacklogExportGateway('github-issues'),

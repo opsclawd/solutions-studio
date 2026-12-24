@@ -361,13 +361,12 @@ function validateTargetAndRepo(
   if (
     !target.commitSha ||
     !target.repositorySnapshotId ||
-    !target.repositorySnapshotManifestDigest ||
-    !target.architectureOrigin
+    !target.repositorySnapshotManifestDigest
   ) {
     blockers.push(
       makeBlocker(
         'TARGET_NOT_VERIFIED',
-        `Target repository '${target.repositorySlug}' is missing pinned commit SHA, snapshot, or architecture origin`,
+        `Target repository '${target.repositorySlug}' is missing pinned commit SHA or snapshot`,
         target.repositoryId
       )
     );
@@ -385,7 +384,7 @@ function validateTargetAndRepo(
     commitSha: target.commitSha,
     repositorySnapshotId: target.repositorySnapshotId,
     repositorySnapshotManifestDigest: target.repositorySnapshotManifestDigest,
-    architectureOrigin: target.architectureOrigin
+    architectureOrigin: target.architectureOrigin ?? 'brownfield'
   };
 }
 

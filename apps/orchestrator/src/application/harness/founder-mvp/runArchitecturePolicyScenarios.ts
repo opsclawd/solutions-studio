@@ -2,15 +2,16 @@ import type { FastifyInstance } from 'fastify';
 import { now as nowInstant } from '@solutions-studio/domain';
 import {
   AGENT_TOKEN,
-  ARCHITECT_TOKEN,
   bootScenarioServer,
+  compileAndApproveEpicStages,
   createAndApproveArchitecturePolicy,
   createProductAndInitiative,
   EXPORTER_TOKEN,
   injectJson,
   productHeaders,
   REVIEWER_TOKEN,
-  runBackgroundJobsUntilIdle
+  runBackgroundJobsUntilIdle,
+  seedApprovedBaseline
 } from './harnessHelpers.js';
 import type { ArchitecturePolicyOutcome, FounderMvpExitGateAdapter } from './types.js';
 
@@ -18,71 +19,11 @@ async function approveAndVerifyCandidateReadiness(
   app: FastifyInstance,
   productId: string,
   initiativeId: string,
-  candidateId: string
+  candidateId: string,
+  options?: { readonly planningOnly?: boolean }
 ): Promise<boolean> {
-  const detail = await injectJson<{
-    candidate: {
-      id: string;
-      behavioralSpecRevisionId?: string;
-      architectureFoundationRevisionId?: string;
-      sharedSolutionDesignRevisionId?: string;
-      conditionalArtifactPlanRevisionId?: string;
-      storySetRevisionId?: string;
-    };
-  }>(app, {
-    method: 'GET',
-    url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}`,
-    headers: productHeaders(productId),
-    expectedStatus: 200
-  });
-
-  const c = detail.body.candidate;
-  if (!c.storySetRevisionId) {
-    return false;
-  }
-
-  if (c.behavioralSpecRevisionId) {
-    await injectJson(app, {
-      method: 'POST',
-      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/behavioral-spec/revisions/${c.behavioralSpecRevisionId}/approve`,
-      headers: productHeaders(productId, REVIEWER_TOKEN),
-      payload: { rationale: '[SYNTHETIC FIXTURE] Approve behavioral spec' },
-      expectedStatus: 200
-    });
-  }
-  if (c.architectureFoundationRevisionId) {
-    await injectJson(app, {
-      method: 'POST',
-      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/architecture-foundation/revisions/${c.architectureFoundationRevisionId}/approve`,
-      headers: productHeaders(productId, ARCHITECT_TOKEN),
-      payload: { rationale: '[SYNTHETIC FIXTURE] Approve architecture foundation' },
-      expectedStatus: 200
-    });
-  }
-  if (c.sharedSolutionDesignRevisionId) {
-    await injectJson(app, {
-      method: 'POST',
-      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/shared-solution-design/revisions/${c.sharedSolutionDesignRevisionId}/approve`,
-      headers: productHeaders(productId, ARCHITECT_TOKEN),
-      payload: { rationale: '[SYNTHETIC FIXTURE] Approve shared solution design' },
-      expectedStatus: 200
-    });
-  }
-  if (c.conditionalArtifactPlanRevisionId) {
-    await injectJson(app, {
-      method: 'POST',
-      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/conditional-artifacts/revisions/${c.conditionalArtifactPlanRevisionId}/approve`,
-      headers: productHeaders(productId, ARCHITECT_TOKEN),
-      payload: { rationale: '[SYNTHETIC FIXTURE] Approve conditional artifacts' },
-      expectedStatus: 200
-    });
-  }
-  await injectJson(app, {
-    method: 'POST',
-    url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/story-set/revisions/${c.storySetRevisionId}/approve`,
-    headers: productHeaders(productId, REVIEWER_TOKEN),
-    payload: { rationale: '[SYNTHETIC FIXTURE] Approve story set' },
-    expectedStatus: 200
+  await compileAndApproveEpicStages(app, productId, initiativeId, candidateId, {
+    runIndependentReviewBeforeStorySetApprove: true
   });
 
   const contractRes = await injectJson<{
@@ -96,6 +37,10 @@ async function approveAndVerifyCandidateReadiness(
     payload: {},
     expectedStatus: 200
   });
+
+  if (options?.planningOnly) {
+    return contractRes.statusCode === 200;
+  }
 
   const approveRes = await injectJson(app, {
     method: 'POST',
@@ -200,6 +145,9 @@ export async function runArchitecturePolicyScenarios(
         commitSha: COMMIT_1,
         files: {
           'package.json': JSON.stringify({ name: 'greenfield-svc', version: '0.1.0' }),
+          'pnpm-lock.yaml': 'lockfileVersion: "9.0"\n',
+          'eslint.config.mjs': 'export default [];\n',
+          'dependency-cruiser.cjs': 'module.exports = { forbidden: [] };\n',
           '.dependency-cruiser.cjs': 'module.exports = { forbidden: [] };\n',
           '.ai-orchestrator.json': JSON.stringify({
             commands: { build: 'pnpm build', test: 'pnpm test' }
@@ -242,13 +190,15 @@ export async function runArchitecturePolicyScenarios(
     });
     greenfieldPolicyId = gfPolicy.policyId;
 
+    const gfBaselineId = await seedApprovedBaseline(composed, productId, initiativeId, 'GF');
     const startGf = await injectJson<{ candidate: { id: string } }>(app, {
       method: 'POST',
       url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/start`,
       headers: productHeaders(productId),
       payload: {
+        approvedBaselineId: gfBaselineId,
         targetMode: 'greenfield-planning-only',
-        prospectiveRepositorySlug: 'acme/greenfield-svc',
+        prospectiveRepositorySlug: 'greenfield-svc',
         pauseForBootstrapEvidence: true,
         designBranchMode: 'no-design'
       },
@@ -257,27 +207,25 @@ export async function runArchitecturePolicyScenarios(
     const candidateId = startGf.body.candidate.id;
     await runBackgroundJobsUntilIdle(composed);
 
-    // Download planning-only bootstrap bundle
-    const bootstrapDownload = await app.inject({
-      method: 'GET',
-      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/handoff-package/planning-only/download`,
-      headers: productHeaders(productId, EXPORTER_TOKEN)
-    });
-    greenfieldPlanningOnlyBootstrapDownloaded =
-      bootstrapDownload.statusCode === 200 && bootstrapDownload.body.includes('PLANNING-ONLY');
-
     // Verify unseeded export is rejected fail-closed
-    const unseededExportRes = await injectJson(app, {
+    const unseededExportRes = await injectJson<{
+      isReadyToExport?: boolean;
+      blockers?: Array<{ code: string }>;
+    }>(app, {
       method: 'POST',
       url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/export/preview`,
       headers: productHeaders(productId, EXPORTER_TOKEN),
       payload: {},
-      expectedStatus: [400, 409, 422]
+      expectedStatus: [200, 400, 409, 422]
     });
-    unseededExportBlocked = unseededExportRes.statusCode >= 400;
+    unseededExportBlocked =
+      unseededExportRes.statusCode >= 400 ||
+      (unseededExportRes.body.isReadyToExport === false &&
+        (unseededExportRes.body.blockers?.some((b) => b.code === 'UNSEEDED_GREENFIELD_TARGET') ??
+          false));
 
     // Register & snapshot simulated seeded repo
-    const repoReg = await injectJson<{ id: string }>(app, {
+    const repoReg = await injectJson<{ repository: { id: string } }>(app, {
       method: 'POST',
       url: `/api/products/${productId}/repositories`,
       headers: productHeaders(productId),
@@ -288,7 +236,7 @@ export async function runArchitecturePolicyScenarios(
       },
       expectedStatus: 201
     });
-    const repositoryId = repoReg.body.id;
+    const repositoryId = repoReg.body.repository.id;
 
     await injectJson(app, {
       method: 'POST',
@@ -344,73 +292,21 @@ export async function runArchitecturePolicyScenarios(
       method: 'POST',
       url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/refresh-resume`,
       headers: productHeaders(productId, REVIEWER_TOKEN),
-      payload: {},
+      payload: {
+        repositoryId,
+        transitionGreenfieldToRegistered: true,
+        rationale:
+          '[SYNTHETIC FIXTURE] Transition greenfield candidate to registered execution after seed verification'
+      },
       expectedStatus: 200
     });
     await runBackgroundJobsUntilIdle(composed);
     fixtureSeedAcceptedAndResumed = true;
 
     // Approve sub-artifacts, compile acceptance contract, approve candidate
-    const detail = await injectJson<{
-      candidate: {
-        behavioralSpecRevisionId?: string;
-        architectureFoundationRevisionId?: string;
-        sharedSolutionDesignRevisionId?: string;
-        conditionalArtifactPlanRevisionId?: string;
-        storySetRevisionId?: string;
-      };
-    }>(app, {
-      method: 'GET',
-      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}`,
-      headers: productHeaders(productId),
-      expectedStatus: 200
+    await compileAndApproveEpicStages(app, productId, initiativeId, candidateId, {
+      runIndependentReviewBeforeStorySetApprove: true
     });
-    const c = detail.body.candidate;
-    if (c.behavioralSpecRevisionId) {
-      await injectJson(app, {
-        method: 'POST',
-        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/behavioral-spec/revisions/${c.behavioralSpecRevisionId}/approve`,
-        headers: productHeaders(productId, REVIEWER_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve behavioral spec' },
-        expectedStatus: 200
-      });
-    }
-    if (c.architectureFoundationRevisionId) {
-      await injectJson(app, {
-        method: 'POST',
-        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/architecture-foundation/revisions/${c.architectureFoundationRevisionId}/approve`,
-        headers: productHeaders(productId, ARCHITECT_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve architecture foundation' },
-        expectedStatus: 200
-      });
-    }
-    if (c.sharedSolutionDesignRevisionId) {
-      await injectJson(app, {
-        method: 'POST',
-        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/shared-solution-design/revisions/${c.sharedSolutionDesignRevisionId}/approve`,
-        headers: productHeaders(productId, ARCHITECT_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve shared solution design' },
-        expectedStatus: 200
-      });
-    }
-    if (c.conditionalArtifactPlanRevisionId) {
-      await injectJson(app, {
-        method: 'POST',
-        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/conditional-artifacts/revisions/${c.conditionalArtifactPlanRevisionId}/approve`,
-        headers: productHeaders(productId, ARCHITECT_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve conditional artifacts' },
-        expectedStatus: 200
-      });
-    }
-    if (c.storySetRevisionId) {
-      await injectJson(app, {
-        method: 'POST',
-        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/story-set/revisions/${c.storySetRevisionId}/approve`,
-        headers: productHeaders(productId, REVIEWER_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve story set' },
-        expectedStatus: 200
-      });
-    }
 
     const contractRes = await injectJson<{
       candidate: { version: number };
@@ -471,7 +367,7 @@ export async function runArchitecturePolicyScenarios(
       payload: {
         expectedCandidateDigest: exportPreview.body.candidateDigest,
         expectedDisclosurePreviewDigest: exportPreview.body.disclosurePreviewDigest,
-        operationMode: 'create-only',
+        operationMode: 'initial-or-resume',
         expectedConflictPreviewDigest: exportPreview.body.conflictPreviewDigest,
         acknowledgeExternalConflicts: true
       },
@@ -566,8 +462,10 @@ export async function runArchitecturePolicyScenarios(
         overrides: [
           {
             ruleKey: 'domain-purity',
-            overrideKind: 'relax',
-            summary: 'Agent attempted exception override'
+            overrideKind: 'relax-rule',
+            statement: 'Agent attempted exception override',
+            rationale: 'Exit gate negative test rationale',
+            materiality: 'material'
           }
         ],
         applicabilityNotes: 'Exit gate negative test',
@@ -600,11 +498,18 @@ export async function runArchitecturePolicyScenarios(
       name: 'Lightweight Layered Policy',
       profileKind: 'lightweight-layered'
     });
+    const lwBaselineId = await seedApprovedBaseline(composed, productId, initiativeId, 'LW');
     const startLw = await injectJson<{ candidate: { id: string } }>(app, {
       method: 'POST',
       url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/start`,
       headers: productHeaders(productId),
-      payload: { designBranchMode: 'no-design' },
+      payload: {
+        approvedBaselineId: lwBaselineId,
+        targetMode: 'greenfield-planning-only',
+        prospectiveRepositorySlug: 'lightweight-util',
+        pauseForBootstrapEvidence: false,
+        designBranchMode: 'no-design'
+      },
       expectedStatus: 201
     });
     await runBackgroundJobsUntilIdle(composed);
@@ -612,8 +517,18 @@ export async function runArchitecturePolicyScenarios(
       app,
       productId,
       initiativeId,
-      startLw.body.candidate.id
+      startLw.body.candidate.id,
+      { planningOnly: true }
     );
+    const bootstrapDownload = await app.inject({
+      method: 'GET',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${startLw.body.candidate.id}/handoff-package/planning-only/download`,
+      headers: productHeaders(productId, REVIEWER_TOKEN)
+    });
+    greenfieldPlanningOnlyBootstrapDownloaded =
+      bootstrapDownload.statusCode === 200 &&
+      bootstrapDownload.headers['x-package-export-ready'] === 'false' &&
+      bootstrapDownload.rawPayload.byteLength > 0;
   } finally {
     await lwCtx.close();
   }
@@ -643,7 +558,7 @@ export async function runArchitecturePolicyScenarios(
       initiativeName: 'Brownfield Delta Epic',
       initiativeSlug: 'brownfield-delta-epic'
     });
-    const repoReg = await injectJson<{ id: string }>(app, {
+    const repoReg = await injectJson<{ repository: { id: string } }>(app, {
       method: 'POST',
       url: `/api/products/${productId}/repositories`,
       headers: productHeaders(productId),
@@ -654,16 +569,17 @@ export async function runArchitecturePolicyScenarios(
       },
       expectedStatus: 201
     });
+    const brownfieldRepoId = repoReg.body.repository.id;
     await injectJson(app, {
       method: 'PUT',
       url: `/api/products/${productId}/initiatives/${initiativeId}/repository`,
       headers: productHeaders(productId),
-      payload: { repositoryId: repoReg.body.id },
+      payload: { repositoryId: brownfieldRepoId },
       expectedStatus: 200
     });
     await injectJson(app, {
       method: 'POST',
-      url: `/api/products/${productId}/repositories/${repoReg.body.id}/snapshots`,
+      url: `/api/products/${productId}/repositories/${brownfieldRepoId}/snapshots`,
       headers: productHeaders(productId),
       payload: { branch: 'main', disableGeneration: true },
       expectedStatus: 201
@@ -673,11 +589,12 @@ export async function runArchitecturePolicyScenarios(
       name: 'Preserve Existing Policy',
       profileKind: 'preserve-existing'
     });
+    const bfBaselineId = await seedApprovedBaseline(composed, productId, initiativeId, 'BF');
     const startBf = await injectJson<{ candidate: { id: string } }>(app, {
       method: 'POST',
       url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/start`,
       headers: productHeaders(productId),
-      payload: { designBranchMode: 'no-design' },
+      payload: { approvedBaselineId: bfBaselineId, designBranchMode: 'no-design' },
       expectedStatus: 201
     });
     await runBackgroundJobsUntilIdle(composed);

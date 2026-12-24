@@ -1,21 +1,27 @@
 import { createHash } from 'node:crypto';
 import {
+  applyFounderDecisionToProposal,
   createActorId,
   createCandidateFinding,
   createFindingId,
+  createFounderDecisionId,
   createInitiativeId,
-  createProductId
+  createProductId,
+  isActionableClarificationProposalStatus,
+  now as nowInstant
 } from '@solutions-studio/domain';
 import {
   ARCHITECT_TOKEN,
   bootScenarioServer,
+  compileAndApproveEpicStages,
   createAndApproveArchitecturePolicy,
   createProductAndInitiative,
   EXPORTER_TOKEN,
   injectJson,
   productHeaders,
   REVIEWER_TOKEN,
-  runBackgroundJobsUntilIdle
+  runBackgroundJobsUntilIdle,
+  seedApprovedBaseline
 } from './harnessHelpers.js';
 import type { DesignArtifactOutcome, FounderMvpExitGateAdapter } from './types.js';
 
@@ -41,7 +47,14 @@ export async function runDesignArtifactScenario(
         repositorySlug: 'acme/ui-portal',
         commitSha: COMMIT_1,
         files: {
-          'package.json': JSON.stringify({ name: 'ui-portal', version: '1.0.0' }),
+          'package.json': JSON.stringify({
+            name: 'ui-portal',
+            version: '1.0.0',
+            dependencies: { react: '^19.0.0', tailwindcss: '^3.4.0' }
+          }),
+          'tailwind.config.ts':
+            'export default { theme: { extend: { colors: { primary: "#1d4ed8" } } } };\n',
+          'src/styles/tokens.css': ':root { --color-primary: #1d4ed8; --space-unit: 8px; }\n',
           'design/assets/dashboard.png': VALID_PNG_BYTES,
           'design/ref/dashboard.html': INERT_HTML,
           'design/DESIGN.md': DESIGN_MD
@@ -68,7 +81,7 @@ export async function runDesignArtifactScenario(
     });
 
     // Register & snapshot pinned fake repo
-    const repoRes = await injectJson<{ id: string }>(app, {
+    const repoRes = await injectJson<{ repository: { id: string } }>(app, {
       method: 'POST',
       url: `/api/products/${productId}/repositories`,
       headers: productHeaders(productId),
@@ -79,16 +92,17 @@ export async function runDesignArtifactScenario(
       },
       expectedStatus: 201
     });
+    const repositoryId = repoRes.body.repository.id;
     await injectJson(app, {
       method: 'PUT',
       url: `/api/products/${productId}/initiatives/${initiativeId}/repository`,
       headers: productHeaders(productId),
-      payload: { repositoryId: repoRes.body.id },
+      payload: { repositoryId },
       expectedStatus: 200
     });
     await injectJson(app, {
       method: 'POST',
-      url: `/api/products/${productId}/repositories/${repoRes.body.id}/snapshots`,
+      url: `/api/products/${productId}/repositories/${repositoryId}/snapshots`,
       headers: productHeaders(productId),
       payload: { branch: 'main', disableGeneration: true },
       expectedStatus: 201
@@ -104,7 +118,7 @@ export async function runDesignArtifactScenario(
         initiativeId,
         artifactKind: 'initiative-design-package',
         title: 'Unsafe Script Design',
-        sourceTool: 'figma',
+        sourceTool: 'figma-export',
         files: [
           {
             relativePath: 'ref/evil.html',
@@ -114,7 +128,7 @@ export async function runDesignArtifactScenario(
           }
         ]
       },
-      expectedStatus: [400, 422]
+      expectedStatus: [400, 415, 422]
     });
 
     const unsafeTraversalRes = await injectJson(app, {
@@ -125,7 +139,7 @@ export async function runDesignArtifactScenario(
         initiativeId,
         artifactKind: 'initiative-design-package',
         title: 'Traversal Design',
-        sourceTool: 'figma',
+        sourceTool: 'figma-export',
         files: [
           {
             relativePath: '../escape.html',
@@ -135,7 +149,7 @@ export async function runDesignArtifactScenario(
           }
         ]
       },
-      expectedStatus: [400, 422]
+      expectedStatus: [400, 415, 422]
     });
 
     const unsafeMimeRes = await injectJson(app, {
@@ -146,7 +160,7 @@ export async function runDesignArtifactScenario(
         initiativeId,
         artifactKind: 'initiative-design-package',
         title: 'Bad MIME Design',
-        sourceTool: 'figma',
+        sourceTool: 'figma-export',
         files: [
           {
             relativePath: 'assets/payload.exe',
@@ -156,11 +170,11 @@ export async function runDesignArtifactScenario(
           }
         ]
       },
-      expectedStatus: [400, 422]
+      expectedStatus: [400, 415, 422]
     });
 
     const unsafeContentRejected = [unsafeScriptRes, unsafeTraversalRes, unsafeMimeRes].every(
-      (r) => r.statusCode === 400 || r.statusCode === 422
+      (r) => r.statusCode === 400 || r.statusCode === 415 || r.statusCode === 422
     );
 
     // 2. Valid portable design package import
@@ -179,7 +193,7 @@ export async function runDesignArtifactScenario(
         initiativeId,
         artifactKind: 'initiative-design-package',
         title: 'Dashboard Portal Design',
-        sourceTool: 'figma',
+        sourceTool: 'figma-export',
         screens: [
           {
             screenId: 'dashboard-home',
@@ -192,7 +206,7 @@ export async function runDesignArtifactScenario(
         files: [
           {
             relativePath: 'DESIGN.md',
-            assetRole: 'design-system-doc',
+            assetRole: 'design-rules',
             mimeType: 'text/markdown',
             contentBase64: Buffer.from(DESIGN_MD, 'utf8').toString('base64')
           },
@@ -214,16 +228,31 @@ export async function runDesignArtifactScenario(
     });
     const designArtifactId = importRes.body.artifact.id;
     const designRevisionId = importRes.body.revision.id;
+    await injectJson(app, {
+      method: 'POST',
+      url: `/api/products/${productId}/design-artifacts/${designArtifactId}/revisions/${designRevisionId}/approve-visual-intent`,
+      headers: productHeaders(productId, REVIEWER_TOKEN, initiativeId),
+      payload: {
+        rationale: '[SYNTHETIC FIXTURE] Approve visual intent for dashboard design package'
+      },
+      expectedStatus: 200
+    });
 
     // 3. Start design-first epic compilation
+    const approvedBaselineId = await seedApprovedBaseline(
+      composed,
+      productId,
+      initiativeId,
+      'DESIGN'
+    );
     const startRes = await injectJson<{ candidate: { id: string } }>(app, {
       method: 'POST',
       url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/start`,
       headers: productHeaders(productId),
       payload: {
+        approvedBaselineId,
         designBranchMode: 'design-first',
-        designArtifactId,
-        designRevisionId
+        initiativeDesignPackageRevisionId: designRevisionId
       },
       expectedStatus: 201
     });
@@ -239,11 +268,13 @@ export async function runDesignArtifactScenario(
       payload: {
         observations: [
           {
+            observationId: 'obs-dashboard-1',
+            designArtifactId,
+            designRevisionId,
             screenId: 'dashboard-home',
-            assetRelativePath: 'assets/dashboard.png',
-            observedElements: ['Top navigation bar', 'KPI summary grid'],
-            potentialIssues: ['Mobile stacking below 640px'],
-            confirmedByFounder: true
+            regionRef: 'kpi-grid',
+            observedElement: 'Top navigation bar and KPI summary grid',
+            behavioralNote: 'Mobile stacking below 640px must preserve card order'
           }
         ]
       },
@@ -271,6 +302,9 @@ export async function runDesignArtifactScenario(
       })
     );
 
+    const pngAsset = importRes.body.revision.assets.find(
+      (a) => a.relativePath === 'assets/dashboard.png'
+    );
     const reconcileRes = await injectJson<{
       contractRevision: { id: string };
       liveReport: { openFindingsCount: number };
@@ -281,10 +315,10 @@ export async function runDesignArtifactScenario(
       headers: productHeaders(productId, REVIEWER_TOKEN),
       payload: {
         visualTransmissionConsent: {
-          consentGiven: true,
-          providerMode: 'fixture',
-          disclosedAssetPaths: ['assets/dashboard.png'],
-          rationale: '[SYNTHETIC FIXTURE] Authorized fixture visual inspection'
+          consentedAssetHashes: pngAsset ? [pngAsset.contentHash] : [],
+          providerName: 'fixture-visual-gateway',
+          disclosureSummary:
+            '[SYNTHETIC FIXTURE] Authorized fixture visual inspection of assets/dashboard.png'
         }
       },
       expectedStatus: 200
@@ -300,32 +334,92 @@ export async function runDesignArtifactScenario(
       url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/visual-intent-contract/${visualContractRevId}/approve`,
       headers: productHeaders(productId, REVIEWER_TOKEN),
       payload: {
+        scopeBoundaryAck: 'visual-intent-only-not-business-logic',
         rationale: 'Should be blocked while design-conflict finding is OPEN'
       },
       expectedStatus: [409, 422]
     });
 
-    // Resolve the design conflict finding via founder decision & approve visual intent contract
-    await composed.repository.saveCandidateFinding(
-      createCandidateFinding({
-        id: designConflictFindingId,
-        type: 'design-conflict',
-        affectedRequirementRevisions: [],
-        discoveredBy: 'heuristic',
-        disposition: 'RESOLVED',
-        rationale: '[SYNTHETIC FIXTURE] Founder resolved design-vs-behavior conflict',
-        actorId: createActorId('lead-reviewer'),
-        severity: 'blocker',
-        impact: 'Material design-vs-behavior conflict on dashboard KPI grid responsive behavior',
-        scope: designScope
-      })
-    );
+    // Resolve the design conflict finding & any visual reconciliation findings/proposals before approving visual intent contract
+    const openDesignFindings = await composed.repository.listCandidateFindings(designScope);
+    for (const f of openDesignFindings) {
+      if (f.disposition === 'OPEN') {
+        await injectJson(app, {
+          method: 'POST',
+          url: `/api/findings/${f.id}/disposition`,
+          headers: productHeaders(productId, REVIEWER_TOKEN, initiativeId),
+          payload: {
+            disposition: 'RESOLVED',
+            rationale: '[SYNTHETIC FIXTURE] Founder resolved design reconciliation finding'
+          },
+          expectedStatus: 200
+        });
+      }
+    }
+    const openDesignProposals = await composed.repository.listClarificationProposals(designScope);
+    for (const p of openDesignProposals) {
+      if (isActionableClarificationProposalStatus(p.status)) {
+        const answered = applyFounderDecisionToProposal(p, {
+          action: 'approve-recommended',
+          decisionId: createFounderDecisionId(`fdec-${p.id}`),
+          rationale: '[SYNTHETIC FIXTURE] Founder resolved design reconciliation proposal',
+          actorId: createActorId('lead-reviewer'),
+          decidedAt: nowInstant()
+        });
+        await composed.repository.updateClarificationProposal(answered, p.version);
+      }
+    }
+
+    // Compile & approve behavioral spec now that all UI behavioral gaps & design findings are resolved,
+    // so the subsequent visual intent contract pins the approved behavioral spec without going stale.
+    const cleanSpecRes = await injectJson<{
+      revision?: { id: string };
+      specRevision?: { id: string };
+    }>(app, {
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/behavioral-spec/compile`,
+      headers: productHeaders(productId, ARCHITECT_TOKEN),
+      payload: {},
+      expectedStatus: [200, 201]
+    });
+    const cleanSpecId = cleanSpecRes.body.revision?.id ?? cleanSpecRes.body.specRevision?.id;
+    if (cleanSpecId) {
+      await injectJson(app, {
+        method: 'POST',
+        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/behavioral-spec/revisions/${cleanSpecId}/approve`,
+        headers: productHeaders(productId, REVIEWER_TOKEN),
+        payload: {
+          rationale: '[SYNTHETIC FIXTURE] Approve behavioral spec after resolving UI gaps'
+        },
+        expectedStatus: 200
+      });
+    }
+
+    const reconciledCleanRes = await injectJson<{
+      contractRevision: { id: string };
+    }>(app, {
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/design-reconciliation/reconcile`,
+      headers: productHeaders(productId, REVIEWER_TOKEN),
+      payload: {
+        forceReconcile: true,
+        visualTransmissionConsent: {
+          consentedAssetHashes: pngAsset ? [pngAsset.contentHash] : [],
+          providerName: 'fixture-visual-gateway',
+          disclosureSummary:
+            '[SYNTHETIC FIXTURE] Authorized fixture visual inspection after conflict resolution'
+        }
+      },
+      expectedStatus: 200
+    });
+    const cleanVisualContractRevId = reconciledCleanRes.body.contractRevision.id;
 
     const approveVisualContractRes = await injectJson(app, {
       method: 'POST',
-      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/visual-intent-contract/${visualContractRevId}/approve`,
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/visual-intent-contract/${cleanVisualContractRevId}/approve`,
       headers: productHeaders(productId, REVIEWER_TOKEN),
       payload: {
+        scopeBoundaryAck: 'visual-intent-only-not-business-logic',
         rationale: '[SYNTHETIC FIXTURE] Approved visual intent contract'
       },
       expectedStatus: 200
@@ -336,71 +430,118 @@ export async function runDesignArtifactScenario(
       (conflictBlockedApprove.statusCode === 409 || conflictBlockedApprove.statusCode === 422) &&
       approveVisualContractRes.statusCode === 200;
 
-    // Approve remaining compiled sub-artifacts and story set
-    const detail = await injectJson<{
-      candidate: {
-        behavioralSpecRevisionId?: string;
-        architectureFoundationRevisionId?: string;
-        sharedSolutionDesignRevisionId?: string;
-        conditionalArtifactPlanRevisionId?: string;
-        storySetRevisionId?: string;
-      };
-    }>(app, {
+    // First resume pipeline so stages 1..4 (including resolve-design-branch) run
+    const preStatus = await injectJson<{ candidate: { lifecycleStatus: string } }>(app, {
       method: 'GET',
       url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}`,
       headers: productHeaders(productId),
       expectedStatus: 200
     });
+    if (
+      preStatus.body.candidate.lifecycleStatus === 'waiting-for-decision' ||
+      preStatus.body.candidate.lifecycleStatus === 'waiting-for-design'
+    ) {
+      await injectJson(app, {
+        method: 'POST',
+        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/refresh-resume`,
+        headers: productHeaders(productId, REVIEWER_TOKEN),
+        payload: {
+          rationale: '[SYNTHETIC FIXTURE] Resume epic compilation after design conflict resolution'
+        },
+        expectedStatus: [200, 201]
+      });
+      await runBackgroundJobsUntilIdle(composed);
+    }
 
-    const c = detail.body.candidate;
-    if (c.behavioralSpecRevisionId) {
+    // If resolve-design-branch produced a newer visual intent contract revision, approve it
+    const latestVicRes = await injectJson<{
+      latestRevision?: { id: string; status: string };
+    }>(app, {
+      method: 'GET',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/visual-intent-contract`,
+      headers: productHeaders(productId),
+      expectedStatus: 200
+    });
+    if (
+      latestVicRes.body.latestRevision &&
+      latestVicRes.body.latestRevision.status !== 'APPROVED'
+    ) {
       await injectJson(app, {
         method: 'POST',
-        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/behavioral-spec/revisions/${c.behavioralSpecRevisionId}/approve`,
+        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/visual-intent-contract/${latestVicRes.body.latestRevision.id}/approve`,
         headers: productHeaders(productId, REVIEWER_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve behavioral spec' },
+        payload: {
+          scopeBoundaryAck: 'visual-intent-only-not-business-logic',
+          rationale:
+            '[SYNTHETIC FIXTURE] Approved latest visual intent contract after pipeline resume'
+        },
         expectedStatus: 200
       });
     }
-    if (c.architectureFoundationRevisionId) {
-      await injectJson(app, {
-        method: 'POST',
-        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/architecture-foundation/revisions/${c.architectureFoundationRevisionId}/approve`,
-        headers: productHeaders(productId, ARCHITECT_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve architecture foundation' },
+
+    // Compile & approve remaining sub-artifacts and story set in order
+    await compileAndApproveEpicStages(app, productId, initiativeId, candidateId, {
+      skipBehavioralSpec: true,
+      runIndependentReviewBeforeStorySetApprove: true
+    });
+
+    // Resume pipeline so remaining stages (decompose-and-verify-story-set, assemble-handoff-candidate) complete
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const candStatus = await injectJson<{ candidate: { lifecycleStatus: string } }>(app, {
+        method: 'GET',
+        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}`,
+        headers: productHeaders(productId),
         expectedStatus: 200
       });
+      if (
+        candStatus.body.candidate.lifecycleStatus === 'waiting-for-decision' ||
+        candStatus.body.candidate.lifecycleStatus === 'waiting-for-design'
+      ) {
+        await injectJson(app, {
+          method: 'POST',
+          url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/refresh-resume`,
+          headers: productHeaders(productId, REVIEWER_TOKEN),
+          payload: {
+            rationale: '[SYNTHETIC FIXTURE] Resume epic compilation after sub-artifact approvals'
+          },
+          expectedStatus: [200, 201]
+        });
+        await runBackgroundJobsUntilIdle(composed);
+      } else {
+        break;
+      }
     }
-    if (c.sharedSolutionDesignRevisionId) {
+
+    // Ensure latest story-set revision is approved if stage 5 produced a newer revision
+    const postStorySetCheck = await injectJson<{
+      latestRevision?: { id: string; status: string; storySetContentDigest: string };
+    }>(app, {
+      method: 'GET',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/story-set`,
+      headers: productHeaders(productId),
+      expectedStatus: 200
+    });
+    if (
+      postStorySetCheck.body.latestRevision &&
+      postStorySetCheck.body.latestRevision.status !== 'APPROVED'
+    ) {
       await injectJson(app, {
         method: 'POST',
-        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/shared-solution-design/revisions/${c.sharedSolutionDesignRevisionId}/approve`,
-        headers: productHeaders(productId, ARCHITECT_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve shared solution design' },
-        expectedStatus: 200
-      });
-    }
-    if (c.conditionalArtifactPlanRevisionId) {
-      await injectJson(app, {
-        method: 'POST',
-        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/conditional-artifacts/revisions/${c.conditionalArtifactPlanRevisionId}/approve`,
-        headers: productHeaders(productId, ARCHITECT_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve conditional artifacts' },
-        expectedStatus: 200
-      });
-    }
-    if (c.storySetRevisionId) {
-      await injectJson(app, {
-        method: 'POST',
-        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/story-set/revisions/${c.storySetRevisionId}/approve`,
+        url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/story-set/${postStorySetCheck.body.latestRevision.id}/approve`,
         headers: productHeaders(productId, REVIEWER_TOKEN),
-        payload: { rationale: '[SYNTHETIC FIXTURE] Approve UI story set' },
+        payload: {
+          expectedStorySetContentDigest:
+            postStorySetCheck.body.latestRevision.storySetContentDigest,
+          rationale: '[SYNTHETIC FIXTURE] Approve latest story set after pipeline completion'
+        },
         expectedStatus: 200
       });
     }
 
     const storySetRes = await injectJson<{
-      latestRevision?: { stories?: Array<{ visualAc?: unknown }> };
+      latestRevision?: {
+        stagedStories?: Array<{ story?: { richSpecification?: { visualAc?: unknown } } }>;
+      };
     }>(app, {
       method: 'GET',
       url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/story-set`,
@@ -408,7 +549,33 @@ export async function runDesignArtifactScenario(
       expectedStatus: 200
     });
     const visualAcPresentInStories =
-      storySetRes.body.latestRevision?.stories?.some((s) => Boolean(s.visualAc)) ?? false;
+      storySetRes.body.latestRevision?.stagedStories?.some((s) =>
+        Boolean(s.story?.richSpecification?.visualAc)
+      ) ?? false;
+
+    const designReview = await injectJson<{
+      review: { id: string; escalations: Array<{ id: string; status: string }> };
+    }>(app, {
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/independent-review/run`,
+      headers: productHeaders(productId, REVIEWER_TOKEN),
+      payload: { idempotencyKey: 'mvp-design-review-1' },
+      expectedStatus: 200
+    });
+    for (const esc of designReview.body.review.escalations) {
+      if (esc.status === 'open') {
+        await injectJson(app, {
+          method: 'POST',
+          url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/independent-review/${designReview.body.review.id}/escalations/${esc.id}/resolve`,
+          headers: productHeaders(productId, REVIEWER_TOKEN),
+          payload: {
+            disposition: 'accepted-by-founder',
+            rationale: '[SYNTHETIC FIXTURE] Remediated design review escalation'
+          },
+          expectedStatus: 200
+        });
+      }
+    }
 
     // 5. Compile acceptance contract & approve candidate
     const contractRes = await injectJson<{
@@ -445,20 +612,19 @@ export async function runDesignArtifactScenario(
       url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}/handoff-package/external-design-locators`,
       headers: productHeaders(productId, EXPORTER_TOKEN),
       payload: {
-        locators: [
-          {
-            assetRelativePath: 'assets/dashboard.png',
-            designArtifactId,
-            designRevisionId,
-            expectedContentHash: VALID_PNG_HASH,
-            target: {
-              kind: 'git-commit-path',
-              repositorySlug: 'acme/ui-portal',
-              commitSha: COMMIT_1,
-              path: 'design/assets/dashboard.png'
-            }
+        locators: importRes.body.revision.assets.map((a) => ({
+          assetRelativePath: a.relativePath,
+          designArtifactId,
+          designRevisionId,
+          expectedContentHash: a.contentHash,
+          target: {
+            kind: 'git-commit-path',
+            provider: 'github',
+            repositorySlug: 'acme/ui-portal',
+            commitSha: COMMIT_1,
+            path: `design/${a.relativePath}`
           }
-        ]
+        }))
       },
       expectedStatus: 200
     });
@@ -523,7 +689,7 @@ export async function runDesignArtifactScenario(
       payload: {
         expectedCandidateDigest: validPreview.body.candidateDigest,
         expectedDisclosurePreviewDigest: validPreview.body.disclosurePreviewDigest,
-        operationMode: 'create-only',
+        operationMode: 'initial-or-resume',
         expectedConflictPreviewDigest: validPreview.body.conflictPreviewDigest,
         acknowledgeExternalConflicts: true
       },
@@ -556,12 +722,12 @@ export async function runDesignArtifactScenario(
 
     // 7. Append new design revision -> verify stale design revision blocks export
     log?.('[Scenario B] Appending new design revision & verifying stale design approval...');
-    await injectJson(app, {
+    const v2Res = await injectJson<{ revision: { id: string } }>(app, {
       method: 'POST',
       url: `/api/products/${productId}/design-artifacts/${designArtifactId}/revisions`,
-      headers: productHeaders(productId),
+      headers: productHeaders(productId, REVIEWER_TOKEN, initiativeId),
       payload: {
-        title: 'Dashboard Portal Design v2',
+        sourceTool: 'figma-export',
         screens: [
           {
             screenId: 'dashboard-home',
@@ -574,7 +740,7 @@ export async function runDesignArtifactScenario(
         files: [
           {
             relativePath: 'DESIGN.md',
-            assetRole: 'design-system-doc',
+            assetRole: 'design-rules',
             mimeType: 'text/markdown',
             contentBase64: Buffer.from(`${DESIGN_MD}\nUpdated v2`, 'utf8').toString('base64')
           },
@@ -587,6 +753,15 @@ export async function runDesignArtifactScenario(
         ]
       },
       expectedStatus: 201
+    });
+    await injectJson(app, {
+      method: 'POST',
+      url: `/api/products/${productId}/design-artifacts/${designArtifactId}/revisions/${v2Res.body.revision.id}/approve-visual-intent`,
+      headers: productHeaders(productId, REVIEWER_TOKEN, initiativeId),
+      payload: {
+        rationale: '[SYNTHETIC FIXTURE] Approve v2 design revision to trigger staleness'
+      },
+      expectedStatus: 200
     });
 
     const staleExportAttempt = await injectJson(app, {

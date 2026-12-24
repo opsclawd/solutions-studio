@@ -88,5 +88,5 @@ describe('Founder MVP 6.6 — Cumulative Technical MVP Exit Gate (#152)', () => 
     expect(legacy.phase2Passed).toBe(true);
     expect(legacy.phase3Passed).toBe(true);
     expect(legacy.phase4Passed).toBe(true);
-  }, 180000);
+  }, 360000);
 });

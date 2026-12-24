@@ -184,7 +184,15 @@ export function classifyRepositoryFile(path: string): SnapshotFileCategory {
   if (/(^|\/)prd(\.|_|-|\/|$)/.test(lower) || /^docs\/prd/.test(lower)) {
     return 'prd';
   }
-  if (basename === 'package.json') {
+  if (
+    basename === 'package.json' ||
+    /^(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|uv\.lock|poetry\.lock|go\.sum|cargo\.lock)$/.test(
+      basename
+    ) ||
+    /(dependency-cruiser|import-linter|\.importlinter|golangci|\.eslintrc|eslint\.config)/.test(
+      basename
+    )
+  ) {
     return 'package_manifest';
   }
   if (

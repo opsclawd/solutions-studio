@@ -38,10 +38,12 @@ export async function runLegacyAndPriorGatesScenario(
       revision: 1,
       statement: 'Legacy scope record to be migrated without ID mutation.',
       category: 'business-rule',
-      origin: 'EXPLICIT',
+      origin: 'ASSUMED',
       rationale: 'Legacy compatibility verification',
       scope: LEGACY_INITIATIVE_SCOPE,
-      actorId: createActorId('lead-reviewer')
+      actorId: createActorId('lead-reviewer'),
+      reviewState: 'ACCEPTED',
+      resolutionState: 'CLEAR'
     });
     await composed.repository.saveRequirementRevision(legacyRev);
     await composed.repository.saveRequirementsBaseline(

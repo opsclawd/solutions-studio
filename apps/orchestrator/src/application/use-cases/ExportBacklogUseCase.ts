@@ -1109,7 +1109,13 @@ export class ExportBacklogUseCase {
           blockers: []
         };
 
+    const orderedStoryIds = new Set<string>(orderedStories.map((o) => o.story.id));
     for (const b of previewIssuesSet.blockers) {
+      // Intra-epic prerequisites are created and mapped earlier in topological order during
+      // execution, so they should not block initial pre-export preview/preflight.
+      if (b.code === 'UNMAPPED_PREREQUISITE_ISSUE' && b.refId && orderedStoryIds.has(b.refId)) {
+        continue;
+      }
       blockers.push({
         code: 'SDLC_RENDER_BLOCKED',
         message: `${b.code}: ${b.message}`,

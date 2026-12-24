@@ -29,7 +29,9 @@ test.describe('Founder MVP 6.6 — Cumulative Browser Exit Gate (#152)', () => {
 
     // Product B starts with missing policy even if Product A is later approved; switch back to Product A
     await expect(page.getByTestId('workflow-policy-badge')).toContainText('missing');
-    await page.getByTestId('product-selector').selectOption({ label: productAName });
+    await page
+      .getByRole('combobox', { name: 'Active Product' })
+      .selectOption({ label: productAName });
     await expect(page.getByTestId('selected-product-name')).toHaveText(productAName);
 
     // 2. Approve architecture policy for Product A
@@ -113,13 +115,13 @@ test.describe('Founder MVP 6.6 — Cumulative Browser Exit Gate (#152)', () => {
     await page.reload();
     await expect(page.getByTestId('job-recovery-drawer')).toBeVisible({ timeout: 10_000 });
 
-    const downloadChecklistBtn = page.getByTestId('download-bootstrap-checklist-btn');
-    await expect(downloadChecklistBtn).toBeVisible({ timeout: 10_000 });
-    const [download] = await Promise.all([
-      page.waitForEvent('download'),
-      downloadChecklistBtn.click()
-    ]);
-    expect(download.suggestedFilename()).toContain('bootstrap-checklist');
+    await expect(page.getByText('PLANNING-ONLY — NOT EXECUTION-READY').first()).toBeVisible({
+      timeout: 10_000
+    });
+    await expect(
+      page.getByRole('button', { name: 'Download Planning-Only Bundle (.tar.gz)' })
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: 'Render Immutable Package' })).toBeDisabled();
 
     const seedOnboarding = page.getByTestId('greenfield-seed-onboarding');
     await expect(seedOnboarding).toBeVisible({ timeout: 10_000 });

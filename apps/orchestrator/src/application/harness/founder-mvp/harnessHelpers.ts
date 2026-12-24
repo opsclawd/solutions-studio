@@ -1,4 +1,17 @@
 import type { FastifyInstance } from 'fastify';
+import {
+  createActorId,
+  createInitiativeId,
+  createInitiativeScope,
+  createProductId,
+  createRequirementId,
+  createRequirementRevision,
+  createRequirementRevisionId,
+  createRequirementsBaseline,
+  createRequirementsBaselineId,
+  createReviewerId,
+  now as nowInstant
+} from '@solutions-studio/domain';
 import { PGliteDatabaseClient } from '../../../infrastructure/persistence/postgres/PGliteDatabaseClient.js';
 import { SchemaMigrationRunner } from '../../../infrastructure/persistence/postgres/SchemaMigrationRunner.js';
 import { InMemoryObjectStore } from '../../../infrastructure/persistence/object-store/InMemoryObjectStore.js';
@@ -228,4 +241,242 @@ export async function createAndApproveArchitecturePolicy(
     policyId: created.body.policy.id,
     revisionId: created.body.revision.id
   };
+}
+
+export async function seedApprovedBaseline(
+  composed: ComposedHttpServer,
+  productId: string,
+  initiativeId: string,
+  suffix: string
+): Promise<string> {
+  const scope = createInitiativeScope(createProductId(productId), createInitiativeId(initiativeId));
+  const actorId = createActorId('lead-reviewer');
+  const req1 = createRequirementRevision({
+    id: createRequirementRevisionId(`REQ-${suffix}-1-R1`),
+    requirementId: createRequirementId(`REQ-${suffix}-1`),
+    revision: 1,
+    statement: `The ${suffix} service must enforce product-scoped authentication and fail closed on invalid tokens.`,
+    category: 'business-rule',
+    origin: 'ASSUMED',
+    rationale: '[SYNTHETIC FIXTURE] Approved baseline security requirement',
+    scope,
+    actorId,
+    reviewState: 'ACCEPTED',
+    resolutionState: 'CLEAR'
+  });
+  const req2 = createRequirementRevision({
+    id: createRequirementRevisionId(`REQ-${suffix}-2-R1`),
+    requirementId: createRequirementId(`REQ-${suffix}-2`),
+    revision: 1,
+    statement: `The ${suffix} service must provide deterministic audit logs and idempotent workflow execution.`,
+    category: 'business-rule',
+    origin: 'ASSUMED',
+    rationale: '[SYNTHETIC FIXTURE] Approved baseline functional requirement',
+    scope,
+    actorId,
+    reviewState: 'ACCEPTED',
+    resolutionState: 'CLEAR'
+  });
+  await composed.repository.saveRequirementRevision(req1);
+  await composed.repository.saveRequirementRevision(req2);
+  const baselineId = createRequirementsBaselineId(`BASE-${suffix}-1`);
+  await composed.repository.saveRequirementsBaseline(
+    createRequirementsBaseline({
+      id: baselineId,
+      requirements: [req1, req2],
+      createdBy: createReviewerId('lead-reviewer'),
+      createdAt: nowInstant(),
+      scope
+    })
+  );
+  return baselineId;
+}
+
+export async function compileAndApproveEpicStages(
+  app: FastifyInstance,
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  options?: {
+    readonly skipBehavioralSpec?: boolean;
+    readonly runIndependentReviewBeforeStorySetApprove?: boolean;
+  }
+): Promise<void> {
+  const base = `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidateId}`;
+
+  if (!options?.skipBehavioralSpec) {
+    const specRes = await injectJson<{ revision?: { id: string }; specRevision?: { id: string } }>(
+      app,
+      {
+        method: 'POST',
+        url: `${base}/behavioral-spec/compile`,
+        headers: productHeaders(productId, ARCHITECT_TOKEN),
+        payload: {},
+        expectedStatus: [200, 201]
+      }
+    );
+    const specId = specRes.body.revision?.id ?? specRes.body.specRevision?.id;
+    if (specId) {
+      await injectJson(app, {
+        method: 'POST',
+        url: `${base}/behavioral-spec/revisions/${specId}/approve`,
+        headers: productHeaders(productId, REVIEWER_TOKEN),
+        payload: { rationale: '[SYNTHETIC FIXTURE] Approve behavioral spec' },
+        expectedStatus: 200
+      });
+    }
+  }
+
+  const foundationRes = await injectJson<{
+    revision?: { id: string };
+    foundationRevision?: { id: string };
+  }>(app, {
+    method: 'POST',
+    url: `${base}/architecture-foundation/compile`,
+    headers: productHeaders(productId, ARCHITECT_TOKEN),
+    payload: {},
+    expectedStatus: [200, 201]
+  });
+  const foundationId = foundationRes.body.revision?.id ?? foundationRes.body.foundationRevision?.id;
+  if (foundationId) {
+    await injectJson(app, {
+      method: 'POST',
+      url: `${base}/architecture-foundation/revisions/${foundationId}/approve`,
+      headers: productHeaders(productId, REVIEWER_TOKEN),
+      payload: { rationale: '[SYNTHETIC FIXTURE] Approve architecture foundation' },
+      expectedStatus: 200
+    });
+  }
+
+  const designRes = await injectJson<{
+    revision?: { id: string };
+    designRevision?: { id: string };
+  }>(app, {
+    method: 'POST',
+    url: `${base}/shared-solution-design/compile`,
+    headers: productHeaders(productId, ARCHITECT_TOKEN),
+    payload: {},
+    expectedStatus: [200, 201]
+  });
+  const designId = designRes.body.revision?.id ?? designRes.body.designRevision?.id;
+  if (designId) {
+    await injectJson(app, {
+      method: 'POST',
+      url: `${base}/shared-solution-design/revisions/${designId}/approve`,
+      headers: productHeaders(productId, REVIEWER_TOKEN),
+      payload: { rationale: '[SYNTHETIC FIXTURE] Approve shared solution design' },
+      expectedStatus: 200
+    });
+  }
+
+  const condRes = await injectJson<{
+    revision?: { id: string };
+    planRevision?: { id: string };
+  }>(app, {
+    method: 'POST',
+    url: `${base}/conditional-artifacts/compile`,
+    headers: productHeaders(productId, ARCHITECT_TOKEN),
+    payload: {},
+    expectedStatus: [200, 201]
+  });
+  const condId = condRes.body.revision?.id ?? condRes.body.planRevision?.id;
+  if (condId) {
+    await injectJson(app, {
+      method: 'POST',
+      url: `${base}/conditional-artifacts/revisions/${condId}/approve`,
+      headers: productHeaders(productId, REVIEWER_TOKEN),
+      payload: { rationale: '[SYNTHETIC FIXTURE] Approve conditional artifacts' },
+      expectedStatus: 200
+    });
+  }
+
+  const storySetRes = await injectJson<{
+    revision?: {
+      id: string;
+      status?: string;
+      storySetContentDigest?: string;
+      validationReport?: unknown;
+      decompositionPlan?: unknown;
+      pinnedInputs?: unknown;
+    };
+    storySetRevision?: {
+      id: string;
+      status?: string;
+      storySetContentDigest?: string;
+      validationReport?: unknown;
+      decompositionPlan?: unknown;
+      pinnedInputs?: unknown;
+    };
+  }>(app, {
+    method: 'POST',
+    url: `${base}/story-set/compile`,
+    headers: productHeaders(productId, ARCHITECT_TOKEN),
+    payload: {},
+    expectedStatus: [200, 201]
+  });
+  const storySetObj = storySetRes.body.revision ?? storySetRes.body.storySetRevision;
+  if (storySetObj?.id) {
+    if (storySetObj.status === 'PENDING_DECISIONS') {
+      throw new Error(
+        `Story set '${storySetObj.id}' is PENDING_DECISIONS: ${JSON.stringify(storySetObj.validationReport)} | plan=${JSON.stringify(storySetObj.decompositionPlan)} | pinned=${JSON.stringify(storySetObj.pinnedInputs)}`
+      );
+    }
+    if (options?.runIndependentReviewBeforeStorySetApprove) {
+      const revRes = await injectJson<{
+        review: {
+          id: string;
+          status: string;
+          findings: Array<{ category: string; title: string; description: string; status: string }>;
+          escalations: Array<{ id: string; status: string }>;
+        };
+      }>(app, {
+        method: 'POST',
+        url: `${base}/independent-review/run`,
+        headers: productHeaders(productId, REVIEWER_TOKEN),
+        payload: { idempotencyKey: `pre-story-approve-${storySetObj.id}`, forceRerun: true },
+        expectedStatus: 200
+      });
+      for (const esc of revRes.body.review.escalations) {
+        if (esc.status === 'open') {
+          const res = await injectJson(app, {
+            method: 'POST',
+            url: `${base}/independent-review/${revRes.body.review.id}/escalations/${esc.id}/resolve`,
+            headers: productHeaders(productId, REVIEWER_TOKEN),
+            payload: {
+              disposition: 'accepted-by-founder',
+              rationale: '[SYNTHETIC FIXTURE] Resolved independent review escalation'
+            },
+            expectedStatus: [200, 422]
+          });
+          if (res.statusCode === 422) {
+            throw new Error(
+              `Non-waivable independent review findings: ${JSON.stringify(revRes.body.review.findings)}`
+            );
+          }
+        }
+      }
+      const latestSs = await injectJson<{
+        latestRevision?: { id: string; storySetContentDigest: string };
+      }>(app, {
+        method: 'GET',
+        url: `${base}/story-set`,
+        headers: productHeaders(productId),
+        expectedStatus: 200
+      });
+      if (latestSs.body.latestRevision) {
+        storySetObj.id = latestSs.body.latestRevision.id;
+        storySetObj.storySetContentDigest = latestSs.body.latestRevision.storySetContentDigest;
+      }
+    }
+    await injectJson(app, {
+      method: 'POST',
+      url: `${base}/story-set/revisions/${storySetObj.id}/approve`,
+      headers: productHeaders(productId, REVIEWER_TOKEN),
+      payload: {
+        expectedStorySetContentDigest: storySetObj.storySetContentDigest,
+        rationale: '[SYNTHETIC FIXTURE] Approve story set'
+      },
+      expectedStatus: 200
+    });
+  }
 }
