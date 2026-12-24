@@ -394,15 +394,12 @@ describe('Epic shared solution design & contracts integration (#141)', () => {
       url: `/api/products/${ctx.productId}/initiatives/${ctx.initiativeId}/epic-compilation/start`,
       headers: FOUNDER_HEADERS,
       payload: {
-        originKind: 'roadmap-epic',
-        target: {
-          mode: 'registered-execution',
-          repositoryId: repo.id
-        },
-        designBranch: { mode: 'no-design' }
+        targetMode: 'registered-execution',
+        repositoryId: repo.id,
+        designBranchMode: 'no-design'
       }
     });
-    expect(startRes.statusCode).toBe(202);
+    expect(startRes.statusCode).toBe(201);
     const started = startRes.json() as StartEpicCompilationResponseDto;
 
     // Compile foundation first
@@ -412,7 +409,7 @@ describe('Epic shared solution design & contracts integration (#141)', () => {
       headers: FOUNDER_HEADERS,
       payload: {}
     });
-    expect(compileFoundationRes.statusCode).toBe(200);
+    expect(compileFoundationRes.statusCode).toBe(201);
 
     // Compile shared solution design
     const compileRes = await ctx.app.inject({
@@ -501,9 +498,9 @@ describe('Epic shared solution design & contracts integration (#141)', () => {
       url: `/api/products/${ctx2.productId}/initiatives/${ctx2.initiativeId}/epic-compilation/start`,
       headers: FOUNDER_HEADERS,
       payload: {
-        originKind: 'roadmap-epic',
-        target: { mode: 'registered-execution', repositoryId: repo2.id },
-        designBranch: { mode: 'no-design' }
+        targetMode: 'registered-execution',
+        repositoryId: repo2.id,
+        designBranchMode: 'no-design'
       }
     });
     const cand2 = (start2.json() as StartEpicCompilationResponseDto).candidate;

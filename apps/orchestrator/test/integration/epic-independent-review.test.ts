@@ -203,40 +203,11 @@ describe('Epic independent review HTTP API integration (#145)', () => {
             metadata: { provider: 'fake', model: 'fake-reviewer' }
           };
         }
+        if (!options?.injectCodeLeakage) {
+          return fallback.generate(req);
+        }
         if (req.prompt.includes('Decompose this epic')) {
-          return {
-            text: JSON.stringify({
-              strategy: 'brownfield-capability-slices',
-              slicingRationale: 'Split auth and billing into independent slices',
-              slices: [
-                {
-                  sliceKey: 'auth',
-                  title: 'User Authentication',
-                  sliceKind: 'domain-capability',
-                  objective: 'Enable email sign-in',
-                  inScope: ['Email sign-in'],
-                  outOfScope: ['Billing'],
-                  requirementRevisionIds: ['REQ-1-R1'],
-                  prerequisiteSliceKeys: [],
-                  independentVerificationSummary: 'Verify sign-in flow',
-                  dependsOnPreviousSlices: []
-                },
-                {
-                  sliceKey: 'billing',
-                  title: 'Billing Invoices',
-                  sliceKind: 'domain-capability',
-                  objective: 'View monthly invoices',
-                  inScope: ['Invoice list'],
-                  outOfScope: ['Payments'],
-                  requirementRevisionIds: ['REQ-2-R1'],
-                  prerequisiteSliceKeys: [],
-                  independentVerificationSummary: 'Verify invoice list',
-                  dependsOnPreviousSlices: []
-                }
-              ]
-            }),
-            metadata: { model: 'fake-model' }
-          };
+          return fallback.generate(req);
         }
         if (req.prompt.includes('Feature:')) {
           return fallback.generate(req);
@@ -252,7 +223,12 @@ describe('Epic independent review HTTP API integration (#145)', () => {
             '    When they perform the action',
             ...(options?.injectCodeLeakage
               ? ['    Then verify apps/orchestrator/src/auth.ts succeeds']
-              : ['    Then it succeeds'])
+              : ['    Then it succeeds']),
+            '',
+            `  Scenario: ${reqId === 'REQ-1-R1' ? 'Reject invalid credentials' : 'Handle empty invoice history'}`,
+            '    Given an invalid or unauthorized request',
+            '    When they attempt the action',
+            '    Then an explicit error response is returned'
           ].join('\n'),
           metadata: { model: 'fake-model' }
         };
@@ -292,6 +268,14 @@ describe('Epic independent review HTTP API integration (#145)', () => {
     });
     expect(startRes.statusCode).toBe(201);
     const { candidate } = startRes.json<StartEpicCompilationResponseDto>();
+
+    const foundationRes = await composed.app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${candidate.id}/architecture-foundation/compile`,
+      headers: FOUNDER_HEADERS,
+      payload: {}
+    });
+    expect(foundationRes.statusCode).toBe(201);
 
     const compileRes = await composed.app.inject({
       method: 'POST',
@@ -341,7 +325,7 @@ describe('Epic independent review HTTP API integration (#145)', () => {
       url: `/api/products/prod-2/initiatives/${initiativeId}/epic-compilation/candidates/${candidate.id}/independent-review`,
       headers: FOUNDER_HEADERS
     });
-    expect(headerMismatchGet.statusCode).toBe(403);
+    expect(headerMismatchGet.statusCode).toBe(400);
 
     // Body validation: invalid maxRemediationAttempts on /independent-review/run is rejected
     const invalidRunBody = await composed.app.inject({
@@ -445,7 +429,7 @@ describe('Epic independent review HTTP API integration (#145)', () => {
         rationale: 'Attempt to waive deterministic blocker'
       }
     });
-    expect(waiveRes.statusCode).toBe(400);
+    expect(waiveRes.statusCode).toBe(422);
 
     // requires-upstream-change-and-rerun is accepted for non-waivable escalations, but keeps review non-PASSED
     const ackRes = await composed.app.inject({

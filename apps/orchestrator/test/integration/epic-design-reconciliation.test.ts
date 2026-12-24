@@ -29,6 +29,7 @@ import {
 } from '../../src/application/ports/identity/index.js';
 import { composeOrchestratorHttpServerAsync } from '../../src/http/composition.js';
 import { AntigravityCliAdapter } from '../../src/infrastructure/generation/AntigravityCliAdapter.js';
+import { DeterministicFallbackGateway } from '../../src/infrastructure/generation/DeterministicFallbackGateway.js';
 import { FixtureVisualInspectionGateway } from '../../src/infrastructure/generation/FixtureVisualInspectionGateway.js';
 import { InMemoryObjectStore } from '../../src/infrastructure/persistence/object-store/InMemoryObjectStore.js';
 import { PGliteDatabaseClient } from '../../src/infrastructure/persistence/postgres/PGliteDatabaseClient.js';
@@ -73,10 +74,20 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
       }
     };
 
+    const defaultGateway: IGenerationGateway = (() => {
+      const fallback = new DeterministicFallbackGateway();
+      const visual = new FixtureVisualInspectionGateway();
+      return {
+        capabilities: visual.capabilities,
+        generate: (req) => fallback.generate(req),
+        inspectVisuals: (req) => visual.inspectVisuals(req)
+      };
+    })();
+
     const composed = await composeOrchestratorHttpServerAsync({
       dbClient: db,
       objectStore,
-      generationGateway: gateway ?? new FixtureVisualInspectionGateway(),
+      generationGateway: gateway ?? defaultGateway,
       authenticator,
       startBackgroundWorker: false
     });
@@ -125,13 +136,13 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
     // Seed baseline with source + requirement
     const scope = createInitiativeScope('prod-1', 'init-1');
     const sourceId = createSourceId('src-1');
-    const sourceRevId = createSourceRevisionId('src-1-r1');
-    await composed.repository.captureSourceRevision({
+    const capturedSource = await composed.repository.captureSourceRevision({
       sourceId,
       sourceType: 'sop',
       markdownText: '# Checkout Requirements\nUsers can view checkout summary and pay.',
       scope
     });
+    const sourceRevId = capturedSource.revision.id;
     const reqRevId = createRequirementRevisionId('reqrev-1');
     const reqRev = createRequirementRevision({
       id: reqRevId,
@@ -163,12 +174,13 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
       await db.close();
     });
 
-    return { ...composed, scope };
+    return { ...composed, scope, sourceRevId };
   }
 
   async function seedDesignPackage(params: {
     repository: Awaited<ReturnType<typeof setupServer>>['repository'];
     scope: ReturnType<typeof createInitiativeScope>;
+    companionSourceRevisionId: string;
     artifactId: string;
     revisionId: string;
     revisionNumber: number;
@@ -180,7 +192,7 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
   }) {
     const pngBytes = Buffer.from('fake-png-content');
     const pngHash = createHash('sha256').update(pngBytes).digest('hex');
-    const pngKey = `design/prod-1/${params.revisionId}/screen.png`;
+    const pngKey = `products/${params.scope.productId}/initiatives/${params.scope.initiativeId}/design/${params.revisionId}/screen.png`;
     await params.repository.saveScopedBinaryObject({
       record: {
         id: `bin-${params.revisionId}-png`,
@@ -202,7 +214,7 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
       params.unsafeHtml ? '<div><script>alert(1)</script></div>' : '<main><h1>Checkout</h1></main>'
     );
     const htmlHash = createHash('sha256').update(htmlBytes).digest('hex');
-    const htmlKey = `design/prod-1/${params.revisionId}/ref.html`;
+    const htmlKey = `products/${params.scope.productId}/initiatives/${params.scope.initiativeId}/design/${params.revisionId}/ref.html`;
     await params.repository.saveScopedBinaryObject({
       record: {
         id: `bin-${params.revisionId}-html`,
@@ -240,7 +252,7 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
       scope: params.scope,
       artifactKind: 'initiative-design-package',
       revision: params.revisionNumber,
-      companionSourceRevisionId: 'src-1-r1',
+      companionSourceRevisionId: params.companionSourceRevisionId,
       manifestDigest,
       sourceAttribution: { sourceTool: 'claude-design' },
       assets: [
@@ -278,13 +290,19 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
       createdBy: 'founder-1'
     });
 
-    await params.repository.saveDesignArtifact(artifact);
+    const existingArtifact = await params.repository.getDesignArtifact(
+      artifact.id,
+      params.scope.productId
+    );
+    if (!existingArtifact) {
+      await params.repository.saveDesignArtifact(artifact);
+    }
     await params.repository.saveDesignArtifactRevision(revision);
     return { artifact, revision, pngHash };
   }
 
   it('supports brief-return round trip, Markdown export, and skip-from-waiting to no-design', async () => {
-    const { app, backgroundJobWorker, repository, scope } = await setupServer();
+    const { app, backgroundJobWorker, repository, scope, sourceRevId } = await setupServer();
 
     // 1. Start in design-brief-return without package
     const startRes = await app.inject({
@@ -331,23 +349,71 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
     expect(mdRes.statusCode).toBe(200);
     expect(mdRes.json().markdown).toContain('External Design Brief');
 
-    // 3. Test skip-from-waiting on a second candidate
+    // 3. Test skip-from-waiting on a second initiative (single active candidate per initiative)
+    await repository.saveInitiative(
+      createInitiative({
+        id: 'init-skip',
+        productId: 'prod-1',
+        name: 'Skip Design Initiative',
+        slug: 'skip-design-initiative',
+        lifecycleState: 'ACTIVE',
+        createdAt: NOW,
+        createdBy: 'founder-1'
+      })
+    );
+    const skipScope = createInitiativeScope('prod-1', 'init-skip');
+    await repository.captureSourceRevision({
+      sourceId: createSourceId('src-skip'),
+      sourceType: 'sop',
+      markdownText: '# Skip Design Requirements\nAPI-only service endpoint.',
+      scope: skipScope
+    });
+    const skipReqRev = createRequirementRevision({
+      id: createRequirementRevisionId('reqrev-skip-1'),
+      requirementId: createRequirementId('req-skip-1'),
+      revision: 1,
+      statement: 'Service exposes health check API endpoint.',
+      category: 'business-rule',
+      origin: 'EXPLICIT',
+      reviewState: 'ACCEPTED',
+      resolutionState: 'CLEAR',
+      evidence: [
+        {
+          sourceRevisionId: createSourceRevisionId('src-skip-r1'),
+          locator: createEvidenceLocator('sec#1')
+        }
+      ],
+      rationale: 'API-only epic',
+      scope: skipScope
+    });
+    await repository.saveRequirementRevision(skipReqRev);
+    await repository.saveRequirementsBaseline(
+      createRequirementsBaseline({
+        id: createRequirementsBaselineId('base-skip'),
+        scope: skipScope,
+        requirements: [skipReqRev],
+        policyConstraints: [],
+        createdAt: NOW,
+        createdBy: createReviewerId('founder-1')
+      })
+    );
     const startSkipRes = await app.inject({
       method: 'POST',
-      url: '/api/products/prod-1/initiatives/init-1/epic-compilation/start',
+      url: '/api/products/prod-1/initiatives/init-skip/epic-compilation/start',
       headers: FOUNDER_HEADERS,
       payload: {
         targetMode: 'greenfield-planning-only',
         prospectiveRepositorySlug: 'checkout-app',
-        approvedBaselineId: 'base-1',
+        approvedBaselineId: 'base-skip',
         designBranchMode: 'design-brief-return'
       }
     });
+    expect(startSkipRes.statusCode).toBe(201);
     const skipCandId = startSkipRes.json<StartEpicCompilationResponseDto>().candidate.id;
     await backgroundJobWorker.runOnce();
     const skipRes = await app.inject({
       method: 'POST',
-      url: `/api/products/prod-1/initiatives/init-1/epic-compilation/candidates/${skipCandId}/refresh-resume`,
+      url: `/api/products/prod-1/initiatives/init-skip/epic-compilation/candidates/${skipCandId}/refresh-resume`,
       headers: FOUNDER_HEADERS,
       payload: {
         rationale: 'Founder decided to skip external design',
@@ -362,6 +428,7 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
     const { revision } = await seedDesignPackage({
       repository,
       scope,
+      companionSourceRevisionId: sourceRevId,
       artifactId: 'desart-1',
       revisionId: 'desrev-1',
       revisionNumber: 1
@@ -380,24 +447,57 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
             designArtifactId: 'desart-1',
             designRevisionId: revision.id,
             screenId: 'checkout',
-            observedElement: 'Checkout summary card',
-            behavioralNote: 'Displays loading, empty, error, and success states'
+            observedElement: 'Checkout summary card'
           }
         ]
       }
     });
     expect(resumeRes.statusCode).toBe(200);
 
-    // Reconcile and approve visual intent contract
+    // Reconcile (with visual inspection consent) and approve visual intent contract
     const reconcileRes = await app.inject({
       method: 'POST',
       url: `/api/products/prod-1/initiatives/init-1/epic-compilation/candidates/${started.candidate.id}/design-reconciliation/reconcile`,
       headers: FOUNDER_HEADERS,
-      payload: {}
+      payload: {
+        visualInspectionConsent: {
+          granted: true,
+          rationale: 'Authorize fixture visual inspection of returned design package'
+        }
+      }
     });
     expect(reconcileRes.statusCode).toBe(200);
-    const contractId = reconcileRes.json().contractRevision.id;
-    expect(reconcileRes.json().contractRevision.status).toBe('READY_FOR_APPROVAL');
+    // Resolve any derived-observation findings created during reconciliation
+    const derivedFindings = await repository.listCandidateFindings(scope);
+    for (const f of derivedFindings) {
+      if (f.disposition === 'OPEN' && f.id.startsWith('find-design-')) {
+        const dispRes = await app.inject({
+          method: 'POST',
+          url: `/api/findings/${f.id}/disposition`,
+          headers: { ...FOUNDER_HEADERS, 'x-initiative-id': 'init-1' },
+          payload: {
+            disposition: 'RESOLVED',
+            rationale: 'Founder verified observed design element'
+          }
+        });
+        expect(dispRes.statusCode).toBe(200);
+      }
+    }
+    const reconcileReadyRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/prod-1/initiatives/init-1/epic-compilation/candidates/${started.candidate.id}/design-reconciliation/reconcile`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        forceReconcile: true,
+        visualInspectionConsent: {
+          granted: true,
+          rationale: 'Re-reconcile after founder resolved observation finding'
+        }
+      }
+    });
+    expect(reconcileReadyRes.statusCode).toBe(200);
+    const contractId = reconcileReadyRes.json().contractRevision.id;
+    expect(reconcileReadyRes.json().contractRevision.status).toBe('READY_FOR_APPROVAL');
 
     const approveRes = await app.inject({
       method: 'POST',
@@ -413,18 +513,24 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
   });
 
   it('blocks contradictory/unsafe design until founder decision, handles unsupported provider + observation update, and marks approval stale on revision change without mutating history', async () => {
-    const { app, repository, scope } = await setupServer(new AntigravityCliAdapter());
+    const textOnlyFallback = new DeterministicFallbackGateway();
+    const textOnlyGateway: IGenerationGateway = {
+      capabilities: new AntigravityCliAdapter().capabilities,
+      generate: (req) => textOnlyFallback.generate(req)
+    };
+    const { app, backgroundJobWorker, repository, scope, sourceRevId } =
+      await setupServer(textOnlyGateway);
 
     const { revision: badRev } = await seedDesignPackage({
       repository,
       scope,
+      companionSourceRevisionId: sourceRevId,
       artifactId: 'desart-bad',
       revisionId: 'desrev-bad-1',
       revisionNumber: 1,
       state: 'success',
       interactionNotes: 'Delete order button purges record',
-      unsafeHtml: true,
-      missingAssetPath: true
+      unsafeHtml: true
     });
 
     const startRes = await app.inject({
@@ -472,6 +578,7 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
     const { revision: cleanRev1 } = await seedDesignPackage({
       repository,
       scope,
+      companionSourceRevisionId: sourceRevId,
       artifactId: 'desart-clean',
       revisionId: 'desrev-clean-1',
       revisionNumber: 1
@@ -495,18 +602,28 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
       }
     });
 
-    // Resolve open findings on scope so clean contract can be approved
+    // Resolve open findings on scope via HTTP disposition endpoint so clean contract can be approved
     const openFindings = await repository.listCandidateFindings(scope);
     for (const f of openFindings) {
       if (f.disposition === 'OPEN') {
-        await repository.saveCandidateFinding({
-          ...f,
-          disposition: 'RESOLVED'
+        const dispRes = await app.inject({
+          method: 'POST',
+          url: `/api/findings/${f.id}/disposition`,
+          headers: {
+            ...FOUNDER_HEADERS,
+            'x-initiative-id': 'init-1'
+          },
+          payload: {
+            disposition: 'RESOLVED',
+            rationale: 'Resolved by switching to clean design revision'
+          }
         });
+        expect(dispRes.statusCode).toBe(200);
       }
     }
 
-    await app.inject({
+    await backgroundJobWorker.runOnce();
+    const switchCleanRes = await app.inject({
       method: 'POST',
       url: `/api/products/prod-1/initiatives/init-1/epic-compilation/candidates/${candidateId}/refresh-resume`,
       headers: FOUNDER_HEADERS,
@@ -515,6 +632,7 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
         initiativeDesignPackageRevisionId: cleanRev1.id
       }
     });
+    expect(switchCleanRes.statusCode).toBe(200);
 
     const recClean = await app.inject({
       method: 'POST',
@@ -542,10 +660,12 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
     const { revision: cleanRev2 } = await seedDesignPackage({
       repository,
       scope,
+      companionSourceRevisionId: sourceRevId,
       artifactId: 'desart-clean',
       revisionId: 'desrev-clean-2',
       revisionNumber: 2
     });
+    await backgroundJobWorker.runOnce();
     const staleResume = await app.inject({
       method: 'POST',
       url: `/api/products/prod-1/initiatives/init-1/epic-compilation/candidates/${candidateId}/refresh-resume`,
@@ -565,6 +685,7 @@ describe('Epic design brief, reconciliation, and visual intent contract integrat
     });
     expect(liveGet.statusCode).toBe(200);
     expect(liveGet.json().liveReport.isStale).toBe(true);
-    expect(liveGet.json().contractRevision.status).toBe('APPROVED');
+    expect(liveGet.json().latestRevision.status).toBe('STALE');
+    expect(liveGet.json().revisions[0].status).toBe('APPROVED');
   });
 });

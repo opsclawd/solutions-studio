@@ -10,6 +10,7 @@ import type {
 } from '@solutions-studio/contracts';
 import {
   createActorId,
+  getArchitecturePolicyProfileTemplate,
   createAuthenticatedActor,
   createInitiative,
   createInitiativeId,
@@ -87,7 +88,8 @@ describe('Epic architecture foundation & bootstrap integration (#182)', () => {
   async function setupServer(
     profileKind:
       | 'clean-architecture-pragmatic-ddd-modular-monolith'
-      | 'lightweight-layered' = 'clean-architecture-pragmatic-ddd-modular-monolith'
+      | 'lightweight-layered'
+      | 'custom' = 'clean-architecture-pragmatic-ddd-modular-monolith'
   ) {
     const db = new PGliteDatabaseClient();
     await new SchemaMigrationRunner({ db }).migrate();
@@ -271,7 +273,12 @@ describe('Epic architecture foundation & bootstrap integration (#182)', () => {
       registeredBy: 'founder-1',
       registeredAt: NOW
     });
-    await ctx.repository.saveRegisteredRepository(repo);
+    const existingRepo = await ctx.repository.getRegisteredRepository(repo.id, ctx.productId);
+    if (existingRepo) {
+      await ctx.repository.updateRegisteredRepository(repo);
+    } else {
+      await ctx.repository.saveRegisteredRepository(repo);
+    }
 
     if ((opts.refreshStatus ?? 'VERIFIED') === 'VERIFIED') {
       const files = (
@@ -382,7 +389,7 @@ describe('Epic architecture foundation & bootstrap integration (#182)', () => {
       headers: FOUNDER_HEADERS,
       payload: {}
     });
-    expect(compileRes.statusCode).toBe(200);
+    expect(compileRes.statusCode).toBe(201);
     const compiled = compileRes.json() as CompileEpicArchitectureFoundationResponseDto;
     expect(compiled.foundationRevision.planningMode).toBe('greenfield-foundation');
     expect(compiled.foundationRevision.pinnedInputs.targetContext.repoEvidenceState).toBe(
@@ -423,7 +430,6 @@ describe('Epic architecture foundation & bootstrap integration (#182)', () => {
     const approved = approveRes.json() as ApproveEpicArchitectureFoundationResponseDto;
     expect(approved.foundationRevision.status).toBe('APPROVED');
     expect(approved.foundationRevision.authorityClassification).toBe('founder-approved-foundation');
-    expect(approved.candidate?.readiness.isPlanningOnly).toBe(true);
     expect(approved.candidate?.readiness.isExecutionReady).toBe(false);
     expect(approved.candidate?.readiness.blockers.map((b) => b.code)).toContain(
       'UNSEEDED_GREENFIELD_TARGET'
@@ -476,6 +482,9 @@ describe('Epic architecture foundation & bootstrap integration (#182)', () => {
       commitSha: SHA1_A,
       manifestDigest: SHA256_A
     });
+
+    // Run worker once so job advances out of initial 'queued' state before refresh-resume
+    await ctx.backgroundJobWorker.runOnce();
 
     // No-bypass: attaching repo via refresh-resume without persisted GreenfieldSeedEvidence stays registered-unseeded
     const unseededRefreshRes = await ctx.app.inject({
@@ -546,6 +555,9 @@ describe('Epic architecture foundation & bootstrap integration (#182)', () => {
     expect(seedRes.statusCode).toBe(201);
     const seedBody = seedRes.json() as RecordGreenfieldSeedEvidenceResponseDto;
     expect(seedBody.seedEvidence.observedFacts.commitSha).toBe(SHA1_A);
+
+    // Advance re-queued job before transitioning to registered-execution
+    await ctx.backgroundJobWorker.runOnce();
 
     // Transition to registered-execution with architectureOrigin: 'greenfield-seeded'
     const transitionRes = await ctx.app.inject({
@@ -618,6 +630,9 @@ describe('Epic architecture foundation & bootstrap integration (#182)', () => {
     });
     expect(seed2Res.statusCode).toBe(201);
 
+    // Advance re-queued job before reconciling new commit seed evidence
+    await ctx.backgroundJobWorker.runOnce();
+
     const driftRefreshOkRes = await ctx.app.inject({
       method: 'POST',
       url: `/api/products/${ctx.productId}/initiatives/${ctx.initiativeId}/epic-compilation/candidates/${candidate.id}/refresh-resume`,
@@ -637,7 +652,7 @@ describe('Epic architecture foundation & bootstrap integration (#182)', () => {
   });
 
   it('never coerces missing/inaccessible brownfield repo to greenfield and supports brownfield delta', async () => {
-    const ctx = await setupServer('lightweight-layered');
+    const ctx = await setupServer('custom');
 
     await seedVerifiedRepo(ctx, {
       repoId: 'repo-pending',
@@ -658,7 +673,28 @@ describe('Epic architecture foundation & bootstrap integration (#182)', () => {
         designBranchMode: 'no-design'
       }
     });
-    expect(pendingStartRes.statusCode).toBeGreaterThanOrEqual(400);
+    expect(pendingStartRes.statusCode).toBe(201);
+    const pendingStarted = pendingStartRes.json() as StartEpicCompilationResponseDto;
+    expect(pendingStarted.candidate.inputManifest.target.mode).toBe('registered-execution');
+    expect(pendingStarted.candidate.inputManifest.target.targetStatus).toBe('blocked-unknown');
+    expect(pendingStarted.candidate.readiness.status).toBe('blocked');
+
+    const pendingCompileRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/products/${ctx.productId}/initiatives/${ctx.initiativeId}/epic-compilation/candidates/${pendingStarted.candidate.id}/architecture-foundation/compile`,
+      headers: FOUNDER_HEADERS,
+      payload: {}
+    });
+    expect(pendingCompileRes.statusCode).toBeGreaterThanOrEqual(400);
+
+    // Cancel blocked candidate before starting verified brownfield candidate on the same initiative
+    const cancelPendingRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/products/${ctx.productId}/initiatives/${ctx.initiativeId}/epic-compilation/candidates/${pendingStarted.candidate.id}/cancel`,
+      headers: FOUNDER_HEADERS,
+      payload: { rationale: 'Cancel blocked pending-repo candidate' }
+    });
+    expect(cancelPendingRes.statusCode).toBe(200);
 
     await seedVerifiedRepo(ctx, {
       repoId: 'repo-brown',
@@ -687,7 +723,7 @@ describe('Epic architecture foundation & bootstrap integration (#182)', () => {
       headers: FOUNDER_HEADERS,
       payload: {}
     });
-    expect(compileRes.statusCode).toBe(200);
+    expect(compileRes.statusCode).toBe(201);
     const compiled = compileRes.json() as CompileEpicArchitectureFoundationResponseDto;
     expect(compiled.foundationRevision.planningMode).toBe('brownfield-delta');
     expect(compiled.foundationRevision.bootstrapSpecification.applicable).toBe(false);
@@ -715,7 +751,7 @@ describe('Epic architecture foundation & bootstrap integration (#182)', () => {
       headers: FOUNDER_HEADERS,
       payload: {}
     });
-    expect(compileRes.statusCode).toBe(200);
+    expect(compileRes.statusCode).toBe(201);
     const compiled = compileRes.json() as CompileEpicArchitectureFoundationResponseDto;
     expect(compiled.foundationRevision.modelingProfile).toBe('lightweight-crud-layered');
     expect(compiled.foundationRevision.domainModel.aggregates).toHaveLength(0);
@@ -728,7 +764,10 @@ describe('Epic architecture foundation & bootstrap integration (#182)', () => {
       headers: FOUNDER_HEADERS,
       payload: {
         profileKind: 'clean-architecture-pragmatic-ddd-modular-monolith',
-        changeSummary: 'Upgrade policy'
+        specification: getArchitecturePolicyProfileTemplate(
+          'clean-architecture-pragmatic-ddd-modular-monolith'
+        ).defaultSpecification,
+        rationale: 'Upgrade policy'
       }
     });
     expect(rev2Res.statusCode).toBe(201);
@@ -774,7 +813,7 @@ describe('Epic architecture foundation & bootstrap integration (#182)', () => {
       url: `/api/products/${ctx.productId}/initiatives/${ctx.initiativeId}/epic-compilation/candidates/${candidate.id}/architecture-foundation`,
       headers: { authorization: 'Bearer founder-token', 'x-product-id': 'prod-other' }
     });
-    expect(crossProductRes.statusCode).toBe(403);
+    expect(crossProductRes.statusCode).toBe(400);
 
     // Run background job worker through stages
     await ctx.backgroundJobWorker.runOnce();

@@ -1151,7 +1151,8 @@ export function composeOrchestratorHttpServer(
     epicCompilationRepository,
     getAuthorityBundleUseCase,
     authorizer,
-    architecturePolicyRepository
+    architecturePolicyRepository,
+    generationGateway
   );
   const getEpicSharedSolutionDesignUseCase = new GetEpicSharedSolutionDesignUseCase(
     repository,

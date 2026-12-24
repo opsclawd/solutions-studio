@@ -11,7 +11,10 @@ import {
   createInitiativeScope,
   createProductScope,
   evaluateVisualIntentContractReadiness,
-  evaluateVisualIntentContractStaleness
+  evaluateVisualIntentContractStaleness,
+  getTargetArchitectureMode,
+  now as nowInstant,
+  resolveEffectiveArchitecturePolicy
 } from '@solutions-studio/domain';
 import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
@@ -142,14 +145,25 @@ export async function resolveVisualIntentContractLiveState(params: {
       candidate.productId
     );
     if (activePolicy) {
-      const revisions = await params.architecturePolicyRepo.listRevisionsForPolicy(
-        candidate.productId,
-        activePolicy.id
-      );
-      const latestApproved = revisions.find((r) => r.status === 'APPROVED');
-      if (latestApproved) {
-        policyRevisionId = latestApproved.id;
-        effectivePolicyDigest = latestApproved.policyDigest;
+      const [revisions, exceptions] = await Promise.all([
+        params.architecturePolicyRepo.listRevisionsForPolicy(candidate.productId, activePolicy.id),
+        params.architecturePolicyRepo.listExceptionsForPolicy(candidate.productId, activePolicy.id)
+      ]);
+      const resolved = resolveEffectiveArchitecturePolicy({
+        productId: candidate.productId,
+        target: {
+          mode: getTargetArchitectureMode(manifest.target),
+          ...(manifest.target.repositoryId ? { repositoryId: manifest.target.repositoryId } : {})
+        },
+        initiativeId: candidate.initiativeId,
+        policy: activePolicy,
+        revisions,
+        exceptions,
+        now: nowInstant()
+      });
+      if (resolved.basePolicy && resolved.effectivePolicyDigest) {
+        policyRevisionId = resolved.basePolicy.policyRevisionId;
+        effectivePolicyDigest = resolved.effectivePolicyDigest;
       }
     }
   }
