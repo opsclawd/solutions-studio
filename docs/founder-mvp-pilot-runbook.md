@@ -1,6 +1,6 @@
 # Founder MVP Human-Operated Pilot Runbook
 
-> **Scope & Authority Notice:** Passing automated CI fixture gates (`exit-gate:founder-mvp`, `test:integration:founder-mvp`, and Playwright browser tests) proves deterministic technical invariants using **SYNTHETIC FIXTURES** (`evidenceClass: FIXTURE_ONLY`). It does **NOT** execute a real human pilot, validate real LLM provider quality, mutate real GitHub repositories, or claim founder sign-off.
+> **Scope & Authority Notice:** Passing deterministic fixture gates (the cumulative integration and browser tests in CI, and the separately executed `exit-gate:founder-mvp` CLI) proves deterministic technical invariants using **SYNTHETIC FIXTURES** (`evidenceClass: FIXTURE_ONLY`). It does **NOT** execute a real human pilot, validate real LLM provider quality, mutate real GitHub repositories, or claim founder sign-off.
 
 ---
 
@@ -14,7 +14,10 @@
    ```
 2. Run the deterministic technical exit gate bound to `${CANDIDATE_SHA}` (fixture-only):
    ```bash
-   pnpm --filter @solutions-studio/orchestrator exit-gate:founder-mvp --candidate-sha "${CANDIDATE_SHA}"
+   pnpm --filter @solutions-studio/orchestrator exit-gate:founder-mvp \
+     --candidate-sha "${CANDIDATE_SHA}" \
+     --output /tmp/founder-mvp-validation.json \
+     --output-markdown /tmp/founder-mvp-validation.md
    ```
 
 ---
@@ -24,14 +27,15 @@
 1. Configure live fail-closed generation mode (never enable `ALLOW_FIXTURE_GENERATION_PROVIDER` during real pilot runs):
    ```bash
    export GENERATION_PROVIDER="agy" # or "opencode"
-   export MODEL_NAME="<operator-selected-model>"
+   export GENERATION_MODEL="<operator-selected-model>"
    export ALLOW_FIXTURE_GENERATION_PROVIDER="false"
    ```
 2. Execute the real-provider generation smoke test on `${CANDIDATE_SHA}`:
    ```bash
    pnpm --filter @solutions-studio/orchestrator smoke:generation
    ```
-3. Verify runtime readiness via `GET /api/health/ready` and confirm `generation.mode` is live (not `fixture`) and `generation.reachable` is `true`.
+3. Verify runtime readiness via `GET /api/health/ready`: require `deploymentMode: live`, `dependencies.generation.provider` equal to the selected real provider, `dependencies.generation.available: true`, and configured generation authentication (`dependencies.generation.auth.configured: true`). A readiness check does not establish semantic generation quality.
+4. Follow the [live deployment guide](deployment-and-operations.md#1-live-single-operator-setup-local-or-private-host), run `./scripts/pilot-smoke.sh --env-file infra/pilot/.env --verify-restart`, then launch the live stack and sign in through OIDC. Record actual deployment, restart persistence, authenticated UI/API and read-only GitHub checks against the pinned Studio SHA.
 
 ---
 
@@ -41,6 +45,7 @@ GitHub is the sole external integration boundary. All real mutations remain **di
 
 ```bash
 export ALLOW_REAL_BACKLOG_MUTATION="false" # default fail-closed
+export GITHUB_ALLOWED_REPOS="<owner/repo>" # exact approved repository
 export GITHUB_READ_TOKEN_FILE="/path/to/secure/github-read-token"
 export GITHUB_EXPORT_TOKEN_FILE="/path/to/secure/github-export-token"
 ```
@@ -62,14 +67,14 @@ export GITHUB_EXPORT_TOKEN_FILE="/path/to/secure/github-export-token"
 
 ---
 
-## 5. Real Greenfield Operator Onboarding & Seed Verification
+## 5. Real Greenfield Operator Onboarding & Seed Verification (If Applicable)
 
 Follow [greenfield-manual-onboarding.md](./greenfield-manual-onboarding.md) for full bootstrap steps. Before submitting `GreenfieldSeedEvidence` for a real pilot repository:
 
 1. **Non-Vacuous Test Suite:** Confirm `executedTestCount > 0` on real domain/unit tests (zero vacuous passes).
 2. **Deliberate Boundary Violation & Recovery:**
    - Introduce a deliberate architectural boundary violation (e.g., domain importing infrastructure) and verify `pnpm boundaries` fails as expected.
-   - Revert the deliberate violation and verify `pnpm boundaries`, `pnpm build`, `pnpm lint`, `pnpm typecheck`, and `pnpm test` all pass on a clean working tree.
+   - Revert the deliberate violation and verify `the target's approved boundary, build, lint, typecheck and test commands all pass on a clean working tree.
 3. **Pinned Commit, Effective SDLC Config & Required Checks:**
    - Record the exact seeded commit SHA.
    - Verify `.ai-orchestrator.json` in the target repository matches the approved architecture policy.
@@ -94,7 +99,7 @@ Do **not** run direct SDLC control outside the generated ordered manifest and op
 
 ## 7. Pilot Measurement Rubric
 
-Record actual human-operated pilot observations in `docs/founder-mvp-report-template.md`:
+Use a separate completed copy of the [report template](founder-mvp-report-template.md); leave the template blank. Record sensitive evidence in an approved private location, not the public source repository. Record actual manual comparison data before the pilot if available, otherwise mark it unavailable:
 
 | Metric | Measurement Definition | Target / Observation |
 | --- | --- | --- |
@@ -104,6 +109,8 @@ Record actual human-operated pilot observations in `docs/founder-mvp-report-temp
 | Story / Visual / Arch AC Clarity | Founder rating (1–5) of compiled stories, visual AC, and boundary AC | `<founder-score>` |
 | Export & Manifest Accuracy | 100% match between approved stories, GitHub issues, and manifest order | `<pass/fail-notes>` |
 | Unauthorized Mutation Count | Number of unapproved or out-of-scope external mutations | `0` (hard invariant) |
+
+Also record founder preparation and intervention hours, manual story rewrites, requirement-driven rework, actual SDLC batch result and candidate SHA, elapsed time through independently accepted implementation, original epic acceptance results and (for UI work) implemented screenshots at agreed viewports/states, accessibility and design deviations. Record known unresolved material decisions (target zero), mapped in-scope coverage (target 100%, not semantic proof), and valid dependencies. A failed or incomplete pilot is not a validated MVP. The founder records `GO` or `DESIGN_CHANGE` as specified by #153; if evidence is incomplete, retain `AWAITING_HUMAN_PILOT` or explicitly record incomplete status and leave the issue open.
 
 ---
 
@@ -115,4 +122,4 @@ Record actual human-operated pilot observations in `docs/founder-mvp-report-temp
 | LLM & Visual Inspection | `DeterministicFallbackGateway` & `FixtureVisualInspectionGateway` | Live `agy`/`opencode` provider |
 | GitHub Reads & Exports | `FakeRepositoryReader` & `FakeBacklogExportGateway` | Operator-authorized real GitHub repo |
 | Greenfield Seed & CI | Simulated fixture seed evidence | Real repo, real boundary failure/revert, real CI protection |
-| Sign-Off & Promotion | `humanPilotCompleted: false`, `founderSignOffClaimed: false` | Explicit human founder GO / NO-GO |
+| Sign-Off & Promotion | `humanPilotCompleted: false`, `founderSignOffClaimed: false` | Explicit human founder GO / DESIGN_CHANGE; incomplete remains open |

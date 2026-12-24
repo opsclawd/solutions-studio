@@ -500,7 +500,7 @@ The built-in `ConfigurableClaimMapper` automatically translates Microsoft Entra 
 
 ### 10.1 Deterministic CI & Local Regression Gates
 
-All Phase 1–4 deterministic exit gates and repository quality checks run offline using `fake`/fixture providers with zero network calls or secrets, and must pass before candidate verification or deployment:
+Phase 1–4 and founder MVP deterministic gates use fake/fixture providers, without live provider credentials or real external tracker mutations. The following repository checks must pass before candidate verification or deployment:
 
 1. `pnpm lint` — ESLint rules across workspaces.
 2. `pnpm format` — Prettier formatting validation.
@@ -508,13 +508,15 @@ All Phase 1–4 deterministic exit gates and repository quality checks run offli
 4. `pnpm -r --if-present build` — Workspace build (generates `.next/types/**/*.ts` required for typechecking).
 5. `pnpm typecheck` — Strict TypeScript compiler verification.
 6. `pnpm -r --if-present test` — Unit test suites across all packages and apps.
-7. `pnpm --filter @solutions-studio/orchestrator test:integration` — Deterministic orchestrator integration suites (`id-type-consistency`, `entity-field-naming-consistency`, `closed-requirements-discovery-loop`, `sql-schema-projection`, `openapi-projection`, `phase-2-exit-gate`, `phase-3-exit-gate`; excludes live-CLI `RealCliSpike.test.ts`).
+7. `pnpm --filter @solutions-studio/orchestrator test:integration` — deterministic orchestrator integration suites, including the cumulative founder MVP integration test; consult the package script for the current explicit file list.
 8. `pnpm --filter @solutions-studio/orchestrator test:integration:phase4` — Deterministic Phase 4 integration test suite.
 9. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase1` — Requirements kernel & evaluation harness.
 10. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase2` — Projections, sandboxes & cross-validation.
 11. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase3` — Story readiness, dependency graph & handoff bundles.
 12. `pnpm --filter @solutions-studio/orchestrator exit-gate:phase4` — Production persistence, identity, authorization, governance, backup/restore & observability.
-13. `pnpm --filter @solutions-studio/web test:browser` — Playwright Chromium browser E2E suite (requirements-to-handoff flow).
+13. `pnpm --filter @solutions-studio/web test:browser` — Playwright Chromium browser suite, including founder workflow and legacy regression.
+
+CI runs the checks above. Before a human pilot, additionally run the standalone founder MVP CLI for the selected clean candidate and retain its JSON/Markdown evidence (see [pilot runbook](founder-mvp-pilot-runbook.md)). CI does not currently execute that CLI as a separate step.
 
 ### 10.2 Candidate-Specific Real-Provider & Live Deployment Verification Procedure
 
@@ -545,7 +547,7 @@ echo "Verifying candidate SHA: ${CANDIDATE_SHA}"
    - Sign in through the configured OIDC provider (Keycloak/Entra ID) and verify authenticated project/analysis/export workflows in the browser.
    - Confirm `GET /api/health/ready` reports `database`, `objectStore`, `identity`, `generation`, and non-mutating `backlog` (GitHub) readiness without performing external tracker writes.
 
-### 10.3 Founder MVP E1 Candidate Readiness Evidence & Limitations
+### 10.3 Historical Founder MVP E1 Candidate Readiness Evidence & Limitations
 
 - **Verified Implementation Baseline SHA (pre-#119 commit):** `ce14ea1b5b141ccdfcfc301d168cbdea984d1e7e` (release operator must lock and record the final release-candidate `HEAD` SHA via `git rev-parse HEAD` when executing operator verification).
 - **Automated Gate Provider:** `fake` / deterministic fixtures (zero network calls, zero secrets).
@@ -560,10 +562,11 @@ echo "Verifying candidate SHA: ${CANDIDATE_SHA}"
   - Historical Phase 4 `GO` recorded in [`docs/phase-4-candidate-validation-report.md`](phase-4-candidate-validation-report.md) and reconciled in [`docs/phase-4-audit-closeout.json`](phase-4-audit-closeout.json) applies strictly to historical candidate SHA `1d3cd8cffb42f97841f64a66443e6920ca4aeb18` (signed `2026-09-21` by `opsclawd`). It does **not** authorize Founder MVP E1 (`#116`–`#119`).
   - Enterprise pilot `#99` remains `OPEN_DEFERRED` per [`docs/decision-register.md`](decision-register.md) (D-16).
 
-### 10.4 Human-Only Operator Sign-Off (Founder MVP E1)
+### 10.4 Human-Only Operator Sign-Off (Selected Founder MVP Candidate)
 
 > **Authority Boundary:** No automated agent may mark approval or fabricate operator sign-off. The fields below remain unclaimed until executed and signed by the human operator against a locked candidate SHA.
 
+- [ ] **Cumulative founder MVP CLI report retained (`FIXTURE_ONLY`):** `<actual report location>`
 - [ ] **Candidate SHA Locked & Verified:** `<git-rev-parse-HEAD>`
 - [ ] **Real-Provider Smoke Executed (`pnpm smoke:generation`):** `<provider / model / actual outcome>`
 - [ ] **Deployment Smoke Executed (`./scripts/pilot-smoke.sh --verify-restart`):** `<actual outcome>`

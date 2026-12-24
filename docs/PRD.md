@@ -1,6 +1,6 @@
 # Solutions Studio — Founder MVP Product Requirements
 
-Version: 2.2-founder-MVP | Direction approved: 2026-12-20 | Status: approved product direction; planned implementation
+Version: 2.2-founder-MVP | Direction approved: 2026-12-20 | Status: approved product direction; E1–E6 implemented and promoted; human MVP validation outstanding
 
 This PRD supersedes the previous enterprise-first MVP scope ([archived v1.4](archive/PRD-enterprise-v1.4.md)). It does not revoke historical technical evidence or remove existing enterprise capabilities. The [decision register](decision-register.md), [architecture](architecture.md), [MVP scope](mvp-scope.md) and [roadmap](mvp-roadmap.md) define the implementation contract.
 
@@ -93,4 +93,4 @@ No hosted multi-tenant SaaS, enterprise collaboration expansion, Azure dependenc
 
 ## 7. Success and delivery
 
-Implement the six [roadmap batches](mvp-roadmap.md), each with cumulative technical verification and exact candidate promotion. A passing synthetic gate establishes technical readiness only. The [human pilot #153](https://github.com/opsclawd/solutions-studio/issues/153) must use a real upcoming feature, real decisions, real authorized export, actual SDLC batch and independently verified epic behavior. Compare founder preparation/intervention time and requirement-driven rework to a comparable manual baseline when available. Record actual evidence, unavailable measurements and GO/DESIGN_CHANGE. A real UI-relevant pilot must additionally use actual approved external design references and independently verify visual and behavioral acceptance; if a non-UI pilot runs first, design validation remains outstanding. Do not claim validated MVP until the real pilot succeeds.
+The six [roadmap batches](mvp-roadmap.md) were implemented and promoted by 2026-12-24. Retain cumulative technical verification and exact candidate promotion for subsequent changes. A passing synthetic gate establishes technical readiness only. The [human pilot #153](https://github.com/opsclawd/solutions-studio/issues/153) must use a real upcoming feature, real decisions, real authorized export, actual SDLC batch and independently verified epic behavior. Compare founder preparation/intervention time and requirement-driven rework to a comparable manual baseline when available. Record actual evidence, unavailable measurements and GO/DESIGN_CHANGE. A real UI-relevant pilot must additionally use actual approved external design references and independently verify visual and behavioral acceptance; if a non-UI pilot runs first, design validation remains outstanding. Do not claim validated MVP until the real pilot succeeds.

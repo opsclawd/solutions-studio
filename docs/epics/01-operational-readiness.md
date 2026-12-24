@@ -1,6 +1,6 @@
 # E1 — Operational readiness
 
-Status: planned. Tracking issue [#110](https://github.com/opsclawd/solutions-studio/issues/110) (not executable). Merge the founder MVP documentation before admission.
+Status: merged via [#159](https://github.com/opsclawd/solutions-studio/pull/159). Tracking issue [#110](https://github.com/opsclawd/solutions-studio/issues/110) is closed and was never executable. This specification preserves the original implementation contract; promotion is not evidence of human-pilot completion.
 
 ## Objective
 

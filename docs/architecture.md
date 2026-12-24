@@ -1,10 +1,10 @@
-# Target architecture — founder MVP
+# Architecture — founder MVP
 
-Planning constraints, not a claim of implemented capability. See [PRD](PRD.md), [decision register](decision-register.md), and the six [release batches](mvp-roadmap.md).
+The E1–E6 implementation was promoted by 2026-12-24. This document describes the architectural contract and retained constraints; promotion and fixture tests do not establish real-world semantic quality, deployment approval, or human pilot completion. See [PRD](PRD.md), [decision register](decision-register.md), and the six [release batches](mvp-roadmap.md).
 
 ## Architecture and reuse
 
-Keep existing TypeScript monorepo: packages/domain (pure rules), packages/contracts (DTO schemas), apps/orchestrator (Fastify application/ports/infrastructure), apps/web (Next.js/React). Existing PostgreSQL and filesystem repository/object storage, OIDC and capability authorizer, generation gateways, backup/restore, validations and sandbox are retained. Add only scoped capabilities needed by each vertical slice. Do not introduce generic workflow framework or another requirements engine.
+Keep existing TypeScript monorepo: packages/domain (pure rules), packages/contracts (DTO schemas), apps/orchestrator (Fastify application/ports/infrastructure), apps/web (Next.js/React). Existing PostgreSQL and filesystem repository/object storage, OIDC and capability authorizer, generation gateways, backup/restore, validations and sandbox are retained. Extend only with scoped capabilities needed by each vertical slice. Do not introduce generic workflow framework or another requirements engine.
 
 ```text
 Browser: product / knowledge / discovery / roadmap / epic / delivery
@@ -13,10 +13,21 @@ Browser: product / knowledge / discovery / roadmap / epic / delivery
   -> domain: product, initiative, source, requirement, finding, baseline,
              feature/roadmap, story set, approval, handoff and mappings
   -> ports: existing repository/object store, generation, validation,
-            identity/authorization, backlog; new read-only repo context port
+            identity/authorization, backlog; read-only repo context port
   -> adapters: PostgreSQL/filesystem, approved generation runtime,
                GitHub read adapter, GitHub export adapter
 ```
+
+## Implementation map
+
+- `packages/domain/src`: pure domain rules, requirements authority, product and initiative planning, epic readiness and dependency invariants.
+- `packages/contracts/src`: transport DTOs and validation schemas; no dependency on applications.
+- `apps/orchestrator/src/application`: scoped use cases, ports and durable workflows; `src/infrastructure` implements generation, GitHub, identity, persistence and validation adapters.
+- `apps/orchestrator/src/http/composition.ts`: composition root; HTTP routes expose the application contract.
+- `apps/web/src/app` and `src/features`: product, knowledge, discovery, roadmap, epic and handoff views; isolated prototype runtime.
+- `.dependency-cruiser.cjs`: enforced dependency rules and explicit composition/harness exceptions.
+
+See the [completed roadmap](mvp-roadmap.md) and [verification runbook](founder-mvp-pilot-runbook.md) for evidence boundaries.
 
 ## Scope and data
 

@@ -1,6 +1,6 @@
 # E5 — Autonomous epic compiler
 
-Status: planned. Tracking issue [#114](https://github.com/opsclawd/solutions-studio/issues/114) (not executable). Previous batch: [E4](./04-roadmap-planning.md); must be verified/promoted before this batch.
+Status: merged via [#200](https://github.com/opsclawd/solutions-studio/pull/200). Tracking issue [#114](https://github.com/opsclawd/solutions-studio/issues/114) is closed and was never executable. This specification preserves the original implementation contract; promotion is not evidence of human-pilot completion.
 
 ## Objective
 
