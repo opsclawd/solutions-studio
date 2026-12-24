@@ -24,7 +24,7 @@
 
 ## 2. Real Generation Provider Setup (`agy` / `opencode`)
 
-1. Configure live fail-closed generation mode (never enable `ALLOW_FIXTURE_GENERATION_PROVIDER` during real pilot runs):
+1. Configure live fail-closed generation mode in `infra/pilot/.env` for the Docker deployment; export equivalent values in the local shell for CLI smoke testing (never enable `ALLOW_FIXTURE_GENERATION_PROVIDER` during real pilot runs):
    ```bash
    export GENERATION_PROVIDER="agy" # or "opencode"
    export GENERATION_MODEL="<operator-selected-model>"
@@ -34,14 +34,14 @@
    ```bash
    pnpm --filter @solutions-studio/orchestrator smoke:generation
    ```
-3. Verify runtime readiness via `GET /api/health/ready`: require `deploymentMode: live`, `dependencies.generation.provider` equal to the selected real provider, `dependencies.generation.available: true`, and configured generation authentication (`dependencies.generation.auth.configured: true`). A readiness check does not establish semantic generation quality.
-4. Follow the [live deployment guide](deployment-and-operations.md#1-live-single-operator-setup-local-or-private-host), run `./scripts/pilot-smoke.sh --env-file infra/pilot/.env --verify-restart`, then launch the live stack and sign in through OIDC. Record actual deployment, restart persistence, authenticated UI/API and read-only GitHub checks against the pinned Studio SHA.
+3. Follow the [live deployment guide](deployment-and-operations.md#1-live-single-operator-setup-local-or-private-host), run `./scripts/pilot-smoke.sh --env-file infra/pilot/.env --verify-restart`, then launch the live stack and sign in through OIDC. Record actual deployment, restart persistence, authenticated UI/API and read-only GitHub checks against the pinned Studio SHA.
+4. Verify runtime readiness via `GET /api/health/ready`: require `deploymentMode: live`, `dependencies.generation.provider` equal to the selected real provider, `dependencies.generation.available: true`, and configured generation authentication (`dependencies.generation.auth.configured: true`). A readiness check does not establish semantic generation quality.
 
 ---
 
 ## 3. Operator-Authorized Real GitHub Read / Export Setup
 
-GitHub is the sole external integration boundary. All real mutations remain **disabled by default**:
+GitHub is the sole external delivery integration boundary. Configure the corresponding values and container secret paths in `infra/pilot/.env` before launching or recreating the live stack. All real mutations remain **disabled by default**:
 
 ```bash
 export ALLOW_REAL_BACKLOG_MUTATION="false" # default fail-closed
@@ -74,7 +74,7 @@ Follow [greenfield-manual-onboarding.md](./greenfield-manual-onboarding.md) for 
 1. **Non-Vacuous Test Suite:** Confirm `executedTestCount > 0` on real domain/unit tests (zero vacuous passes).
 2. **Deliberate Boundary Violation & Recovery:**
    - Introduce a deliberate architectural boundary violation (e.g., domain importing infrastructure) and verify `pnpm boundaries` fails as expected.
-   - Revert the deliberate violation and verify `the target's approved boundary, build, lint, typecheck and test commands all pass on a clean working tree.
+   - Revert the deliberate violation and verify the target's approved boundary, build, lint, typecheck and test commands all pass on a clean working tree.
 3. **Pinned Commit, Effective SDLC Config & Required Checks:**
    - Record the exact seeded commit SHA.
    - Verify `.ai-orchestrator.json` in the target repository matches the approved architecture policy.
