@@ -3397,3 +3397,230 @@ export const ListEpicCandidateApprovalsResponseDtoSchema = z.object({
   approvalEvaluation: EpicCandidateApprovalEvaluationDtoSchema,
   approvals: z.array(EpicCandidateApprovalRecordDtoSchema)
 });
+
+// ---------------------------------------------------------------------------
+// Issue #147: Versioned Self-Contained Epic Handoff Package
+// ---------------------------------------------------------------------------
+
+export const HandoffPackageKindSchema = z.enum([
+  'executable-handoff-package',
+  'planning-only-specification'
+]);
+
+export const HandoffDisclosureClassificationSchema = z.enum([
+  'normative-public',
+  'approved-design-asset',
+  'approved-source-excerpt',
+  'planning-only'
+]);
+
+export const HandoffEntryCategorySchema = z.enum([
+  'manifest',
+  'readme',
+  'specification',
+  'architecture',
+  'shared-design',
+  'conditional-artifact',
+  'design-contract',
+  'design-asset',
+  'story',
+  'provenance'
+]);
+
+export const ExternalDesignLocatorTargetDtoSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('git-commit-path'),
+    provider: z.literal('github'),
+    repositorySlug: z.string().trim().min(3).max(200),
+    commitSha: z.string().regex(/^[0-9a-fA-F]{40}$/),
+    path: z.string().trim().min(1).max(240)
+  }),
+  z.object({
+    kind: z.literal('immutable-artifact-uri'),
+    provider: z.literal('immutable-http'),
+    uri: z.string().trim().min(8).max(1000)
+  })
+]);
+
+export const ExternalDesignAssetLocatorDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  designArtifactId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  assetRelativePath: z.string().trim().min(1).max(240),
+  expectedContentHash: Sha256DtoSchema,
+  target: ExternalDesignLocatorTargetDtoSchema,
+  pinnedBy: ApprovalActorDtoSchema,
+  pinnedAt: InstantDtoSchema
+});
+
+export const PinExternalDesignAssetLocatorInputDtoSchema = z.object({
+  designArtifactId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  assetRelativePath: z.string().trim().min(1).max(240),
+  expectedContentHash: Sha256DtoSchema,
+  target: ExternalDesignLocatorTargetDtoSchema
+});
+
+export const PinExternalDesignAssetLocatorsRequestDtoSchema = z.object({
+  locators: z.array(PinExternalDesignAssetLocatorInputDtoSchema).min(1).max(100)
+});
+
+export const PinExternalDesignAssetLocatorsResponseDtoSchema = z.object({
+  locators: z.array(ExternalDesignAssetLocatorDtoSchema)
+});
+
+export const ListExternalDesignAssetLocatorsResponseDtoSchema = z.object({
+  locators: z.array(ExternalDesignAssetLocatorDtoSchema)
+});
+
+export const ApprovedSourceDisclosureExcerptDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  sourceId: NonEmptyIdSchema,
+  sourceRevisionId: NonEmptyIdSchema,
+  locator: z.string().trim().min(1).max(500),
+  excerptText: z.string().trim().min(1).max(20000),
+  excerptHash: Sha256DtoSchema,
+  rationale: z.string().trim().min(1).max(2000),
+  approvedBy: ApprovalActorDtoSchema,
+  approvedAt: InstantDtoSchema
+});
+
+export const ApproveSourceDisclosureExcerptRequestDtoSchema = z.object({
+  sourceId: NonEmptyIdSchema,
+  sourceRevisionId: NonEmptyIdSchema,
+  locator: z.string().trim().min(1).max(500),
+  excerptText: z.string().trim().min(1).max(20000),
+  rationale: z.string().trim().min(1).max(2000)
+});
+
+export const ApproveSourceDisclosureExcerptResponseDtoSchema = z.object({
+  excerpt: ApprovedSourceDisclosureExcerptDtoSchema
+});
+
+export const ListApprovedSourceDisclosureExcerptsResponseDtoSchema = z.object({
+  excerpts: z.array(ApprovedSourceDisclosureExcerptDtoSchema)
+});
+
+export const HandoffPackageEntryDtoSchema = z.object({
+  path: z.string().min(1),
+  category: HandoffEntryCategorySchema,
+  mimeType: z.string().min(1),
+  byteCount: z.number().int().nonnegative(),
+  sha256: Sha256DtoSchema,
+  disclosureClassification: HandoffDisclosureClassificationSchema
+});
+
+export const HandoffExcludedItemDtoSchema = z.object({
+  itemRef: z.string().min(1),
+  category: z.enum(['raw-source', 'design-asset', 'conditional-artifact', 'secret-finding']),
+  reason: z.string().min(1)
+});
+
+export const SecretScanFindingDtoSchema = z.object({
+  location: z.string().min(1),
+  patternKey: z.string().min(1),
+  message: z.string().min(1)
+});
+
+export const ExternalDesignAssetVerificationOutcomeDtoSchema = z.object({
+  assetRelativePath: z.string().min(1),
+  designArtifactId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  expectedContentHash: Sha256DtoSchema,
+  status: z.enum([
+    'missing_locator',
+    'verified',
+    'not_found',
+    'inaccessible',
+    'unauthorized_location',
+    'hash_mismatch',
+    'unsafe_content',
+    'size_exceeded'
+  ]),
+  locatorRef: z.string().optional(),
+  target: ExternalDesignLocatorTargetDtoSchema.optional(),
+  observedContentHash: Sha256DtoSchema.optional(),
+  observedByteCount: z.number().int().nonnegative().optional(),
+  message: z.string().min(1)
+});
+
+export const HandoffPackageBlockerDtoSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  refId: z.string().optional()
+});
+
+export const HandoffDisclosurePreviewResponseDtoSchema = z.object({
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: Sha256DtoSchema,
+  packageKind: HandoffPackageKindSchema,
+  isExportReady: z.boolean(),
+  isPlanningDownloadable: z.boolean(),
+  disclosurePreviewDigest: Sha256DtoSchema,
+  includedEntries: z.array(HandoffPackageEntryDtoSchema),
+  excludedItems: z.array(HandoffExcludedItemDtoSchema),
+  secretFindings: z.array(SecretScanFindingDtoSchema),
+  externalDesignVerifications: z.array(ExternalDesignAssetVerificationOutcomeDtoSchema),
+  blockers: z.array(HandoffPackageBlockerDtoSchema)
+});
+
+export const RenderEpicHandoffPackageRequestDtoSchema = z.object({
+  expectedDisclosurePreviewDigest: Sha256DtoSchema.optional()
+});
+
+export const EpicHandoffPackageManifestDtoSchema = z
+  .object({
+    schemaVersion: z.literal('epic-handoff-package/v1'),
+    packageKind: HandoffPackageKindSchema,
+    isExportReady: z.boolean(),
+    executableBatchManifestEligible: z.boolean(),
+    watermark: z.string().optional(),
+    productId: NonEmptyIdSchema,
+    initiativeId: NonEmptyIdSchema,
+    candidateId: NonEmptyIdSchema,
+    candidateVersion: z.number().int().positive(),
+    candidateDigest: Sha256DtoSchema,
+    entries: z.array(HandoffPackageEntryDtoSchema)
+  })
+  .passthrough();
+
+export const EpicHandoffPackageDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  packageVersion: z.number().int().positive(),
+  packageKind: HandoffPackageKindSchema,
+  isExportReady: z.boolean(),
+  packageDigest: Sha256DtoSchema,
+  archiveObjectKey: z.string().min(1),
+  archiveSha256: Sha256DtoSchema,
+  archiveByteCount: z.number().int().nonnegative(),
+  disclosurePreviewDigest: Sha256DtoSchema,
+  manifest: EpicHandoffPackageManifestDtoSchema,
+  renderedAt: InstantDtoSchema,
+  renderedBy: NonEmptyIdSchema
+});
+
+export const RenderEpicHandoffPackageResponseDtoSchema = z.object({
+  handoffPackage: EpicHandoffPackageDtoSchema,
+  reusedExisting: z.boolean()
+});
+
+export const ListEpicHandoffPackagesResponseDtoSchema = z.object({
+  packages: z.array(EpicHandoffPackageDtoSchema)
+});
+
+export const GetEpicHandoffPackageResponseDtoSchema = z.object({
+  handoffPackage: EpicHandoffPackageDtoSchema
+});

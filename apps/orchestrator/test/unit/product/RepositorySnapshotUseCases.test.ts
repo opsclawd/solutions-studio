@@ -16,7 +16,9 @@ import type {
   IRepositoryReaderPort,
   ListTrackerMetadataParams,
   ListTreeAtCommitParams,
+  ReadBinaryFileAtCommitParams,
   ReadFilesAtCommitParams,
+  RepositoryBinaryFileResult,
   ResolveCommitShaParams,
   VerifyRepositoryParams
 } from '../../../src/application/ports/repository/IRepositoryReaderPort.js';
@@ -162,6 +164,18 @@ class FakeRepositoryReader implements IRepositoryReaderPort {
       omitted,
       totalBytesRead: totalBytes,
       capturedAt: createInstant('2026-03-01T00:00:00.000Z')
+    };
+  }
+
+  async readBinaryFileAtCommit(
+    params: ReadBinaryFileAtCommitParams
+  ): Promise<RepositoryBinaryFileResult> {
+    this.calls.push('readBinaryFileAtCommit');
+    return {
+      found: false,
+      path: params.path,
+      omittedReason: 'not_found',
+      untrusted: true
     };
   }
 

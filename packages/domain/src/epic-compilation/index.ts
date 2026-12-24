@@ -25,3 +25,7 @@ export * from './EpicAcceptanceContract.js';
 export * from './EpicAcceptanceContractValidator.js';
 export * from './EpicCandidateApproval.js';
 export * from './EpicPlanningSpecMarkdown.js';
+export * from './EpicHandoffPackageSecurity.js';
+export * from './EpicHandoffDisclosure.js';
+export * from './EpicHandoffPackage.js';
+export * from './EpicHandoffPackageRenderer.js';

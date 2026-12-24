@@ -54,6 +54,10 @@ import {
   type EpicAcceptanceContractRevision,
   type EpicAcceptanceContractRevisionId,
   type EpicCandidateApprovalRecord,
+  type ApprovedSourceDisclosureExcerpt,
+  type EpicHandoffPackageId,
+  type EpicHandoffPackageRecord,
+  type ExternalDesignAssetLocator,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -1754,5 +1758,132 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
     return existing
       .filter((a) => a.productId === productId && a.candidateId === candidateId)
       .sort((a, b) => b.decidedAt.localeCompare(a.decidedAt));
+  }
+
+  private externalLocatorsFilePath(candidateId: EpicCompilationCandidateId): string {
+    return path.join(this.candidateApprovalsDir, `external-design-locators-${candidateId}.json`);
+  }
+
+  private approvedExcerptsFilePath(candidateId: EpicCompilationCandidateId): string {
+    return path.join(this.candidateApprovalsDir, `approved-source-excerpts-${candidateId}.json`);
+  }
+
+  private handoffPackagesFilePath(candidateId: EpicCompilationCandidateId): string {
+    return path.join(this.candidateApprovalsDir, `handoff-packages-${candidateId}.json`);
+  }
+
+  async upsertExternalDesignAssetLocators(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly locators: readonly ExternalDesignAssetLocator[];
+  }): Promise<readonly ExternalDesignAssetLocator[]> {
+    return this.withMutex(async () => {
+      const filePath = this.externalLocatorsFilePath(input.candidateId);
+      const existing = (await readJson<ExternalDesignAssetLocator[]>(filePath)) ?? [];
+      const byKey = new Map<string, ExternalDesignAssetLocator>();
+      for (const item of existing) {
+        byKey.set(`${item.designRevisionId}:${item.assetRelativePath}`, item);
+      }
+      for (const loc of input.locators) {
+        byKey.set(`${loc.designRevisionId}:${loc.assetRelativePath}`, loc);
+      }
+      const next = [...byKey.values()].sort((a, b) =>
+        a.assetRelativePath.localeCompare(b.assetRelativePath)
+      );
+      await writeJsonAtomic(filePath, next);
+      return next.filter((l) => l.productId === input.productId);
+    });
+  }
+
+  async listExternalDesignAssetLocators(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly ExternalDesignAssetLocator[]> {
+    const existing =
+      (await readJson<ExternalDesignAssetLocator[]>(this.externalLocatorsFilePath(candidateId))) ??
+      [];
+    return existing
+      .filter((l) => l.productId === productId && l.candidateId === candidateId)
+      .sort((a, b) => a.assetRelativePath.localeCompare(b.assetRelativePath));
+  }
+
+  async saveApprovedSourceDisclosureExcerpt(
+    excerpt: ApprovedSourceDisclosureExcerpt
+  ): Promise<ApprovedSourceDisclosureExcerpt> {
+    return this.withMutex(async () => {
+      const filePath = this.approvedExcerptsFilePath(excerpt.candidateId);
+      const existing = (await readJson<ApprovedSourceDisclosureExcerpt[]>(filePath)) ?? [];
+      const next = [excerpt, ...existing];
+      await writeJsonAtomic(filePath, next);
+      return excerpt;
+    });
+  }
+
+  async listApprovedSourceDisclosureExcerpts(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly ApprovedSourceDisclosureExcerpt[]> {
+    const existing =
+      (await readJson<ApprovedSourceDisclosureExcerpt[]>(
+        this.approvedExcerptsFilePath(candidateId)
+      )) ?? [];
+    return existing
+      .filter((e) => e.productId === productId && e.candidateId === candidateId)
+      .sort((a, b) => b.approvedAt.localeCompare(a.approvedAt));
+  }
+
+  async saveHandoffPackage(record: EpicHandoffPackageRecord): Promise<EpicHandoffPackageRecord> {
+    return this.withMutex(async () => {
+      const filePath = this.handoffPackagesFilePath(record.candidateId);
+      const existing = (await readJson<EpicHandoffPackageRecord[]>(filePath)) ?? [];
+      const next = [record, ...existing];
+      await writeJsonAtomic(filePath, next);
+      return record;
+    });
+  }
+
+  async getHandoffPackage(
+    packageId: EpicHandoffPackageId,
+    productId: ProductId
+  ): Promise<EpicHandoffPackageRecord | undefined> {
+    const files = await fs.readdir(this.candidateApprovalsDir).catch(() => [] as string[]);
+    for (const file of files) {
+      if (!file.startsWith('handoff-packages-') || !file.endsWith('.json')) continue;
+      const list =
+        (await readJson<EpicHandoffPackageRecord[]>(path.join(this.candidateApprovalsDir, file))) ??
+        [];
+      const found = list.find((p) => p.id === packageId && p.productId === productId);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  async getHandoffPackageByDigest(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    packageDigest: string
+  ): Promise<EpicHandoffPackageRecord | undefined> {
+    const list = await this.listHandoffPackages(candidateId, productId);
+    return list.find((p) => p.packageDigest === packageDigest);
+  }
+
+  async listHandoffPackages(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicHandoffPackageRecord[]> {
+    const existing =
+      (await readJson<EpicHandoffPackageRecord[]>(this.handoffPackagesFilePath(candidateId))) ?? [];
+    return existing
+      .filter((p) => p.productId === productId && p.candidateId === candidateId)
+      .sort((a, b) => b.packageVersion - a.packageVersion);
+  }
+
+  async getNextHandoffPackageVersion(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<number> {
+    const existing = await this.listHandoffPackages(candidateId, productId);
+    if (existing.length === 0) return 1;
+    return Math.max(...existing.map((p) => p.packageVersion)) + 1;
   }
 }

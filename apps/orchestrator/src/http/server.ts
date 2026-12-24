@@ -87,6 +87,12 @@ import type {
   CompileEpicAcceptanceContractUseCase,
   GetEpicAcceptanceContractUseCase,
   ExportPlanningOnlyEpicSpecUseCase,
+  ExportPlanningOnlyPackageUseCase,
+  GetEpicHandoffPackageUseCase,
+  PinExternalDesignAssetLocatorsUseCase,
+  PreviewEpicHandoffPackageUseCase,
+  RenderEpicHandoffPackageUseCase,
+  ApproveSourceDisclosureExcerptUseCase,
   ApproveEpicCompilationCandidateUseCase,
   RevokeEpicCandidateApprovalUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
@@ -493,6 +499,12 @@ export interface OrchestratorServerDependencies {
   readonly exportPlanningOnlyEpicSpecUseCase?: ExportPlanningOnlyEpicSpecUseCase;
   readonly approveEpicCompilationCandidateUseCase?: ApproveEpicCompilationCandidateUseCase;
   readonly revokeEpicCandidateApprovalUseCase?: RevokeEpicCandidateApprovalUseCase;
+  readonly pinExternalDesignAssetLocatorsUseCase?: PinExternalDesignAssetLocatorsUseCase;
+  readonly approveSourceDisclosureExcerptUseCase?: ApproveSourceDisclosureExcerptUseCase;
+  readonly previewEpicHandoffPackageUseCase?: PreviewEpicHandoffPackageUseCase;
+  readonly renderEpicHandoffPackageUseCase?: RenderEpicHandoffPackageUseCase;
+  readonly getEpicHandoffPackageUseCase?: GetEpicHandoffPackageUseCase;
+  readonly exportPlanningOnlyPackageUseCase?: ExportPlanningOnlyPackageUseCase;
   readonly listArchitecturePolicyProfilesUseCase?: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase?: ListArchitecturePoliciesUseCase;
   readonly getArchitecturePolicyUseCase?: GetArchitecturePolicyUseCase;
@@ -1454,6 +1466,24 @@ export function buildServer(
         : {}),
       ...(deps.revokeEpicCandidateApprovalUseCase
         ? { revokeEpicCandidateApprovalUseCase: deps.revokeEpicCandidateApprovalUseCase }
+        : {}),
+      ...(deps.pinExternalDesignAssetLocatorsUseCase
+        ? { pinExternalDesignAssetLocatorsUseCase: deps.pinExternalDesignAssetLocatorsUseCase }
+        : {}),
+      ...(deps.approveSourceDisclosureExcerptUseCase
+        ? { approveSourceDisclosureExcerptUseCase: deps.approveSourceDisclosureExcerptUseCase }
+        : {}),
+      ...(deps.previewEpicHandoffPackageUseCase
+        ? { previewEpicHandoffPackageUseCase: deps.previewEpicHandoffPackageUseCase }
+        : {}),
+      ...(deps.renderEpicHandoffPackageUseCase
+        ? { renderEpicHandoffPackageUseCase: deps.renderEpicHandoffPackageUseCase }
+        : {}),
+      ...(deps.getEpicHandoffPackageUseCase
+        ? { getEpicHandoffPackageUseCase: deps.getEpicHandoffPackageUseCase }
+        : {}),
+      ...(deps.exportPlanningOnlyPackageUseCase
+        ? { exportPlanningOnlyPackageUseCase: deps.exportPlanningOnlyPackageUseCase }
         : {})
     });
   }

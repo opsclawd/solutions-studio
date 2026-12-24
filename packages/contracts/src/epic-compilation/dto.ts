@@ -181,7 +181,26 @@ import type {
   ApproveEpicCandidateResponseDtoSchema,
   RevokeEpicCandidateApprovalRequestDtoSchema,
   RevokeEpicCandidateApprovalResponseDtoSchema,
-  ListEpicCandidateApprovalsResponseDtoSchema
+  ListEpicCandidateApprovalsResponseDtoSchema,
+  HandoffPackageKindSchema,
+  ExternalDesignLocatorTargetDtoSchema,
+  ExternalDesignAssetLocatorDtoSchema,
+  PinExternalDesignAssetLocatorsRequestDtoSchema,
+  PinExternalDesignAssetLocatorsResponseDtoSchema,
+  ListExternalDesignAssetLocatorsResponseDtoSchema,
+  ApprovedSourceDisclosureExcerptDtoSchema,
+  ApproveSourceDisclosureExcerptRequestDtoSchema,
+  ApproveSourceDisclosureExcerptResponseDtoSchema,
+  ListApprovedSourceDisclosureExcerptsResponseDtoSchema,
+  HandoffPackageEntryDtoSchema,
+  HandoffExcludedItemDtoSchema,
+  ExternalDesignAssetVerificationOutcomeDtoSchema,
+  HandoffDisclosurePreviewResponseDtoSchema,
+  RenderEpicHandoffPackageRequestDtoSchema,
+  EpicHandoffPackageDtoSchema,
+  RenderEpicHandoffPackageResponseDtoSchema,
+  ListEpicHandoffPackagesResponseDtoSchema,
+  GetEpicHandoffPackageResponseDtoSchema
 } from './schemas.js';
 
 export type EpicCompilationStageKeyDto = z.infer<typeof EpicCompilationStageKeySchema>;
@@ -524,4 +543,49 @@ export type RevokeEpicCandidateApprovalResponseDto = z.infer<
 >;
 export type ListEpicCandidateApprovalsResponseDto = z.infer<
   typeof ListEpicCandidateApprovalsResponseDtoSchema
+>;
+export type HandoffPackageKindDto = z.infer<typeof HandoffPackageKindSchema>;
+export type ExternalDesignLocatorTargetDto = z.infer<typeof ExternalDesignLocatorTargetDtoSchema>;
+export type ExternalDesignAssetLocatorDto = z.infer<typeof ExternalDesignAssetLocatorDtoSchema>;
+export type PinExternalDesignAssetLocatorsRequestDto = z.infer<
+  typeof PinExternalDesignAssetLocatorsRequestDtoSchema
+>;
+export type PinExternalDesignAssetLocatorsResponseDto = z.infer<
+  typeof PinExternalDesignAssetLocatorsResponseDtoSchema
+>;
+export type ListExternalDesignAssetLocatorsResponseDto = z.infer<
+  typeof ListExternalDesignAssetLocatorsResponseDtoSchema
+>;
+export type ApprovedSourceDisclosureExcerptDto = z.infer<
+  typeof ApprovedSourceDisclosureExcerptDtoSchema
+>;
+export type ApproveSourceDisclosureExcerptRequestDto = z.infer<
+  typeof ApproveSourceDisclosureExcerptRequestDtoSchema
+>;
+export type ApproveSourceDisclosureExcerptResponseDto = z.infer<
+  typeof ApproveSourceDisclosureExcerptResponseDtoSchema
+>;
+export type ListApprovedSourceDisclosureExcerptsResponseDto = z.infer<
+  typeof ListApprovedSourceDisclosureExcerptsResponseDtoSchema
+>;
+export type HandoffPackageEntryDto = z.infer<typeof HandoffPackageEntryDtoSchema>;
+export type HandoffExcludedItemDto = z.infer<typeof HandoffExcludedItemDtoSchema>;
+export type ExternalDesignAssetVerificationOutcomeDto = z.infer<
+  typeof ExternalDesignAssetVerificationOutcomeDtoSchema
+>;
+export type HandoffDisclosurePreviewResponseDto = z.infer<
+  typeof HandoffDisclosurePreviewResponseDtoSchema
+>;
+export type RenderEpicHandoffPackageRequestDto = z.infer<
+  typeof RenderEpicHandoffPackageRequestDtoSchema
+>;
+export type EpicHandoffPackageDto = z.infer<typeof EpicHandoffPackageDtoSchema>;
+export type RenderEpicHandoffPackageResponseDto = z.infer<
+  typeof RenderEpicHandoffPackageResponseDtoSchema
+>;
+export type ListEpicHandoffPackagesResponseDto = z.infer<
+  typeof ListEpicHandoffPackagesResponseDtoSchema
+>;
+export type GetEpicHandoffPackageResponseDto = z.infer<
+  typeof GetEpicHandoffPackageResponseDtoSchema
 >;
