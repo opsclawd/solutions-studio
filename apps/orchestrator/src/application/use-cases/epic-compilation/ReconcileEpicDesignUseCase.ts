@@ -853,7 +853,13 @@ export class ReconcileEpicDesignUseCase {
             observationId: obs.observationId
           }),
           assetRelativePath: screen.assetPaths[0] ?? 'confirmed-observation',
-          contentHash: targetDesignRevision?.manifestDigest ?? confirmedObservationsDigest,
+          contentHash:
+            (screen.assetPaths[0]
+              ? targetDesignRevision?.assets.find((a) => a.relativePath === screen.assetPaths[0])
+                  ?.contentHash
+              : undefined) ??
+            targetDesignRevision?.manifestDigest ??
+            confirmedObservationsDigest,
           evidenceKind: 'founder-confirmed-observation'
         });
         derivedCandidates.push({

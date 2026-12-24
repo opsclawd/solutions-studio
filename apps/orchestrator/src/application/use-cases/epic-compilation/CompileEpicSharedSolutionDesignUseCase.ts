@@ -978,7 +978,7 @@ export class CompileEpicSharedSolutionDesignUseCase {
         discoveredBy: 'heuristic',
         disposition: 'OPEN',
         missingEvidence: ['Founder decision, scoped policy exception, or engineering decision'],
-        stableKey: id,
+        stableKey: createHash('sha256').update(id, 'utf8').digest('hex'),
         analysisSource: 'deterministic',
         baselineId: baselineId as Parameters<typeof createCandidateFinding>[0]['baselineId']
       });

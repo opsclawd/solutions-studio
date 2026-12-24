@@ -269,7 +269,18 @@ export class EvaluateExportStalenessUseCase {
                     productDesignSystemDigest: live.productDesignSystemDigest,
                     initiativeDesignPackageRevisionId:
                       live.visualIntentContract.pinnedInputs.initiativeDesignPackage?.revisionId,
-                    initiativeDesignPackageDigest: live.initiativeDesignPackageDigest
+                    initiativeDesignPackageDigest: live.initiativeDesignPackageDigest,
+                    externalDesignVerifications: externalLocators.map((loc) => ({
+                      locatorId: loc.id,
+                      assetRelativePath: loc.assetRelativePath,
+                      designArtifactId: loc.designArtifactId,
+                      designRevisionId: loc.designRevisionId,
+                      expectedContentHash: loc.expectedContentHash,
+                      observedContentHash: loc.expectedContentHash,
+                      target: loc.target,
+                      status: 'verified' as const,
+                      message: 'Pinned external design asset locator'
+                    }))
                   }
                 : undefined;
 

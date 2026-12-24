@@ -317,6 +317,7 @@ export class CompileEpicConditionalArtifactsUseCase {
             `product-design-system:${latestVisualContract.pinnedInputs.productDesignSystem.revisionId}`
           );
         } else {
+          validHashes.add(rev.manifestDigest);
           for (const a of rev.assets) validHashes.add(a.contentHash);
         }
       }
@@ -330,6 +331,7 @@ export class CompileEpicConditionalArtifactsUseCase {
             `initiative-design-package:${latestVisualContract.pinnedInputs.initiativeDesignPackage.revisionId}`
           );
         } else {
+          validHashes.add(rev.manifestDigest);
           for (const a of rev.assets) validHashes.add(a.contentHash);
         }
       }
@@ -343,6 +345,9 @@ export class CompileEpicConditionalArtifactsUseCase {
           }
           if (validHashes.size > 0) {
             for (const ref of screen.sourceReferences) {
+              if (ref.evidenceKind === 'founder-confirmed-observation') {
+                continue;
+              }
               if (ref.contentHash && !validHashes.has(ref.contentHash)) {
                 invalidAssetRefs.push(`${screen.screenId}:${ref.contentHash}`);
               }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   assertRemediationAuthorityGuard,
   computeReviewInputDigest,
+  computeSliceInputDigest,
   computeStorySetCoverageReport,
   createEpicIndependentReview,
   createEpicIndependentReviewId,
@@ -946,6 +947,16 @@ export class RunIndependentEpicReviewUseCase {
       ...params.sourceStorySet.decompositionPlan,
       slices
     };
+    const slicesByKey = new Map(slices.map((s) => [s.sliceKey, s]));
+    const updatedStagedStories = stagedStories.map((staged) => {
+      const slice = slicesByKey.get(staged.sliceKey);
+      return slice
+        ? {
+            ...staged,
+            sliceInputDigest: computeSliceInputDigest(slice, params.sourceStorySet.pinnedInputs)
+          }
+        : staged;
+    });
     const coverageReport = computeStorySetCoverageReport(
       params.pinnedInputs.inScopeRequirementRevisionIds,
       updatedPlan,
@@ -966,13 +977,13 @@ export class RunIndependentEpicReviewUseCase {
       promotionStatus: 'staged' as const,
       pinnedInputs: params.sourceStorySet.pinnedInputs,
       decompositionPlan: updatedPlan,
-      stagedStories,
+      stagedStories: updatedStagedStories,
       coverageReport,
       validationReport: validateEpicStorySet(
         {
           pinnedInputs: params.sourceStorySet.pinnedInputs,
           decompositionPlan: updatedPlan,
-          stagedStories
+          stagedStories: updatedStagedStories
         },
         {
           inScopeRequirementRevisionIds: params.pinnedInputs.inScopeRequirementRevisionIds,
