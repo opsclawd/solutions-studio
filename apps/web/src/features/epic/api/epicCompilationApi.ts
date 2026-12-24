@@ -80,7 +80,13 @@ import type {
   ExecuteEpicExportRequestDto,
   EpicExportRunDto,
   ListEpicExportRunsResponseDto,
-  BaselineExportStalenessReportDto
+  BaselineExportStalenessReportDto,
+  PreviewSdlcBatchManifestRequestDto,
+  PreviewSdlcBatchManifestResponseDto,
+  GenerateSdlcBatchManifestRequestDto,
+  GenerateSdlcBatchManifestResponseDto,
+  ListSdlcBatchManifestsResponseDto,
+  GetSdlcBatchManifestResponseDto
 } from '@solutions-studio/contracts';
 import { apiClient, apiFetchBlob, apiFetchText } from '../../review/api/client';
 
@@ -943,5 +949,105 @@ export async function getEpicExportStaleness(
       method: 'GET',
       scope: { productId }
     }
+  );
+}
+
+export async function previewSdlcBatchManifest(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: PreviewSdlcBatchManifestRequestDto = {}
+): Promise<PreviewSdlcBatchManifestResponseDto> {
+  return apiClient<PreviewSdlcBatchManifestResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/batch-manifest/preview`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function generateSdlcBatchManifest(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: GenerateSdlcBatchManifestRequestDto = {}
+): Promise<GenerateSdlcBatchManifestResponseDto> {
+  return apiClient<GenerateSdlcBatchManifestResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/batch-manifest/generate`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function listSdlcBatchManifests(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  options: { readonly inspectRemote?: boolean; readonly trackingIssueNumber?: number } = {}
+): Promise<ListSdlcBatchManifestsResponseDto> {
+  const params = new URLSearchParams();
+  if (options.inspectRemote !== undefined) {
+    params.set('inspectRemote', String(options.inspectRemote));
+  }
+  if (options.trackingIssueNumber !== undefined) {
+    params.set('trackingIssueNumber', String(options.trackingIssueNumber));
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return apiClient<ListSdlcBatchManifestsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/batch-manifests${qs}`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function getSdlcBatchManifest(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  manifestId: string,
+  options: { readonly inspectRemote?: boolean; readonly trackingIssueNumber?: number } = {}
+): Promise<GetSdlcBatchManifestResponseDto> {
+  const params = new URLSearchParams();
+  if (options.inspectRemote !== undefined) {
+    params.set('inspectRemote', String(options.inspectRemote));
+  }
+  if (options.trackingIssueNumber !== undefined) {
+    params.set('trackingIssueNumber', String(options.trackingIssueNumber));
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return apiClient<GetSdlcBatchManifestResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/batch-manifests/${encodeURIComponent(manifestId)}${qs}`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export function downloadSdlcBatchManifestUrl(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  manifestId: string
+): string {
+  return `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/batch-manifests/${encodeURIComponent(manifestId)}/download`;
+}
+
+export async function downloadSdlcBatchManifestJson(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  manifestId: string
+): Promise<Blob> {
+  return apiFetchBlob(
+    downloadSdlcBatchManifestUrl(productId, initiativeId, candidateId, manifestId),
+    { scope: { productId } }
   );
 }

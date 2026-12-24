@@ -110,6 +110,7 @@ export const BACKUP_TABLES = [
   'epic_approved_source_excerpts',
   'epic_handoff_packages',
   'epic_export_runs',
+  'epic_sdlc_batch_manifests',
   'product_architecture_policies',
   'architecture_policy_revisions',
   'architecture_policy_exceptions',

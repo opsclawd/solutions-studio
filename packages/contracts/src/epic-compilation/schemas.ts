@@ -3800,3 +3800,194 @@ export const GetEpicExportStalenessQueryDtoSchema = z.object({
     .optional()
     .transform((v) => v === true || v === 'true')
 });
+
+export const SdlcCommandInputSourceDtoSchema = z.enum(['verified-repository', 'operator-override']);
+
+export const SdlcBatchCommandDtoSchema = z.object({
+  cliSpecVersion: z.literal('ai-sdlc-releases-start/v1'),
+  repoId: z.string().min(1),
+  repoIdSource: SdlcCommandInputSourceDtoSchema,
+  sourceBranch: z.string().min(1),
+  sourceBranchSource: SdlcCommandInputSourceDtoSchema,
+  issueNumbers: z.array(z.number().int().positive()).min(1),
+  command: z.string().min(1),
+  operatorExecutionNotice: z.string().min(1)
+});
+
+export const SdlcBatchManifestBlockerDtoSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  entityId: z.string().optional()
+});
+
+export const SdlcBatchManifestWarningDtoSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  entityId: z.string().optional()
+});
+
+export const SdlcBatchManifestIssueEntryDtoSchema = z.object({
+  order: z.number().int().positive(),
+  storyId: NonEmptyIdSchema,
+  title: z.string().min(1),
+  issueNumber: z.number().int().positive(),
+  externalUrl: z.string().url().optional(),
+  exportVersion: z.number().int().positive(),
+  renderedContentHash: z.string().min(1),
+  directPrerequisiteStoryIds: z.array(NonEmptyIdSchema),
+  directPrerequisiteIssueNumbers: z.array(z.number().int().positive()),
+  isFinalIntegrationStory: z.boolean()
+});
+
+export const SdlcBatchManifestTargetRepoDtoSchema = z.object({
+  repositoryId: NonEmptyIdSchema,
+  owner: z.string().min(1),
+  repo: z.string().min(1),
+  repositorySlug: z.string().min(1),
+  verifiedBranch: z.string().min(1).optional(),
+  commitSha: z.string().min(1),
+  repositorySnapshotId: NonEmptyIdSchema,
+  repositorySnapshotManifestDigest: Sha256DtoSchema,
+  architectureOrigin: z.string().min(1)
+});
+
+export const SdlcBatchManifestArchitectureLineageDtoSchema = z.object({
+  policyRevisionId: NonEmptyIdSchema,
+  effectivePolicyDigest: Sha256DtoSchema,
+  appliedPolicyExceptionRefs: z.array(
+    z.object({
+      exceptionId: NonEmptyIdSchema,
+      exceptionDigest: Sha256DtoSchema
+    })
+  ),
+  architectureFoundationRevisionId: NonEmptyIdSchema,
+  architectureFoundationContentDigest: Sha256DtoSchema,
+  seedEvidenceId: NonEmptyIdSchema.optional(),
+  seedEvidenceDigest: Sha256DtoSchema.optional(),
+  seedCommitSha: z.string().min(1).optional()
+});
+
+export const SdlcBatchManifestDesignAssetRefDtoSchema = z.object({
+  designArtifactId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  assetRelativePath: z.string().min(1),
+  contentHash: Sha256DtoSchema,
+  locatorRef: z.string().min(1)
+});
+
+export const SdlcBatchManifestDesignLineageDtoSchema = z.object({
+  designRequired: z.boolean(),
+  visualIntentContractRevisionId: NonEmptyIdSchema.optional(),
+  visualIntentContractDigest: Sha256DtoSchema.optional(),
+  productDesignSystemRevisionId: NonEmptyIdSchema.optional(),
+  productDesignSystemDigest: Sha256DtoSchema.optional(),
+  initiativeDesignPackageRevisionId: NonEmptyIdSchema.optional(),
+  initiativeDesignPackageDigest: Sha256DtoSchema.optional(),
+  externalDesignAssetRefs: z.array(SdlcBatchManifestDesignAssetRefDtoSchema)
+});
+
+export const SdlcBatchManifestDtoSchema = z.object({
+  schemaVersion: z.literal('sdlc-batch-manifest/v1'),
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: Sha256DtoSchema,
+  handoffPackageDigest: Sha256DtoSchema,
+  baselineRef: z.object({
+    approvedBaselineId: NonEmptyIdSchema,
+    approvedBaselineDigest: Sha256DtoSchema
+  }),
+  targetRepo: SdlcBatchManifestTargetRepoDtoSchema,
+  architectureLineage: SdlcBatchManifestArchitectureLineageDtoSchema,
+  designLineage: SdlcBatchManifestDesignLineageDtoSchema,
+  orderedIssueNumbers: z.array(z.number().int().positive()).min(1),
+  issues: z.array(SdlcBatchManifestIssueEntryDtoSchema).min(1),
+  directDependencyMap: z.record(z.string().min(1), z.array(z.number().int().positive())),
+  finalIntegrationIssue: z.object({
+    storyId: NonEmptyIdSchema,
+    issueNumber: z.number().int().positive(),
+    externalUrl: z.string().url().optional()
+  }),
+  command: SdlcBatchCommandDtoSchema
+});
+
+export const SdlcBatchManifestRecordDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  manifestVersion: z.number().int().positive(),
+  manifestDigest: Sha256DtoSchema,
+  handoffPackageId: NonEmptyIdSchema.optional(),
+  handoffPackageVersion: z.number().int().positive().optional(),
+  latestExportRunId: NonEmptyIdSchema.optional(),
+  excludedTrackingIssueNumber: z.number().int().positive().optional(),
+  excludedHumanGateOrTrackerIssueNumbers: z.array(z.number().int().positive()).optional(),
+  manifest: SdlcBatchManifestDtoSchema,
+  createdAt: InstantDtoSchema,
+  createdBy: NonEmptyIdSchema
+});
+
+export const SdlcBatchManifestFreshnessDtoSchema = z.object({
+  status: z.enum(['current', 'stale', 'superseded']),
+  warnings: z.array(SdlcBatchManifestWarningDtoSchema)
+});
+
+export const SdlcBatchManifestWithFreshnessDtoSchema = z.object({
+  record: SdlcBatchManifestRecordDtoSchema,
+  freshness: SdlcBatchManifestFreshnessDtoSchema
+});
+
+export const PreviewSdlcBatchManifestRequestDtoSchema = z.object({
+  repoId: z.string().min(1).optional(),
+  sourceBranch: z.string().min(1).optional(),
+  inspectRemote: z.boolean().optional().default(true),
+  trackingIssueNumber: z.number().int().positive().optional(),
+  humanGateOrTrackerIssueNumbers: z.array(z.number().int().positive()).optional()
+});
+
+export const GenerateSdlcBatchManifestRequestDtoSchema = z.object({
+  repoId: z.string().min(1).optional(),
+  sourceBranch: z.string().min(1).optional(),
+  inspectRemote: z.boolean().optional().default(true),
+  trackingIssueNumber: z.number().int().positive().optional(),
+  humanGateOrTrackerIssueNumbers: z.array(z.number().int().positive()).optional()
+});
+
+export const GetSdlcBatchManifestFreshnessQueryDtoSchema = z.object({
+  inspectRemote: z
+    .union([z.boolean(), z.enum(['true', 'false'])])
+    .optional()
+    .transform((v) => (v === undefined ? true : v === true || v === 'true')),
+  trackingIssueNumber: z.coerce.number().int().positive().optional()
+});
+
+export const PreviewSdlcBatchManifestResponseDtoSchema = z.object({
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: Sha256DtoSchema,
+  handoffPackageDigest: Sha256DtoSchema.optional(),
+  isReadyForBatchExecution: z.boolean(),
+  blockers: z.array(SdlcBatchManifestBlockerDtoSchema),
+  warnings: z.array(SdlcBatchManifestWarningDtoSchema),
+  manifest: SdlcBatchManifestDtoSchema.optional(),
+  manifestDigest: Sha256DtoSchema.optional(),
+  batchCommand: SdlcBatchCommandDtoSchema.optional()
+});
+
+export const GenerateSdlcBatchManifestResponseDtoSchema = z.object({
+  record: SdlcBatchManifestRecordDtoSchema,
+  reusedExisting: z.boolean(),
+  freshness: SdlcBatchManifestFreshnessDtoSchema
+});
+
+export const ListSdlcBatchManifestsResponseDtoSchema = z.object({
+  manifests: z.array(SdlcBatchManifestWithFreshnessDtoSchema)
+});
+
+export const GetSdlcBatchManifestResponseDtoSchema = z.object({
+  record: SdlcBatchManifestRecordDtoSchema,
+  freshness: SdlcBatchManifestFreshnessDtoSchema
+});

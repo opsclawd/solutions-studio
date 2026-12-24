@@ -300,6 +300,7 @@ export class EvaluateExportStalenessUseCase {
                 });
                 const storyContentHash =
                   story.normativeContentHash ?? sha256Hex(canonicalJsonStringify(story));
+                const storyMapping = mappingByStoryId.get(story.id);
                 const sdlcContext: SdlcGitHubIssueContext = {
                   targetMode: target.mode,
                   targetCommitSha,
@@ -310,18 +311,43 @@ export class EvaluateExportStalenessUseCase {
                     initiativeId: candidate.initiativeId,
                     storyId: story.id
                   }),
+                  ...(storyMapping?.exportVersion !== undefined
+                    ? { exportVersion: storyMapping.exportVersion }
+                    : {}),
                   productId: candidate.productId,
                   initiativeId: candidate.initiativeId,
                   candidateId: candidate.id,
                   candidateVersion: candidate.candidateVersion,
                   candidateDigest,
+                  ...(candidate.inputManifest.approvedBaselineDigest !== undefined
+                    ? { baselineDigest: candidate.inputManifest.approvedBaselineDigest }
+                    : {}),
+                  ...(storyMapping?.epicExportLineage?.handoffPackageDigest !== undefined
+                    ? { handoffPackageDigest: storyMapping.epicExportLineage.handoffPackageDigest }
+                    : {}),
                   trackingIssueNumber: input.trackingIssueNumber,
                   isFinalIntegrationStory: isFinal,
                   excludedOperatorSeedTaskIds: live.excludedOperatorSeedTaskIds,
                   architectureContext,
                   sharedContracts,
                   visualContext,
-                  approvedSourceExcerpts: approvedExcerpts
+                  approvedSourceExcerpts: approvedExcerpts,
+                  acceptanceContractOutcomes: live.latestAcceptanceContract?.measurableOutcomes.map(
+                    (o) => ({
+                      outcomeId: o.outcomeId,
+                      title: o.title,
+                      measurableTarget: o.measurableTarget,
+                      verificationMethod: o.verificationMethod
+                    })
+                  ),
+                  acceptanceContractJourneys: live.latestAcceptanceContract?.endToEndJourneys.map(
+                    (j) => ({
+                      journeyId: j.journeyId,
+                      title: j.title,
+                      expectedEndToEndOutcome: j.expectedEndToEndOutcome,
+                      verificationMethod: j.verificationMethod
+                    })
+                  )
                 };
                 try {
                   const rendered = renderSdlcGitHubIssue(

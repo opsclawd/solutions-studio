@@ -56,3 +56,6 @@ export * from './RenderEpicHandoffPackageUseCase.js';
 export * from './GetEpicHandoffPackageUseCase.js';
 export * from './ExportPlanningOnlyPackageUseCase.js';
 export * from './PreviewSdlcGitHubIssuesUseCase.js';
+export * from './PreviewSdlcBatchManifestUseCase.js';
+export * from './GenerateSdlcBatchManifestUseCase.js';
+export * from './GetSdlcBatchManifestUseCase.js';

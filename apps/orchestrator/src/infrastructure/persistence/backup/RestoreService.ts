@@ -159,6 +159,7 @@ export class RestoreService {
         DELETE FROM architecture_policy_exceptions;
         DELETE FROM architecture_policy_revisions;
         DELETE FROM product_architecture_policies;
+        DELETE FROM epic_sdlc_batch_manifests;
         DELETE FROM epic_export_runs;
         DELETE FROM epic_handoff_packages;
         DELETE FROM epic_approved_source_excerpts;
@@ -3142,6 +3143,43 @@ export class RestoreService {
             row.authorized_by,
             row.authorized_at,
             row.all_required_mappings_verified,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 62. epic_sdlc_batch_manifests
+      for (const row of await loadRows('epic_sdlc_batch_manifests')) {
+        await tx.query(
+          `INSERT INTO epic_sdlc_batch_manifests (
+             id, product_id, initiative_id, candidate_id, candidate_version,
+             manifest_version, manifest_digest, handoff_package_id, handoff_package_version,
+             latest_export_run_id, excluded_tracking_issue_number,
+             excluded_human_gate_or_tracker_issue_numbers,
+             candidate_digest, handoff_package_digest, schema_version,
+             created_at, created_by, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $17, $18::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.candidate_version,
+            row.manifest_version,
+            row.manifest_digest,
+            row.handoff_package_id ?? null,
+            row.handoff_package_version ?? null,
+            row.latest_export_run_id ?? null,
+            row.excluded_tracking_issue_number ?? null,
+            row.excluded_human_gate_or_tracker_issue_numbers !== undefined &&
+            row.excluded_human_gate_or_tracker_issue_numbers !== null
+              ? jsonCol(row.excluded_human_gate_or_tracker_issue_numbers)
+              : null,
+            row.candidate_digest,
+            row.handoff_package_digest,
+            row.schema_version,
+            row.created_at,
+            row.created_by,
             jsonCol(row.payload_json)
           ]
         );

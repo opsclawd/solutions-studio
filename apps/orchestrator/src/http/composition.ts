@@ -165,6 +165,9 @@ import {
   PinExternalDesignAssetLocatorsUseCase,
   PreviewEpicHandoffPackageUseCase,
   PreviewSdlcGitHubIssuesUseCase,
+  PreviewSdlcBatchManifestUseCase,
+  GenerateSdlcBatchManifestUseCase,
+  GetSdlcBatchManifestUseCase,
   RenderEpicHandoffPackageUseCase,
   ApproveSourceDisclosureExcerptUseCase,
   ApproveEpicCompilationCandidateUseCase,
@@ -539,6 +542,9 @@ export interface ComposedHttpServer {
   readonly approveSourceDisclosureExcerptUseCase: ApproveSourceDisclosureExcerptUseCase;
   readonly previewEpicHandoffPackageUseCase: PreviewEpicHandoffPackageUseCase;
   readonly previewSdlcGitHubIssuesUseCase: PreviewSdlcGitHubIssuesUseCase;
+  readonly previewSdlcBatchManifestUseCase: PreviewSdlcBatchManifestUseCase;
+  readonly generateSdlcBatchManifestUseCase: GenerateSdlcBatchManifestUseCase;
+  readonly getSdlcBatchManifestUseCase: GetSdlcBatchManifestUseCase;
   readonly renderEpicHandoffPackageUseCase: RenderEpicHandoffPackageUseCase;
   readonly getEpicHandoffPackageUseCase: GetEpicHandoffPackageUseCase;
   readonly exportPlanningOnlyPackageUseCase: ExportPlanningOnlyPackageUseCase;
@@ -1341,6 +1347,39 @@ export function composeOrchestratorHttpServer(
     allowedArtifactRepositories,
     allowedArtifactOrigins
   );
+  const previewSdlcBatchManifestUseCase = new PreviewSdlcBatchManifestUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    evaluateExportStalenessUseCase,
+    buildStoryDependencyGraphUseCase,
+    architecturePolicyRepository,
+    handoffObjectStore,
+    getEngineeringHandoffBundleUseCase,
+    externalArtifactVerifier,
+    allowedArtifactRepositories,
+    allowedArtifactOrigins
+  );
+  const generateSdlcBatchManifestUseCase = new GenerateSdlcBatchManifestUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    evaluateExportStalenessUseCase,
+    buildStoryDependencyGraphUseCase,
+    architecturePolicyRepository,
+    handoffObjectStore,
+    getEngineeringHandoffBundleUseCase,
+    externalArtifactVerifier,
+    allowedArtifactRepositories,
+    allowedArtifactOrigins
+  );
+  const getSdlcBatchManifestUseCase = new GetSdlcBatchManifestUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    evaluateExportStalenessUseCase,
+    architecturePolicyRepository
+  );
   const exportBacklogUseCase =
     options.exportBacklogUseCase ??
     new ExportBacklogUseCase(
@@ -2068,6 +2107,9 @@ export function composeOrchestratorHttpServer(
       approveSourceDisclosureExcerptUseCase,
       previewEpicHandoffPackageUseCase,
       previewSdlcGitHubIssuesUseCase,
+      previewSdlcBatchManifestUseCase,
+      generateSdlcBatchManifestUseCase,
+      getSdlcBatchManifestUseCase,
       renderEpicHandoffPackageUseCase,
       getEpicHandoffPackageUseCase,
       exportPlanningOnlyPackageUseCase,
@@ -2244,6 +2286,9 @@ export function composeOrchestratorHttpServer(
     approveSourceDisclosureExcerptUseCase,
     previewEpicHandoffPackageUseCase,
     previewSdlcGitHubIssuesUseCase,
+    previewSdlcBatchManifestUseCase,
+    generateSdlcBatchManifestUseCase,
+    getSdlcBatchManifestUseCase,
     renderEpicHandoffPackageUseCase,
     getEpicHandoffPackageUseCase,
     exportPlanningOnlyPackageUseCase,

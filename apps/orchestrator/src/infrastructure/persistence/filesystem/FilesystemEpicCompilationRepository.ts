@@ -41,6 +41,8 @@ import {
   type EpicCompilationStageOutputRecord,
   type EpicExportRun,
   type EpicExportRunId,
+  type SdlcBatchManifestId,
+  type SdlcBatchManifestRecord,
   type EpicDesignBriefRevision,
   type EpicDesignBriefRevisionId,
   type EpicSharedSolutionDesignRevision,
@@ -1927,5 +1929,85 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
     return existing
       .filter((r) => r.scope.productId === productId && r.candidateId === candidateId)
       .sort((a, b) => b.authorizedAt.localeCompare(a.authorizedAt) || b.id.localeCompare(a.id));
+  }
+
+  private sdlcBatchManifestsFilePath(candidateId: string): string {
+    return path.join(this.candidateApprovalsDir, `sdlc-batch-manifests-${candidateId}.json`);
+  }
+
+  async saveSdlcBatchManifest(record: SdlcBatchManifestRecord): Promise<SdlcBatchManifestRecord> {
+    return this.withMutex(async () => {
+      const filePath = this.sdlcBatchManifestsFilePath(record.candidateId);
+      const existing = (await readJson<SdlcBatchManifestRecord[]>(filePath)) ?? [];
+      const byDigest = existing.find((r) => r.manifestDigest === record.manifestDigest);
+      if (byDigest) {
+        throw new IdempotencyConflictError(record.manifestDigest, byDigest.id);
+      }
+      const byVersion = existing.find((r) => r.manifestVersion === record.manifestVersion);
+      if (byVersion) {
+        throw new IdempotencyConflictError(
+          `manifestVersion:${record.manifestVersion}`,
+          byVersion.id
+        );
+      }
+      const next = [record, ...existing];
+      await writeJsonAtomic(filePath, next);
+      return record;
+    });
+  }
+
+  async getSdlcBatchManifest(
+    manifestId: SdlcBatchManifestId,
+    productId: ProductId
+  ): Promise<SdlcBatchManifestRecord | undefined> {
+    const files = await fs.readdir(this.candidateApprovalsDir).catch(() => [] as string[]);
+    for (const file of files) {
+      if (!file.startsWith('sdlc-batch-manifests-') || !file.endsWith('.json')) continue;
+      const list =
+        (await readJson<SdlcBatchManifestRecord[]>(path.join(this.candidateApprovalsDir, file))) ??
+        [];
+      const found = list.find((r) => r.id === manifestId && r.productId === productId);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  async getSdlcBatchManifestByDigest(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    manifestDigest: string
+  ): Promise<SdlcBatchManifestRecord | undefined> {
+    const existing =
+      (await readJson<SdlcBatchManifestRecord[]>(this.sdlcBatchManifestsFilePath(candidateId))) ??
+      [];
+    return existing.find(
+      (r) =>
+        r.productId === productId &&
+        r.candidateId === candidateId &&
+        r.manifestDigest === manifestDigest
+    );
+  }
+
+  async listSdlcBatchManifests(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly SdlcBatchManifestRecord[]> {
+    const existing =
+      (await readJson<SdlcBatchManifestRecord[]>(this.sdlcBatchManifestsFilePath(candidateId))) ??
+      [];
+    return existing
+      .filter((r) => r.productId === productId && r.candidateId === candidateId)
+      .sort(
+        (a, b) => b.manifestVersion - a.manifestVersion || b.createdAt.localeCompare(a.createdAt)
+      );
+  }
+
+  async getNextSdlcBatchManifestVersion(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<number> {
+    const existing = await this.listSdlcBatchManifests(candidateId, productId);
+    const maxVer = existing.reduce((max, r) => Math.max(max, r.manifestVersion), 0);
+    return maxVer + 1;
   }
 }

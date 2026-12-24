@@ -93,6 +93,9 @@ import type {
   PinExternalDesignAssetLocatorsUseCase,
   PreviewEpicHandoffPackageUseCase,
   PreviewSdlcGitHubIssuesUseCase,
+  PreviewSdlcBatchManifestUseCase,
+  GenerateSdlcBatchManifestUseCase,
+  GetSdlcBatchManifestUseCase,
   RenderEpicHandoffPackageUseCase,
   ApproveSourceDisclosureExcerptUseCase,
   ApproveEpicCompilationCandidateUseCase,
@@ -505,6 +508,9 @@ export interface OrchestratorServerDependencies {
   readonly approveSourceDisclosureExcerptUseCase?: ApproveSourceDisclosureExcerptUseCase;
   readonly previewEpicHandoffPackageUseCase?: PreviewEpicHandoffPackageUseCase;
   readonly previewSdlcGitHubIssuesUseCase?: PreviewSdlcGitHubIssuesUseCase;
+  readonly previewSdlcBatchManifestUseCase?: PreviewSdlcBatchManifestUseCase;
+  readonly generateSdlcBatchManifestUseCase?: GenerateSdlcBatchManifestUseCase;
+  readonly getSdlcBatchManifestUseCase?: GetSdlcBatchManifestUseCase;
   readonly renderEpicHandoffPackageUseCase?: RenderEpicHandoffPackageUseCase;
   readonly getEpicHandoffPackageUseCase?: GetEpicHandoffPackageUseCase;
   readonly exportPlanningOnlyPackageUseCase?: ExportPlanningOnlyPackageUseCase;
@@ -1482,6 +1488,15 @@ export function buildServer(
         : {}),
       ...(deps.previewSdlcGitHubIssuesUseCase
         ? { previewSdlcGitHubIssuesUseCase: deps.previewSdlcGitHubIssuesUseCase }
+        : {}),
+      ...(deps.previewSdlcBatchManifestUseCase
+        ? { previewSdlcBatchManifestUseCase: deps.previewSdlcBatchManifestUseCase }
+        : {}),
+      ...(deps.generateSdlcBatchManifestUseCase
+        ? { generateSdlcBatchManifestUseCase: deps.generateSdlcBatchManifestUseCase }
+        : {}),
+      ...(deps.getSdlcBatchManifestUseCase
+        ? { getSdlcBatchManifestUseCase: deps.getSdlcBatchManifestUseCase }
         : {}),
       ...(deps.renderEpicHandoffPackageUseCase
         ? { renderEpicHandoffPackageUseCase: deps.renderEpicHandoffPackageUseCase }

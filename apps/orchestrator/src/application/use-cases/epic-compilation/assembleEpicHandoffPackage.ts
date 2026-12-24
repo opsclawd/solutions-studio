@@ -26,6 +26,7 @@ import {
   type ApprovedSourceDisclosureExcerpt,
   type DesignArtifactRevision,
   type EpicCompilationCandidate,
+  type EpicCompilationReadinessReport,
   type EpicHandoffPackageManifest,
   type ExternalDesignAssetVerificationOutcome,
   type HandoffDisclosureClassification,
@@ -65,6 +66,7 @@ export interface AssembledPackageBinaryEntry {
 export interface AssembledEpicHandoffPackage {
   readonly candidate: EpicCompilationCandidate;
   readonly candidateDigest: string;
+  readonly liveReadiness: EpicCompilationReadinessReport;
   readonly packageKind: HandoffPackageKind;
   readonly isExportReady: boolean;
   readonly isPlanningDownloadable: boolean;
@@ -1007,6 +1009,7 @@ export async function assembleEpicHandoffPackage(params: {
   return {
     candidate,
     candidateDigest,
+    liveReadiness: readiness,
     packageKind: params.requestedPackageKind,
     isExportReady,
     isPlanningDownloadable: readiness.isPlanningDownloadable,

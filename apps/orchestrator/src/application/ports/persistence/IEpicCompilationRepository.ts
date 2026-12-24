@@ -23,6 +23,8 @@ import type {
   EpicHandoffPackageRecord,
   EpicExportRun,
   EpicExportRunId,
+  SdlcBatchManifestId,
+  SdlcBatchManifestRecord,
   EpicSharedSolutionDesignRevision,
   EpicSharedSolutionDesignRevisionId,
   EpicVisualIntentContractRevision,
@@ -570,4 +572,27 @@ export interface IEpicCompilationRepository {
     candidateId: EpicCompilationCandidateId,
     productId: ProductId
   ): Promise<readonly EpicExportRun[]>;
+
+  saveSdlcBatchManifest(record: SdlcBatchManifestRecord): Promise<SdlcBatchManifestRecord>;
+
+  getSdlcBatchManifest(
+    manifestId: SdlcBatchManifestId,
+    productId: ProductId
+  ): Promise<SdlcBatchManifestRecord | undefined>;
+
+  getSdlcBatchManifestByDigest(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    manifestDigest: string
+  ): Promise<SdlcBatchManifestRecord | undefined>;
+
+  listSdlcBatchManifests(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly SdlcBatchManifestRecord[]>;
+
+  getNextSdlcBatchManifestVersion(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<number>;
 }
