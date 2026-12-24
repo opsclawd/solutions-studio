@@ -217,7 +217,27 @@ import type {
   PreviewEpicExportResponseDtoSchema,
   ExecuteEpicExportRequestDtoSchema,
   ListEpicExportRunsResponseDtoSchema,
-  GetEpicExportStalenessQueryDtoSchema
+  GetEpicExportStalenessQueryDtoSchema,
+  SdlcCommandInputSourceDtoSchema,
+  SdlcBatchCommandDtoSchema,
+  SdlcBatchManifestBlockerDtoSchema,
+  SdlcBatchManifestWarningDtoSchema,
+  SdlcBatchManifestIssueEntryDtoSchema,
+  SdlcBatchManifestTargetRepoDtoSchema,
+  SdlcBatchManifestArchitectureLineageDtoSchema,
+  SdlcBatchManifestDesignAssetRefDtoSchema,
+  SdlcBatchManifestDesignLineageDtoSchema,
+  SdlcBatchManifestDtoSchema,
+  SdlcBatchManifestRecordDtoSchema,
+  SdlcBatchManifestFreshnessDtoSchema,
+  SdlcBatchManifestWithFreshnessDtoSchema,
+  PreviewSdlcBatchManifestRequestDtoSchema,
+  GenerateSdlcBatchManifestRequestDtoSchema,
+  GetSdlcBatchManifestFreshnessQueryDtoSchema,
+  PreviewSdlcBatchManifestResponseDtoSchema,
+  GenerateSdlcBatchManifestResponseDtoSchema,
+  ListSdlcBatchManifestsResponseDtoSchema,
+  GetSdlcBatchManifestResponseDtoSchema
 } from './schemas.js';
 
 export type EpicCompilationStageKeyDto = z.infer<typeof EpicCompilationStageKeySchema>;
@@ -629,3 +649,43 @@ export type PreviewEpicExportResponseDto = z.infer<typeof PreviewEpicExportRespo
 export type ExecuteEpicExportRequestDto = z.input<typeof ExecuteEpicExportRequestDtoSchema>;
 export type ListEpicExportRunsResponseDto = z.infer<typeof ListEpicExportRunsResponseDtoSchema>;
 export type GetEpicExportStalenessQueryDto = z.input<typeof GetEpicExportStalenessQueryDtoSchema>;
+export type SdlcCommandInputSourceDto = z.infer<typeof SdlcCommandInputSourceDtoSchema>;
+export type SdlcBatchCommandDto = z.infer<typeof SdlcBatchCommandDtoSchema>;
+export type SdlcBatchManifestBlockerDto = z.infer<typeof SdlcBatchManifestBlockerDtoSchema>;
+export type SdlcBatchManifestWarningDto = z.infer<typeof SdlcBatchManifestWarningDtoSchema>;
+export type SdlcBatchManifestIssueEntryDto = z.infer<typeof SdlcBatchManifestIssueEntryDtoSchema>;
+export type SdlcBatchManifestTargetRepoDto = z.infer<typeof SdlcBatchManifestTargetRepoDtoSchema>;
+export type SdlcBatchManifestArchitectureLineageDto = z.infer<
+  typeof SdlcBatchManifestArchitectureLineageDtoSchema
+>;
+export type SdlcBatchManifestDesignAssetRefDto = z.infer<
+  typeof SdlcBatchManifestDesignAssetRefDtoSchema
+>;
+export type SdlcBatchManifestDesignLineageDto = z.infer<
+  typeof SdlcBatchManifestDesignLineageDtoSchema
+>;
+export type SdlcBatchManifestDto = z.infer<typeof SdlcBatchManifestDtoSchema>;
+export type SdlcBatchManifestRecordDto = z.infer<typeof SdlcBatchManifestRecordDtoSchema>;
+export type SdlcBatchManifestFreshnessDto = z.infer<typeof SdlcBatchManifestFreshnessDtoSchema>;
+export type SdlcBatchManifestWithFreshnessDto = z.infer<
+  typeof SdlcBatchManifestWithFreshnessDtoSchema
+>;
+export type PreviewSdlcBatchManifestRequestDto = z.input<
+  typeof PreviewSdlcBatchManifestRequestDtoSchema
+>;
+export type GenerateSdlcBatchManifestRequestDto = z.input<
+  typeof GenerateSdlcBatchManifestRequestDtoSchema
+>;
+export type GetSdlcBatchManifestFreshnessQueryDto = z.input<
+  typeof GetSdlcBatchManifestFreshnessQueryDtoSchema
+>;
+export type PreviewSdlcBatchManifestResponseDto = z.infer<
+  typeof PreviewSdlcBatchManifestResponseDtoSchema
+>;
+export type GenerateSdlcBatchManifestResponseDto = z.infer<
+  typeof GenerateSdlcBatchManifestResponseDtoSchema
+>;
+export type ListSdlcBatchManifestsResponseDto = z.infer<
+  typeof ListSdlcBatchManifestsResponseDtoSchema
+>;
+export type GetSdlcBatchManifestResponseDto = z.infer<typeof GetSdlcBatchManifestResponseDtoSchema>;

@@ -121,6 +121,9 @@ import {
   EpicExportBlockedError,
   EpicExportAuthorizationMismatchError,
   EpicExportRunNotFoundError,
+  SdlcBatchManifestBlockedError,
+  SdlcBatchManifestNotFoundError,
+  InvalidSdlcBatchCommandInputError,
   VisualInspectionConsentRequiredError,
   VisualInspectionUnsupportedProviderError,
   VisualInspectionBoundsExceededError,
@@ -2721,6 +2724,44 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
         details: {
           runId: error.runId,
           ...(error.candidateId ? { candidateId: error.candidateId } : {})
+        }
+      }
+    };
+  }
+  if (error instanceof SdlcBatchManifestBlockedError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'SDLC_BATCH_MANIFEST_BLOCKED',
+        message: error.message,
+        details: {
+          candidateId: error.candidateId,
+          blockers: error.blockers
+        }
+      }
+    };
+  }
+  if (error instanceof SdlcBatchManifestNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'SDLC_BATCH_MANIFEST_NOT_FOUND',
+        message: error.message,
+        details: {
+          manifestId: error.manifestId,
+          ...(error.candidateId ? { candidateId: error.candidateId } : {})
+        }
+      }
+    };
+  }
+  if (error instanceof InvalidSdlcBatchCommandInputError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'INVALID_SDLC_BATCH_COMMAND_INPUT',
+        message: error.message,
+        details: {
+          field: error.field
         }
       }
     };

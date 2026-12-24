@@ -38,7 +38,7 @@ describe('SchemaMigrationRunner', () => {
 
     const statusAfter = await runner.status();
     expect(statusAfter.pendingCount).toBe(0);
-    expect(statusAfter.currentVersion).toBe(36);
+    expect(statusAfter.currentVersion).toBe(37);
 
     // Verify tables exist
     const tables = await db.query<{ tablename: string }>(
@@ -66,6 +66,7 @@ describe('SchemaMigrationRunner', () => {
     expect(tableNames).toContain('backlog_export_mappings');
     expect(tableNames).toContain('backlog_export_history');
     expect(tableNames).toContain('epic_export_runs');
+    expect(tableNames).toContain('epic_sdlc_batch_manifests');
     expect(tableNames).toContain('schema_migrations');
   }, 30000);
 

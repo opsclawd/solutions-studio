@@ -43,6 +43,8 @@ import {
   type EpicCompilationStageOutputRecord,
   type EpicExportRun,
   type EpicExportRunId,
+  type SdlcBatchManifestId,
+  type SdlcBatchManifestRecord,
   type EpicDesignBriefRevision,
   type EpicDesignBriefRevisionId,
   type EpicSharedSolutionDesignRevision,
@@ -2892,5 +2894,93 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
       [candidateId, productId]
     );
     return res.rows.map((r) => parsePayload<EpicExportRun>(r.payload_json));
+  }
+
+  async saveSdlcBatchManifest(record: SdlcBatchManifestRecord): Promise<SdlcBatchManifestRecord> {
+    await this.db.query(
+      `INSERT INTO epic_sdlc_batch_manifests (
+         id, product_id, initiative_id, candidate_id, candidate_version,
+         manifest_version, manifest_digest, handoff_package_id, handoff_package_version,
+         latest_export_run_id, excluded_tracking_issue_number,
+         excluded_human_gate_or_tracker_issue_numbers,
+         candidate_digest, handoff_package_digest, schema_version,
+         created_at, created_by, payload_json
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $17, $18::jsonb)`,
+      [
+        record.id,
+        record.productId,
+        record.initiativeId,
+        record.candidateId,
+        record.candidateVersion,
+        record.manifestVersion,
+        record.manifestDigest,
+        record.handoffPackageId ?? null,
+        record.handoffPackageVersion ?? null,
+        record.latestExportRunId ?? null,
+        record.excludedTrackingIssueNumber ?? null,
+        record.excludedHumanGateOrTrackerIssueNumbers !== undefined
+          ? JSON.stringify(record.excludedHumanGateOrTrackerIssueNumbers)
+          : null,
+        record.manifest.candidateDigest,
+        record.manifest.handoffPackageDigest,
+        record.manifest.schemaVersion,
+        record.createdAt,
+        record.createdBy,
+        JSON.stringify(record)
+      ]
+    );
+    return record;
+  }
+
+  async getSdlcBatchManifest(
+    manifestId: SdlcBatchManifestId,
+    productId: ProductId
+  ): Promise<SdlcBatchManifestRecord | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_sdlc_batch_manifests
+       WHERE id = $1 AND product_id = $2`,
+      [manifestId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<SdlcBatchManifestRecord>(res.rows[0].payload_json);
+  }
+
+  async getSdlcBatchManifestByDigest(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    manifestDigest: string
+  ): Promise<SdlcBatchManifestRecord | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_sdlc_batch_manifests
+       WHERE candidate_id = $1 AND product_id = $2 AND manifest_digest = $3`,
+      [candidateId, productId, manifestDigest]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<SdlcBatchManifestRecord>(res.rows[0].payload_json);
+  }
+
+  async listSdlcBatchManifests(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly SdlcBatchManifestRecord[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_sdlc_batch_manifests
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY manifest_version DESC, created_at DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<SdlcBatchManifestRecord>(r.payload_json));
+  }
+
+  async getNextSdlcBatchManifestVersion(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<number> {
+    const res = await this.db.query<{ max_ver: number | null }>(
+      `SELECT MAX(manifest_version) AS max_ver FROM epic_sdlc_batch_manifests
+       WHERE candidate_id = $1 AND product_id = $2`,
+      [candidateId, productId]
+    );
+    return (res.rows[0]?.max_ver ?? 0) + 1;
   }
 }

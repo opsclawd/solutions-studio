@@ -96,6 +96,9 @@ export type ExternalDesignAssetLocatorId = string & {
 export type ApprovedSourceExcerptId = string & {
   readonly __brand: 'ApprovedSourceExcerptId';
 };
+export type SdlcBatchManifestId = string & {
+  readonly __brand: 'SdlcBatchManifestId';
+};
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -379,4 +382,18 @@ export function deriveEpicHandoffPackageId(
   const validDigest = assertValidEpicCompilationId(packageDigest, 'packageDigest');
   const hash = sha256Hex(`epic-handoff-package:${validCandidate}:${validDigest}`);
   return createEpicHandoffPackageId(`ehp-${hash.slice(0, 24)}`);
+}
+
+export function createSdlcBatchManifestId(value: string): SdlcBatchManifestId {
+  return assertValidEpicCompilationId(value, 'SdlcBatchManifestId') as SdlcBatchManifestId;
+}
+
+export function deriveSdlcBatchManifestId(
+  candidateId: EpicCompilationCandidateId | string,
+  manifestDigest: string
+): SdlcBatchManifestId {
+  const validCandidate = assertValidEpicCompilationId(candidateId, 'EpicCompilationCandidateId');
+  const validDigest = assertValidEpicCompilationId(manifestDigest, 'manifestDigest');
+  const hash = sha256Hex(`sdlc-batch-manifest:${validCandidate}:${validDigest}`);
+  return createSdlcBatchManifestId(`sbm-${hash.slice(0, 24)}`);
 }

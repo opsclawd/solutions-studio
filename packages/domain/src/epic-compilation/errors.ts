@@ -549,3 +549,39 @@ export class EpicExportRunNotFoundError extends DomainError {
     );
   }
 }
+
+export class SdlcBatchManifestBlockedError extends DomainError {
+  constructor(
+    public readonly candidateId: string,
+    public readonly blockers: readonly {
+      readonly code: string;
+      readonly message: string;
+      readonly entityId?: string;
+    }[]
+  ) {
+    super(
+      `SDLC batch manifest for candidate '${candidateId}' is blocked: ${blockers.map((b) => b.message).join('; ')}`
+    );
+  }
+}
+
+export class SdlcBatchManifestNotFoundError extends DomainError {
+  constructor(
+    public readonly manifestId: string,
+    public readonly candidateId?: string
+  ) {
+    super(
+      `SDLC batch manifest '${manifestId}' not found` +
+        (candidateId ? ` for candidate '${candidateId}'` : '')
+    );
+  }
+}
+
+export class InvalidSdlcBatchCommandInputError extends DomainError {
+  constructor(
+    public readonly field: string,
+    message: string
+  ) {
+    super(message);
+  }
+}
