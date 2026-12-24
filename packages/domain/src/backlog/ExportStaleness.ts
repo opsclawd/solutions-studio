@@ -191,8 +191,8 @@ export function evaluateExportStaleness(
 
     const causes: StalenessCause[] = [];
 
-    // 0. Baseline supersession
-    if (mapping.baselineId !== params.baseline.id) {
+    // 0. Baseline supersession (epic-scoped export lineage pins exact baselineId)
+    if (params.epicContext && mapping.baselineId !== params.baseline.id) {
       causes.push(
         Object.freeze({
           category: 'BASELINE_SUPERSEDED',
