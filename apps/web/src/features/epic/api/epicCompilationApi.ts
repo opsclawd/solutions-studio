@@ -53,9 +53,17 @@ import type {
   RunIndependentEpicReviewResponseDto,
   GetIndependentEpicReviewResponseDto,
   ResolveIndependentReviewEscalationRequestDto,
-  ResolveIndependentReviewEscalationResponseDto
+  ResolveIndependentReviewEscalationResponseDto,
+  CompileEpicAcceptanceContractRequestDto,
+  CompileEpicAcceptanceContractResponseDto,
+  GetEpicAcceptanceContractResponseDto,
+  ApproveEpicCandidateRequestDto,
+  ApproveEpicCandidateResponseDto,
+  RevokeEpicCandidateApprovalRequestDto,
+  RevokeEpicCandidateApprovalResponseDto,
+  ListEpicCandidateApprovalsResponseDto
 } from '@solutions-studio/contracts';
-import { apiClient } from '../../review/api/client';
+import { apiClient, apiFetchText } from '../../review/api/client';
 
 export async function startEpicCompilation(
   productId: string,
@@ -598,6 +606,96 @@ export async function resolveIndependentReviewEscalation(
     {
       method: 'POST',
       body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function compileEpicAcceptanceContract(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: CompileEpicAcceptanceContractRequestDto = {}
+): Promise<CompileEpicAcceptanceContractResponseDto> {
+  return apiClient<CompileEpicAcceptanceContractResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/acceptance-contract/compile`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function getEpicAcceptanceContract(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<GetEpicAcceptanceContractResponseDto> {
+  return apiClient<GetEpicAcceptanceContractResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/acceptance-contract`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function downloadPlanningOnlyEpicSpecMarkdown(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<string> {
+  return apiFetchText(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/planning-spec/markdown`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function approveEpicCandidate(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: ApproveEpicCandidateRequestDto
+): Promise<ApproveEpicCandidateResponseDto> {
+  return apiClient<ApproveEpicCandidateResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/approve`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function revokeEpicCandidateApproval(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: RevokeEpicCandidateApprovalRequestDto
+): Promise<RevokeEpicCandidateApprovalResponseDto> {
+  return apiClient<RevokeEpicCandidateApprovalResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/approval/revoke`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function listEpicCandidateApprovals(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<ListEpicCandidateApprovalsResponseDto> {
+  return apiClient<ListEpicCandidateApprovalsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/approvals`,
+    {
+      method: 'GET',
       scope: { productId }
     }
   );

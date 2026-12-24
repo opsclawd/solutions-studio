@@ -22,6 +22,7 @@ import { DesignReconciliationPanel } from './DesignReconciliationPanel';
 import { ConditionalArtifactsPanel } from './ConditionalArtifactsPanel';
 import { StorySetPanel } from './StorySetPanel';
 import { IndependentReviewPanel } from './IndependentReviewPanel';
+import { EpicAcceptanceContractPanel } from './EpicAcceptanceContractPanel';
 
 export interface EpicCompilationWorkspaceProps {
   readonly productId?: string;
@@ -517,6 +518,17 @@ export function EpicCompilationWorkspace({
                   candidateId={detail.candidate.id}
                   latestReview={detail.latestIndependentReview}
                   liveReport={detail.independentReviewLiveReport}
+                  onUpdated={() => refreshList(detail.candidate.id)}
+                />
+                <EpicAcceptanceContractPanel
+                  productId={productId}
+                  initiativeId={initiativeId}
+                  candidate={detail.candidate}
+                  latestAcceptanceContract={detail.latestAcceptanceContract}
+                  liveReport={detail.acceptanceContractLiveReport}
+                  candidateDigestManifest={detail.candidateDigestManifest}
+                  approvalEvaluation={detail.approvalEvaluation}
+                  approvalHistory={detail.approvalHistory}
                   onUpdated={() => refreshList(detail.candidate.id)}
                 />
               </>

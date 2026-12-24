@@ -133,6 +133,8 @@ describe('Dual-Adapter Persistence & Backup/Restore: EpicDesignBrief & EpicVisua
         status: 'planning-only',
         isExecutionReady: false,
         isPlanningOnly: true,
+        isPlanningDownloadable: true,
+        canApproveForExecution: false,
         blockers: [],
         evaluatedAt: NOW
       },

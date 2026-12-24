@@ -8,6 +8,7 @@ import {
   createEpicIndependentReviewId,
   createEpicReviewEscalationId,
   createEpicVisualIntentContractRevisionId,
+  createEpicAcceptanceContractRevisionId,
   createInitiativeId,
   createProductId,
   InvalidScopeError
@@ -27,6 +28,9 @@ import {
   CompileEpicStorySetRequestDtoSchema,
   RunIndependentEpicReviewRequestDtoSchema,
   ResolveIndependentReviewEscalationRequestDtoSchema,
+  CompileEpicAcceptanceContractRequestDtoSchema,
+  ApproveEpicCandidateRequestDtoSchema,
+  RevokeEpicCandidateApprovalRequestDtoSchema,
   CompileEpicSharedSolutionDesignRequestDtoSchema,
   GenerateDesignBriefRequestDtoSchema,
   ReconcileEpicDesignRequestDtoSchema,
@@ -47,6 +51,11 @@ import type {
   RunIndependentEpicReviewUseCase,
   GetIndependentEpicReviewUseCase,
   ResolveIndependentReviewEscalationUseCase,
+  CompileEpicAcceptanceContractUseCase,
+  GetEpicAcceptanceContractUseCase,
+  ExportPlanningOnlyEpicSpecUseCase,
+  ApproveEpicCompilationCandidateUseCase,
+  RevokeEpicCandidateApprovalUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
   ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
@@ -109,6 +118,11 @@ export interface EpicCompilationRoutesOptions {
   readonly runIndependentEpicReviewUseCase?: RunIndependentEpicReviewUseCase;
   readonly getIndependentEpicReviewUseCase?: GetIndependentEpicReviewUseCase;
   readonly resolveIndependentReviewEscalationUseCase?: ResolveIndependentReviewEscalationUseCase;
+  readonly compileEpicAcceptanceContractUseCase?: CompileEpicAcceptanceContractUseCase;
+  readonly getEpicAcceptanceContractUseCase?: GetEpicAcceptanceContractUseCase;
+  readonly exportPlanningOnlyEpicSpecUseCase?: ExportPlanningOnlyEpicSpecUseCase;
+  readonly approveEpicCompilationCandidateUseCase?: ApproveEpicCompilationCandidateUseCase;
+  readonly revokeEpicCandidateApprovalUseCase?: RevokeEpicCandidateApprovalUseCase;
 }
 
 const InitiativeParamsSchema = z.object({
@@ -998,6 +1012,165 @@ export async function epicCompilationRoutes(
           rationale: body.rationale,
           actor: request.actor!
         });
+      }
+    );
+  }
+
+  if (options.compileEpicAcceptanceContractUseCase) {
+    const compileContract = options.compileEpicAcceptanceContractUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/acceptance-contract/compile',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = CompileEpicAcceptanceContractRequestDtoSchema.parse(request.body ?? {});
+        return compileContract.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!,
+          ...(body.forceRecompile !== undefined ? { forceRecompile: body.forceRecompile } : {}),
+          ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {})
+        });
+      }
+    );
+  }
+
+  if (options.getEpicAcceptanceContractUseCase) {
+    const getContract = options.getEpicAcceptanceContractUseCase;
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/acceptance-contract',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const query = z
+          .object({ revisionId: z.string().min(1).optional() })
+          .parse(request.query ?? {});
+        return getContract.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!,
+          ...(query.revisionId
+            ? { revisionId: createEpicAcceptanceContractRevisionId(query.revisionId) }
+            : {})
+        });
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/acceptance-contract/revisions',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const res = await getContract.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!
+        });
+        return { revisions: res.revisions };
+      }
+    );
+  }
+
+  if (options.exportPlanningOnlyEpicSpecUseCase) {
+    const exportPlanningSpec = options.exportPlanningOnlyEpicSpecUseCase;
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/planning-spec/markdown',
+      async (request, reply) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const result = await exportPlanningSpec.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!
+        });
+        reply.header('Content-Type', result.contentType);
+        reply.header('Content-Disposition', `attachment; filename="${result.filename}"`);
+        return result.markdown;
+      }
+    );
+  }
+
+  if (options.approveEpicCompilationCandidateUseCase) {
+    const approveCandidate = options.approveEpicCompilationCandidateUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/approve',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = ApproveEpicCandidateRequestDtoSchema.parse(request.body ?? {});
+        return approveCandidate.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          expectedCandidateVersion: body.expectedCandidateVersion,
+          expectedCandidateDigest: body.expectedCandidateDigest,
+          expectedAcceptanceContractRevisionId: body.expectedAcceptanceContractRevisionId,
+          expectedAcceptanceContractDigest: body.expectedAcceptanceContractDigest,
+          rationale: body.rationale,
+          ...(body.confirmSeedEvidenceAttestation !== undefined
+            ? { confirmSeedEvidenceAttestation: body.confirmSeedEvidenceAttestation }
+            : {}),
+          ...(body.seedAttestationNote ? { seedAttestationNote: body.seedAttestationNote } : {}),
+          actor: request.actor!
+        });
+      }
+    );
+  }
+
+  if (options.revokeEpicCandidateApprovalUseCase) {
+    const revokeApproval = options.revokeEpicCandidateApprovalUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/approval/revoke',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = RevokeEpicCandidateApprovalRequestDtoSchema.parse(request.body ?? {});
+        return revokeApproval.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          rationale: body.rationale,
+          actor: request.actor!
+        });
+      }
+    );
+  }
+
+  if (options.getEpicAcceptanceContractUseCase) {
+    const getContract = options.getEpicAcceptanceContractUseCase;
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/approvals',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const res = await getContract.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!
+        });
+        return {
+          approvalEvaluation: res.approvalEvaluation,
+          approvals: res.approvalHistory
+        };
       }
     );
   }

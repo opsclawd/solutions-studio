@@ -21,3 +21,7 @@ export * from './EpicStorySet.js';
 export * from './EpicStorySetValidator.js';
 export * from './EpicIndependentReview.js';
 export * from './EpicIndependentReviewValidator.js';
+export * from './EpicAcceptanceContract.js';
+export * from './EpicAcceptanceContractValidator.js';
+export * from './EpicCandidateApproval.js';
+export * from './EpicPlanningSpecMarkdown.js';

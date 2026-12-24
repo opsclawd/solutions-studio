@@ -40,6 +40,11 @@ import {
 import { resolveConditionalArtifactPlanLiveState } from './resolveConditionalArtifactPlanLiveState.js';
 import { resolveStorySetLiveState } from './resolveStorySetLiveState.js';
 import { resolveIndependentReviewLiveState } from './resolveIndependentReviewLiveState.js';
+import {
+  computeAcceptanceContractReadinessState,
+  computeStoryReadinessGraphState,
+  loadLiveEpicAcceptanceInputs
+} from './resolveAcceptanceContractLiveState.js';
 import { UnknownDesignArtifactRevisionError } from '../product/DesignArtifactErrors.js';
 import { UnknownRepositoryError } from '../product/RepositoryErrors.js';
 import { UnknownRequirementsBaselineError } from '../ReconciliationErrors.js';
@@ -513,6 +518,7 @@ export async function evaluateLiveCandidateReadiness(input: {
   readonly jobRepo?: IBackgroundJobRepository;
   readonly architecturePolicyRepo?: IArchitecturePolicyRepository;
   readonly getEngineeringHandoffBundleUseCase?: GetEngineeringHandoffBundleUseCase;
+  readonly requireWholeEpicArtifacts?: boolean;
   readonly now: Instant;
 }): Promise<EpicCompilationReadinessReport> {
   const { candidate, requirementsRepo } = input;
@@ -784,6 +790,46 @@ export async function evaluateLiveCandidateReadiness(input: {
         })
       : undefined;
 
+  const acceptanceContractState = input.epicCompilationRepo
+    ? await computeAcceptanceContractReadinessState({
+        candidate,
+        epicCompilationRepo: input.epicCompilationRepo,
+        requirementsRepo,
+        ...(input.architecturePolicyRepo
+          ? { architecturePolicyRepo: input.architecturePolicyRepo }
+          : {}),
+        now: input.now
+      })
+    : undefined;
+
+  const strict = Boolean(input.requireWholeEpicArtifacts);
+  const missingApprovedArtifact = { exists: false, isApproved: false, isStale: false } as const;
+  const designApplies =
+    manifest.designBranch.mode !== 'no-design' &&
+    (manifest.designBranch.mode !== 'design-brief-return' ||
+      Boolean(manifest.designBranch.initiativeDesignPackageRevisionId));
+
+  let storyReadinessGraphState:
+    | {
+        readonly isGraphValid: boolean;
+        readonly graphErrors?: readonly string[];
+        readonly nonReadyStoryIds?: readonly string[];
+        readonly uncoveredRequirementIds?: readonly string[];
+      }
+    | undefined;
+  if (strict && input.epicCompilationRepo) {
+    const liveInputs = await loadLiveEpicAcceptanceInputs({
+      candidate,
+      requirementsRepo,
+      epicCompilationRepo: input.epicCompilationRepo,
+      ...(input.architecturePolicyRepo
+        ? { architecturePolicyRepo: input.architecturePolicyRepo }
+        : {}),
+      now: input.now
+    });
+    storyReadinessGraphState = computeStoryReadinessGraphState({ live: liveInputs });
+  }
+
   return evaluateEpicCompilationReadiness({
     inputManifest: manifest,
     stages: candidate.stages,
@@ -792,15 +838,54 @@ export async function evaluateLiveCandidateReadiness(input: {
     ...(liveRepositoryState ? { liveRepositoryState } : {}),
     ...(staleDesignRevisionIds.length > 0 ? { staleDesignRevisionIds } : {}),
     ...(handoffBundleCheck ? { handoffBundleCheck } : {}),
-    ...(behavioralSpecState ? { behavioralSpecState } : {}),
+    ...(behavioralSpecState
+      ? { behavioralSpecState }
+      : strict
+        ? { behavioralSpecState: missingApprovedArtifact }
+        : {}),
     ...(architecturePolicyState ? { architecturePolicyState } : {}),
-    ...(architectureFoundationState ? { architectureFoundationState } : {}),
+    ...(architectureFoundationState
+      ? { architectureFoundationState }
+      : strict
+        ? { architectureFoundationState: missingApprovedArtifact }
+        : {}),
     ...(greenfieldSeedState ? { greenfieldSeedState } : {}),
-    ...(sharedSolutionDesignState ? { sharedSolutionDesignState } : {}),
-    ...(visualIntentContractState ? { visualIntentContractState } : {}),
-    ...(conditionalArtifactPlanState ? { conditionalArtifactPlanState } : {}),
-    ...(storySetState ? { storySetState } : {}),
-    ...(independentReviewState ? { independentReviewState } : {}),
+    ...(sharedSolutionDesignState
+      ? { sharedSolutionDesignState }
+      : strict
+        ? { sharedSolutionDesignState: missingApprovedArtifact }
+        : {}),
+    ...(visualIntentContractState
+      ? { visualIntentContractState }
+      : strict && designApplies
+        ? { visualIntentContractState: missingApprovedArtifact }
+        : {}),
+    ...(conditionalArtifactPlanState
+      ? { conditionalArtifactPlanState }
+      : strict
+        ? { conditionalArtifactPlanState: missingApprovedArtifact }
+        : {}),
+    ...(storySetState
+      ? { storySetState }
+      : strict
+        ? { storySetState: missingApprovedArtifact }
+        : {}),
+    ...(independentReviewState
+      ? { independentReviewState }
+      : strict
+        ? {
+            independentReviewState: { exists: false, isPassed: false, isStale: false }
+          }
+        : {}),
+    ...(strict ? { requireWholeEpicArtifacts: true } : {}),
+    ...(storyReadinessGraphState ? { storyReadinessGraphState } : {}),
+    ...(acceptanceContractState
+      ? { acceptanceContractState }
+      : strict
+        ? {
+            acceptanceContractState: { exists: false, isValid: false, isStale: false }
+          }
+        : {}),
     evaluatedAt: input.now
   });
 }

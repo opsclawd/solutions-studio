@@ -180,6 +180,8 @@ describe('Dual-Adapter Persistence & Backup/Restore: EpicConditionalArtifactPlan
         status: 'planning-only',
         isExecutionReady: false,
         isPlanningOnly: true,
+        isPlanningDownloadable: true,
+        canApproveForExecution: false,
         blockers: [],
         evaluatedAt: NOW
       },

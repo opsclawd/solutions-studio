@@ -167,7 +167,21 @@ import type {
   RunIndependentEpicReviewResponseDtoSchema,
   GetIndependentEpicReviewResponseDtoSchema,
   ResolveIndependentReviewEscalationRequestDtoSchema,
-  ResolveIndependentReviewEscalationResponseDtoSchema
+  ResolveIndependentReviewEscalationResponseDtoSchema,
+  EpicAcceptanceContractRevisionDtoSchema,
+  FinalIntegrationStorySpecDtoSchema,
+  CandidateDigestManifestDtoSchema,
+  AcceptanceContractLiveReportDtoSchema,
+  EpicCandidateApprovalRecordDtoSchema,
+  EpicCandidateApprovalEvaluationDtoSchema,
+  CompileEpicAcceptanceContractRequestDtoSchema,
+  CompileEpicAcceptanceContractResponseDtoSchema,
+  GetEpicAcceptanceContractResponseDtoSchema,
+  ApproveEpicCandidateRequestDtoSchema,
+  ApproveEpicCandidateResponseDtoSchema,
+  RevokeEpicCandidateApprovalRequestDtoSchema,
+  RevokeEpicCandidateApprovalResponseDtoSchema,
+  ListEpicCandidateApprovalsResponseDtoSchema
 } from './schemas.js';
 
 export type EpicCompilationStageKeyDto = z.infer<typeof EpicCompilationStageKeySchema>;
@@ -480,4 +494,34 @@ export type ResolveIndependentReviewEscalationRequestDto = z.infer<
 >;
 export type ResolveIndependentReviewEscalationResponseDto = z.infer<
   typeof ResolveIndependentReviewEscalationResponseDtoSchema
+>;
+export type EpicAcceptanceContractRevisionDto = z.infer<
+  typeof EpicAcceptanceContractRevisionDtoSchema
+>;
+export type FinalIntegrationStorySpecDto = z.infer<typeof FinalIntegrationStorySpecDtoSchema>;
+export type CandidateDigestManifestDto = z.infer<typeof CandidateDigestManifestDtoSchema>;
+export type AcceptanceContractLiveReportDto = z.infer<typeof AcceptanceContractLiveReportDtoSchema>;
+export type EpicCandidateApprovalRecordDto = z.infer<typeof EpicCandidateApprovalRecordDtoSchema>;
+export type EpicCandidateApprovalEvaluationDto = z.infer<
+  typeof EpicCandidateApprovalEvaluationDtoSchema
+>;
+export type CompileEpicAcceptanceContractRequestDto = z.infer<
+  typeof CompileEpicAcceptanceContractRequestDtoSchema
+>;
+export type CompileEpicAcceptanceContractResponseDto = z.infer<
+  typeof CompileEpicAcceptanceContractResponseDtoSchema
+>;
+export type GetEpicAcceptanceContractResponseDto = z.infer<
+  typeof GetEpicAcceptanceContractResponseDtoSchema
+>;
+export type ApproveEpicCandidateRequestDto = z.infer<typeof ApproveEpicCandidateRequestDtoSchema>;
+export type ApproveEpicCandidateResponseDto = z.infer<typeof ApproveEpicCandidateResponseDtoSchema>;
+export type RevokeEpicCandidateApprovalRequestDto = z.infer<
+  typeof RevokeEpicCandidateApprovalRequestDtoSchema
+>;
+export type RevokeEpicCandidateApprovalResponseDto = z.infer<
+  typeof RevokeEpicCandidateApprovalResponseDtoSchema
+>;
+export type ListEpicCandidateApprovalsResponseDto = z.infer<
+  typeof ListEpicCandidateApprovalsResponseDtoSchema
 >;
