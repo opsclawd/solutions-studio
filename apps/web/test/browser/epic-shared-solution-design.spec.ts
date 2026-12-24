@@ -80,32 +80,44 @@ test.describe('Epic Shared Solution Design & Contracts Workspace (#141)', () => 
     await page.getByLabel('Design Branch Mode').selectOption('no-design');
     await page.getByRole('button', { name: 'Start Compilation' }).click();
 
-    // Approve foundation if needed so shared solution design can be compiled/approved cleanly
+    // Wait for the newly started candidate to load before interacting with stage panels
+    const candidateDetail = page.getByTestId('epic-candidate-detail');
+    await expect(candidateDetail).toBeVisible({ timeout: 10_000 });
+    await expect(candidateDetail).toContainText(`ssd-svc-${suffix}`, { timeout: 10_000 });
+
+    // Ensure architecture foundation is compiled and approved before compiling shared solution design
     const foundationPanel = page.getByTestId('architecture-foundation-panel');
     await expect(foundationPanel).toBeVisible({ timeout: 10_000 });
-    const compileFoundationBtn = foundationPanel.getByRole('button', {
-      name: 'Compile Foundation'
-    });
-    if (await compileFoundationBtn.isVisible().catch(() => false)) {
-      await compileFoundationBtn.click();
-    }
     const approveFoundationInput = foundationPanel.getByPlaceholder(
       'Founder approval rationale...'
     );
-    if (await approveFoundationInput.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await approveFoundationInput.fill('Approved foundation for shared design');
-      await foundationPanel.getByRole('button', { name: 'Approve Foundation' }).click();
+    const compileFoundationBtn = foundationPanel.getByRole('button', {
+      name: 'Compile Foundation'
+    });
+    if (!(await approveFoundationInput.isVisible().catch(() => false))) {
+      await expect(compileFoundationBtn).toBeVisible({ timeout: 10_000 });
+      await compileFoundationBtn.click();
     }
+    await expect(approveFoundationInput).toBeVisible({ timeout: 15_000 });
+    await approveFoundationInput.fill('Approved foundation for shared design');
+    await foundationPanel.getByRole('button', { name: 'Approve Foundation' }).click();
+    await expect(foundationPanel).toContainText('APPROVED', { timeout: 10_000 });
 
     const ssdPanel = page.getByTestId('shared-solution-design-panel');
     await expect(ssdPanel).toBeVisible({ timeout: 10_000 });
 
     const compileSsdBtn = ssdPanel.getByRole('button', { name: 'Compile Shared Design' });
-    if (await compileSsdBtn.isVisible().catch(() => false)) {
+    if (
+      !(await ssdPanel
+        .getByText('Shared Boundaries')
+        .isVisible()
+        .catch(() => false))
+    ) {
+      await expect(compileSsdBtn).toBeVisible({ timeout: 10_000 });
       await compileSsdBtn.click();
     }
 
-    await expect(ssdPanel).toContainText('Shared Boundaries', { timeout: 10_000 });
+    await expect(ssdPanel).toContainText('Shared Boundaries', { timeout: 15_000 });
     await expect(ssdPanel).toContainText('Integration Contracts');
     await expect(ssdPanel).toContainText('Owner: target-repository');
 
