@@ -146,6 +146,9 @@ export async function resolveConditionalArtifactPlanLiveState(params: {
           `Pinned product design system revision '${sat.productDesignSystemRevisionId}' not found`
         );
       } else {
+        if (rev.manifestDigest) {
+          validHashes.add(rev.manifestDigest);
+        }
         for (const a of rev.assets) {
           validHashes.add(a.contentHash);
         }
@@ -161,6 +164,9 @@ export async function resolveConditionalArtifactPlanLiveState(params: {
           `Pinned initiative design package revision '${sat.initiativeDesignPackageRevisionId}' not found`
         );
       } else {
+        if (rev.manifestDigest) {
+          validHashes.add(rev.manifestDigest);
+        }
         for (const a of rev.assets) {
           validHashes.add(a.contentHash);
         }

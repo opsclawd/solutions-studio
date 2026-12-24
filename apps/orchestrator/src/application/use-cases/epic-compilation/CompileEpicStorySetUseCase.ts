@@ -256,22 +256,64 @@ function parseDecompositionPlanJson(params: {
     }
 
     let uiDesignRefs: StoryUiDesignRefs | undefined;
-    if (r.uiDesignRefs && typeof r.uiDesignRefs === 'object' && params.visualIntentContract) {
-      const ud = r.uiDesignRefs as Record<string, unknown>;
+    if (
+      params.visualIntentContract &&
+      (sliceKind === 'ui-capability' || (r.uiDesignRefs && typeof r.uiDesignRefs === 'object'))
+    ) {
+      const ud =
+        r.uiDesignRefs && typeof r.uiDesignRefs === 'object'
+          ? (r.uiDesignRefs as Record<string, unknown>)
+          : {};
       const rawScreenRefs = Array.isArray(ud.screenRefs) ? ud.screenRefs : [];
+      const defaultScreen = params.visualIntentContract.screens[0];
+      const defaultHash =
+        defaultScreen?.sourceReferences[0]?.contentHash ??
+        params.visualIntentContract.screensDigest;
+      const mappedScreenRefs =
+        rawScreenRefs.length > 0
+          ? rawScreenRefs.map((sr) => {
+              const s = (sr && typeof sr === 'object' ? sr : {}) as Record<string, unknown>;
+              const screenId =
+                typeof s.screenId === 'string' && s.screenId.trim().length > 0
+                  ? s.screenId
+                  : (defaultScreen?.screenId ?? 'unknown-screen');
+              const matchedScreen =
+                params.visualIntentContract?.screens.find((sc) => sc.screenId === screenId) ??
+                defaultScreen;
+              const coercedHashes = coerceStringArray(s.assetHashes);
+              const fallbackHashes =
+                matchedScreen?.sourceReferences.map((ref) => ref.contentHash) ??
+                (defaultHash ? [defaultHash] : []);
+              return {
+                screenId,
+                coveredStates:
+                  coerceStringArray(s.coveredStates).length > 0
+                    ? coerceStringArray(s.coveredStates)
+                    : (matchedScreen?.states.map((st) => st.stateLabel) ?? ['default']),
+                assetHashes: coercedHashes.length > 0 ? coercedHashes : fallbackHashes,
+                ...(typeof s.slicingNote === 'string' ? { slicingNote: s.slicingNote } : {})
+              };
+            })
+          : defaultScreen
+            ? [
+                {
+                  screenId: defaultScreen.screenId,
+                  coveredStates:
+                    defaultScreen.states.length > 0
+                      ? defaultScreen.states.map((st) => st.stateLabel)
+                      : ['default'],
+                  assetHashes:
+                    defaultScreen.sourceReferences.length > 0
+                      ? defaultScreen.sourceReferences.map((ref) => ref.contentHash)
+                      : [defaultHash]
+                }
+              ]
+            : [];
       uiDesignRefs = {
         visualIntentContractRevisionId: params.visualIntentContract.id,
         visualIntentContractDigest: params.visualIntentContract.contractContentDigest,
         designAuthorityDisclaimer: 'visual-intent-only-not-business-authority',
-        screenRefs: rawScreenRefs.map((sr) => {
-          const s = (sr && typeof sr === 'object' ? sr : {}) as Record<string, unknown>;
-          return {
-            screenId: typeof s.screenId === 'string' ? s.screenId : 'unknown-screen',
-            coveredStates: coerceStringArray(s.coveredStates),
-            assetHashes: coerceStringArray(s.assetHashes),
-            ...(typeof s.slicingNote === 'string' ? { slicingNote: s.slicingNote } : {})
-          };
-        }),
+        screenRefs: mappedScreenRefs,
         sharedComponentTokenRuleKeys: coerceStringArray(ud.sharedComponentTokenRuleKeys)
       };
     }
@@ -1080,11 +1122,13 @@ export class CompileEpicStorySetUseCase {
       const screensById = new Map(visualIntentContract.screens.map((s) => [s.screenId, s]));
       const screenTargets = (slice.uiDesignRefs?.screenRefs ?? []).map((sr) => {
         const spec = screensById.get(sr.screenId);
+        const screenRevisionRef =
+          spec?.sourceReferences[0]?.locator ??
+          visualIntentContract.pinnedInputs.initiativeDesignPackage?.revisionId ??
+          visualIntentContract.pinnedInputs.productDesignSystem?.revisionId;
         return {
           screenId: sr.screenId,
-          ...(spec?.sourceReferences[0]?.locator
-            ? { screenRevisionRef: spec.sourceReferences[0].locator }
-            : {}),
+          ...(screenRevisionRef ? { screenRevisionRef } : {}),
           route: spec?.route ?? `/${sr.screenId.toLowerCase()}`,
           viewports: spec && spec.viewports.length > 0 ? spec.viewports : ['desktop-1440x900'],
           states:

@@ -93,6 +93,43 @@ export class GitHubHttpStubServer {
 
           // 3. Default GitHub REST API emulation
           const url = req.url || '';
+          const pathOnly = url.split('?')[0];
+          if (req.method === 'GET' && /^\/repos\/[^/]+\/[^/]+$/.test(pathOnly)) {
+            const parts = pathOnly.split('/');
+            const fullName = `${parts[2]}/${parts[3]}`;
+            this.sendResponse(res, {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                full_name: fullName,
+                archived: false,
+                has_issues: true,
+                permissions: { push: true, triage: true, maintain: false, admin: false }
+              }
+            });
+            return;
+          }
+
+          if (req.method === 'GET' && /\/issues\/\d+$/.test(pathOnly)) {
+            const parts = pathOnly.split('/');
+            const issueNum = parseInt(parts[parts.length - 1], 10);
+            const found = this.issues.find((i) => i.number === issueNum);
+            if (!found) {
+              this.sendResponse(res, {
+                status: 404,
+                headers: { 'content-type': 'application/json' },
+                body: { message: 'Not Found' }
+              });
+              return;
+            }
+            this.sendResponse(res, {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+              body: found
+            });
+            return;
+          }
+
           if (req.method === 'GET' && url.includes('/issues')) {
             this.sendResponse(res, {
               status: 200,

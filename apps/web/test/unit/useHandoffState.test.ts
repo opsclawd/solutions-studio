@@ -499,6 +499,7 @@ describe('useHandoffState', () => {
       staleCount: 0,
       impactedCount: 0,
       unexportedCount: 0,
+      conflictedCount: 0,
       stories: [
         {
           storyId: 'STORY-BASE-001-1',

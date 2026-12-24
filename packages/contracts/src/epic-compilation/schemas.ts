@@ -1,5 +1,12 @@
 import { z } from 'zod';
 import {
+  BacklogExportMappingDtoSchema,
+  BaselineExportStalenessReportDtoSchema,
+  ExportStalenessClassificationDtoSchema,
+  StalenessCauseDtoSchema
+} from '../backlog/schemas.js';
+import { InitiativeScopeDtoSchema } from '../product/schemas.js';
+import {
   ARCHITECTURE_FOUNDATION_AUTHORITY_CLASSIFICATIONS,
   ARCHITECTURE_FOUNDATION_MODELING_PROFILES,
   ARCHITECTURE_FOUNDATION_PLANNING_MODES,
@@ -3396,4 +3403,591 @@ export const RevokeEpicCandidateApprovalResponseDtoSchema = z.object({
 export const ListEpicCandidateApprovalsResponseDtoSchema = z.object({
   approvalEvaluation: EpicCandidateApprovalEvaluationDtoSchema,
   approvals: z.array(EpicCandidateApprovalRecordDtoSchema)
+});
+
+// ---------------------------------------------------------------------------
+// Issue #147: Versioned Self-Contained Epic Handoff Package
+// ---------------------------------------------------------------------------
+
+export const HandoffPackageKindSchema = z.enum([
+  'executable-handoff-package',
+  'planning-only-specification'
+]);
+
+export const HandoffDisclosureClassificationSchema = z.enum([
+  'normative-public',
+  'approved-design-asset',
+  'approved-source-excerpt',
+  'planning-only'
+]);
+
+export const HandoffEntryCategorySchema = z.enum([
+  'manifest',
+  'readme',
+  'specification',
+  'architecture',
+  'shared-design',
+  'conditional-artifact',
+  'design-contract',
+  'design-asset',
+  'story',
+  'provenance'
+]);
+
+export const ExternalDesignLocatorTargetDtoSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('git-commit-path'),
+    provider: z.literal('github'),
+    repositorySlug: z.string().trim().min(3).max(200),
+    commitSha: z.string().regex(/^[0-9a-fA-F]{40}$/),
+    path: z.string().trim().min(1).max(240)
+  }),
+  z.object({
+    kind: z.literal('immutable-artifact-uri'),
+    provider: z.literal('immutable-http'),
+    uri: z.string().trim().min(8).max(1000)
+  })
+]);
+
+export const ExternalDesignAssetLocatorDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  designArtifactId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  assetRelativePath: z.string().trim().min(1).max(240),
+  expectedContentHash: Sha256DtoSchema,
+  target: ExternalDesignLocatorTargetDtoSchema,
+  pinnedBy: ApprovalActorDtoSchema,
+  pinnedAt: InstantDtoSchema
+});
+
+export const PinExternalDesignAssetLocatorInputDtoSchema = z.object({
+  designArtifactId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  assetRelativePath: z.string().trim().min(1).max(240),
+  expectedContentHash: Sha256DtoSchema,
+  target: ExternalDesignLocatorTargetDtoSchema
+});
+
+export const PinExternalDesignAssetLocatorsRequestDtoSchema = z.object({
+  locators: z.array(PinExternalDesignAssetLocatorInputDtoSchema).min(1).max(100)
+});
+
+export const PinExternalDesignAssetLocatorsResponseDtoSchema = z.object({
+  locators: z.array(ExternalDesignAssetLocatorDtoSchema)
+});
+
+export const ListExternalDesignAssetLocatorsResponseDtoSchema = z.object({
+  locators: z.array(ExternalDesignAssetLocatorDtoSchema)
+});
+
+export const ApprovedSourceDisclosureExcerptDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  sourceId: NonEmptyIdSchema,
+  sourceRevisionId: NonEmptyIdSchema,
+  locator: z.string().trim().min(1).max(500),
+  excerptText: z.string().trim().min(1).max(20000),
+  excerptHash: Sha256DtoSchema,
+  rationale: z.string().trim().min(1).max(2000),
+  approvedBy: ApprovalActorDtoSchema,
+  approvedAt: InstantDtoSchema
+});
+
+export const ApproveSourceDisclosureExcerptRequestDtoSchema = z.object({
+  sourceId: NonEmptyIdSchema,
+  sourceRevisionId: NonEmptyIdSchema,
+  locator: z.string().trim().min(1).max(500),
+  excerptText: z.string().trim().min(1).max(20000),
+  rationale: z.string().trim().min(1).max(2000)
+});
+
+export const ApproveSourceDisclosureExcerptResponseDtoSchema = z.object({
+  excerpt: ApprovedSourceDisclosureExcerptDtoSchema
+});
+
+export const ListApprovedSourceDisclosureExcerptsResponseDtoSchema = z.object({
+  excerpts: z.array(ApprovedSourceDisclosureExcerptDtoSchema)
+});
+
+export const HandoffPackageEntryDtoSchema = z.object({
+  path: z.string().min(1),
+  category: HandoffEntryCategorySchema,
+  mimeType: z.string().min(1),
+  byteCount: z.number().int().nonnegative(),
+  sha256: Sha256DtoSchema,
+  disclosureClassification: HandoffDisclosureClassificationSchema
+});
+
+export const HandoffExcludedItemDtoSchema = z.object({
+  itemRef: z.string().min(1),
+  category: z.enum(['raw-source', 'design-asset', 'conditional-artifact', 'secret-finding']),
+  reason: z.string().min(1)
+});
+
+export const SecretScanFindingDtoSchema = z.object({
+  location: z.string().min(1),
+  patternKey: z.string().min(1),
+  message: z.string().min(1)
+});
+
+export const ExternalDesignAssetVerificationOutcomeDtoSchema = z.object({
+  assetRelativePath: z.string().min(1),
+  designArtifactId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  expectedContentHash: Sha256DtoSchema,
+  status: z.enum([
+    'missing_locator',
+    'verified',
+    'not_found',
+    'inaccessible',
+    'unauthorized_location',
+    'hash_mismatch',
+    'unsafe_content',
+    'size_exceeded'
+  ]),
+  locatorRef: z.string().optional(),
+  target: ExternalDesignLocatorTargetDtoSchema.optional(),
+  observedContentHash: Sha256DtoSchema.optional(),
+  observedByteCount: z.number().int().nonnegative().optional(),
+  message: z.string().min(1)
+});
+
+export const HandoffPackageBlockerDtoSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  refId: z.string().optional()
+});
+
+export const HandoffDisclosurePreviewResponseDtoSchema = z.object({
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: Sha256DtoSchema,
+  packageKind: HandoffPackageKindSchema,
+  isExportReady: z.boolean(),
+  isPlanningDownloadable: z.boolean(),
+  disclosurePreviewDigest: Sha256DtoSchema,
+  includedEntries: z.array(HandoffPackageEntryDtoSchema),
+  excludedItems: z.array(HandoffExcludedItemDtoSchema),
+  secretFindings: z.array(SecretScanFindingDtoSchema),
+  externalDesignVerifications: z.array(ExternalDesignAssetVerificationOutcomeDtoSchema),
+  blockers: z.array(HandoffPackageBlockerDtoSchema)
+});
+
+export const RenderEpicHandoffPackageRequestDtoSchema = z.object({
+  expectedDisclosurePreviewDigest: Sha256DtoSchema.optional()
+});
+
+export const EpicHandoffPackageManifestDtoSchema = z
+  .object({
+    schemaVersion: z.literal('epic-handoff-package/v1'),
+    packageKind: HandoffPackageKindSchema,
+    isExportReady: z.boolean(),
+    executableBatchManifestEligible: z.boolean(),
+    watermark: z.string().optional(),
+    productId: NonEmptyIdSchema,
+    initiativeId: NonEmptyIdSchema,
+    candidateId: NonEmptyIdSchema,
+    candidateVersion: z.number().int().positive(),
+    candidateDigest: Sha256DtoSchema,
+    entries: z.array(HandoffPackageEntryDtoSchema)
+  })
+  .passthrough();
+
+export const EpicHandoffPackageDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  packageVersion: z.number().int().positive(),
+  packageKind: HandoffPackageKindSchema,
+  isExportReady: z.boolean(),
+  packageDigest: Sha256DtoSchema,
+  archiveObjectKey: z.string().min(1),
+  archiveSha256: Sha256DtoSchema,
+  archiveByteCount: z.number().int().nonnegative(),
+  disclosurePreviewDigest: Sha256DtoSchema,
+  manifest: EpicHandoffPackageManifestDtoSchema,
+  renderedAt: InstantDtoSchema,
+  renderedBy: NonEmptyIdSchema
+});
+
+export const RenderEpicHandoffPackageResponseDtoSchema = z.object({
+  handoffPackage: EpicHandoffPackageDtoSchema,
+  reusedExisting: z.boolean()
+});
+
+export const ListEpicHandoffPackagesResponseDtoSchema = z.object({
+  packages: z.array(EpicHandoffPackageDtoSchema)
+});
+
+export const GetEpicHandoffPackageResponseDtoSchema = z.object({
+  handoffPackage: EpicHandoffPackageDtoSchema
+});
+
+export const SdlcGitHubIssueRenderModeSchema = z.enum(['executable', 'preview']);
+
+export const PreviewSdlcGitHubIssuesRequestDtoSchema = z.object({
+  mode: SdlcGitHubIssueRenderModeSchema.optional(),
+  targetContainer: z.string().trim().min(1).optional(),
+  prerequisiteIssueNumberMap: z.record(z.string().min(1), z.string().min(1)).optional(),
+  trackingIssueNumber: z.number().int().positive().optional()
+});
+
+export const SdlcGitHubIssueBlockerDtoSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  refId: z.string().optional()
+});
+
+export const SdlcGitHubIssuePrivacyPreviewDtoSchema = z.object({
+  includedSections: z.array(z.string()),
+  approvedSourceExcerptIds: z.array(z.string()),
+  sourceProvenanceIds: z.array(z.string()),
+  verifiedExternalDesignRefs: z.array(z.string()),
+  excludedRawPrivateSourcesCount: z.number().int().nonnegative(),
+  secretFindings: z.array(SecretScanFindingDtoSchema)
+});
+
+export const RenderedSdlcGitHubIssueDtoSchema = z.object({
+  rendererVersion: z.literal('sdlc-github-issue/v1'),
+  storyId: NonEmptyIdSchema,
+  title: z.string().min(1),
+  body: z.string().min(1),
+  renderedContentHash: Sha256DtoSchema,
+  targetContainer: z.string().min(1),
+  mappedDependencyIssueNumbers: z.array(z.number().int().positive()),
+  unmappedPrerequisiteStoryIds: z.array(z.string()),
+  hasVisualCriteria: z.boolean(),
+  isRenderableForExport: z.boolean(),
+  blockers: z.array(SdlcGitHubIssueBlockerDtoSchema),
+  privacyPreview: SdlcGitHubIssuePrivacyPreviewDtoSchema
+});
+
+export const PreviewSdlcGitHubIssuesResponseDtoSchema = z.object({
+  rendererVersion: z.literal('sdlc-github-issue/v1'),
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: Sha256DtoSchema,
+  targetContainer: z.string().min(1),
+  isRenderableForExport: z.boolean(),
+  disclosurePreviewDigest: Sha256DtoSchema,
+  issues: z.array(RenderedSdlcGitHubIssueDtoSchema),
+  blockers: z.array(SdlcGitHubIssueBlockerDtoSchema)
+});
+
+export const EpicExportBlockerDtoSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  entityId: z.string().optional()
+});
+
+export const EpicExportOperationModeDtoSchema = z.enum(['initial-or-resume', 'authorized-update']);
+
+export const EpicExportRunStatusDtoSchema = z.enum(['blocked', 'completed', 'partial', 'failed']);
+
+export const EpicExportStoryItemStatusDtoSchema = z.enum([
+  'created',
+  'updated',
+  'reconciled',
+  'unchanged',
+  'skipped-stale',
+  'skipped-conflicted',
+  'blocked-unmapped-prereq',
+  'failed'
+]);
+
+export const EpicExportStoryItemResultDtoSchema = z.object({
+  storyId: NonEmptyIdSchema,
+  isFinalIntegrationStory: z.boolean(),
+  status: EpicExportStoryItemStatusDtoSchema,
+  stalenessClassification: ExportStalenessClassificationDtoSchema,
+  externalWorkItemId: z.string().min(1).optional(),
+  externalUrl: z.string().url().optional(),
+  exportVersion: z.number().int().positive().optional(),
+  exportMarker: z.string().min(1),
+  renderedContentHash: Sha256DtoSchema.optional(),
+  retryable: z.boolean(),
+  reason: z.string().optional(),
+  causes: z.array(StalenessCauseDtoSchema).optional()
+});
+
+export const EpicExportRunDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  scope: InitiativeScopeDtoSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: z.string(),
+  handoffPackageDigest: z.string(),
+  disclosurePreviewDigest: z.string(),
+  conflictPreviewDigest: z.string().optional(),
+  operationMode: EpicExportOperationModeDtoSchema,
+  status: EpicExportRunStatusDtoSchema,
+  targetRepositoryId: NonEmptyIdSchema.optional(),
+  targetContainer: z.string().min(1),
+  targetCommitSha: z.string().optional(),
+  seedEvidenceId: NonEmptyIdSchema.optional(),
+  seedEvidenceDigest: z.string().optional(),
+  authorizedBy: NonEmptyIdSchema,
+  authorizedAt: InstantDtoSchema,
+  updateRationale: z.string().optional(),
+  acknowledgeExternalConflicts: z.boolean(),
+  allRequiredMappingsVerified: z.boolean(),
+  blockers: z.array(EpicExportBlockerDtoSchema),
+  items: z.array(EpicExportStoryItemResultDtoSchema),
+  createdCount: z.number().int().nonnegative(),
+  updatedCount: z.number().int().nonnegative(),
+  reconciledCount: z.number().int().nonnegative(),
+  unchangedCount: z.number().int().nonnegative(),
+  skippedCount: z.number().int().nonnegative(),
+  blockedCount: z.number().int().nonnegative(),
+  failedCount: z.number().int().nonnegative()
+});
+
+export const PreviewEpicExportRequestDtoSchema = z.object({
+  targetContainer: z.string().trim().min(1).optional(),
+  trackingIssueNumber: z.number().int().positive().optional()
+});
+
+export const PreviewEpicExportResponseDtoSchema = z.object({
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: Sha256DtoSchema,
+  handoffPackageDigest: Sha256DtoSchema.optional(),
+  disclosurePreviewDigest: Sha256DtoSchema,
+  conflictPreviewDigest: Sha256DtoSchema,
+  targetRepositoryId: NonEmptyIdSchema.optional(),
+  targetContainer: z.string().min(1),
+  targetCommitSha: z.string().optional(),
+  seedEvidenceId: NonEmptyIdSchema.optional(),
+  seedEvidenceDigest: z.string().optional(),
+  isReadyToExport: z.boolean(),
+  blockers: z.array(EpicExportBlockerDtoSchema),
+  issues: z.array(RenderedSdlcGitHubIssueDtoSchema),
+  stalenessReport: BaselineExportStalenessReportDtoSchema.optional(),
+  existingMappings: z.array(BacklogExportMappingDtoSchema)
+});
+
+export const ExecuteEpicExportRequestDtoSchema = z.object({
+  targetContainer: z.string().trim().min(1).optional(),
+  expectedCandidateDigest: Sha256DtoSchema,
+  expectedDisclosurePreviewDigest: Sha256DtoSchema,
+  operationMode: EpicExportOperationModeDtoSchema.optional().default('initial-or-resume'),
+  updateRationale: z.string().optional(),
+  expectedConflictPreviewDigest: Sha256DtoSchema.optional(),
+  acknowledgeExternalConflicts: z.boolean().optional().default(false),
+  trackingIssueNumber: z.number().int().positive().optional()
+});
+
+export const ListEpicExportRunsResponseDtoSchema = z.object({
+  runs: z.array(EpicExportRunDtoSchema)
+});
+
+export const GetEpicExportStalenessQueryDtoSchema = z.object({
+  inspectRemote: z
+    .union([z.boolean(), z.enum(['true', 'false'])])
+    .optional()
+    .transform((v) => v === true || v === 'true')
+});
+
+export const SdlcCommandInputSourceDtoSchema = z.enum(['verified-repository', 'operator-override']);
+
+export const SdlcBatchCommandDtoSchema = z.object({
+  cliSpecVersion: z.literal('ai-sdlc-releases-start/v1'),
+  repoId: z.string().min(1),
+  repoIdSource: SdlcCommandInputSourceDtoSchema,
+  sourceBranch: z.string().min(1),
+  sourceBranchSource: SdlcCommandInputSourceDtoSchema,
+  issueNumbers: z.array(z.number().int().positive()).min(1),
+  command: z.string().min(1),
+  operatorExecutionNotice: z.string().min(1)
+});
+
+export const SdlcBatchManifestBlockerDtoSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  entityId: z.string().optional()
+});
+
+export const SdlcBatchManifestWarningDtoSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  entityId: z.string().optional()
+});
+
+export const SdlcBatchManifestIssueEntryDtoSchema = z.object({
+  order: z.number().int().positive(),
+  storyId: NonEmptyIdSchema,
+  title: z.string().min(1),
+  issueNumber: z.number().int().positive(),
+  externalUrl: z.string().url().optional(),
+  exportVersion: z.number().int().positive(),
+  renderedContentHash: z.string().min(1),
+  directPrerequisiteStoryIds: z.array(NonEmptyIdSchema),
+  directPrerequisiteIssueNumbers: z.array(z.number().int().positive()),
+  isFinalIntegrationStory: z.boolean()
+});
+
+export const SdlcBatchManifestTargetRepoDtoSchema = z.object({
+  repositoryId: NonEmptyIdSchema,
+  owner: z.string().min(1),
+  repo: z.string().min(1),
+  repositorySlug: z.string().min(1),
+  verifiedBranch: z.string().min(1).optional(),
+  commitSha: z.string().min(1),
+  repositorySnapshotId: NonEmptyIdSchema,
+  repositorySnapshotManifestDigest: Sha256DtoSchema,
+  architectureOrigin: z.string().min(1)
+});
+
+export const SdlcBatchManifestArchitectureLineageDtoSchema = z.object({
+  policyRevisionId: NonEmptyIdSchema,
+  effectivePolicyDigest: Sha256DtoSchema,
+  appliedPolicyExceptionRefs: z.array(
+    z.object({
+      exceptionId: NonEmptyIdSchema,
+      exceptionDigest: Sha256DtoSchema
+    })
+  ),
+  architectureFoundationRevisionId: NonEmptyIdSchema,
+  architectureFoundationContentDigest: Sha256DtoSchema,
+  seedEvidenceId: NonEmptyIdSchema.optional(),
+  seedEvidenceDigest: Sha256DtoSchema.optional(),
+  seedCommitSha: z.string().min(1).optional()
+});
+
+export const SdlcBatchManifestDesignAssetRefDtoSchema = z.object({
+  designArtifactId: NonEmptyIdSchema,
+  designRevisionId: NonEmptyIdSchema,
+  assetRelativePath: z.string().min(1),
+  contentHash: Sha256DtoSchema,
+  locatorRef: z.string().min(1)
+});
+
+export const SdlcBatchManifestDesignLineageDtoSchema = z.object({
+  designRequired: z.boolean(),
+  visualIntentContractRevisionId: NonEmptyIdSchema.optional(),
+  visualIntentContractDigest: Sha256DtoSchema.optional(),
+  productDesignSystemRevisionId: NonEmptyIdSchema.optional(),
+  productDesignSystemDigest: Sha256DtoSchema.optional(),
+  initiativeDesignPackageRevisionId: NonEmptyIdSchema.optional(),
+  initiativeDesignPackageDigest: Sha256DtoSchema.optional(),
+  externalDesignAssetRefs: z.array(SdlcBatchManifestDesignAssetRefDtoSchema)
+});
+
+export const SdlcBatchManifestDtoSchema = z.object({
+  schemaVersion: z.literal('sdlc-batch-manifest/v1'),
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: Sha256DtoSchema,
+  handoffPackageDigest: Sha256DtoSchema,
+  baselineRef: z.object({
+    approvedBaselineId: NonEmptyIdSchema,
+    approvedBaselineDigest: Sha256DtoSchema
+  }),
+  targetRepo: SdlcBatchManifestTargetRepoDtoSchema,
+  architectureLineage: SdlcBatchManifestArchitectureLineageDtoSchema,
+  designLineage: SdlcBatchManifestDesignLineageDtoSchema,
+  orderedIssueNumbers: z.array(z.number().int().positive()).min(1),
+  issues: z.array(SdlcBatchManifestIssueEntryDtoSchema).min(1),
+  directDependencyMap: z.record(z.string().min(1), z.array(z.number().int().positive())),
+  finalIntegrationIssue: z.object({
+    storyId: NonEmptyIdSchema,
+    issueNumber: z.number().int().positive(),
+    externalUrl: z.string().url().optional()
+  }),
+  command: SdlcBatchCommandDtoSchema
+});
+
+export const SdlcBatchManifestRecordDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  manifestVersion: z.number().int().positive(),
+  manifestDigest: Sha256DtoSchema,
+  handoffPackageId: NonEmptyIdSchema.optional(),
+  handoffPackageVersion: z.number().int().positive().optional(),
+  latestExportRunId: NonEmptyIdSchema.optional(),
+  excludedTrackingIssueNumber: z.number().int().positive().optional(),
+  excludedHumanGateOrTrackerIssueNumbers: z.array(z.number().int().positive()).optional(),
+  manifest: SdlcBatchManifestDtoSchema,
+  createdAt: InstantDtoSchema,
+  createdBy: NonEmptyIdSchema
+});
+
+export const SdlcBatchManifestFreshnessDtoSchema = z.object({
+  status: z.enum(['current', 'stale', 'superseded']),
+  warnings: z.array(SdlcBatchManifestWarningDtoSchema)
+});
+
+export const SdlcBatchManifestWithFreshnessDtoSchema = z.object({
+  record: SdlcBatchManifestRecordDtoSchema,
+  freshness: SdlcBatchManifestFreshnessDtoSchema
+});
+
+export const PreviewSdlcBatchManifestRequestDtoSchema = z.object({
+  repoId: z.string().min(1).optional(),
+  sourceBranch: z.string().min(1).optional(),
+  inspectRemote: z.boolean().optional().default(true),
+  trackingIssueNumber: z.number().int().positive().optional(),
+  humanGateOrTrackerIssueNumbers: z.array(z.number().int().positive()).optional()
+});
+
+export const GenerateSdlcBatchManifestRequestDtoSchema = z.object({
+  repoId: z.string().min(1).optional(),
+  sourceBranch: z.string().min(1).optional(),
+  inspectRemote: z.boolean().optional().default(true),
+  trackingIssueNumber: z.number().int().positive().optional(),
+  humanGateOrTrackerIssueNumbers: z.array(z.number().int().positive()).optional()
+});
+
+export const GetSdlcBatchManifestFreshnessQueryDtoSchema = z.object({
+  inspectRemote: z
+    .union([z.boolean(), z.enum(['true', 'false'])])
+    .optional()
+    .transform((v) => (v === undefined ? true : v === true || v === 'true')),
+  trackingIssueNumber: z.coerce.number().int().positive().optional()
+});
+
+export const PreviewSdlcBatchManifestResponseDtoSchema = z.object({
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: Sha256DtoSchema,
+  handoffPackageDigest: Sha256DtoSchema.optional(),
+  isReadyForBatchExecution: z.boolean(),
+  blockers: z.array(SdlcBatchManifestBlockerDtoSchema),
+  warnings: z.array(SdlcBatchManifestWarningDtoSchema),
+  manifest: SdlcBatchManifestDtoSchema.optional(),
+  manifestDigest: Sha256DtoSchema.optional(),
+  batchCommand: SdlcBatchCommandDtoSchema.optional()
+});
+
+export const GenerateSdlcBatchManifestResponseDtoSchema = z.object({
+  record: SdlcBatchManifestRecordDtoSchema,
+  reusedExisting: z.boolean(),
+  freshness: SdlcBatchManifestFreshnessDtoSchema
+});
+
+export const ListSdlcBatchManifestsResponseDtoSchema = z.object({
+  manifests: z.array(SdlcBatchManifestWithFreshnessDtoSchema)
+});
+
+export const GetSdlcBatchManifestResponseDtoSchema = z.object({
+  record: SdlcBatchManifestRecordDtoSchema,
+  freshness: SdlcBatchManifestFreshnessDtoSchema
 });

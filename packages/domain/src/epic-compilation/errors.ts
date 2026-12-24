@@ -398,3 +398,190 @@ export class EpicPlanningSpecBlockedError extends DomainError {
     );
   }
 }
+
+export class EpicHandoffPackageNotFoundError extends DomainError {
+  constructor(
+    public readonly identifier: string,
+    public readonly productId?: string
+  ) {
+    super(
+      `Epic handoff package '${identifier}' not found` +
+        (productId ? ` in product '${productId}'` : '')
+    );
+  }
+}
+
+export class EpicHandoffPackageBlockedError extends DomainError {
+  constructor(
+    public readonly candidateId: string,
+    public readonly blockerCodes: readonly string[],
+    public readonly reasons: readonly string[]
+  ) {
+    super(`Epic handoff package for candidate '${candidateId}' is blocked: ${reasons.join('; ')}`);
+  }
+}
+
+export class UnsafeHandoffPackagePathError extends DomainError {
+  constructor(
+    public readonly path: string,
+    public readonly reason: string
+  ) {
+    super(`Unsafe handoff package path '${path}': ${reason}`);
+  }
+}
+
+export class HandoffPackageSensitiveDataError extends DomainError {
+  constructor(
+    public readonly location: string,
+    public readonly reason: string
+  ) {
+    super(`Sensitive data detected in handoff package at '${location}': ${reason}`);
+  }
+}
+
+export class HandoffPackageMissingArtifactError extends DomainError {
+  constructor(
+    public readonly artifactRef: string,
+    public readonly reason: string
+  ) {
+    super(`Missing required artifact '${artifactRef}' for handoff package: ${reason}`);
+  }
+}
+
+export class HandoffPackageArtifactIntegrityError extends DomainError {
+  constructor(
+    public readonly artifactRef: string,
+    public readonly reason: string
+  ) {
+    super(`Artifact integrity check failed for '${artifactRef}': ${reason}`);
+  }
+}
+
+export class HandoffPackageMissingArchitectureContentError extends DomainError {
+  constructor(
+    public readonly candidateId: string,
+    public readonly reason: string
+  ) {
+    super(`Missing required architecture content for candidate '${candidateId}': ${reason}`);
+  }
+}
+
+export class ExternalDesignAssetLocatorValidationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class ExternalDesignAssetVerificationError extends DomainError {
+  constructor(
+    public readonly locatorRef: string,
+    public readonly reason: string
+  ) {
+    super(`External design asset verification failed for '${locatorRef}': ${reason}`);
+  }
+}
+
+export class HandoffPackageDisclosureMismatchError extends DomainError {
+  constructor(
+    public readonly expectedDigest: string,
+    public readonly actualDigest: string
+  ) {
+    super(
+      `Handoff package disclosure preview digest mismatch: expected '${expectedDigest}', got '${actualDigest}'`
+    );
+  }
+}
+
+export interface SdlcIssueBlockerDetail {
+  readonly code: string;
+  readonly message: string;
+  readonly refId?: string;
+}
+
+export class SdlcIssueRenderBlockedError extends DomainError {
+  constructor(
+    public readonly storyId: string,
+    public readonly blockerCodes: readonly string[],
+    public readonly reasons: readonly string[],
+    public readonly blockers: readonly SdlcIssueBlockerDetail[] = []
+  ) {
+    super(`SDLC GitHub issue rendering for story '${storyId}' is blocked: ${reasons.join('; ')}`);
+  }
+}
+
+export class EpicExportBlockedError extends DomainError {
+  constructor(
+    public readonly candidateId: string,
+    public readonly blockers: readonly {
+      readonly code: string;
+      readonly message: string;
+      readonly entityId?: string;
+    }[],
+    public readonly runId?: string
+  ) {
+    super(
+      `Epic export for candidate '${candidateId}' is blocked: ${blockers.map((b) => b.message).join('; ')}`
+    );
+  }
+}
+
+export class EpicExportAuthorizationMismatchError extends DomainError {
+  constructor(
+    public readonly field: string,
+    public readonly expectedValue: string,
+    public readonly actualValue: string,
+    public readonly runId?: string
+  ) {
+    super(
+      `Epic export authorization mismatch for '${field}': expected '${expectedValue}', got '${actualValue}'`
+    );
+  }
+}
+
+export class EpicExportRunNotFoundError extends DomainError {
+  constructor(
+    public readonly runId: string,
+    public readonly candidateId?: string
+  ) {
+    super(
+      `Epic export run '${runId}' not found` +
+        (candidateId ? ` for candidate '${candidateId}'` : '')
+    );
+  }
+}
+
+export class SdlcBatchManifestBlockedError extends DomainError {
+  constructor(
+    public readonly candidateId: string,
+    public readonly blockers: readonly {
+      readonly code: string;
+      readonly message: string;
+      readonly entityId?: string;
+    }[]
+  ) {
+    super(
+      `SDLC batch manifest for candidate '${candidateId}' is blocked: ${blockers.map((b) => b.message).join('; ')}`
+    );
+  }
+}
+
+export class SdlcBatchManifestNotFoundError extends DomainError {
+  constructor(
+    public readonly manifestId: string,
+    public readonly candidateId?: string
+  ) {
+    super(
+      `SDLC batch manifest '${manifestId}' not found` +
+        (candidateId ? ` for candidate '${candidateId}'` : '')
+    );
+  }
+}
+
+export class InvalidSdlcBatchCommandInputError extends DomainError {
+  constructor(
+    public readonly field: string,
+    message: string
+  ) {
+    super(message);
+  }
+}

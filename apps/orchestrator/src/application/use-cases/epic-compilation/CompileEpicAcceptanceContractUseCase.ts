@@ -701,17 +701,24 @@ export class CompileEpicAcceptanceContractUseCase {
                 ? { initiativeDesignPackageDigest: live.initiativeDesignPackageDigest }
                 : {}),
               designAuthorityDisclaimer: 'visual-intent-only-not-business-authority' as const,
-              screenTargets: live.visualIntentContract.screens.map((s) => ({
-                screenId: s.screenId,
-                route: s.route,
-                viewports: s.viewports.length > 0 ? s.viewports : ['1280x800'],
-                states: s.states.map((st) => st.stateLabel),
-                assetRefs: s.sourceReferences.map((r) => ({
-                  locator: r.locator,
-                  assetRelativePath: r.assetRelativePath,
-                  contentHash: r.contentHash
-                }))
-              })),
+              screenTargets: live.visualIntentContract.screens.map((s) => {
+                const screenRevisionRef =
+                  s.sourceReferences[0]?.locator ??
+                  manifest.designBranch.initiativeDesignPackageRevisionId ??
+                  manifest.designBranch.productDesignSystemRevisionId;
+                return {
+                  screenId: s.screenId,
+                  ...(screenRevisionRef ? { screenRevisionRef } : {}),
+                  route: s.route,
+                  viewports: s.viewports.length > 0 ? s.viewports : ['1280x800'],
+                  states: s.states.map((st) => st.stateLabel),
+                  assetRefs: s.sourceReferences.map((r) => ({
+                    locator: r.locator,
+                    assetRelativePath: r.assetRelativePath,
+                    contentHash: r.contentHash
+                  }))
+                };
+              }),
               componentAndTokenReuse: ['Verify shared design system tokens and components'],
               responsiveExpectations: ['Verify responsive layout across approved viewports'],
               interactionExpectations: ['Verify interactive state transitions end-to-end'],

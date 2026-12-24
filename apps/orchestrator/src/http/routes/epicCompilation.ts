@@ -9,8 +9,13 @@ import {
   createEpicReviewEscalationId,
   createEpicVisualIntentContractRevisionId,
   createEpicAcceptanceContractRevisionId,
+  createEpicHandoffPackageId,
+  createEpicExportRunId,
+  createSdlcBatchManifestId,
   createInitiativeId,
   createProductId,
+  EpicCompilationCandidateNotFoundError,
+  EpicExportRunNotFoundError,
   InvalidScopeError
 } from '@solutions-studio/domain';
 import {
@@ -30,6 +35,16 @@ import {
   ResolveIndependentReviewEscalationRequestDtoSchema,
   CompileEpicAcceptanceContractRequestDtoSchema,
   ApproveEpicCandidateRequestDtoSchema,
+  ApproveSourceDisclosureExcerptRequestDtoSchema,
+  PinExternalDesignAssetLocatorsRequestDtoSchema,
+  PreviewSdlcGitHubIssuesRequestDtoSchema,
+  PreviewEpicExportRequestDtoSchema,
+  ExecuteEpicExportRequestDtoSchema,
+  GetEpicExportStalenessQueryDtoSchema,
+  PreviewSdlcBatchManifestRequestDtoSchema,
+  GenerateSdlcBatchManifestRequestDtoSchema,
+  GetSdlcBatchManifestFreshnessQueryDtoSchema,
+  RenderEpicHandoffPackageRequestDtoSchema,
   RevokeEpicCandidateApprovalRequestDtoSchema,
   CompileEpicSharedSolutionDesignRequestDtoSchema,
   GenerateDesignBriefRequestDtoSchema,
@@ -55,6 +70,16 @@ import type {
   GetEpicAcceptanceContractUseCase,
   ExportPlanningOnlyEpicSpecUseCase,
   ApproveEpicCompilationCandidateUseCase,
+  ApproveSourceDisclosureExcerptUseCase,
+  ExportPlanningOnlyPackageUseCase,
+  GetEpicHandoffPackageUseCase,
+  PinExternalDesignAssetLocatorsUseCase,
+  PreviewEpicHandoffPackageUseCase,
+  PreviewSdlcGitHubIssuesUseCase,
+  PreviewSdlcBatchManifestUseCase,
+  GenerateSdlcBatchManifestUseCase,
+  GetSdlcBatchManifestUseCase,
+  RenderEpicHandoffPackageUseCase,
   RevokeEpicCandidateApprovalUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
   ApproveEpicVisualIntentContractUseCase,
@@ -82,6 +107,13 @@ import type {
   StartEpicCompilationUseCase,
   UpsertCandidateDesignObservationsUseCase
 } from '../../application/use-cases/epic-compilation/index.js';
+import type { ExportBacklogUseCase } from '../../application/use-cases/ExportBacklogUseCase.js';
+import type { EvaluateExportStalenessUseCase } from '../../application/use-cases/EvaluateExportStalenessUseCase.js';
+import type { IEpicCompilationRepository } from '../../application/ports/persistence/IEpicCompilationRepository.js';
+import {
+  AuthenticationError,
+  type IAuthorizationPolicy
+} from '../../application/ports/identity/index.js';
 
 export interface EpicCompilationRoutesOptions {
   readonly startEpicCompilationUseCase: StartEpicCompilationUseCase;
@@ -123,6 +155,20 @@ export interface EpicCompilationRoutesOptions {
   readonly exportPlanningOnlyEpicSpecUseCase?: ExportPlanningOnlyEpicSpecUseCase;
   readonly approveEpicCompilationCandidateUseCase?: ApproveEpicCompilationCandidateUseCase;
   readonly revokeEpicCandidateApprovalUseCase?: RevokeEpicCandidateApprovalUseCase;
+  readonly pinExternalDesignAssetLocatorsUseCase?: PinExternalDesignAssetLocatorsUseCase;
+  readonly approveSourceDisclosureExcerptUseCase?: ApproveSourceDisclosureExcerptUseCase;
+  readonly previewEpicHandoffPackageUseCase?: PreviewEpicHandoffPackageUseCase;
+  readonly previewSdlcGitHubIssuesUseCase?: PreviewSdlcGitHubIssuesUseCase;
+  readonly previewSdlcBatchManifestUseCase?: PreviewSdlcBatchManifestUseCase;
+  readonly generateSdlcBatchManifestUseCase?: GenerateSdlcBatchManifestUseCase;
+  readonly getSdlcBatchManifestUseCase?: GetSdlcBatchManifestUseCase;
+  readonly renderEpicHandoffPackageUseCase?: RenderEpicHandoffPackageUseCase;
+  readonly getEpicHandoffPackageUseCase?: GetEpicHandoffPackageUseCase;
+  readonly exportPlanningOnlyPackageUseCase?: ExportPlanningOnlyPackageUseCase;
+  readonly exportBacklogUseCase?: ExportBacklogUseCase;
+  readonly evaluateExportStalenessUseCase?: EvaluateExportStalenessUseCase;
+  readonly epicCompilationRepo?: IEpicCompilationRepository;
+  readonly authorizer?: IAuthorizationPolicy;
 }
 
 const InitiativeParamsSchema = z.object({
@@ -159,6 +205,16 @@ function assertHeaderProductMatchesPath(request: FastifyRequest, productId: stri
     throw new InvalidScopeError(
       `Header X-Product-Id '${headerProductId.trim()}' does not match path productId '${productId}'`
     );
+  }
+}
+
+function assertAuthenticatedNonAnonymousActor(
+  actor: FastifyRequest['actor']
+): asserts actor is NonNullable<FastifyRequest['actor']> {
+  if (!actor || Boolean(actor.metadata?.isAnonymousFallback)) {
+    throw new AuthenticationError('Explicit authentication required for epic export operations', {
+      reason: 'AUTHENTICATION_REQUIRED'
+    });
   }
 }
 
@@ -1171,6 +1227,507 @@ export async function epicCompilationRoutes(
           approvalEvaluation: res.approvalEvaluation,
           approvals: res.approvalHistory
         };
+      }
+    );
+  }
+
+  const PackageParamsSchema = z.object({
+    productId: z.string().min(1),
+    initiativeId: z.string().min(1),
+    candidateId: z.string().min(1),
+    packageId: z.string().min(1)
+  });
+
+  if (options.pinExternalDesignAssetLocatorsUseCase) {
+    const pinLocators = options.pinExternalDesignAssetLocatorsUseCase;
+    app.put(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/handoff-package/external-design-locators',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = PinExternalDesignAssetLocatorsRequestDtoSchema.parse(request.body ?? {});
+        return pinLocators.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          locators: body.locators,
+          actor: request.actor!
+        });
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/handoff-package/external-design-locators',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        return pinLocators.list({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!
+        });
+      }
+    );
+  }
+
+  if (options.approveSourceDisclosureExcerptUseCase) {
+    const approveExcerpt = options.approveSourceDisclosureExcerptUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/handoff-package/source-excerpts',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = ApproveSourceDisclosureExcerptRequestDtoSchema.parse(request.body ?? {});
+        return approveExcerpt.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          sourceId: body.sourceId,
+          sourceRevisionId: body.sourceRevisionId,
+          locator: body.locator,
+          excerptText: body.excerptText,
+          rationale: body.rationale,
+          actor: request.actor!
+        });
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/handoff-package/source-excerpts',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        return approveExcerpt.list({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!
+        });
+      }
+    );
+  }
+
+  if (options.previewEpicHandoffPackageUseCase) {
+    const previewPkg = options.previewEpicHandoffPackageUseCase;
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/handoff-package/preview',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        return previewPkg.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!
+        });
+      }
+    );
+  }
+
+  if (options.previewSdlcGitHubIssuesUseCase) {
+    const previewSdlcIssues = options.previewSdlcGitHubIssuesUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/sdlc-issues/preview',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = PreviewSdlcGitHubIssuesRequestDtoSchema.parse(request.body ?? {});
+        return previewSdlcIssues.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!,
+          mode: body.mode,
+          targetContainer: body.targetContainer,
+          prerequisiteIssueNumberMap: body.prerequisiteIssueNumberMap,
+          trackingIssueNumber: body.trackingIssueNumber
+        });
+      }
+    );
+  }
+
+  if (options.renderEpicHandoffPackageUseCase) {
+    const renderPkg = options.renderEpicHandoffPackageUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/handoff-package/render',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = RenderEpicHandoffPackageRequestDtoSchema.parse(request.body ?? {});
+        return renderPkg.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          ...(body.expectedDisclosurePreviewDigest
+            ? { expectedDisclosurePreviewDigest: body.expectedDisclosurePreviewDigest }
+            : {}),
+          actor: request.actor!
+        });
+      }
+    );
+  }
+
+  if (options.exportPlanningOnlyPackageUseCase) {
+    const exportPlanningPkg = options.exportPlanningOnlyPackageUseCase;
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/handoff-package/planning-only/download',
+      async (request, reply) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const res = await exportPlanningPkg.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!
+        });
+        reply.header('Content-Type', res.contentType);
+        reply.header('Content-Disposition', `attachment; filename="${res.filename}"`);
+        reply.header('X-Package-Digest', res.packageDigest);
+        reply.header('X-Package-Export-Ready', 'false');
+        return res.archiveBuffer;
+      }
+    );
+  }
+
+  if (options.getEpicHandoffPackageUseCase) {
+    const getPkg = options.getEpicHandoffPackageUseCase;
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/handoff-package',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        return getPkg.list({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!
+        });
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/handoff-package/:packageId',
+      async (request) => {
+        const { productId, initiativeId, candidateId, packageId } = PackageParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        return getPkg.get({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          packageId: createEpicHandoffPackageId(packageId),
+          actor: request.actor!
+        });
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/handoff-package/:packageId/download',
+      async (request, reply) => {
+        const { productId, initiativeId, candidateId, packageId } = PackageParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const res = await getPkg.download({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          packageId: createEpicHandoffPackageId(packageId),
+          actor: request.actor!
+        });
+        reply.header('Content-Type', res.contentType);
+        reply.header('Content-Disposition', `attachment; filename="${res.filename}"`);
+        reply.header('X-Package-Digest', res.handoffPackage.packageDigest);
+        reply.header('X-Archive-Sha256', res.handoffPackage.archiveSha256);
+        return res.archiveBuffer;
+      }
+    );
+  }
+
+  if (options.exportBacklogUseCase) {
+    const exportBacklog = options.exportBacklogUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/export/preview',
+      async (request) => {
+        assertAuthenticatedNonAnonymousActor(request.actor);
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = PreviewEpicExportRequestDtoSchema.parse(request.body ?? {});
+        return exportBacklog.previewEpicExport({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          targetContainer: body.targetContainer,
+          trackingIssueNumber: body.trackingIssueNumber,
+          actor: request.actor
+        });
+      }
+    );
+
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/export/execute',
+      async (request) => {
+        assertAuthenticatedNonAnonymousActor(request.actor);
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = ExecuteEpicExportRequestDtoSchema.parse(request.body ?? {});
+        return exportBacklog.executeEpicExport({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          targetContainer: body.targetContainer,
+          expectedCandidateDigest: body.expectedCandidateDigest,
+          expectedDisclosurePreviewDigest: body.expectedDisclosurePreviewDigest,
+          operationMode: body.operationMode,
+          updateRationale: body.updateRationale,
+          expectedConflictPreviewDigest: body.expectedConflictPreviewDigest,
+          acknowledgeExternalConflicts: body.acknowledgeExternalConflicts,
+          trackingIssueNumber: body.trackingIssueNumber,
+          actor: request.actor
+        });
+      }
+    );
+  }
+
+  if (options.epicCompilationRepo) {
+    const repo = options.epicCompilationRepo;
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/export/runs',
+      async (request) => {
+        assertAuthenticatedNonAnonymousActor(request.actor);
+        options.authorizer?.authorize(request.actor, 'backlog:export');
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const prodId = createProductId(productId);
+        const candId = createEpicCompilationCandidateId(candidateId);
+        const candidate = await repo.getCandidate(candId, prodId);
+        if (!candidate || candidate.initiativeId !== initiativeId) {
+          throw new EpicCompilationCandidateNotFoundError(candidateId, productId);
+        }
+        const runs = await repo.listEpicExportRuns(candId, prodId);
+        return { runs };
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/export/runs/:runId',
+      async (request) => {
+        assertAuthenticatedNonAnonymousActor(request.actor);
+        options.authorizer?.authorize(request.actor, 'backlog:export');
+        const { productId, initiativeId, candidateId, runId } = z
+          .object({
+            productId: z.string().min(1),
+            initiativeId: z.string().min(1),
+            candidateId: z.string().min(1),
+            runId: z.string().min(1)
+          })
+          .parse(request.params);
+        assertHeaderProductMatchesPath(request, productId);
+        const prodId = createProductId(productId);
+        const candId = createEpicCompilationCandidateId(candidateId);
+        const candidate = await repo.getCandidate(candId, prodId);
+        if (!candidate || candidate.initiativeId !== initiativeId) {
+          throw new EpicCompilationCandidateNotFoundError(candidateId, productId);
+        }
+        const run = await repo.getEpicExportRun(createEpicExportRunId(runId), prodId);
+        if (!run || run.candidateId !== candId) {
+          throw new EpicExportRunNotFoundError(runId, candidateId);
+        }
+        return run;
+      }
+    );
+
+    if (options.evaluateExportStalenessUseCase) {
+      const evalStaleness = options.evaluateExportStalenessUseCase;
+      app.get(
+        '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/export/staleness',
+        async (request) => {
+          assertAuthenticatedNonAnonymousActor(request.actor);
+          options.authorizer?.authorize(request.actor, 'backlog:export');
+          const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+            request.params
+          );
+          assertHeaderProductMatchesPath(request, productId);
+          const query = GetEpicExportStalenessQueryDtoSchema.parse(request.query ?? {});
+          const prodId = createProductId(productId);
+          const initId = createInitiativeId(initiativeId);
+          const candId = createEpicCompilationCandidateId(candidateId);
+          const candidate = await repo.getCandidate(candId, prodId);
+          if (!candidate || candidate.initiativeId !== initId) {
+            throw new EpicCompilationCandidateNotFoundError(candidateId, productId);
+          }
+          const target = candidate.inputManifest.target;
+          const targetContainer =
+            target.mode === 'registered-execution'
+              ? target.repositorySlug
+              : target.prospectiveRepositorySlug;
+          return evalStaleness.execute({
+            baselineId: candidate.inputManifest.approvedBaselineId ?? 'unbaselined',
+            provider: 'github-issues',
+            targetContainer,
+            actor: request.actor,
+            scope: {
+              kind: 'initiative',
+              productId: prodId,
+              initiativeId: initId
+            },
+            candidateId: candId,
+            productId: prodId,
+            inspectRemote: query.inspectRemote
+          });
+        }
+      );
+    }
+  }
+
+  if (options.previewSdlcBatchManifestUseCase) {
+    const previewBatchManifest = options.previewSdlcBatchManifestUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/batch-manifest/preview',
+      async (request) => {
+        assertAuthenticatedNonAnonymousActor(request.actor);
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = PreviewSdlcBatchManifestRequestDtoSchema.parse(request.body ?? {});
+        return previewBatchManifest.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor,
+          repoId: body.repoId,
+          sourceBranch: body.sourceBranch,
+          inspectRemote: body.inspectRemote,
+          trackingIssueNumber: body.trackingIssueNumber,
+          humanGateOrTrackerIssueNumbers: body.humanGateOrTrackerIssueNumbers
+        });
+      }
+    );
+  }
+
+  if (options.generateSdlcBatchManifestUseCase) {
+    const generateBatchManifest = options.generateSdlcBatchManifestUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/batch-manifest/generate',
+      async (request) => {
+        assertAuthenticatedNonAnonymousActor(request.actor);
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = GenerateSdlcBatchManifestRequestDtoSchema.parse(request.body ?? {});
+        return generateBatchManifest.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor,
+          repoId: body.repoId,
+          sourceBranch: body.sourceBranch,
+          inspectRemote: body.inspectRemote,
+          trackingIssueNumber: body.trackingIssueNumber,
+          humanGateOrTrackerIssueNumbers: body.humanGateOrTrackerIssueNumbers
+        });
+      }
+    );
+  }
+
+  if (options.getSdlcBatchManifestUseCase) {
+    const getBatchManifest = options.getSdlcBatchManifestUseCase;
+    const ManifestParamsSchema = CandidateParamsSchema.extend({
+      manifestId: z.string().min(1)
+    });
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/batch-manifests',
+      async (request) => {
+        assertAuthenticatedNonAnonymousActor(request.actor);
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const query = GetSdlcBatchManifestFreshnessQueryDtoSchema.parse(request.query ?? {});
+        const manifests = await getBatchManifest.list({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor,
+          inspectRemote: query.inspectRemote,
+          trackingIssueNumber: query.trackingIssueNumber
+        });
+        return { manifests };
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/batch-manifests/:manifestId',
+      async (request) => {
+        assertAuthenticatedNonAnonymousActor(request.actor);
+        const { productId, initiativeId, candidateId, manifestId } = ManifestParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const query = GetSdlcBatchManifestFreshnessQueryDtoSchema.parse(request.query ?? {});
+        return getBatchManifest.get({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          manifestId: createSdlcBatchManifestId(manifestId),
+          actor: request.actor,
+          inspectRemote: query.inspectRemote,
+          trackingIssueNumber: query.trackingIssueNumber
+        });
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/batch-manifests/:manifestId/download',
+      async (request, reply) => {
+        assertAuthenticatedNonAnonymousActor(request.actor);
+        const { productId, initiativeId, candidateId, manifestId } = ManifestParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const downloaded = await getBatchManifest.downloadJson({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          manifestId: createSdlcBatchManifestId(manifestId),
+          actor: request.actor
+        });
+        return reply
+          .header('Content-Type', 'application/json; charset=utf-8')
+          .header('Content-Disposition', `attachment; filename="${downloaded.filename}"`)
+          .header('X-Manifest-Digest', downloaded.record.manifestDigest)
+          .header('X-Candidate-Digest', downloaded.record.manifest.candidateDigest)
+          .header('X-Package-Digest', downloaded.record.manifest.handoffPackageDigest)
+          .send(downloaded.json);
       }
     );
   }

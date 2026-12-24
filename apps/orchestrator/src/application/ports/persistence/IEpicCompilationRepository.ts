@@ -1,4 +1,5 @@
 import type {
+  ApprovedSourceDisclosureExcerpt,
   ActorId,
   BackgroundJob,
   BackgroundJobId,
@@ -18,6 +19,12 @@ import type {
   EpicCompilationStageStatus,
   EpicDesignBriefRevision,
   EpicDesignBriefRevisionId,
+  EpicHandoffPackageId,
+  EpicHandoffPackageRecord,
+  EpicExportRun,
+  EpicExportRunId,
+  SdlcBatchManifestId,
+  SdlcBatchManifestRecord,
   EpicSharedSolutionDesignRevision,
   EpicSharedSolutionDesignRevisionId,
   EpicVisualIntentContractRevision,
@@ -31,6 +38,7 @@ import type {
   EpicAcceptanceContractRevision,
   EpicAcceptanceContractRevisionId,
   EpicCandidateApprovalRecord,
+  ExternalDesignAssetLocator,
   GreenfieldSeedEvidence,
   InitiativeId,
   Instant,
@@ -509,4 +517,82 @@ export interface IEpicCompilationRepository {
     candidateId: EpicCompilationCandidateId,
     productId: ProductId
   ): Promise<readonly EpicCandidateApprovalRecord[]>;
+
+  upsertExternalDesignAssetLocators(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly locators: readonly ExternalDesignAssetLocator[];
+  }): Promise<readonly ExternalDesignAssetLocator[]>;
+
+  listExternalDesignAssetLocators(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly ExternalDesignAssetLocator[]>;
+
+  saveApprovedSourceDisclosureExcerpt(
+    excerpt: ApprovedSourceDisclosureExcerpt
+  ): Promise<ApprovedSourceDisclosureExcerpt>;
+
+  listApprovedSourceDisclosureExcerpts(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly ApprovedSourceDisclosureExcerpt[]>;
+
+  saveHandoffPackage(record: EpicHandoffPackageRecord): Promise<EpicHandoffPackageRecord>;
+
+  getHandoffPackage(
+    packageId: EpicHandoffPackageId,
+    productId: ProductId
+  ): Promise<EpicHandoffPackageRecord | undefined>;
+
+  getHandoffPackageByDigest(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    packageDigest: string
+  ): Promise<EpicHandoffPackageRecord | undefined>;
+
+  listHandoffPackages(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicHandoffPackageRecord[]>;
+
+  getNextHandoffPackageVersion(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<number>;
+
+  saveEpicExportRun(run: EpicExportRun): Promise<EpicExportRun>;
+
+  getEpicExportRun(
+    runId: EpicExportRunId,
+    productId: ProductId
+  ): Promise<EpicExportRun | undefined>;
+
+  listEpicExportRuns(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicExportRun[]>;
+
+  saveSdlcBatchManifest(record: SdlcBatchManifestRecord): Promise<SdlcBatchManifestRecord>;
+
+  getSdlcBatchManifest(
+    manifestId: SdlcBatchManifestId,
+    productId: ProductId
+  ): Promise<SdlcBatchManifestRecord | undefined>;
+
+  getSdlcBatchManifestByDigest(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    manifestDigest: string
+  ): Promise<SdlcBatchManifestRecord | undefined>;
+
+  listSdlcBatchManifests(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly SdlcBatchManifestRecord[]>;
+
+  getNextSdlcBatchManifestVersion(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<number>;
 }

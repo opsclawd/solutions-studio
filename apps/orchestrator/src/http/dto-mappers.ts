@@ -531,6 +531,7 @@ export function mapBaselineExportStalenessReportToDto(
     staleCount: report.staleCount,
     impactedCount: report.impactedCount,
     unexportedCount: report.unexportedCount,
+    conflictedCount: report.conflictedCount ?? 0,
     stories: report.stories.map((s) => ({
       storyId: s.storyId,
       classification: s.classification,

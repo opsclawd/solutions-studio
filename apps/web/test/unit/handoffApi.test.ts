@@ -438,6 +438,7 @@ describe('handoffApi', () => {
       staleCount: 1,
       impactedCount: 0,
       unexportedCount: 0,
+      conflictedCount: 0,
       stories: [
         {
           storyId: 'STORY-1',

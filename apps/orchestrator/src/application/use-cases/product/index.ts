@@ -1,5 +1,6 @@
 export * from './ProductErrors.js';
 export * from './ProductUseCases.js';
+export * from './GetFounderWorkflowStatusUseCase.js';
 export * from './InitiativeUseCases.js';
 export * from './RepositoryErrors.js';
 export * from './RepositoryUseCases.js';

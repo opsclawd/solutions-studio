@@ -6,6 +6,7 @@ interface DiscoveryPageProps {
     productId?: string;
     initiativeId?: string;
     sessionId?: string;
+    jobId?: string;
   }>;
 }
 
@@ -17,6 +18,7 @@ export default async function DiscoveryPage({ searchParams }: DiscoveryPageProps
         productId={resolvedSearchParams?.productId}
         initiativeId={resolvedSearchParams?.initiativeId}
         initialSessionId={resolvedSearchParams?.sessionId}
+        initialJobId={resolvedSearchParams?.jobId}
       />
     </Suspense>
   );

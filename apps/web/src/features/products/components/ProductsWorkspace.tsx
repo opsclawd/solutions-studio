@@ -27,7 +27,9 @@ import {
   verifyRepository
 } from '../api/repositoriesApi';
 import { ApiError, setActiveRequestScope } from '../../review/api/client';
-import { ActorIdentity } from '../../review/components/ActorIdentity';
+import { FounderWorkflowShell } from '../../workflow/components/FounderWorkflowShell';
+import { buildScopedWorkflowUrl } from '../../workflow/routes';
+import { loadPersistedFounderScope, savePersistedFounderScope } from '../../workflow/sessionState';
 import { RepositorySnapshotPanel } from './RepositorySnapshotPanel';
 import { ArchitecturePolicyPanel } from './ArchitecturePolicyPanel';
 
@@ -39,7 +41,15 @@ function toSlug(value: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-export function ProductsWorkspace() {
+export interface ProductsWorkspaceProps {
+  readonly initialProductId?: string;
+  readonly initialInitiativeId?: string;
+}
+
+export function ProductsWorkspace({
+  initialProductId,
+  initialInitiativeId
+}: ProductsWorkspaceProps = {}) {
   const router = useRouter();
   const [products, setProducts] = useState<readonly ProductDto[]>([]);
   const [showDirectEpicModal, setShowDirectEpicModal] = useState(false);
@@ -105,13 +115,19 @@ export function ProductsWorkspace() {
 
         const targetId =
           selectProductId ??
+          initialProductId ??
+          loadPersistedFounderScope()?.productId ??
           res.products.find((p) => !p.isLegacy && p.lifecycleState === 'ACTIVE')?.id ??
           res.products[0]?.id;
 
-        if (targetId) {
+        if (targetId && res.products.some((p) => p.id === targetId)) {
           const detail = await getProductDetail(targetId);
           setSelectedDetail(detail);
           setRenameValue(detail.product.name);
+          savePersistedFounderScope({
+            productId: targetId,
+            ...(initialInitiativeId ? { initiativeId: initialInitiativeId } : {})
+          });
           await loadRepositoriesForProduct(targetId, includeArchivedReposRef.current);
         } else {
           setSelectedDetail(undefined);
@@ -123,12 +139,12 @@ export function ProductsWorkspace() {
         setLoading(false);
       }
     },
-    [loadRepositoriesForProduct]
+    [initialInitiativeId, initialProductId, loadRepositoriesForProduct]
   );
 
   useEffect(() => {
-    void loadProducts();
-  }, [loadProducts]);
+    void loadProducts(initialProductId);
+  }, [initialProductId, loadProducts]);
 
   const handleSelectProduct = async (productId: string) => {
     setError(undefined);
@@ -136,6 +152,8 @@ export function ProductsWorkspace() {
       const detail = await getProductDetail(productId);
       setSelectedDetail(detail);
       setRenameValue(detail.product.name);
+      savePersistedFounderScope({ productId });
+      router.replace(buildScopedWorkflowUrl('/', { productId }));
       await loadRepositoriesForProduct(productId, includeArchivedRepos);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load product');
@@ -158,6 +176,7 @@ export function ProductsWorkspace() {
       setNewProductSlug('');
       setNewProductDesc('');
       await loadProducts(created.id);
+      router.replace(buildScopedWorkflowUrl('/', { productId: created.id }));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to create product');
     } finally {
@@ -307,18 +326,21 @@ export function ProductsWorkspace() {
     selectedProduct?.lifecycleState === 'ARCHIVED' || selectedProduct?.isLegacy === true;
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
-      <header className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
+    <FounderWorkflowShell
+      currentView="overview"
+      productId={selectedProduct?.id}
+      initiativeId={initialInitiativeId}
+    >
+      <div className="bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-gray-900">Product Workspaces</h1>
           <p className="text-xs text-gray-500 mt-0.5">
             Create, open, rename, and archive isolated product workspaces and initiatives.
           </p>
         </div>
-        <ActorIdentity />
-      </header>
+      </div>
 
-      <main className="max-w-7xl w-full mx-auto px-6 py-6 grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1">
+      <div className="max-w-7xl w-full mx-auto px-6 py-6 grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1">
         {/* Left Column: Product List & Create Product */}
         <section className="space-y-6">
           <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-xs space-y-3">
@@ -881,7 +903,7 @@ export function ProductsWorkspace() {
             </div>
           )}
         </section>
-      </main>
+      </div>
       {showDirectEpicModal && selectedProduct && (
         <DirectEpicModal
           productId={selectedProduct.id}
@@ -889,12 +911,19 @@ export function ProductsWorkspace() {
           onClose={() => setShowDirectEpicModal(false)}
           onCreated={(res) => {
             setShowDirectEpicModal(false);
+            const targetPath = res.mode === 'greenfield-planning-only' ? '/epic' : '/discovery';
             router.push(
-              `/discovery?productId=${encodeURIComponent(selectedProduct.id)}&initiativeId=${encodeURIComponent(res.initiative.id)}`
+              buildScopedWorkflowUrl(targetPath, {
+                productId: selectedProduct.id,
+                initiativeId: res.initiative.id,
+                ...(res.mode === 'greenfield-planning-only'
+                  ? { mode: 'greenfield-planning-only' }
+                  : {})
+              })
             );
           }}
         />
       )}
-    </div>
+    </FounderWorkflowShell>
   );
 }

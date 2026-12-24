@@ -181,7 +181,63 @@ import type {
   ApproveEpicCandidateResponseDtoSchema,
   RevokeEpicCandidateApprovalRequestDtoSchema,
   RevokeEpicCandidateApprovalResponseDtoSchema,
-  ListEpicCandidateApprovalsResponseDtoSchema
+  ListEpicCandidateApprovalsResponseDtoSchema,
+  HandoffPackageKindSchema,
+  ExternalDesignLocatorTargetDtoSchema,
+  ExternalDesignAssetLocatorDtoSchema,
+  PinExternalDesignAssetLocatorsRequestDtoSchema,
+  PinExternalDesignAssetLocatorsResponseDtoSchema,
+  ListExternalDesignAssetLocatorsResponseDtoSchema,
+  ApprovedSourceDisclosureExcerptDtoSchema,
+  ApproveSourceDisclosureExcerptRequestDtoSchema,
+  ApproveSourceDisclosureExcerptResponseDtoSchema,
+  ListApprovedSourceDisclosureExcerptsResponseDtoSchema,
+  HandoffPackageEntryDtoSchema,
+  HandoffExcludedItemDtoSchema,
+  ExternalDesignAssetVerificationOutcomeDtoSchema,
+  HandoffDisclosurePreviewResponseDtoSchema,
+  RenderEpicHandoffPackageRequestDtoSchema,
+  EpicHandoffPackageDtoSchema,
+  RenderEpicHandoffPackageResponseDtoSchema,
+  ListEpicHandoffPackagesResponseDtoSchema,
+  GetEpicHandoffPackageResponseDtoSchema,
+  SdlcGitHubIssueRenderModeSchema,
+  PreviewSdlcGitHubIssuesRequestDtoSchema,
+  SdlcGitHubIssueBlockerDtoSchema,
+  SdlcGitHubIssuePrivacyPreviewDtoSchema,
+  RenderedSdlcGitHubIssueDtoSchema,
+  PreviewSdlcGitHubIssuesResponseDtoSchema,
+  EpicExportBlockerDtoSchema,
+  EpicExportOperationModeDtoSchema,
+  EpicExportRunStatusDtoSchema,
+  EpicExportStoryItemStatusDtoSchema,
+  EpicExportStoryItemResultDtoSchema,
+  EpicExportRunDtoSchema,
+  PreviewEpicExportRequestDtoSchema,
+  PreviewEpicExportResponseDtoSchema,
+  ExecuteEpicExportRequestDtoSchema,
+  ListEpicExportRunsResponseDtoSchema,
+  GetEpicExportStalenessQueryDtoSchema,
+  SdlcCommandInputSourceDtoSchema,
+  SdlcBatchCommandDtoSchema,
+  SdlcBatchManifestBlockerDtoSchema,
+  SdlcBatchManifestWarningDtoSchema,
+  SdlcBatchManifestIssueEntryDtoSchema,
+  SdlcBatchManifestTargetRepoDtoSchema,
+  SdlcBatchManifestArchitectureLineageDtoSchema,
+  SdlcBatchManifestDesignAssetRefDtoSchema,
+  SdlcBatchManifestDesignLineageDtoSchema,
+  SdlcBatchManifestDtoSchema,
+  SdlcBatchManifestRecordDtoSchema,
+  SdlcBatchManifestFreshnessDtoSchema,
+  SdlcBatchManifestWithFreshnessDtoSchema,
+  PreviewSdlcBatchManifestRequestDtoSchema,
+  GenerateSdlcBatchManifestRequestDtoSchema,
+  GetSdlcBatchManifestFreshnessQueryDtoSchema,
+  PreviewSdlcBatchManifestResponseDtoSchema,
+  GenerateSdlcBatchManifestResponseDtoSchema,
+  ListSdlcBatchManifestsResponseDtoSchema,
+  GetSdlcBatchManifestResponseDtoSchema
 } from './schemas.js';
 
 export type EpicCompilationStageKeyDto = z.infer<typeof EpicCompilationStageKeySchema>;
@@ -525,3 +581,111 @@ export type RevokeEpicCandidateApprovalResponseDto = z.infer<
 export type ListEpicCandidateApprovalsResponseDto = z.infer<
   typeof ListEpicCandidateApprovalsResponseDtoSchema
 >;
+export type HandoffPackageKindDto = z.infer<typeof HandoffPackageKindSchema>;
+export type ExternalDesignLocatorTargetDto = z.infer<typeof ExternalDesignLocatorTargetDtoSchema>;
+export type ExternalDesignAssetLocatorDto = z.infer<typeof ExternalDesignAssetLocatorDtoSchema>;
+export type PinExternalDesignAssetLocatorsRequestDto = z.infer<
+  typeof PinExternalDesignAssetLocatorsRequestDtoSchema
+>;
+export type PinExternalDesignAssetLocatorsResponseDto = z.infer<
+  typeof PinExternalDesignAssetLocatorsResponseDtoSchema
+>;
+export type ListExternalDesignAssetLocatorsResponseDto = z.infer<
+  typeof ListExternalDesignAssetLocatorsResponseDtoSchema
+>;
+export type ApprovedSourceDisclosureExcerptDto = z.infer<
+  typeof ApprovedSourceDisclosureExcerptDtoSchema
+>;
+export type ApproveSourceDisclosureExcerptRequestDto = z.infer<
+  typeof ApproveSourceDisclosureExcerptRequestDtoSchema
+>;
+export type ApproveSourceDisclosureExcerptResponseDto = z.infer<
+  typeof ApproveSourceDisclosureExcerptResponseDtoSchema
+>;
+export type ListApprovedSourceDisclosureExcerptsResponseDto = z.infer<
+  typeof ListApprovedSourceDisclosureExcerptsResponseDtoSchema
+>;
+export type HandoffPackageEntryDto = z.infer<typeof HandoffPackageEntryDtoSchema>;
+export type HandoffExcludedItemDto = z.infer<typeof HandoffExcludedItemDtoSchema>;
+export type ExternalDesignAssetVerificationOutcomeDto = z.infer<
+  typeof ExternalDesignAssetVerificationOutcomeDtoSchema
+>;
+export type HandoffDisclosurePreviewResponseDto = z.infer<
+  typeof HandoffDisclosurePreviewResponseDtoSchema
+>;
+export type RenderEpicHandoffPackageRequestDto = z.infer<
+  typeof RenderEpicHandoffPackageRequestDtoSchema
+>;
+export type EpicHandoffPackageDto = z.infer<typeof EpicHandoffPackageDtoSchema>;
+export type RenderEpicHandoffPackageResponseDto = z.infer<
+  typeof RenderEpicHandoffPackageResponseDtoSchema
+>;
+export type ListEpicHandoffPackagesResponseDto = z.infer<
+  typeof ListEpicHandoffPackagesResponseDtoSchema
+>;
+export type GetEpicHandoffPackageResponseDto = z.infer<
+  typeof GetEpicHandoffPackageResponseDtoSchema
+>;
+export type SdlcGitHubIssueRenderModeDto = z.infer<typeof SdlcGitHubIssueRenderModeSchema>;
+export type PreviewSdlcGitHubIssuesRequestDto = z.infer<
+  typeof PreviewSdlcGitHubIssuesRequestDtoSchema
+>;
+export type SdlcGitHubIssueBlockerDto = z.infer<typeof SdlcGitHubIssueBlockerDtoSchema>;
+export type SdlcGitHubIssuePrivacyPreviewDto = z.infer<
+  typeof SdlcGitHubIssuePrivacyPreviewDtoSchema
+>;
+export type RenderedSdlcGitHubIssueDto = z.infer<typeof RenderedSdlcGitHubIssueDtoSchema>;
+export type PreviewSdlcGitHubIssuesResponseDto = z.infer<
+  typeof PreviewSdlcGitHubIssuesResponseDtoSchema
+>;
+export type EpicExportBlockerDto = z.infer<typeof EpicExportBlockerDtoSchema>;
+export type EpicExportOperationModeDto = z.infer<typeof EpicExportOperationModeDtoSchema>;
+export type EpicExportRunStatusDto = z.infer<typeof EpicExportRunStatusDtoSchema>;
+export type EpicExportStoryItemStatusDto = z.infer<typeof EpicExportStoryItemStatusDtoSchema>;
+export type EpicExportStoryItemResultDto = z.infer<typeof EpicExportStoryItemResultDtoSchema>;
+export type EpicExportRunDto = z.infer<typeof EpicExportRunDtoSchema>;
+export type PreviewEpicExportRequestDto = z.input<typeof PreviewEpicExportRequestDtoSchema>;
+export type PreviewEpicExportResponseDto = z.infer<typeof PreviewEpicExportResponseDtoSchema>;
+export type ExecuteEpicExportRequestDto = z.input<typeof ExecuteEpicExportRequestDtoSchema>;
+export type ListEpicExportRunsResponseDto = z.infer<typeof ListEpicExportRunsResponseDtoSchema>;
+export type GetEpicExportStalenessQueryDto = z.input<typeof GetEpicExportStalenessQueryDtoSchema>;
+export type SdlcCommandInputSourceDto = z.infer<typeof SdlcCommandInputSourceDtoSchema>;
+export type SdlcBatchCommandDto = z.infer<typeof SdlcBatchCommandDtoSchema>;
+export type SdlcBatchManifestBlockerDto = z.infer<typeof SdlcBatchManifestBlockerDtoSchema>;
+export type SdlcBatchManifestWarningDto = z.infer<typeof SdlcBatchManifestWarningDtoSchema>;
+export type SdlcBatchManifestIssueEntryDto = z.infer<typeof SdlcBatchManifestIssueEntryDtoSchema>;
+export type SdlcBatchManifestTargetRepoDto = z.infer<typeof SdlcBatchManifestTargetRepoDtoSchema>;
+export type SdlcBatchManifestArchitectureLineageDto = z.infer<
+  typeof SdlcBatchManifestArchitectureLineageDtoSchema
+>;
+export type SdlcBatchManifestDesignAssetRefDto = z.infer<
+  typeof SdlcBatchManifestDesignAssetRefDtoSchema
+>;
+export type SdlcBatchManifestDesignLineageDto = z.infer<
+  typeof SdlcBatchManifestDesignLineageDtoSchema
+>;
+export type SdlcBatchManifestDto = z.infer<typeof SdlcBatchManifestDtoSchema>;
+export type SdlcBatchManifestRecordDto = z.infer<typeof SdlcBatchManifestRecordDtoSchema>;
+export type SdlcBatchManifestFreshnessDto = z.infer<typeof SdlcBatchManifestFreshnessDtoSchema>;
+export type SdlcBatchManifestWithFreshnessDto = z.infer<
+  typeof SdlcBatchManifestWithFreshnessDtoSchema
+>;
+export type PreviewSdlcBatchManifestRequestDto = z.input<
+  typeof PreviewSdlcBatchManifestRequestDtoSchema
+>;
+export type GenerateSdlcBatchManifestRequestDto = z.input<
+  typeof GenerateSdlcBatchManifestRequestDtoSchema
+>;
+export type GetSdlcBatchManifestFreshnessQueryDto = z.input<
+  typeof GetSdlcBatchManifestFreshnessQueryDtoSchema
+>;
+export type PreviewSdlcBatchManifestResponseDto = z.infer<
+  typeof PreviewSdlcBatchManifestResponseDtoSchema
+>;
+export type GenerateSdlcBatchManifestResponseDto = z.infer<
+  typeof GenerateSdlcBatchManifestResponseDtoSchema
+>;
+export type ListSdlcBatchManifestsResponseDto = z.infer<
+  typeof ListSdlcBatchManifestsResponseDtoSchema
+>;
+export type GetSdlcBatchManifestResponseDto = z.infer<typeof GetSdlcBatchManifestResponseDtoSchema>;

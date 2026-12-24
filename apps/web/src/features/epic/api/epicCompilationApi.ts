@@ -61,9 +61,34 @@ import type {
   ApproveEpicCandidateResponseDto,
   RevokeEpicCandidateApprovalRequestDto,
   RevokeEpicCandidateApprovalResponseDto,
-  ListEpicCandidateApprovalsResponseDto
+  ListEpicCandidateApprovalsResponseDto,
+  HandoffDisclosurePreviewResponseDto,
+  RenderEpicHandoffPackageRequestDto,
+  RenderEpicHandoffPackageResponseDto,
+  ListEpicHandoffPackagesResponseDto,
+  GetEpicHandoffPackageResponseDto,
+  PinExternalDesignAssetLocatorsRequestDto,
+  PinExternalDesignAssetLocatorsResponseDto,
+  ListExternalDesignAssetLocatorsResponseDto,
+  ApproveSourceDisclosureExcerptRequestDto,
+  ApproveSourceDisclosureExcerptResponseDto,
+  ListApprovedSourceDisclosureExcerptsResponseDto,
+  PreviewSdlcGitHubIssuesRequestDto,
+  PreviewSdlcGitHubIssuesResponseDto,
+  PreviewEpicExportRequestDto,
+  PreviewEpicExportResponseDto,
+  ExecuteEpicExportRequestDto,
+  EpicExportRunDto,
+  ListEpicExportRunsResponseDto,
+  BaselineExportStalenessReportDto,
+  PreviewSdlcBatchManifestRequestDto,
+  PreviewSdlcBatchManifestResponseDto,
+  GenerateSdlcBatchManifestRequestDto,
+  GenerateSdlcBatchManifestResponseDto,
+  ListSdlcBatchManifestsResponseDto,
+  GetSdlcBatchManifestResponseDto
 } from '@solutions-studio/contracts';
-import { apiClient, apiFetchText } from '../../review/api/client';
+import { apiClient, apiFetchBlob, apiFetchText } from '../../review/api/client';
 
 export async function startEpicCompilation(
   productId: string,
@@ -698,5 +723,331 @@ export async function listEpicCandidateApprovals(
       method: 'GET',
       scope: { productId }
     }
+  );
+}
+
+export async function previewEpicHandoffPackage(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<HandoffDisclosurePreviewResponseDto> {
+  return apiClient<HandoffDisclosurePreviewResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/preview`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function renderEpicHandoffPackage(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: RenderEpicHandoffPackageRequestDto = {}
+): Promise<RenderEpicHandoffPackageResponseDto> {
+  return apiClient<RenderEpicHandoffPackageResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/render`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function listEpicHandoffPackages(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<ListEpicHandoffPackagesResponseDto> {
+  return apiClient<ListEpicHandoffPackagesResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function getEpicHandoffPackage(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  packageId: string
+): Promise<GetEpicHandoffPackageResponseDto> {
+  return apiClient<GetEpicHandoffPackageResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/${encodeURIComponent(packageId)}`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function downloadEpicHandoffPackageArchive(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  packageId: string
+): Promise<Blob> {
+  return apiFetchBlob(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/${encodeURIComponent(packageId)}/download`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function downloadPlanningOnlyPackageArchive(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<Blob> {
+  return apiFetchBlob(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/planning-only/download`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function pinExternalDesignAssetLocators(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: PinExternalDesignAssetLocatorsRequestDto
+): Promise<PinExternalDesignAssetLocatorsResponseDto> {
+  return apiClient<PinExternalDesignAssetLocatorsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/external-design-locators`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function listExternalDesignAssetLocators(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<ListExternalDesignAssetLocatorsResponseDto> {
+  return apiClient<ListExternalDesignAssetLocatorsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/external-design-locators`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function approveSourceDisclosureExcerpt(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: ApproveSourceDisclosureExcerptRequestDto
+): Promise<ApproveSourceDisclosureExcerptResponseDto> {
+  return apiClient<ApproveSourceDisclosureExcerptResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/source-excerpts`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function listApprovedSourceDisclosureExcerpts(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<ListApprovedSourceDisclosureExcerptsResponseDto> {
+  return apiClient<ListApprovedSourceDisclosureExcerptsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/source-excerpts`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function previewSdlcGitHubIssues(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: PreviewSdlcGitHubIssuesRequestDto = {}
+): Promise<PreviewSdlcGitHubIssuesResponseDto> {
+  return apiClient<PreviewSdlcGitHubIssuesResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/sdlc-issues/preview`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function previewEpicExport(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: PreviewEpicExportRequestDto = {}
+): Promise<PreviewEpicExportResponseDto> {
+  return apiClient<PreviewEpicExportResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/export/preview`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function executeEpicExport(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: ExecuteEpicExportRequestDto
+): Promise<EpicExportRunDto> {
+  return apiClient<EpicExportRunDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/export/execute`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function listEpicExportRuns(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<ListEpicExportRunsResponseDto> {
+  return apiClient<ListEpicExportRunsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/export/runs`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function getEpicExportStaleness(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  options: { readonly inspectRemote?: boolean } = {}
+): Promise<BaselineExportStalenessReportDto> {
+  const qs = options.inspectRemote ? '?inspectRemote=true' : '';
+  return apiClient<BaselineExportStalenessReportDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/export/staleness${qs}`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function previewSdlcBatchManifest(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: PreviewSdlcBatchManifestRequestDto = {}
+): Promise<PreviewSdlcBatchManifestResponseDto> {
+  return apiClient<PreviewSdlcBatchManifestResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/batch-manifest/preview`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function generateSdlcBatchManifest(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: GenerateSdlcBatchManifestRequestDto = {}
+): Promise<GenerateSdlcBatchManifestResponseDto> {
+  return apiClient<GenerateSdlcBatchManifestResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/batch-manifest/generate`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function listSdlcBatchManifests(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  options: { readonly inspectRemote?: boolean; readonly trackingIssueNumber?: number } = {}
+): Promise<ListSdlcBatchManifestsResponseDto> {
+  const params = new URLSearchParams();
+  if (options.inspectRemote !== undefined) {
+    params.set('inspectRemote', String(options.inspectRemote));
+  }
+  if (options.trackingIssueNumber !== undefined) {
+    params.set('trackingIssueNumber', String(options.trackingIssueNumber));
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return apiClient<ListSdlcBatchManifestsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/batch-manifests${qs}`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function getSdlcBatchManifest(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  manifestId: string,
+  options: { readonly inspectRemote?: boolean; readonly trackingIssueNumber?: number } = {}
+): Promise<GetSdlcBatchManifestResponseDto> {
+  const params = new URLSearchParams();
+  if (options.inspectRemote !== undefined) {
+    params.set('inspectRemote', String(options.inspectRemote));
+  }
+  if (options.trackingIssueNumber !== undefined) {
+    params.set('trackingIssueNumber', String(options.trackingIssueNumber));
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return apiClient<GetSdlcBatchManifestResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/batch-manifests/${encodeURIComponent(manifestId)}${qs}`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export function downloadSdlcBatchManifestUrl(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  manifestId: string
+): string {
+  return `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/batch-manifests/${encodeURIComponent(manifestId)}/download`;
+}
+
+export async function downloadSdlcBatchManifestJson(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  manifestId: string
+): Promise<Blob> {
+  return apiFetchBlob(
+    downloadSdlcBatchManifestUrl(productId, initiativeId, candidateId, manifestId),
+    { scope: { productId } }
   );
 }

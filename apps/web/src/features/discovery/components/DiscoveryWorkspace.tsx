@@ -19,7 +19,7 @@ import type {
   RequirementRevisionDto,
   RequirementsBaselineDto
 } from '@solutions-studio/contracts';
-import { ScopeHeaderBar } from '../../products/components/ScopeHeaderBar';
+import { FounderWorkflowShell } from '../../workflow/components/FounderWorkflowShell';
 import { listContextManifests } from '../../knowledge/api/contextManifestsApi';
 import {
   analyzeDiscoverySession,
@@ -41,6 +41,7 @@ export interface DiscoveryWorkspaceProps {
   readonly productId?: string;
   readonly initiativeId?: string;
   readonly initialSessionId?: string;
+  readonly initialJobId?: string;
 }
 
 const SESSION_BADGE_CLASS: Record<DiscoverySessionDto['status'], string> = {
@@ -55,7 +56,8 @@ const SESSION_BADGE_CLASS: Record<DiscoverySessionDto['status'], string> = {
 export function DiscoveryWorkspace({
   productId,
   initiativeId,
-  initialSessionId
+  initialSessionId,
+  initialJobId
 }: DiscoveryWorkspaceProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -216,8 +218,7 @@ export function DiscoveryWorkspace({
 
   if (!productId) {
     return (
-      <div className="min-h-screen bg-slate-50">
-        <ScopeHeaderBar currentView="discovery" />
+      <FounderWorkflowShell currentView="discovery">
         <div className="max-w-3xl mx-auto p-8 text-center">
           <h1 className="text-xl font-bold text-gray-900">Discovery Workspace</h1>
           <p className="text-sm text-gray-600 mt-2">
@@ -230,7 +231,7 @@ export function DiscoveryWorkspace({
             Go to Products
           </Link>
         </div>
-      </div>
+      </FounderWorkflowShell>
     );
   }
 
@@ -410,10 +411,14 @@ export function DiscoveryWorkspace({
   }, [loadSessionDetail, productId, selectedSession]);
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <ScopeHeaderBar productId={productId} initiativeId={initiativeId} currentView="discovery" />
-
-      <main className="max-w-6xl mx-auto p-6 space-y-6">
+    <FounderWorkflowShell
+      currentView="discovery"
+      productId={productId}
+      initiativeId={initiativeId}
+      sessionId={selectedSession?.id ?? initialSessionId}
+      jobId={latestJob?.id ?? initialJobId}
+    >
+      <div className="max-w-6xl mx-auto p-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Persistent Discovery Sessions</h1>
@@ -1015,7 +1020,7 @@ export function DiscoveryWorkspace({
             )}
           </div>
         </div>
-      </main>
-    </div>
+      </div>
+    </FounderWorkflowShell>
   );
 }

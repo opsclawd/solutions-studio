@@ -159,6 +159,11 @@ export class RestoreService {
         DELETE FROM architecture_policy_exceptions;
         DELETE FROM architecture_policy_revisions;
         DELETE FROM product_architecture_policies;
+        DELETE FROM epic_sdlc_batch_manifests;
+        DELETE FROM epic_export_runs;
+        DELETE FROM epic_handoff_packages;
+        DELETE FROM epic_approved_source_excerpts;
+        DELETE FROM epic_external_design_asset_locators;
         DELETE FROM epic_candidate_approvals;
         DELETE FROM epic_acceptance_contracts;
         DELETE FROM epic_independent_reviews;
@@ -1239,8 +1244,9 @@ export class RestoreService {
              exported_at, exported_by, metadata, export_version, story_version,
              requirement_revision_ids, policy_constraint_revision_ids, history,
              export_content_hash_version, prerequisite_export_versions,
+             target_repository_id, epic_export_lineage, export_marker,
              product_id, initiative_id, created_at, updated_at
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22);`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25);`,
           [
             row.id,
             row.story_id,
@@ -1260,6 +1266,9 @@ export class RestoreService {
             jsonCol(row.history ?? []),
             row.export_content_hash_version ?? 1,
             jsonCol(row.prerequisite_export_versions ?? {}),
+            row.target_repository_id ?? null,
+            row.epic_export_lineage ? jsonCol(row.epic_export_lineage) : null,
+            row.export_marker ?? null,
             row.product_id ?? LEGACY_PRODUCT_ID,
             row.initiative_id ?? LEGACY_INITIATIVE_ID,
             row.created_at ?? new Date().toISOString(),
@@ -1276,8 +1285,9 @@ export class RestoreService {
              story_version, requirement_revision_ids, policy_constraint_revision_ids,
              export_content_hash, exported_at, exported_by, external_work_item_id,
              external_url, update_rationale, export_content_hash_version,
-             prerequisite_export_versions, product_id, initiative_id, created_at
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19);`,
+             prerequisite_export_versions, target_repository_id, epic_export_lineage, export_marker,
+             product_id, initiative_id, created_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22);`,
           [
             row.id,
             row.mapping_id,
@@ -1295,6 +1305,9 @@ export class RestoreService {
             row.update_rationale ?? null,
             row.export_content_hash_version ?? 1,
             jsonCol(row.prerequisite_export_versions ?? {}),
+            row.target_repository_id ?? null,
+            row.epic_export_lineage ? jsonCol(row.epic_export_lineage) : null,
+            row.export_marker ?? null,
             row.product_id ?? LEGACY_PRODUCT_ID,
             row.initiative_id ?? LEGACY_INITIATIVE_ID,
             row.created_at ?? new Date().toISOString()
@@ -3020,6 +3033,153 @@ export class RestoreService {
             row.decided_at,
             row.status,
             row.supersedes_approval_id ?? null,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 58. epic_external_design_asset_locators
+      for (const row of await loadRows('epic_external_design_asset_locators')) {
+        await tx.query(
+          `INSERT INTO epic_external_design_asset_locators (
+             id, product_id, initiative_id, candidate_id,
+             design_artifact_id, design_revision_id, asset_relative_path,
+             expected_content_hash, pinned_at, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.design_artifact_id,
+            row.design_revision_id,
+            row.asset_relative_path,
+            row.expected_content_hash,
+            row.pinned_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 59. epic_approved_source_excerpts
+      for (const row of await loadRows('epic_approved_source_excerpts')) {
+        await tx.query(
+          `INSERT INTO epic_approved_source_excerpts (
+             id, product_id, initiative_id, candidate_id,
+             source_id, source_revision_id, excerpt_hash, approved_at, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.source_id,
+            row.source_revision_id,
+            row.excerpt_hash,
+            row.approved_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 60. epic_handoff_packages
+      for (const row of await loadRows('epic_handoff_packages')) {
+        await tx.query(
+          `INSERT INTO epic_handoff_packages (
+             id, product_id, initiative_id, candidate_id,
+             candidate_version, package_version, package_kind, is_export_ready,
+             package_digest, archive_object_key, archive_sha256, archive_byte_count,
+             disclosure_preview_digest, rendered_at, rendered_by, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.candidate_version,
+            row.package_version,
+            row.package_kind,
+            row.is_export_ready,
+            row.package_digest,
+            row.archive_object_key,
+            row.archive_sha256,
+            row.archive_byte_count,
+            row.disclosure_preview_digest,
+            row.rendered_at,
+            row.rendered_by,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 61. epic_export_runs
+      for (const row of await loadRows('epic_export_runs')) {
+        await tx.query(
+          `INSERT INTO epic_export_runs (
+             id, product_id, initiative_id, candidate_id, candidate_version,
+             candidate_digest, handoff_package_digest, disclosure_preview_digest,
+             conflict_preview_digest, operation_mode, status,
+             target_repository_id, target_container, target_commit_sha,
+             seed_evidence_id, seed_evidence_digest,
+             authorized_by, authorized_at, all_required_mappings_verified, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.candidate_version,
+            row.candidate_digest,
+            row.handoff_package_digest,
+            row.disclosure_preview_digest,
+            row.conflict_preview_digest ?? null,
+            row.operation_mode,
+            row.status,
+            row.target_repository_id ?? null,
+            row.target_container,
+            row.target_commit_sha ?? null,
+            row.seed_evidence_id ?? null,
+            row.seed_evidence_digest ?? null,
+            row.authorized_by,
+            row.authorized_at,
+            row.all_required_mappings_verified,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 62. epic_sdlc_batch_manifests
+      for (const row of await loadRows('epic_sdlc_batch_manifests')) {
+        await tx.query(
+          `INSERT INTO epic_sdlc_batch_manifests (
+             id, product_id, initiative_id, candidate_id, candidate_version,
+             manifest_version, manifest_digest, handoff_package_id, handoff_package_version,
+             latest_export_run_id, excluded_tracking_issue_number,
+             excluded_human_gate_or_tracker_issue_numbers,
+             candidate_digest, handoff_package_digest, schema_version,
+             created_at, created_by, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $17, $18::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.candidate_version,
+            row.manifest_version,
+            row.manifest_digest,
+            row.handoff_package_id ?? null,
+            row.handoff_package_version ?? null,
+            row.latest_export_run_id ?? null,
+            row.excluded_tracking_issue_number ?? null,
+            row.excluded_human_gate_or_tracker_issue_numbers !== undefined &&
+            row.excluded_human_gate_or_tracker_issue_numbers !== null
+              ? jsonCol(row.excluded_human_gate_or_tracker_issue_numbers)
+              : null,
+            row.candidate_digest,
+            row.handoff_package_digest,
+            row.schema_version,
+            row.created_at,
+            row.created_by,
             jsonCol(row.payload_json)
           ]
         );

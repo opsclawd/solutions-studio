@@ -1,4 +1,5 @@
 import fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import type { IEpicCompilationRepository } from '../application/ports/persistence/IEpicCompilationRepository.js';
 import cors from '@fastify/cors';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import type { AuthenticatedActor } from '@solutions-studio/domain';
@@ -87,6 +88,16 @@ import type {
   CompileEpicAcceptanceContractUseCase,
   GetEpicAcceptanceContractUseCase,
   ExportPlanningOnlyEpicSpecUseCase,
+  ExportPlanningOnlyPackageUseCase,
+  GetEpicHandoffPackageUseCase,
+  PinExternalDesignAssetLocatorsUseCase,
+  PreviewEpicHandoffPackageUseCase,
+  PreviewSdlcGitHubIssuesUseCase,
+  PreviewSdlcBatchManifestUseCase,
+  GenerateSdlcBatchManifestUseCase,
+  GetSdlcBatchManifestUseCase,
+  RenderEpicHandoffPackageUseCase,
+  ApproveSourceDisclosureExcerptUseCase,
   ApproveEpicCompilationCandidateUseCase,
   RevokeEpicCandidateApprovalUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
@@ -217,6 +228,7 @@ import type {
 } from '../application/use-cases/discovery/DiscoveryReadinessUseCases.js';
 import type {
   CreateProductUseCase,
+  GetFounderWorkflowStatusUseCase,
   ListProductsUseCase,
   GetProductUseCase,
   RenameProductUseCase,
@@ -326,6 +338,7 @@ export interface OrchestratorServerDependencies {
   readonly evaluateExportStalenessUseCase?: EvaluateExportStalenessUseCase;
   readonly getBacklogExportMappingsUseCase?: GetBacklogExportMappingsUseCase;
   readonly createProductUseCase?: CreateProductUseCase;
+  readonly getFounderWorkflowStatusUseCase?: GetFounderWorkflowStatusUseCase;
   readonly listProductsUseCase?: ListProductsUseCase;
   readonly getProductUseCase?: GetProductUseCase;
   readonly renameProductUseCase?: RenameProductUseCase;
@@ -493,6 +506,17 @@ export interface OrchestratorServerDependencies {
   readonly exportPlanningOnlyEpicSpecUseCase?: ExportPlanningOnlyEpicSpecUseCase;
   readonly approveEpicCompilationCandidateUseCase?: ApproveEpicCompilationCandidateUseCase;
   readonly revokeEpicCandidateApprovalUseCase?: RevokeEpicCandidateApprovalUseCase;
+  readonly pinExternalDesignAssetLocatorsUseCase?: PinExternalDesignAssetLocatorsUseCase;
+  readonly approveSourceDisclosureExcerptUseCase?: ApproveSourceDisclosureExcerptUseCase;
+  readonly previewEpicHandoffPackageUseCase?: PreviewEpicHandoffPackageUseCase;
+  readonly previewSdlcGitHubIssuesUseCase?: PreviewSdlcGitHubIssuesUseCase;
+  readonly previewSdlcBatchManifestUseCase?: PreviewSdlcBatchManifestUseCase;
+  readonly generateSdlcBatchManifestUseCase?: GenerateSdlcBatchManifestUseCase;
+  readonly getSdlcBatchManifestUseCase?: GetSdlcBatchManifestUseCase;
+  readonly renderEpicHandoffPackageUseCase?: RenderEpicHandoffPackageUseCase;
+  readonly getEpicHandoffPackageUseCase?: GetEpicHandoffPackageUseCase;
+  readonly exportPlanningOnlyPackageUseCase?: ExportPlanningOnlyPackageUseCase;
+  readonly epicCompilationRepository?: IEpicCompilationRepository;
   readonly listArchitecturePolicyProfilesUseCase?: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase?: ListArchitecturePoliciesUseCase;
   readonly getArchitecturePolicyUseCase?: GetArchitecturePolicyUseCase;
@@ -1015,6 +1039,9 @@ export function buildServer(
       updateInitiativeUseCase: deps.updateInitiativeUseCase,
       archiveInitiativeUseCase: deps.archiveInitiativeUseCase,
       migrateLegacyScopeUseCase: deps.migrateLegacyScopeUseCase,
+      ...(deps.getFounderWorkflowStatusUseCase
+        ? { getFounderWorkflowStatusUseCase: deps.getFounderWorkflowStatusUseCase }
+        : {}),
       authorizer: deps.authorizer
     });
   }
@@ -1454,7 +1481,45 @@ export function buildServer(
         : {}),
       ...(deps.revokeEpicCandidateApprovalUseCase
         ? { revokeEpicCandidateApprovalUseCase: deps.revokeEpicCandidateApprovalUseCase }
-        : {})
+        : {}),
+      ...(deps.pinExternalDesignAssetLocatorsUseCase
+        ? { pinExternalDesignAssetLocatorsUseCase: deps.pinExternalDesignAssetLocatorsUseCase }
+        : {}),
+      ...(deps.approveSourceDisclosureExcerptUseCase
+        ? { approveSourceDisclosureExcerptUseCase: deps.approveSourceDisclosureExcerptUseCase }
+        : {}),
+      ...(deps.previewEpicHandoffPackageUseCase
+        ? { previewEpicHandoffPackageUseCase: deps.previewEpicHandoffPackageUseCase }
+        : {}),
+      ...(deps.previewSdlcGitHubIssuesUseCase
+        ? { previewSdlcGitHubIssuesUseCase: deps.previewSdlcGitHubIssuesUseCase }
+        : {}),
+      ...(deps.previewSdlcBatchManifestUseCase
+        ? { previewSdlcBatchManifestUseCase: deps.previewSdlcBatchManifestUseCase }
+        : {}),
+      ...(deps.generateSdlcBatchManifestUseCase
+        ? { generateSdlcBatchManifestUseCase: deps.generateSdlcBatchManifestUseCase }
+        : {}),
+      ...(deps.getSdlcBatchManifestUseCase
+        ? { getSdlcBatchManifestUseCase: deps.getSdlcBatchManifestUseCase }
+        : {}),
+      ...(deps.renderEpicHandoffPackageUseCase
+        ? { renderEpicHandoffPackageUseCase: deps.renderEpicHandoffPackageUseCase }
+        : {}),
+      ...(deps.getEpicHandoffPackageUseCase
+        ? { getEpicHandoffPackageUseCase: deps.getEpicHandoffPackageUseCase }
+        : {}),
+      ...(deps.exportPlanningOnlyPackageUseCase
+        ? { exportPlanningOnlyPackageUseCase: deps.exportPlanningOnlyPackageUseCase }
+        : {}),
+      ...(deps.exportBacklogUseCase ? { exportBacklogUseCase: deps.exportBacklogUseCase } : {}),
+      ...(deps.evaluateExportStalenessUseCase
+        ? { evaluateExportStalenessUseCase: deps.evaluateExportStalenessUseCase }
+        : {}),
+      ...(deps.epicCompilationRepository
+        ? { epicCompilationRepo: deps.epicCompilationRepository }
+        : {}),
+      ...(deps.authorizer ? { authorizer: deps.authorizer } : {})
     });
   }
 

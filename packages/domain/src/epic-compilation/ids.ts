@@ -87,6 +87,18 @@ export type EpicAcceptanceOutcomeId = string & {
 export type EpicCandidateApprovalId = string & {
   readonly __brand: 'EpicCandidateApprovalId';
 };
+export type EpicHandoffPackageId = string & {
+  readonly __brand: 'EpicHandoffPackageId';
+};
+export type ExternalDesignAssetLocatorId = string & {
+  readonly __brand: 'ExternalDesignAssetLocatorId';
+};
+export type ApprovedSourceExcerptId = string & {
+  readonly __brand: 'ApprovedSourceExcerptId';
+};
+export type SdlcBatchManifestId = string & {
+  readonly __brand: 'SdlcBatchManifestId';
+};
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -345,4 +357,43 @@ export function deriveFinalIntegrationStoryId(
   const validCandidate = assertValidEpicCompilationId(candidateId, 'EpicCompilationCandidateId');
   const hash = sha256Hex(`epic-final-integration-story:${validCandidate}`);
   return createStoryId(`STORY-INT-${hash.slice(0, 12).toUpperCase()}`);
+}
+
+export function createEpicHandoffPackageId(value: string): EpicHandoffPackageId {
+  return assertValidEpicCompilationId(value, 'EpicHandoffPackageId') as EpicHandoffPackageId;
+}
+
+export function createExternalDesignAssetLocatorId(value: string): ExternalDesignAssetLocatorId {
+  return assertValidEpicCompilationId(
+    value,
+    'ExternalDesignAssetLocatorId'
+  ) as ExternalDesignAssetLocatorId;
+}
+
+export function createApprovedSourceExcerptId(value: string): ApprovedSourceExcerptId {
+  return assertValidEpicCompilationId(value, 'ApprovedSourceExcerptId') as ApprovedSourceExcerptId;
+}
+
+export function deriveEpicHandoffPackageId(
+  candidateId: EpicCompilationCandidateId | string,
+  packageDigest: string
+): EpicHandoffPackageId {
+  const validCandidate = assertValidEpicCompilationId(candidateId, 'EpicCompilationCandidateId');
+  const validDigest = assertValidEpicCompilationId(packageDigest, 'packageDigest');
+  const hash = sha256Hex(`epic-handoff-package:${validCandidate}:${validDigest}`);
+  return createEpicHandoffPackageId(`ehp-${hash.slice(0, 24)}`);
+}
+
+export function createSdlcBatchManifestId(value: string): SdlcBatchManifestId {
+  return assertValidEpicCompilationId(value, 'SdlcBatchManifestId') as SdlcBatchManifestId;
+}
+
+export function deriveSdlcBatchManifestId(
+  candidateId: EpicCompilationCandidateId | string,
+  manifestDigest: string
+): SdlcBatchManifestId {
+  const validCandidate = assertValidEpicCompilationId(candidateId, 'EpicCompilationCandidateId');
+  const validDigest = assertValidEpicCompilationId(manifestDigest, 'manifestDigest');
+  const hash = sha256Hex(`sdlc-batch-manifest:${validCandidate}:${validDigest}`);
+  return createSdlcBatchManifestId(`sbm-${hash.slice(0, 24)}`);
 }

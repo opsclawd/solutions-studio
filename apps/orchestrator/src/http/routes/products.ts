@@ -1,6 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { createInitiativeScope, createProductScope } from '@solutions-studio/domain';
+import {
+  createInitiativeScope,
+  createProductScope,
+  InvalidScopeError
+} from '@solutions-studio/domain';
 import {
   ArchiveInitiativeRequestDtoSchema,
   ArchiveProductRequestDtoSchema,
@@ -27,6 +31,7 @@ import type {
   UpdateInitiativeUseCase
 } from '../../application/use-cases/product/InitiativeUseCases.js';
 import type { MigrateLegacyScopeUseCase } from '../../application/use-cases/product/MigrateLegacyScopeUseCase.js';
+import type { GetFounderWorkflowStatusUseCase } from '../../application/use-cases/product/GetFounderWorkflowStatusUseCase.js';
 
 export interface ProductsRoutesOptions {
   readonly createProductUseCase: CreateProductUseCase;
@@ -40,6 +45,7 @@ export interface ProductsRoutesOptions {
   readonly updateInitiativeUseCase: UpdateInitiativeUseCase;
   readonly archiveInitiativeUseCase: ArchiveInitiativeUseCase;
   readonly migrateLegacyScopeUseCase: MigrateLegacyScopeUseCase;
+  readonly getFounderWorkflowStatusUseCase?: GetFounderWorkflowStatusUseCase;
   readonly authorizer?: IAuthorizationPolicy;
 }
 
@@ -60,6 +66,27 @@ const ListProductsQuerySchema = z.object({
 const ListInitiativesQuerySchema = z.object({
   includeArchived: z.enum(['true', 'false']).optional()
 });
+
+const WorkflowStatusQuerySchema = z.object({
+  initiativeId: z.string().trim().min(1).optional(),
+  candidateId: z.string().trim().min(1).optional(),
+  sessionId: z.string().trim().min(1).optional()
+});
+
+function readOptionalScopeHeader(
+  rawHeader: string | string[] | undefined,
+  headerName: string
+): string | undefined {
+  if (rawHeader === undefined) return undefined;
+  if (Array.isArray(rawHeader)) {
+    throw new InvalidScopeError(`Multiple values provided for header '${headerName}'`);
+  }
+  const trimmed = rawHeader.trim();
+  if (trimmed.length === 0) {
+    throw new InvalidScopeError(`Header '${headerName}' must not be empty`);
+  }
+  return trimmed;
+}
 
 const CreateInitiativeRouteBodySchema = CreateInitiativeRequestDtoSchema.omit({ productId: true });
 
@@ -112,6 +139,44 @@ export async function productsRoutes(
     const detail = await options.getProductUseCase.execute(params.productId);
     return reply.status(200).send(detail);
   });
+
+  if (options.getFounderWorkflowStatusUseCase) {
+    const getWorkflowStatus = options.getFounderWorkflowStatusUseCase;
+    app.get('/api/products/:productId/workflow-status', async (request, reply) => {
+      const params = ProductParamsSchema.parse(request.params);
+      const query = WorkflowStatusQuerySchema.parse(request.query ?? {});
+      const headerProductId = readOptionalScopeHeader(
+        request.headers['x-product-id'],
+        'x-product-id'
+      );
+      if (headerProductId !== undefined && headerProductId !== params.productId) {
+        throw new InvalidScopeError(
+          `Conflicting 'productId' between header 'x-product-id' ('${headerProductId}') and route ('${params.productId}')`
+        );
+      }
+      const headerInitiativeId = readOptionalScopeHeader(
+        request.headers['x-initiative-id'],
+        'x-initiative-id'
+      );
+      if (
+        headerInitiativeId !== undefined &&
+        query.initiativeId !== undefined &&
+        headerInitiativeId !== query.initiativeId
+      ) {
+        throw new InvalidScopeError(
+          `Conflicting 'initiativeId' between header 'x-initiative-id' ('${headerInitiativeId}') and query ('${query.initiativeId}')`
+        );
+      }
+      const scopedInitiativeId = query.initiativeId ?? headerInitiativeId;
+      const status = await getWorkflowStatus.execute({
+        productId: params.productId,
+        ...(scopedInitiativeId ? { initiativeId: scopedInitiativeId } : {}),
+        ...(query.candidateId ? { candidateId: query.candidateId } : {}),
+        ...(query.sessionId ? { sessionId: query.sessionId } : {})
+      });
+      return reply.status(200).send(status);
+    });
+  }
 
   app.patch('/api/products/:productId', async (request, reply) => {
     if (options.authorizer) {

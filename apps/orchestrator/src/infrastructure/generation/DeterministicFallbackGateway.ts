@@ -1370,7 +1370,7 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       : [];
 
     const strategy =
-      foundationMode === 'greenfield-foundation'
+      foundationMode === 'greenfield-foundation' || execFoundationStories.length > 0
         ? 'greenfield-foundation-then-capabilities'
         : 'brownfield-capability-slices';
 
@@ -1382,48 +1382,28 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       requiredPolicyRuleKeys: ['clean-architecture-boundaries']
     });
 
-    if (foundationMode === 'greenfield-foundation' && execFoundationStories.length > 0) {
+    if (execFoundationStories.length > 0) {
       const foundationKeys: string[] = [];
-      if (reqIds.length <= execFoundationStories.length) {
-        execFoundationStories.forEach((es, idx) => {
-          const sliceKey = `foundation-${idx + 1}`;
-          foundationKeys.push(sliceKey);
-          const assignedReqs =
-            idx === 0
-              ? reqIds.slice(0, Math.max(1, reqIds.length - (execFoundationStories.length - 1)))
-              : [reqIds[Math.min(idx, reqIds.length - 1)]!];
-          slices.push({
-            sliceKey,
-            title: `Foundation: ${es.storyKey}`,
-            sliceKind: 'foundation',
-            postSeedOnly: true,
-            objective: `Establish ${es.boundedContextKey} foundation for ${es.storyKey}`,
-            inScope: [`${es.storyKey} domain and application foundation`],
-            outOfScope: ['Operator bootstrap tasks', 'Unrelated capabilities'],
-            requirementRevisionIds: assignedReqs,
-            prerequisiteSliceKeys: [],
-            independentVerificationSummary: `Verify ${es.storyKey} foundation contract`,
-            architectureTraceability: baseTraceability(es.boundedContextKey, es.storyKey)
-          });
-        });
-      } else {
-        const es = execFoundationStories[0]!;
-        const fKey = 'foundation-1';
-        foundationKeys.push(fKey);
+      execFoundationStories.forEach((es, idx) => {
+        const sliceKey = `foundation-${idx + 1}`;
+        foundationKeys.push(sliceKey);
+        const assignedReqs = idx < reqIds.length ? [reqIds[idx]!] : [reqIds[reqIds.length - 1]!];
         slices.push({
-          sliceKey: fKey,
+          sliceKey,
           title: `Foundation: ${es.storyKey}`,
           sliceKind: 'foundation',
           postSeedOnly: true,
           objective: `Establish ${es.boundedContextKey} foundation for ${es.storyKey}`,
           inScope: [`${es.storyKey} domain and application foundation`],
-          outOfScope: ['Operator bootstrap tasks', 'Consumer feature capabilities'],
-          requirementRevisionIds: [reqIds[0]!],
-          prerequisiteSliceKeys: [],
+          outOfScope: ['Operator bootstrap tasks', 'Unrelated capabilities'],
+          requirementRevisionIds: assignedReqs,
+          prerequisiteSliceKeys: idx > 0 ? [foundationKeys[idx - 1]!] : [],
           independentVerificationSummary: `Verify ${es.storyKey} foundation contract`,
           architectureTraceability: baseTraceability(es.boundedContextKey, es.storyKey)
         });
-        reqIds.slice(1).forEach((reqId, idx) => {
+      });
+      if (reqIds.length > execFoundationStories.length) {
+        reqIds.slice(execFoundationStories.length).forEach((reqId, idx) => {
           slices.push({
             sliceKey: `capability-${idx + 1}`,
             title: `Capability Slice ${idx + 1}`,
@@ -1434,7 +1414,9 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
             requirementRevisionIds: [reqId],
             prerequisiteSliceKeys: foundationKeys,
             independentVerificationSummary: `Verify ${reqId} independently`,
-            architectureTraceability: baseTraceability(es.boundedContextKey)
+            architectureTraceability: baseTraceability(
+              execFoundationStories[0]?.boundedContextKey ?? 'core-domain'
+            )
           });
         });
       }

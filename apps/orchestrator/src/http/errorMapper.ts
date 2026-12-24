@@ -107,6 +107,23 @@ import {
   EpicCandidateApprovalStaleError,
   EpicCandidateApprovalNotFoundError,
   EpicPlanningSpecBlockedError,
+  EpicHandoffPackageNotFoundError,
+  EpicHandoffPackageBlockedError,
+  UnsafeHandoffPackagePathError,
+  HandoffPackageSensitiveDataError,
+  HandoffPackageMissingArtifactError,
+  HandoffPackageArtifactIntegrityError,
+  HandoffPackageMissingArchitectureContentError,
+  ExternalDesignAssetLocatorValidationError,
+  ExternalDesignAssetVerificationError,
+  HandoffPackageDisclosureMismatchError,
+  SdlcIssueRenderBlockedError,
+  EpicExportBlockedError,
+  EpicExportAuthorizationMismatchError,
+  EpicExportRunNotFoundError,
+  SdlcBatchManifestBlockedError,
+  SdlcBatchManifestNotFoundError,
+  InvalidSdlcBatchCommandInputError,
   VisualInspectionConsentRequiredError,
   VisualInspectionUnsupportedProviderError,
   VisualInspectionBoundsExceededError,
@@ -2577,6 +2594,204 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
         code: 'EPIC_PLANNING_SPEC_BLOCKED',
         message: error.message,
         details: { candidateId: error.candidateId, reasons: error.reasons }
+      }
+    };
+  }
+  if (error instanceof EpicHandoffPackageNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_HANDOFF_PACKAGE_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicHandoffPackageBlockedError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'EPIC_HANDOFF_PACKAGE_BLOCKED',
+        message: error.message,
+        details: {
+          candidateId: error.candidateId,
+          blockerCodes: error.blockerCodes,
+          reasons: error.reasons
+        }
+      }
+    };
+  }
+  if (error instanceof UnsafeHandoffPackagePathError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'UNSAFE_HANDOFF_PACKAGE_PATH',
+        message: error.message,
+        details: { path: error.path, reason: error.reason }
+      }
+    };
+  }
+  if (error instanceof HandoffPackageSensitiveDataError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'HANDOFF_PACKAGE_SENSITIVE_DATA',
+        message: error.message,
+        details: { location: error.location, reason: error.reason }
+      }
+    };
+  }
+  if (error instanceof HandoffPackageMissingArtifactError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'HANDOFF_PACKAGE_MISSING_ARTIFACT',
+        message: error.message,
+        details: { artifactRef: error.artifactRef, reason: error.reason }
+      }
+    };
+  }
+  if (error instanceof HandoffPackageArtifactIntegrityError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'HANDOFF_PACKAGE_ARTIFACT_INTEGRITY_ERROR',
+        message: error.message,
+        details: { artifactRef: error.artifactRef, reason: error.reason }
+      }
+    };
+  }
+  if (error instanceof HandoffPackageMissingArchitectureContentError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'HANDOFF_PACKAGE_MISSING_ARCHITECTURE_CONTENT',
+        message: error.message,
+        details: { candidateId: error.candidateId, reason: error.reason }
+      }
+    };
+  }
+  if (error instanceof SdlcIssueRenderBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'SDLC_ISSUE_RENDER_BLOCKED',
+        message: error.message,
+        details: {
+          storyId: error.storyId,
+          blockerCodes: error.blockerCodes,
+          reasons: error.reasons,
+          blockers: error.blockers
+        }
+      }
+    };
+  }
+  if (error instanceof EpicExportBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_EXPORT_BLOCKED',
+        message: error.message,
+        details: {
+          candidateId: error.candidateId,
+          blockers: error.blockers,
+          ...(error.runId ? { runId: error.runId } : {})
+        }
+      }
+    };
+  }
+  if (error instanceof EpicExportAuthorizationMismatchError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_EXPORT_AUTHORIZATION_MISMATCH',
+        message: error.message,
+        details: {
+          field: error.field,
+          expectedValue: error.expectedValue,
+          actualValue: error.actualValue,
+          ...(error.runId ? { runId: error.runId } : {})
+        }
+      }
+    };
+  }
+  if (error instanceof EpicExportRunNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_EXPORT_RUN_NOT_FOUND',
+        message: error.message,
+        details: {
+          runId: error.runId,
+          ...(error.candidateId ? { candidateId: error.candidateId } : {})
+        }
+      }
+    };
+  }
+  if (error instanceof SdlcBatchManifestBlockedError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'SDLC_BATCH_MANIFEST_BLOCKED',
+        message: error.message,
+        details: {
+          candidateId: error.candidateId,
+          blockers: error.blockers
+        }
+      }
+    };
+  }
+  if (error instanceof SdlcBatchManifestNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'SDLC_BATCH_MANIFEST_NOT_FOUND',
+        message: error.message,
+        details: {
+          manifestId: error.manifestId,
+          ...(error.candidateId ? { candidateId: error.candidateId } : {})
+        }
+      }
+    };
+  }
+  if (error instanceof InvalidSdlcBatchCommandInputError) {
+    return {
+      statusCode: 400,
+      body: {
+        code: 'INVALID_SDLC_BATCH_COMMAND_INPUT',
+        message: error.message,
+        details: {
+          field: error.field
+        }
+      }
+    };
+  }
+  if (error instanceof ExternalDesignAssetLocatorValidationError) {
+    return {
+      statusCode: 400,
+      body: { code: 'EXTERNAL_DESIGN_ASSET_LOCATOR_INVALID', message: error.message }
+    };
+  }
+  if (error instanceof ExternalDesignAssetVerificationError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'EXTERNAL_DESIGN_ASSET_VERIFICATION_FAILED',
+        message: error.message,
+        details: { locatorRef: error.locatorRef, reason: error.reason }
+      }
+    };
+  }
+  if (error instanceof HandoffPackageDisclosureMismatchError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'HANDOFF_PACKAGE_DISCLOSURE_MISMATCH',
+        message: error.message,
+        details: {
+          expectedDigest: error.expectedDigest,
+          actualDigest: error.actualDigest
+        }
       }
     };
   }

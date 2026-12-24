@@ -41,6 +41,10 @@ import {
   type EpicCompilationReadinessReport,
   type EpicCompilationStageKey,
   type EpicCompilationStageOutputRecord,
+  type EpicExportRun,
+  type EpicExportRunId,
+  type SdlcBatchManifestId,
+  type SdlcBatchManifestRecord,
   type EpicDesignBriefRevision,
   type EpicDesignBriefRevisionId,
   type EpicSharedSolutionDesignRevision,
@@ -56,6 +60,10 @@ import {
   type EpicAcceptanceContractRevision,
   type EpicAcceptanceContractRevisionId,
   type EpicCandidateApprovalRecord,
+  type ApprovedSourceDisclosureExcerpt,
+  type EpicHandoffPackageId,
+  type EpicHandoffPackageRecord,
+  type ExternalDesignAssetLocator,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -2649,5 +2657,330 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
       [candidateId, productId]
     );
     return res.rows.map((r) => parsePayload<EpicCandidateApprovalRecord>(r.payload_json));
+  }
+
+  async upsertExternalDesignAssetLocators(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly locators: readonly ExternalDesignAssetLocator[];
+  }): Promise<readonly ExternalDesignAssetLocator[]> {
+    return this.db.transaction(async (client) => {
+      for (const loc of input.locators) {
+        await client.query(
+          `INSERT INTO epic_external_design_asset_locators (
+             id, product_id, initiative_id, candidate_id,
+             design_artifact_id, design_revision_id, asset_relative_path,
+             expected_content_hash, pinned_at, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+           ON CONFLICT (candidate_id, design_revision_id, asset_relative_path)
+           DO UPDATE SET
+             id = EXCLUDED.id,
+             expected_content_hash = EXCLUDED.expected_content_hash,
+             pinned_at = EXCLUDED.pinned_at,
+             payload_json = EXCLUDED.payload_json`,
+          [
+            loc.id,
+            loc.productId,
+            loc.initiativeId,
+            loc.candidateId,
+            loc.designArtifactId,
+            loc.designRevisionId,
+            loc.assetRelativePath,
+            loc.expectedContentHash,
+            loc.pinnedAt,
+            JSON.stringify(loc)
+          ]
+        );
+      }
+      const res = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_external_design_asset_locators
+         WHERE candidate_id = $1 AND product_id = $2
+         ORDER BY asset_relative_path ASC`,
+        [input.candidateId, input.productId]
+      );
+      return res.rows.map((r) => parsePayload<ExternalDesignAssetLocator>(r.payload_json));
+    });
+  }
+
+  async listExternalDesignAssetLocators(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly ExternalDesignAssetLocator[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_external_design_asset_locators
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY asset_relative_path ASC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<ExternalDesignAssetLocator>(r.payload_json));
+  }
+
+  async saveApprovedSourceDisclosureExcerpt(
+    excerpt: ApprovedSourceDisclosureExcerpt
+  ): Promise<ApprovedSourceDisclosureExcerpt> {
+    await this.db.query(
+      `INSERT INTO epic_approved_source_excerpts (
+         id, product_id, initiative_id, candidate_id,
+         source_id, source_revision_id, excerpt_hash, approved_at, payload_json
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
+      [
+        excerpt.id,
+        excerpt.productId,
+        excerpt.initiativeId,
+        excerpt.candidateId,
+        excerpt.sourceId,
+        excerpt.sourceRevisionId,
+        excerpt.excerptHash,
+        excerpt.approvedAt,
+        JSON.stringify(excerpt)
+      ]
+    );
+    return excerpt;
+  }
+
+  async listApprovedSourceDisclosureExcerpts(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly ApprovedSourceDisclosureExcerpt[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_approved_source_excerpts
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY approved_at DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<ApprovedSourceDisclosureExcerpt>(r.payload_json));
+  }
+
+  async saveHandoffPackage(record: EpicHandoffPackageRecord): Promise<EpicHandoffPackageRecord> {
+    await this.db.query(
+      `INSERT INTO epic_handoff_packages (
+         id, product_id, initiative_id, candidate_id,
+         candidate_version, package_version, package_kind, is_export_ready,
+         package_digest, archive_object_key, archive_sha256, archive_byte_count,
+         disclosure_preview_digest, rendered_at, rendered_by, payload_json
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb)`,
+      [
+        record.id,
+        record.productId,
+        record.initiativeId,
+        record.candidateId,
+        record.candidateVersion,
+        record.packageVersion,
+        record.packageKind,
+        record.isExportReady,
+        record.packageDigest,
+        record.archiveObjectKey,
+        record.archiveSha256,
+        record.archiveByteCount,
+        record.disclosurePreviewDigest,
+        record.renderedAt,
+        record.renderedBy,
+        JSON.stringify(record)
+      ]
+    );
+    return record;
+  }
+
+  async getHandoffPackage(
+    packageId: EpicHandoffPackageId,
+    productId: ProductId
+  ): Promise<EpicHandoffPackageRecord | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_handoff_packages
+       WHERE id = $1 AND product_id = $2`,
+      [packageId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicHandoffPackageRecord>(res.rows[0].payload_json);
+  }
+
+  async getHandoffPackageByDigest(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    packageDigest: string
+  ): Promise<EpicHandoffPackageRecord | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_handoff_packages
+       WHERE candidate_id = $1 AND product_id = $2 AND package_digest = $3`,
+      [candidateId, productId, packageDigest]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicHandoffPackageRecord>(res.rows[0].payload_json);
+  }
+
+  async listHandoffPackages(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicHandoffPackageRecord[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_handoff_packages
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY package_version DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicHandoffPackageRecord>(r.payload_json));
+  }
+
+  async getNextHandoffPackageVersion(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<number> {
+    const res = await this.db.query<{ max_ver: number | null }>(
+      `SELECT MAX(package_version) AS max_ver FROM epic_handoff_packages
+       WHERE candidate_id = $1 AND product_id = $2`,
+      [candidateId, productId]
+    );
+    const maxVer = res.rows[0]?.max_ver ?? 0;
+    return Number(maxVer) + 1;
+  }
+
+  async saveEpicExportRun(run: EpicExportRun): Promise<EpicExportRun> {
+    await this.db.query(
+      `INSERT INTO epic_export_runs (
+         id, product_id, initiative_id, candidate_id, candidate_version,
+         candidate_digest, handoff_package_digest, disclosure_preview_digest,
+         conflict_preview_digest, operation_mode, status,
+         target_repository_id, target_container, target_commit_sha,
+         seed_evidence_id, seed_evidence_digest,
+         authorized_by, authorized_at, all_required_mappings_verified, payload_json
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::jsonb)`,
+      [
+        run.id,
+        run.scope.productId,
+        run.scope.initiativeId,
+        run.candidateId,
+        run.candidateVersion,
+        run.candidateDigest,
+        run.handoffPackageDigest,
+        run.disclosurePreviewDigest,
+        run.conflictPreviewDigest ?? null,
+        run.operationMode,
+        run.status,
+        run.targetRepositoryId ?? null,
+        run.targetContainer,
+        run.targetCommitSha ?? null,
+        run.seedEvidenceId ?? null,
+        run.seedEvidenceDigest ?? null,
+        run.authorizedBy,
+        run.authorizedAt,
+        run.allRequiredMappingsVerified,
+        JSON.stringify(run)
+      ]
+    );
+    return run;
+  }
+
+  async getEpicExportRun(
+    runId: EpicExportRunId,
+    productId: ProductId
+  ): Promise<EpicExportRun | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_export_runs
+       WHERE id = $1 AND product_id = $2`,
+      [runId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicExportRun>(res.rows[0].payload_json);
+  }
+
+  async listEpicExportRuns(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicExportRun[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_export_runs
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY authorized_at DESC, id DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicExportRun>(r.payload_json));
+  }
+
+  async saveSdlcBatchManifest(record: SdlcBatchManifestRecord): Promise<SdlcBatchManifestRecord> {
+    await this.db.query(
+      `INSERT INTO epic_sdlc_batch_manifests (
+         id, product_id, initiative_id, candidate_id, candidate_version,
+         manifest_version, manifest_digest, handoff_package_id, handoff_package_version,
+         latest_export_run_id, excluded_tracking_issue_number,
+         excluded_human_gate_or_tracker_issue_numbers,
+         candidate_digest, handoff_package_digest, schema_version,
+         created_at, created_by, payload_json
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $17, $18::jsonb)`,
+      [
+        record.id,
+        record.productId,
+        record.initiativeId,
+        record.candidateId,
+        record.candidateVersion,
+        record.manifestVersion,
+        record.manifestDigest,
+        record.handoffPackageId ?? null,
+        record.handoffPackageVersion ?? null,
+        record.latestExportRunId ?? null,
+        record.excludedTrackingIssueNumber ?? null,
+        record.excludedHumanGateOrTrackerIssueNumbers !== undefined
+          ? JSON.stringify(record.excludedHumanGateOrTrackerIssueNumbers)
+          : null,
+        record.manifest.candidateDigest,
+        record.manifest.handoffPackageDigest,
+        record.manifest.schemaVersion,
+        record.createdAt,
+        record.createdBy,
+        JSON.stringify(record)
+      ]
+    );
+    return record;
+  }
+
+  async getSdlcBatchManifest(
+    manifestId: SdlcBatchManifestId,
+    productId: ProductId
+  ): Promise<SdlcBatchManifestRecord | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_sdlc_batch_manifests
+       WHERE id = $1 AND product_id = $2`,
+      [manifestId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<SdlcBatchManifestRecord>(res.rows[0].payload_json);
+  }
+
+  async getSdlcBatchManifestByDigest(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    manifestDigest: string
+  ): Promise<SdlcBatchManifestRecord | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_sdlc_batch_manifests
+       WHERE candidate_id = $1 AND product_id = $2 AND manifest_digest = $3`,
+      [candidateId, productId, manifestDigest]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<SdlcBatchManifestRecord>(res.rows[0].payload_json);
+  }
+
+  async listSdlcBatchManifests(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly SdlcBatchManifestRecord[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_sdlc_batch_manifests
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY manifest_version DESC, created_at DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<SdlcBatchManifestRecord>(r.payload_json));
+  }
+
+  async getNextSdlcBatchManifestVersion(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<number> {
+    const res = await this.db.query<{ max_ver: number | null }>(
+      `SELECT MAX(manifest_version) AS max_ver FROM epic_sdlc_batch_manifests
+       WHERE candidate_id = $1 AND product_id = $2`,
+      [candidateId, productId]
+    );
+    return (res.rows[0]?.max_ver ?? 0) + 1;
   }
 }

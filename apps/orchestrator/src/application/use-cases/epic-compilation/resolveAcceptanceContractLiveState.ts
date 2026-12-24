@@ -592,11 +592,19 @@ export function computeStoryReadinessGraphState(input: {
   const isUiEpic = Boolean(
     live.visualIntentContract && live.visualIntentContract.applicability === 'applicable'
   );
+  const uiStoryIds = new Set(
+    (live.storySet?.decompositionPlan.slices ?? [])
+      .filter((s) => s.sliceKind === 'ui-capability' || Boolean(s.uiDesignRefs))
+      .map((s) => s.storyId)
+  );
 
   for (const story of stories) {
     for (const r of story.requirementRevisionIds) {
       coveredReqs.add(r);
     }
+    const storyIsUi =
+      isUiEpic &&
+      (uiStoryIds.size > 0 ? uiStoryIds.has(story.id) : Boolean(story.richSpecification?.visualAc));
     const report = evaluateStoryReadiness(
       {
         story,
@@ -604,7 +612,7 @@ export function computeStoryReadinessGraphState(input: {
         requirementRevisions: live.requirementRevisions,
         baselineStoryIds: stories.map((s) => s.id),
         baselineStories: stories,
-        isUiStory: isUiEpic,
+        isUiStory: storyIsUi,
         architecturePolicy: live.architecturePolicy,
         activePolicyExceptions: live.activePolicyExceptions,
         architectureFoundation: live.architectureFoundation,

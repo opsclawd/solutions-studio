@@ -1,0 +1,558 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import type {
+  EpicCompilationCandidateDto,
+  EpicHandoffPackageDto,
+  HandoffDisclosurePreviewResponseDto,
+  PreviewSdlcGitHubIssuesResponseDto
+} from '@solutions-studio/contracts';
+import {
+  downloadEpicHandoffPackageArchive,
+  downloadPlanningOnlyPackageArchive,
+  listEpicHandoffPackages,
+  pinExternalDesignAssetLocators,
+  previewEpicHandoffPackage,
+  previewSdlcGitHubIssues,
+  renderEpicHandoffPackage
+} from '../api/epicCompilationApi';
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+interface EpicHandoffPackagePanelProps {
+  readonly productId: string;
+  readonly initiativeId: string;
+  readonly candidate: EpicCompilationCandidateDto;
+  readonly onUpdated?: () => void;
+}
+
+export function EpicHandoffPackagePanel({
+  productId,
+  initiativeId,
+  candidate,
+  onUpdated
+}: EpicHandoffPackagePanelProps) {
+  const [preview, setPreview] = useState<HandoffDisclosurePreviewResponseDto | null>(null);
+  const [packages, setPackages] = useState<readonly EpicHandoffPackageDto[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [rendering, setRendering] = useState(false);
+  const [pinning, setPinning] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [sdlcPreview, setSdlcPreview] = useState<PreviewSdlcGitHubIssuesResponseDto | null>(null);
+  const [loadingSdlcPreview, setLoadingSdlcPreview] = useState(false);
+  const [expandedIssueId, setExpandedIssueId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // External locator quick-pin state
+  const [designArtifactId, setDesignArtifactId] = useState('');
+  const [designRevisionId, setDesignRevisionId] = useState('');
+  const [assetRelativePath, setAssetRelativePath] = useState('');
+  const [expectedContentHash, setExpectedContentHash] = useState('');
+  const [repoSlug, setRepoSlug] = useState('');
+  const [commitSha, setCommitSha] = useState('');
+  const [repoPath, setRepoPath] = useState('');
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [prevRes, listRes] = await Promise.all([
+        previewEpicHandoffPackage(productId, initiativeId, candidate.id),
+        listEpicHandoffPackages(productId, initiativeId, candidate.id)
+      ]);
+      setPreview(prevRes);
+      setPackages(listRes.packages);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load handoff package preview');
+    } finally {
+      setLoading(false);
+    }
+  }, [productId, initiativeId, candidate.id]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const handleRenderPackage = async () => {
+    if (!preview) return;
+    setRendering(true);
+    setError(null);
+    try {
+      await renderEpicHandoffPackage(productId, initiativeId, candidate.id, {
+        expectedDisclosurePreviewDigest: preview.disclosurePreviewDigest
+      });
+      await loadData();
+      onUpdated?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to render handoff package');
+    } finally {
+      setRendering(false);
+    }
+  };
+
+  const handlePinLocator = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinning(true);
+    setError(null);
+    try {
+      await pinExternalDesignAssetLocators(productId, initiativeId, candidate.id, {
+        locators: [
+          {
+            designArtifactId: designArtifactId.trim(),
+            designRevisionId: designRevisionId.trim(),
+            assetRelativePath: assetRelativePath.trim(),
+            expectedContentHash: expectedContentHash.trim(),
+            target: {
+              kind: 'git-commit-path',
+              provider: 'github',
+              repositorySlug: repoSlug.trim(),
+              commitSha: commitSha.trim(),
+              path: repoPath.trim()
+            }
+          }
+        ]
+      });
+      setAssetRelativePath('');
+      setExpectedContentHash('');
+      setRepoPath('');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to pin external design locator');
+    } finally {
+      setPinning(false);
+    }
+  };
+
+  const handleDownloadPackage = async (pkg: EpicHandoffPackageDto) => {
+    setDownloadingId(pkg.id);
+    setError(null);
+    try {
+      const blob = await downloadEpicHandoffPackageArchive(
+        productId,
+        initiativeId,
+        candidate.id,
+        pkg.id
+      );
+      triggerBlobDownload(blob, `epic-handoff-${candidate.id}-v${pkg.packageVersion}.tar.gz`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to download handoff package');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const handleDownloadPlanningOnly = async () => {
+    setDownloadingId('planning-only');
+    setError(null);
+    try {
+      const blob = await downloadPlanningOnlyPackageArchive(productId, initiativeId, candidate.id);
+      triggerBlobDownload(blob, `epic-planning-only-${candidate.id}.tar.gz`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to download planning-only bundle');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const isPlanningOnly =
+    candidate.readiness.isPlanningOnly ||
+    candidate.inputManifest.target.mode === 'greenfield-planning-only';
+
+  const handlePreviewSdlcIssues = async () => {
+    setLoadingSdlcPreview(true);
+    setError(null);
+    try {
+      const res = await previewSdlcGitHubIssues(productId, initiativeId, candidate.id, {
+        mode: 'preview'
+      });
+      setSdlcPreview(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to preview SDLC GitHub issues');
+    } finally {
+      setLoadingSdlcPreview(false);
+    }
+  };
+
+  return (
+    <section
+      data-testid="epic-handoff-package-panel"
+      className="p-4 rounded-lg bg-white border border-slate-200 space-y-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-base font-semibold text-slate-900">
+            Self-Contained Epic Handoff Package (#147)
+          </h3>
+          <p className="text-xs text-slate-600">
+            Portable, content-addressed implementation contract with explicit disclosure preview and
+            verified external design locators.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            disabled={loading}
+            className="px-3 py-1.5 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            {loading ? 'Refreshing...' : 'Refresh Preview'}
+          </button>
+          <button
+            type="button"
+            data-testid="render-handoff-package-btn"
+            onClick={() => void handleRenderPackage()}
+            disabled={rendering || !preview?.isExportReady}
+            className="px-3 py-1.5 rounded bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-50"
+          >
+            {rendering ? 'Rendering...' : 'Render Immutable Package'}
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="p-2.5 rounded bg-red-50 border border-red-200 text-xs text-red-800"
+        >
+          {error}
+        </div>
+      )}
+
+      {isPlanningOnly && (
+        <div
+          data-testid="planning-only-bundle-banner"
+          className="p-3 rounded bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2"
+        >
+          <div>
+            <p className="text-xs font-semibold text-amber-900">
+              PLANNING-ONLY — NOT EXECUTION-READY
+            </p>
+            <p className="text-xs text-amber-800">
+              Unseeded greenfield candidate: download the watermarked planning-only specification
+              bundle (never an executable batch manifest).
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="download-planning-only-bundle-link"
+            onClick={() => void handleDownloadPlanningOnly()}
+            disabled={downloadingId === 'planning-only'}
+            className="px-3 py-1.5 rounded bg-amber-700 text-white text-xs font-medium hover:bg-amber-800 disabled:opacity-50"
+          >
+            {downloadingId === 'planning-only'
+              ? 'Downloading...'
+              : 'Download Planning-Only Bundle (.tar.gz)'}
+          </button>
+        </div>
+      )}
+
+      {preview && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span
+              data-testid="handoff-export-ready-badge"
+              className={`px-2 py-0.5 rounded font-semibold ${
+                preview.isExportReady
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-rose-100 text-rose-800'
+              }`}
+            >
+              {preview.isExportReady ? 'EXPORT-READY' : 'EXPORT BLOCKED'}
+            </span>
+            <span className="text-slate-600">
+              Preview Digest:{' '}
+              <code className="font-mono text-slate-800">
+                {preview.disclosurePreviewDigest.slice(0, 16)}...
+              </code>
+            </span>
+            <span className="text-slate-600">
+              Included Files: <strong>{preview.includedEntries.length}</strong> | Excluded Items:{' '}
+              <strong>{preview.excludedItems.length}</strong>
+            </span>
+          </div>
+
+          {preview.blockers.length > 0 && (
+            <div className="p-3 rounded bg-rose-50 border border-rose-200 space-y-1">
+              <p className="text-xs font-semibold text-rose-900">Export Blockers</p>
+              <ul className="list-disc pl-5 text-xs text-rose-800 space-y-0.5">
+                {preview.blockers.map((b, i) => (
+                  <li key={`${b.code}-${i}`}>
+                    <code className="font-mono">{b.code}</code>: {b.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="p-3 rounded bg-slate-50 border border-slate-200">
+              <p className="text-xs font-semibold text-slate-800 mb-1.5">
+                Files Leaving Workspace ({preview.includedEntries.length})
+              </p>
+              <ul className="max-h-44 overflow-y-auto text-xs text-slate-700 space-y-1 font-mono">
+                {preview.includedEntries.map((entry) => (
+                  <li key={entry.path} className="flex justify-between gap-2">
+                    <span className="truncate">{entry.path}</span>
+                    <span className="text-slate-500 shrink-0">{entry.byteCount}B</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="p-3 rounded bg-slate-50 border border-slate-200">
+              <p className="text-xs font-semibold text-slate-800 mb-1.5">
+                Excluded Raw/Sensitive Items ({preview.excludedItems.length})
+              </p>
+              {preview.excludedItems.length === 0 ? (
+                <p className="text-xs text-slate-500">None</p>
+              ) : (
+                <ul className="max-h-44 overflow-y-auto text-xs text-slate-700 space-y-1">
+                  {preview.excludedItems.map((ex, i) => (
+                    <li key={`${ex.itemRef}-${i}`}>
+                      <code className="font-mono">{ex.itemRef}</code> — {ex.reason}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+
+          {preview.externalDesignVerifications.length > 0 && (
+            <div className="p-3 rounded bg-slate-50 border border-slate-200 space-y-1.5">
+              <p className="text-xs font-semibold text-slate-800">
+                External Design Asset Verifications
+              </p>
+              <ul className="text-xs space-y-1">
+                {preview.externalDesignVerifications.map((v) => (
+                  <li key={`${v.designRevisionId}:${v.assetRelativePath}`} className="flex gap-2">
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-mono ${
+                        v.status === 'verified'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-rose-100 text-rose-800'
+                      }`}
+                    >
+                      {v.status}
+                    </span>
+                    <span className="font-mono">{v.assetRelativePath}</span>
+                    <span className="text-slate-600">{v.message}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
+      {candidate.inputManifest.designBranch.required && (
+        <form
+          onSubmit={(e) => void handlePinLocator(e)}
+          className="p-3 rounded bg-slate-50 border border-slate-200 space-y-2"
+        >
+          <p className="text-xs font-semibold text-slate-800">
+            Pin Immutable External Design Asset Locator
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+            <input
+              type="text"
+              placeholder="Design Artifact ID"
+              value={designArtifactId}
+              onChange={(e) => setDesignArtifactId(e.target.value)}
+              required
+              className="px-2 py-1 rounded border border-slate-300"
+            />
+            <input
+              type="text"
+              placeholder="Design Revision ID"
+              value={designRevisionId}
+              onChange={(e) => setDesignRevisionId(e.target.value)}
+              required
+              className="px-2 py-1 rounded border border-slate-300"
+            />
+            <input
+              type="text"
+              placeholder="Asset Relative Path (e.g. screens/home.png)"
+              value={assetRelativePath}
+              onChange={(e) => setAssetRelativePath(e.target.value)}
+              required
+              className="px-2 py-1 rounded border border-slate-300"
+            />
+            <input
+              type="text"
+              placeholder="Expected SHA-256 (64 hex)"
+              value={expectedContentHash}
+              onChange={(e) => setExpectedContentHash(e.target.value)}
+              required
+              className="px-2 py-1 rounded border border-slate-300"
+            />
+            <input
+              type="text"
+              placeholder="GitHub Repo Slug (owner/repo)"
+              value={repoSlug}
+              onChange={(e) => setRepoSlug(e.target.value)}
+              required
+              className="px-2 py-1 rounded border border-slate-300"
+            />
+            <input
+              type="text"
+              placeholder="Pinned 40-char Commit SHA"
+              value={commitSha}
+              onChange={(e) => setCommitSha(e.target.value)}
+              required
+              className="px-2 py-1 rounded border border-slate-300"
+            />
+            <input
+              type="text"
+              placeholder="Published Path in Repo"
+              value={repoPath}
+              onChange={(e) => setRepoPath(e.target.value)}
+              required
+              className="px-2 py-1 rounded border border-slate-300 md:col-span-2"
+            />
+            <button
+              type="submit"
+              disabled={pinning}
+              className="px-3 py-1 rounded bg-slate-800 text-white font-medium hover:bg-slate-900 disabled:opacity-50"
+            >
+              {pinning ? 'Pinning...' : 'Pin External Locator'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="space-y-2">
+        <p className="text-xs font-semibold text-slate-800">
+          Rendered Immutable Packages ({packages.length})
+        </p>
+        {packages.length === 0 ? (
+          <p className="text-xs text-slate-500">No immutable packages rendered yet.</p>
+        ) : (
+          <ul className="space-y-1.5">
+            {packages.map((pkg) => (
+              <li
+                key={pkg.id}
+                data-testid={`handoff-package-row-v${pkg.packageVersion}`}
+                className="p-2.5 rounded border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-slate-900">
+                    v{pkg.packageVersion} — <code>{pkg.packageDigest.slice(0, 16)}...</code>
+                  </div>
+                  <div className="text-slate-600">
+                    Archive SHA-256: <code>{pkg.archiveSha256.slice(0, 16)}...</code> (
+                    {pkg.archiveByteCount} bytes)
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid={`download-handoff-package-v${pkg.packageVersion}`}
+                  onClick={() => void handleDownloadPackage(pkg)}
+                  disabled={downloadingId === pkg.id}
+                  className="px-3 py-1.5 rounded bg-emerald-600 text-white font-medium hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {downloadingId === pkg.id ? 'Downloading...' : 'Download .tar.gz'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="pt-3 border-t border-slate-200 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-semibold text-slate-800">SDLC GitHub Issue Preview</p>
+            <p className="text-xs text-slate-500">
+              Read-only preview of SDLC-compatible GitHub issue Markdown, dependencies, and privacy
+              disclosure. No GitHub mutations are performed.
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="preview-sdlc-issues-button"
+            onClick={() => void handlePreviewSdlcIssues()}
+            disabled={loadingSdlcPreview}
+            className="px-3 py-1.5 rounded bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-50"
+          >
+            {loadingSdlcPreview ? 'Rendering Preview...' : 'Preview SDLC GitHub Issues'}
+          </button>
+        </div>
+
+        {sdlcPreview && (
+          <div
+            data-testid="sdlc-issues-preview-panel"
+            className="p-3 rounded border border-slate-200 bg-slate-50 space-y-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-slate-800">
+                Target: <code>{sdlcPreview.targetContainer}</code> • Renderer:{' '}
+                <code>{sdlcPreview.rendererVersion}</code>
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded font-medium ${
+                  sdlcPreview.isRenderableForExport
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {sdlcPreview.isRenderableForExport ? 'Ready for Export' : 'Preview Blocked'}
+              </span>
+            </div>
+
+            {sdlcPreview.issues.map((issue) => (
+              <div
+                key={issue.storyId}
+                data-testid={`sdlc-preview-issue-${issue.storyId}`}
+                className="p-2 rounded border border-slate-200 bg-white space-y-1.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900">{issue.title}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedIssueId(expandedIssueId === issue.storyId ? null : issue.storyId)
+                    }
+                    className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-100"
+                  >
+                    {expandedIssueId === issue.storyId ? 'Hide Markdown' : 'View Markdown'}
+                  </button>
+                </div>
+                <div className="text-slate-600">
+                  Depends On:{' '}
+                  {issue.mappedDependencyIssueNumbers.length > 0
+                    ? issue.mappedDependencyIssueNumbers.map((n) => `#${n}`).join(', ')
+                    : 'None'}
+                  {issue.unmappedPrerequisiteStoryIds.length > 0 &&
+                    ` (Unmapped: ${issue.unmappedPrerequisiteStoryIds.join(', ')})`}
+                  {' • '}Visual Criteria: {issue.hasVisualCriteria ? 'Yes' : 'No'}
+                  {' • '}Excluded Raw Sources: {issue.privacyPreview.excludedRawPrivateSourcesCount}
+                </div>
+                {issue.blockers.length > 0 && (
+                  <ul className="list-disc pl-4 text-rose-700">
+                    {issue.blockers.map((b, idx) => (
+                      <li key={`${b.code}-${idx}`}>
+                        <code>{b.code}</code>: {b.message}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {expandedIssueId === issue.storyId && (
+                  <pre className="p-2 rounded bg-slate-900 text-slate-100 overflow-x-auto text-[11px] whitespace-pre-wrap">
+                    {issue.body}
+                  </pre>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

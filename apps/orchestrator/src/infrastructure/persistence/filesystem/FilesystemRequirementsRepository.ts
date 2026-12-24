@@ -4691,8 +4691,29 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
           exportedBy: h.exportedBy,
           externalWorkItemId: h.externalWorkItemId,
           externalUrl: h.externalUrl,
-          updateRationale: h.updateRationale
+          updateRationale: h.updateRationale,
+          ...(h.epicExportLineage
+            ? {
+                epicExportLineage: {
+                  ...h.epicExportLineage,
+                  designAssetRefs: h.epicExportLineage.designAssetRefs
+                    ? [...h.epicExportLineage.designAssetRefs]
+                    : undefined
+                }
+              }
+            : {})
         })),
+        targetRepositoryId: mapping.targetRepositoryId,
+        ...(mapping.epicExportLineage
+          ? {
+              epicExportLineage: {
+                ...mapping.epicExportLineage,
+                designAssetRefs: mapping.epicExportLineage.designAssetRefs
+                  ? [...mapping.epicExportLineage.designAssetRefs]
+                  : undefined
+              }
+            }
+          : {}),
         scope: effectiveScope
       };
       await writeJsonExclusive(filePath, payload);
@@ -4752,9 +4773,12 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
             exportedBy: createActorId(h.exportedBy),
             externalWorkItemId: h.externalWorkItemId,
             externalUrl: h.externalUrl,
-            updateRationale: h.updateRationale
+            updateRationale: h.updateRationale,
+            epicExportLineage: h.epicExportLineage
           }))
         : undefined,
+      targetRepositoryId: record.targetRepositoryId,
+      epicExportLineage: record.epicExportLineage,
       scope: recordScope
     });
   }
@@ -4863,8 +4887,29 @@ export class FilesystemRequirementsRepository implements IRequirementsRepository
         exportedBy: h.exportedBy,
         externalWorkItemId: h.externalWorkItemId,
         externalUrl: h.externalUrl,
-        updateRationale: h.updateRationale
+        updateRationale: h.updateRationale,
+        ...(h.epicExportLineage
+          ? {
+              epicExportLineage: {
+                ...h.epicExportLineage,
+                designAssetRefs: h.epicExportLineage.designAssetRefs
+                  ? [...h.epicExportLineage.designAssetRefs]
+                  : undefined
+              }
+            }
+          : {})
       })),
+      targetRepositoryId: mapping.targetRepositoryId,
+      ...(mapping.epicExportLineage
+        ? {
+            epicExportLineage: {
+              ...mapping.epicExportLineage,
+              designAssetRefs: mapping.epicExportLineage.designAssetRefs
+                ? [...mapping.epicExportLineage.designAssetRefs]
+                : undefined
+            }
+          }
+        : {}),
       scope: effectiveScope
     };
     await writeJsonAtomic(filePath, payload);

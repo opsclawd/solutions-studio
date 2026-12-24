@@ -1,9 +1,18 @@
 import { z } from 'zod';
-import { now, type BacklogExportMapping } from '@solutions-studio/domain';
+import {
+  buildStableExportMarker,
+  computeRemoteIssueContentHash,
+  escapeMarkdownHeadingText,
+  now,
+  renderSdlcGitHubIssue,
+  type BacklogExportMapping
+} from '@solutions-studio/domain';
 import {
   type IBacklogExportGateway,
   type ExportWorkItemParams,
   type ExportWorkItemResult,
+  type RemoteWorkItemSnapshot,
+  type TargetPermissionCheckResult,
   type BacklogExportPayload,
   type BacklogHealthReport,
   ProviderAuthenticationError,
@@ -35,10 +44,47 @@ const GitHubIssueResponseSchema = z.object({
   state: z.string().optional()
 });
 
+function parseProvenanceFromBody(body: string): Record<string, unknown> | undefined {
+  const match =
+    /<!--\s*solutions-studio-provenance:start\s*([\s\S]*?)\s*solutions-studio-provenance:end\s*-->/.exec(
+      body
+    );
+  if (!match?.[1]) return undefined;
+  try {
+    const parsed = JSON.parse(match[1]);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function formatGitHubIssueBody(
   payload: BacklogExportPayload,
   targetContainer: string
 ): string {
+  if (payload.sdlcContext) {
+    return renderSdlcGitHubIssue(
+      {
+        targetContainer,
+        story: payload.story,
+        baseline: payload.baseline,
+        requirements: payload.requirements,
+        policyConstraints: payload.policyConstraints,
+        engineeringDecisions: payload.engineeringDecisions,
+        prerequisites: payload.prerequisites.map((p) => ({
+          storyId: p.storyId,
+          externalWorkItemId: p.externalWorkItemId,
+          externalContainer: p.externalContainer,
+          isHumanGateOrTracker: p.isHumanGateOrTracker,
+          title: p.title
+        })),
+        storyContentHash: payload.contentHash,
+        sdlcContext: payload.sdlcContext
+      },
+      { mode: 'executable' }
+    ).body;
+  }
+
   const story = payload.story;
   const baseline = payload.baseline;
 
@@ -413,12 +459,414 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
     };
   }
 
-  async findWorkItem(params: ExportWorkItemParams): Promise<ExportWorkItemResult | undefined> {
+  async getWorkItem(params: {
+    readonly targetContainer: string;
+    readonly externalWorkItemId: string;
+    readonly credentials?: { readonly token?: string };
+  }): Promise<RemoteWorkItemSnapshot | undefined> {
+    this.assertSafeEndpoint();
+    const token = this.resolveReadToken(params.credentials);
+    const { owner, repo } = this.parseTargetContainer(params.targetContainer);
+    const url = `${this.baseUrl}/repos/${owner}/${repo}/issues/${params.externalWorkItemId}`;
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    let res: Response;
+    try {
+      res = await this.fetchFn(url, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'Solutions-Studio-Backlog-Export/1.0'
+        },
+        redirect: 'manual',
+        signal: controller.signal
+      });
+    } catch (err) {
+      throw new ProviderNetworkError(
+        `GitHub API network request failed: ${(err as Error).message}`
+      );
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (res.status === 404) {
+      return undefined;
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      throw new ProviderValidationError(
+        `Unexpected HTTP redirect returned from GitHub API (${res.status}): redirects are disabled for safety`
+      );
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      throw new ProviderAuthenticationError(
+        `GitHub API error (${res.status}) reading issue #${params.externalWorkItemId}`
+      );
+    }
+
+    if (res.status === 429) {
+      throw new ProviderRateLimitError(
+        `GitHub API rate limit exceeded (${res.status}) reading issue #${params.externalWorkItemId}`
+      );
+    }
+
+    if (res.status >= 500) {
+      throw new ProviderServerUnavailableError(
+        `GitHub API server unavailable (${res.status}) reading issue #${params.externalWorkItemId}`
+      );
+    }
+
+    if (!res.ok) {
+      throw new ProviderValidationError(
+        `Unexpected GitHub API status (${res.status}) reading issue #${params.externalWorkItemId}`
+      );
+    }
+
+    let issueJson: unknown;
+    try {
+      issueJson = await res.json();
+    } catch {
+      throw new ProviderValidationError(
+        `Invalid JSON returned from GitHub API reading issue #${params.externalWorkItemId}`
+      );
+    }
+
+    if (!issueJson || typeof issueJson !== 'object') {
+      throw new ProviderValidationError('Invalid issue object returned from GitHub API');
+    }
+
+    const item = issueJson as {
+      number?: number;
+      title?: string;
+      body?: string | null;
+      html_url?: string;
+      state?: string;
+    };
+    if (typeof item.number !== 'number' || typeof item.title !== 'string') {
+      throw new ProviderValidationError('GitHub issue response missing required number or title');
+    }
+
+    const title = item.title;
+    const body = typeof item.body === 'string' ? item.body : '';
+    const parsedProvenance = parseProvenanceFromBody(body);
+
+    return {
+      externalWorkItemId: String(item.number),
+      externalUrl: item.html_url,
+      state: item.state === 'closed' ? 'closed' : 'open',
+      title,
+      body,
+      remoteContentSha256: computeRemoteIssueContentHash(title, body),
+      ...(parsedProvenance !== undefined ? { parsedProvenance } : {})
+    };
+  }
+
+  async findWorkItemByMarker(params: {
+    readonly targetContainer: string;
+    readonly exportMarker: string;
+    readonly storyId?: string;
+    readonly baselineId?: string;
+    readonly credentials?: { readonly token?: string };
+  }): Promise<RemoteWorkItemSnapshot | undefined> {
     this.assertSafeEndpoint();
     const token = this.resolveReadToken(params.credentials);
     const { owner, repo } = this.parseTargetContainer(params.targetContainer);
 
-    const url = `${this.baseUrl}/repos/${owner}/${repo}/issues?state=all`;
+    const maxPages = 20;
+    const perPage = 100;
+    let fallbackMatch: RemoteWorkItemSnapshot | undefined;
+
+    for (let page = 1; page <= maxPages; page++) {
+      const url = `${this.baseUrl}/repos/${owner}/${repo}/issues?state=all&per_page=${perPage}&page=${page}`;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
+
+      let res: Response;
+      try {
+        res = await this.fetchFn(url, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': 'Solutions-Studio-Backlog-Export/1.0'
+          },
+          redirect: 'manual',
+          signal: controller.signal
+        });
+      } catch (err) {
+        throw new ProviderNetworkError(
+          `GitHub API network request failed: ${(err as Error).message}`
+        );
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      if (res.status === 404) {
+        return undefined;
+      }
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          throw new ProviderAuthenticationError(
+            `GitHub API error (${res.status}) listing issues in '${params.targetContainer}'`
+          );
+        }
+        if (res.status >= 500) {
+          throw new ProviderServerUnavailableError(
+            `GitHub API server unavailable (${res.status}) listing issues`
+          );
+        }
+        return undefined;
+      }
+
+      let issues: unknown[];
+      try {
+        issues = (await res.json()) as unknown[];
+      } catch {
+        return undefined;
+      }
+      if (!Array.isArray(issues)) {
+        return undefined;
+      }
+
+      for (const raw of issues) {
+        if (!raw || typeof raw !== 'object') continue;
+        const item = raw as {
+          number?: number;
+          id?: number;
+          title?: string;
+          body?: string | null;
+          html_url?: string;
+          state?: string;
+          pull_request?: unknown;
+        };
+        if (item.pull_request !== undefined) continue;
+        if (typeof item.number !== 'number' || typeof item.title !== 'string') continue;
+
+        const title = item.title;
+        const body = typeof item.body === 'string' ? item.body : '';
+        const parsedProvenance = parseProvenanceFromBody(body);
+
+        if (parsedProvenance?.exportMarker === params.exportMarker) {
+          return {
+            externalWorkItemId: String(item.number),
+            externalUrl: item.html_url,
+            state: item.state === 'closed' ? 'closed' : 'open',
+            title,
+            body,
+            remoteContentSha256: computeRemoteIssueContentHash(title, body),
+            parsedProvenance
+          };
+        }
+
+        if (!fallbackMatch && params.storyId) {
+          const expectedTitlePrefix = `[${params.storyId}]`;
+          const provenanceStoryMatch =
+            parsedProvenance?.storyId === params.storyId &&
+            (!params.baselineId || parsedProvenance?.baselineId === params.baselineId);
+          if (provenanceStoryMatch || title.startsWith(expectedTitlePrefix)) {
+            fallbackMatch = {
+              externalWorkItemId: String(item.number),
+              externalUrl: item.html_url,
+              state: item.state === 'closed' ? 'closed' : 'open',
+              title,
+              body,
+              remoteContentSha256: computeRemoteIssueContentHash(title, body),
+              ...(parsedProvenance !== undefined ? { parsedProvenance } : {})
+            };
+          }
+        }
+      }
+
+      if (issues.length < perPage) {
+        break;
+      }
+    }
+
+    return fallbackMatch;
+  }
+
+  async verifyTargetPermissions(params: {
+    readonly targetContainer: string;
+    readonly credentials?: { readonly token?: string };
+  }): Promise<TargetPermissionCheckResult> {
+    try {
+      this.assertSafeEndpoint();
+    } catch (err) {
+      return {
+        permitted: false,
+        blockerCode: 'REAL_MUTATION_FORBIDDEN',
+        reason: err instanceof Error ? err.message : String(err),
+        repositorySlug: params.targetContainer
+      };
+    }
+
+    const token = this.resolveOptionalExportToken(params.credentials);
+    if (!token) {
+      return {
+        permitted: false,
+        blockerCode: 'EXPORT_CREDENTIALS_UNCONFIGURED',
+        reason:
+          'GitHub export token (GITHUB_EXPORT_TOKEN or GITHUB_TOKEN) is required; read-only tokens cannot authorize export mutations',
+        repositorySlug: params.targetContainer
+      };
+    }
+
+    let owner: string;
+    let repo: string;
+    try {
+      ({ owner, repo } = this.parseTargetContainer(params.targetContainer));
+    } catch (err) {
+      return {
+        permitted: false,
+        blockerCode: 'TARGET_PERMISSION_DENIED',
+        reason: err instanceof Error ? err.message : String(err),
+        repositorySlug: params.targetContainer
+      };
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
+    let res: Response;
+    try {
+      res = await this.fetchFn(`${this.baseUrl}/repos/${owner}/${repo}`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'Solutions-Studio-Backlog-Export/1.0'
+        },
+        redirect: 'manual',
+        signal: controller.signal
+      });
+    } catch (err) {
+      return {
+        permitted: false,
+        blockerCode: 'TARGET_PERMISSION_DENIED',
+        reason: `Failed to verify repository '${params.targetContainer}': ${(err as Error).message}`,
+        repositorySlug: params.targetContainer
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (!res.ok) {
+      return {
+        permitted: false,
+        blockerCode: 'TARGET_PERMISSION_DENIED',
+        reason: `Repository '${params.targetContainer}' returned HTTP ${res.status} for export token`,
+        repositorySlug: params.targetContainer
+      };
+    }
+
+    let repoJson: unknown;
+    try {
+      repoJson = await res.json();
+    } catch {
+      return {
+        permitted: false,
+        blockerCode: 'TARGET_PERMISSION_DENIED',
+        reason: `Invalid repository metadata response for '${params.targetContainer}'`,
+        repositorySlug: params.targetContainer
+      };
+    }
+
+    const repoData = (repoJson ?? {}) as {
+      archived?: boolean;
+      has_issues?: boolean;
+      permissions?: Record<string, boolean>;
+    };
+
+    if (repoData.archived === true) {
+      return {
+        permitted: false,
+        blockerCode: 'TARGET_PERMISSION_DENIED',
+        reason: `Target repository '${params.targetContainer}' is archived`,
+        repositorySlug: params.targetContainer,
+        permissions: repoData.permissions
+      };
+    }
+
+    if (repoData.has_issues === false) {
+      return {
+        permitted: false,
+        blockerCode: 'TARGET_PERMISSION_DENIED',
+        reason: `Target repository '${params.targetContainer}' has GitHub Issues disabled`,
+        repositorySlug: params.targetContainer,
+        permissions: repoData.permissions
+      };
+    }
+
+    if (repoData.permissions) {
+      const canWriteIssues = Boolean(
+        repoData.permissions.admin ||
+        repoData.permissions.maintain ||
+        repoData.permissions.push ||
+        repoData.permissions.triage
+      );
+      if (!canWriteIssues) {
+        return {
+          permitted: false,
+          blockerCode: 'TARGET_PERMISSION_DENIED',
+          reason: `Export token lacks write/triage/push permissions on '${params.targetContainer}'`,
+          repositorySlug: params.targetContainer,
+          permissions: repoData.permissions
+        };
+      }
+    }
+
+    return {
+      permitted: true,
+      repositorySlug: params.targetContainer,
+      ...(repoData.permissions ? { permissions: repoData.permissions } : {})
+    };
+  }
+
+  async findWorkItem(params: ExportWorkItemParams): Promise<ExportWorkItemResult | undefined> {
+    const sdlcCtx = params.payload.sdlcContext;
+    const exportMarker =
+      sdlcCtx?.exportMarker ??
+      (sdlcCtx?.productId && sdlcCtx?.initiativeId
+        ? buildStableExportMarker({
+            productId: sdlcCtx.productId,
+            initiativeId: sdlcCtx.initiativeId,
+            storyId: params.payload.story.id
+          })
+        : undefined);
+
+    if (exportMarker) {
+      const found = await this.findWorkItemByMarker({
+        targetContainer: params.targetContainer,
+        exportMarker,
+        storyId: params.payload.story.id,
+        baselineId: params.payload.baseline.id,
+        credentials: params.credentials
+      });
+      if (!found) return undefined;
+      return {
+        externalWorkItemId: found.externalWorkItemId,
+        externalUrl: found.externalUrl,
+        title: found.title,
+        body: found.body,
+        remoteContentSha256: found.remoteContentSha256,
+        metadata: {
+          issueNumber: Number(found.externalWorkItemId),
+          state: found.state
+        }
+      };
+    }
+
+    this.assertSafeEndpoint();
+    const token = this.resolveReadToken(params.credentials);
+    const { owner, repo } = this.parseTargetContainer(params.targetContainer);
+
+    const url = `${this.baseUrl}/repos/${owner}/${repo}/issues?state=all&per_page=100`;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
 
@@ -471,7 +919,9 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
           body?: string;
           html_url?: string;
           state?: string;
+          pull_request?: unknown;
         };
+        if (item.pull_request !== undefined) continue;
         const titleMatch = item.title?.startsWith(expectedTitlePrefix);
         const bodyMatch =
           item.body?.includes('solutions-studio-provenance:start') &&
@@ -480,9 +930,14 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
 
         if (titleMatch || bodyMatch) {
           if (typeof item.number === 'number' && typeof item.id === 'number') {
+            const title = item.title ?? '';
+            const body = item.body ?? '';
             return {
               externalWorkItemId: String(item.number),
               externalUrl: item.html_url,
+              title,
+              body,
+              remoteContentSha256: computeRemoteIssueContentHash(title, body),
               metadata: {
                 issueNumber: item.number,
                 id: item.id,
@@ -502,7 +957,9 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
     const token = this.resolveExportToken(params.credentials);
     const { owner, repo } = this.parseTargetContainer(params.targetContainer);
 
-    const title = `[${params.payload.story.id}] ${params.payload.story.title}`;
+    const title = params.payload.sdlcContext
+      ? `[${params.payload.story.id}] ${escapeMarkdownHeadingText(params.payload.story.title)}`
+      : `[${params.payload.story.id}] ${params.payload.story.title}`;
     const body = formatGitHubIssueBody(params.payload, params.targetContainer);
     const labels = ['solutions-studio', `baseline:${params.payload.baseline.id}`];
 
@@ -511,7 +968,7 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
     // Rate limits can be retried (as request was rejected before processing),
     // but server errors (5xx) must NOT be blindly repeated on POST without reconciliation!
     try {
-      return await this.executeWithRetry(
+      const created = await this.executeWithRetry(
         () =>
           this.doFetch(url, 'POST', token, {
             title,
@@ -520,6 +977,12 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
           }),
         false // do NOT blindly retry 5xx on POST
       );
+      return {
+        ...created,
+        title,
+        body,
+        remoteContentSha256: computeRemoteIssueContentHash(title, body)
+      };
     } catch (err) {
       if (err instanceof ProviderServerUnavailableError || err instanceof ProviderNetworkError) {
         // Ambiguous outcome / lost acknowledgement:
@@ -544,13 +1007,15 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
     const token = this.resolveExportToken(params.credentials);
     const { owner, repo } = this.parseTargetContainer(params.targetContainer);
 
-    const title = `[${params.payload.story.id}] ${params.payload.story.title}`;
+    const title = params.payload.sdlcContext
+      ? `[${params.payload.story.id}] ${escapeMarkdownHeadingText(params.payload.story.title)}`
+      : `[${params.payload.story.id}] ${params.payload.story.title}`;
     const body = formatGitHubIssueBody(params.payload, params.targetContainer);
 
     const issueNumber = params.existingMapping.externalWorkItemId;
     const url = `${this.baseUrl}/repos/${owner}/${repo}/issues/${issueNumber}`;
 
-    return this.executeWithRetry(
+    const updated = await this.executeWithRetry(
       () =>
         this.doFetch(url, 'PATCH', token, {
           title,
@@ -558,6 +1023,12 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
         }),
       true
     );
+    return {
+      ...updated,
+      title,
+      body,
+      remoteContentSha256: computeRemoteIssueContentHash(title, body)
+    };
   }
 
   async checkHealth(): Promise<BacklogHealthReport> {
