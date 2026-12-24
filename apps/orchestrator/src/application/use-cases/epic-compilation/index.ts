@@ -55,3 +55,4 @@ export * from './PreviewEpicHandoffPackageUseCase.js';
 export * from './RenderEpicHandoffPackageUseCase.js';
 export * from './GetEpicHandoffPackageUseCase.js';
 export * from './ExportPlanningOnlyPackageUseCase.js';
+export * from './PreviewSdlcGitHubIssuesUseCase.js';

@@ -200,7 +200,13 @@ import type {
   EpicHandoffPackageDtoSchema,
   RenderEpicHandoffPackageResponseDtoSchema,
   ListEpicHandoffPackagesResponseDtoSchema,
-  GetEpicHandoffPackageResponseDtoSchema
+  GetEpicHandoffPackageResponseDtoSchema,
+  SdlcGitHubIssueRenderModeSchema,
+  PreviewSdlcGitHubIssuesRequestDtoSchema,
+  SdlcGitHubIssueBlockerDtoSchema,
+  SdlcGitHubIssuePrivacyPreviewDtoSchema,
+  RenderedSdlcGitHubIssueDtoSchema,
+  PreviewSdlcGitHubIssuesResponseDtoSchema
 } from './schemas.js';
 
 export type EpicCompilationStageKeyDto = z.infer<typeof EpicCompilationStageKeySchema>;
@@ -588,4 +594,16 @@ export type ListEpicHandoffPackagesResponseDto = z.infer<
 >;
 export type GetEpicHandoffPackageResponseDto = z.infer<
   typeof GetEpicHandoffPackageResponseDtoSchema
+>;
+export type SdlcGitHubIssueRenderModeDto = z.infer<typeof SdlcGitHubIssueRenderModeSchema>;
+export type PreviewSdlcGitHubIssuesRequestDto = z.infer<
+  typeof PreviewSdlcGitHubIssuesRequestDtoSchema
+>;
+export type SdlcGitHubIssueBlockerDto = z.infer<typeof SdlcGitHubIssueBlockerDtoSchema>;
+export type SdlcGitHubIssuePrivacyPreviewDto = z.infer<
+  typeof SdlcGitHubIssuePrivacyPreviewDtoSchema
+>;
+export type RenderedSdlcGitHubIssueDto = z.infer<typeof RenderedSdlcGitHubIssueDtoSchema>;
+export type PreviewSdlcGitHubIssuesResponseDto = z.infer<
+  typeof PreviewSdlcGitHubIssuesResponseDtoSchema
 >;

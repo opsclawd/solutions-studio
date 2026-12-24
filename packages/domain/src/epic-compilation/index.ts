@@ -29,3 +29,7 @@ export * from './EpicHandoffPackageSecurity.js';
 export * from './EpicHandoffDisclosure.js';
 export * from './EpicHandoffPackage.js';
 export * from './EpicHandoffPackageRenderer.js';
+export * from './SdlcMarkdownEscaping.js';
+export * from './SdlcGitHubIssue.js';
+export * from './SdlcDependencyParser.js';
+export * from './SdlcGitHubIssueRenderer.js';

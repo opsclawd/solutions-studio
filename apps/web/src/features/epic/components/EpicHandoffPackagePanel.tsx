@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type {
   EpicCompilationCandidateDto,
   EpicHandoffPackageDto,
-  HandoffDisclosurePreviewResponseDto
+  HandoffDisclosurePreviewResponseDto,
+  PreviewSdlcGitHubIssuesResponseDto
 } from '@solutions-studio/contracts';
 import {
   downloadEpicHandoffPackageArchive,
@@ -10,6 +11,7 @@ import {
   listEpicHandoffPackages,
   pinExternalDesignAssetLocators,
   previewEpicHandoffPackage,
+  previewSdlcGitHubIssues,
   renderEpicHandoffPackage
 } from '../api/epicCompilationApi';
 
@@ -43,6 +45,9 @@ export function EpicHandoffPackagePanel({
   const [rendering, setRendering] = useState(false);
   const [pinning, setPinning] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [sdlcPreview, setSdlcPreview] = useState<PreviewSdlcGitHubIssuesResponseDto | null>(null);
+  const [loadingSdlcPreview, setLoadingSdlcPreview] = useState(false);
+  const [expandedIssueId, setExpandedIssueId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // External locator quick-pin state
@@ -157,6 +162,21 @@ export function EpicHandoffPackagePanel({
   };
 
   const isPlanningOnly = candidate.readiness.isPlanningOnly;
+
+  const handlePreviewSdlcIssues = async () => {
+    setLoadingSdlcPreview(true);
+    setError(null);
+    try {
+      const res = await previewSdlcGitHubIssues(productId, initiativeId, candidate.id, {
+        mode: 'preview'
+      });
+      setSdlcPreview(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to preview SDLC GitHub issues');
+    } finally {
+      setLoadingSdlcPreview(false);
+    }
+  };
 
   return (
     <section
@@ -440,6 +460,95 @@ export function EpicHandoffPackagePanel({
               </li>
             ))}
           </ul>
+        )}
+      </div>
+
+      <div className="pt-3 border-t border-slate-200 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-semibold text-slate-800">SDLC GitHub Issue Preview</p>
+            <p className="text-xs text-slate-500">
+              Read-only preview of SDLC-compatible GitHub issue Markdown, dependencies, and privacy
+              disclosure. No GitHub mutations are performed.
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="preview-sdlc-issues-button"
+            onClick={() => void handlePreviewSdlcIssues()}
+            disabled={loadingSdlcPreview}
+            className="px-3 py-1.5 rounded bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-50"
+          >
+            {loadingSdlcPreview ? 'Rendering Preview...' : 'Preview SDLC GitHub Issues'}
+          </button>
+        </div>
+
+        {sdlcPreview && (
+          <div
+            data-testid="sdlc-issues-preview-panel"
+            className="p-3 rounded border border-slate-200 bg-slate-50 space-y-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-slate-800">
+                Target: <code>{sdlcPreview.targetContainer}</code> • Renderer:{' '}
+                <code>{sdlcPreview.rendererVersion}</code>
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded font-medium ${
+                  sdlcPreview.isRenderableForExport
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {sdlcPreview.isRenderableForExport ? 'Ready for Export' : 'Preview Blocked'}
+              </span>
+            </div>
+
+            {sdlcPreview.issues.map((issue) => (
+              <div
+                key={issue.storyId}
+                data-testid={`sdlc-preview-issue-${issue.storyId}`}
+                className="p-2 rounded border border-slate-200 bg-white space-y-1.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900">{issue.title}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedIssueId(expandedIssueId === issue.storyId ? null : issue.storyId)
+                    }
+                    className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-100"
+                  >
+                    {expandedIssueId === issue.storyId ? 'Hide Markdown' : 'View Markdown'}
+                  </button>
+                </div>
+                <div className="text-slate-600">
+                  Depends On:{' '}
+                  {issue.mappedDependencyIssueNumbers.length > 0
+                    ? issue.mappedDependencyIssueNumbers.map((n) => `#${n}`).join(', ')
+                    : 'None'}
+                  {issue.unmappedPrerequisiteStoryIds.length > 0 &&
+                    ` (Unmapped: ${issue.unmappedPrerequisiteStoryIds.join(', ')})`}
+                  {' • '}Visual Criteria: {issue.hasVisualCriteria ? 'Yes' : 'No'}
+                  {' • '}Excluded Raw Sources: {issue.privacyPreview.excludedRawPrivateSourcesCount}
+                </div>
+                {issue.blockers.length > 0 && (
+                  <ul className="list-disc pl-4 text-rose-700">
+                    {issue.blockers.map((b, idx) => (
+                      <li key={`${b.code}-${idx}`}>
+                        <code>{b.code}</code>: {b.message}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {expandedIssueId === issue.storyId && (
+                  <pre className="p-2 rounded bg-slate-900 text-slate-100 overflow-x-auto text-[11px] whitespace-pre-wrap">
+                    {issue.body}
+                  </pre>
+                )}
+              </div>
+            ))}
+          </div>
         )}
       </div>
     </section>

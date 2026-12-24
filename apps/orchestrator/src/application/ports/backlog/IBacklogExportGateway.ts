@@ -6,12 +6,15 @@ import type {
   PolicyConstraintRevision,
   EngineeringDecision,
   BacklogExportMapping,
-  BacklogExportHistoryEntry
+  BacklogExportHistoryEntry,
+  SdlcGitHubIssueContext
 } from '@solutions-studio/domain';
 
 export interface BacklogExportPrerequisiteRef {
   readonly storyId: StoryId;
   readonly externalWorkItemId?: string;
+  readonly externalContainer?: string;
+  readonly isHumanGateOrTracker?: boolean;
   readonly title?: string;
 }
 
@@ -26,6 +29,7 @@ export interface BacklogExportPayload {
   readonly prerequisites: readonly BacklogExportPrerequisiteRef[];
   readonly exportVersion?: number;
   readonly history?: readonly BacklogExportHistoryEntry[];
+  readonly sdlcContext?: SdlcGitHubIssueContext;
 }
 
 export interface ExportWorkItemParams {

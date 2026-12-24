@@ -9,7 +9,9 @@ import {
   createInstant,
   createBacklogExportMapping,
   createBacklogExportMappingId,
-  now
+  now,
+  parseSdlcGitHubIssueMarkdown,
+  SdlcIssueRenderBlockedError
 } from '@solutions-studio/domain';
 import {
   GitHubIssuesBacklogExportAdapter,
@@ -496,5 +498,108 @@ describe('GitHubIssuesBacklogExportAdapter Contract & Protocol Tests', () => {
     );
     expect(body).toContain('"storyVersion": 1');
     expect(body).toContain('"exportVersion": 2');
+  });
+
+  it('renders SDLC-compatible GitHub issue via formatGitHubIssueBody and createWorkItem when sdlcContext is present', async () => {
+    const sdlcStory = createStory({
+      id: createStoryId('STORY-SDLC-01'),
+      baselineId,
+      title: 'SDLC Auth Verification',
+      narrative: sampleStory.narrative,
+      requirementRevisionIds: [reqRevId],
+      scenarios: sampleStory.scenarios,
+      acceptanceCriteria: sampleStory.acceptanceCriteria,
+      gherkinText: sampleStory.gherkinText,
+      richSpecification: {
+        objective: 'Implement SDLC-compliant MFA verification.',
+        inScope: ['TOTP verification'],
+        outOfScope: ['SMS'],
+        businessRules: [
+          {
+            ruleId: 'BR-1',
+            normativeText: 'Reject invalid TOTP codes.',
+            sourceRefIds: [reqRevId],
+            authorityKind: 'requirement-revision'
+          }
+        ],
+        nfrs: [],
+        sharedContractInputsOutputs: [],
+        behavioralAc: [
+          {
+            acId: 'AC-1',
+            statement: 'Valid TOTP succeeds.',
+            verificationMethod: 'Unit test',
+            requirementRevisionIds: [reqRevId]
+          }
+        ],
+        negativeCases: [
+          {
+            caseId: 'NEG-1',
+            category: 'validation',
+            trigger: 'Invalid code',
+            expectedOutcome: 'Rejected',
+            requirementRevisionIds: [reqRevId]
+          }
+        ],
+        prerequisiteLinks: []
+      }
+    });
+
+    const sdlcPayload: BacklogExportPayload = {
+      ...samplePayload,
+      story: sdlcStory,
+      prerequisites: [
+        {
+          storyId: createStoryId('STORY-FOUNDATION'),
+          externalWorkItemId: '101',
+          externalContainer: 'acme/security-app',
+          title: 'Foundation'
+        }
+      ],
+      sdlcContext: {
+        targetMode: 'registered-execution',
+        targetCommitSha: '1234567890abcdef1234567890abcdef12345678',
+        candidateId: 'cand-1',
+        candidateVersion: 1,
+        candidateDigest: 'a'.repeat(64),
+        baselineDigest: 'b'.repeat(64),
+        trackingIssueNumber: 115
+      }
+    };
+
+    const body = formatGitHubIssueBody(sdlcPayload, 'acme/security-app');
+    const parsed = parseSdlcGitHubIssueMarkdown(body);
+    expect(parsed.dependsOnIssueNumbers).toEqual([101]);
+    expect(parsed.provenance?.rendererVersion).toBe('sdlc-github-issue/v1');
+
+    const adapter = new GitHubIssuesBacklogExportAdapter({
+      baseUrl: stubServer.url,
+      exportToken: 'test-export-token',
+      readToken: 'test-read-token'
+    });
+    const created = await adapter.createWorkItem({
+      targetContainer: 'acme/security-app',
+      payload: sdlcPayload
+    });
+    expect(created.externalWorkItemId).toBe('43');
+    const found = await adapter.findWorkItem({
+      targetContainer: 'acme/security-app',
+      payload: sdlcPayload
+    });
+    expect(found?.externalWorkItemId).toBe('43');
+  });
+
+  it('fails closed in formatGitHubIssueBody when sdlcContext has unmapped or cross-repo prerequisite', () => {
+    const sdlcPayload: BacklogExportPayload = {
+      ...samplePayload,
+      prerequisites: [{ storyId: createStoryId('STORY-UNMAPPED') }],
+      sdlcContext: {
+        targetMode: 'registered-execution',
+        targetCommitSha: '1234567890abcdef1234567890abcdef12345678'
+      }
+    };
+    expect(() => formatGitHubIssueBody(sdlcPayload, 'acme/security-app')).toThrow(
+      SdlcIssueRenderBlockedError
+    );
   });
 });

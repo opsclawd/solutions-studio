@@ -6,7 +6,8 @@ import { createInstant } from '@solutions-studio/domain';
 import { EpicHandoffPackagePanel } from '../../src/features/epic/components/EpicHandoffPackagePanel';
 import {
   downloadEpicHandoffPackageArchive,
-  downloadPlanningOnlyPackageArchive
+  downloadPlanningOnlyPackageArchive,
+  previewSdlcGitHubIssues
 } from '../../src/features/epic/api/epicCompilationApi';
 import { setAuthToken } from '../../src/features/auth/tokenStore';
 import { getOrchestratorBaseUrl } from '../../src/features/review/api/config';
@@ -141,5 +142,47 @@ describe('EpicHandoffPackagePanel & Authenticated Download API (#147)', () => {
     const headers2 = new Headers(init2.headers);
     expect(headers2.get('Authorization')).toBe('Bearer secret-jwt-token');
     expect(headers2.get('X-Product-Id')).toBe('prod-147');
+  });
+
+  it('renders SDLC GitHub Issue Preview button and calls preview endpoint with auth headers', async () => {
+    const html = renderToStaticMarkup(
+      React.createElement(EpicHandoffPackagePanel, {
+        productId: 'prod-147',
+        initiativeId: 'init-147',
+        candidate: makeCandidate(false)
+      })
+    );
+    expect(html).toContain('data-testid="preview-sdlc-issues-button"');
+    expect(html).toContain('SDLC GitHub Issue Preview');
+
+    setAuthToken('secret-jwt-token');
+    const fetchMock = vi.fn().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            rendererVersion: 'sdlc-github-issue/v1',
+            productId: 'prod-147',
+            initiativeId: 'init-147',
+            candidateId: 'cand-147',
+            candidateVersion: 1,
+            candidateDigest: DIGEST_A,
+            targetContainer: 'org/repo',
+            isRenderableForExport: true,
+            disclosurePreviewDigest: DIGEST_A,
+            issues: [],
+            blockers: []
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const preview = await previewSdlcGitHubIssues('prod-147', 'init-147', 'cand-147', {
+      mode: 'preview'
+    });
+    expect(preview.rendererVersion).toBe('sdlc-github-issue/v1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url] = fetchMock.mock.calls[0]!;
+    expect(url).toContain('/sdlc-issues/preview');
   });
 });

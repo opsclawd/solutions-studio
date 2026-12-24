@@ -91,6 +91,7 @@ import type {
   GetEpicHandoffPackageUseCase,
   PinExternalDesignAssetLocatorsUseCase,
   PreviewEpicHandoffPackageUseCase,
+  PreviewSdlcGitHubIssuesUseCase,
   RenderEpicHandoffPackageUseCase,
   ApproveSourceDisclosureExcerptUseCase,
   ApproveEpicCompilationCandidateUseCase,
@@ -502,6 +503,7 @@ export interface OrchestratorServerDependencies {
   readonly pinExternalDesignAssetLocatorsUseCase?: PinExternalDesignAssetLocatorsUseCase;
   readonly approveSourceDisclosureExcerptUseCase?: ApproveSourceDisclosureExcerptUseCase;
   readonly previewEpicHandoffPackageUseCase?: PreviewEpicHandoffPackageUseCase;
+  readonly previewSdlcGitHubIssuesUseCase?: PreviewSdlcGitHubIssuesUseCase;
   readonly renderEpicHandoffPackageUseCase?: RenderEpicHandoffPackageUseCase;
   readonly getEpicHandoffPackageUseCase?: GetEpicHandoffPackageUseCase;
   readonly exportPlanningOnlyPackageUseCase?: ExportPlanningOnlyPackageUseCase;
@@ -1475,6 +1477,9 @@ export function buildServer(
         : {}),
       ...(deps.previewEpicHandoffPackageUseCase
         ? { previewEpicHandoffPackageUseCase: deps.previewEpicHandoffPackageUseCase }
+        : {}),
+      ...(deps.previewSdlcGitHubIssuesUseCase
+        ? { previewSdlcGitHubIssuesUseCase: deps.previewSdlcGitHubIssuesUseCase }
         : {}),
       ...(deps.renderEpicHandoffPackageUseCase
         ? { renderEpicHandoffPackageUseCase: deps.renderEpicHandoffPackageUseCase }

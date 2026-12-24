@@ -117,6 +117,7 @@ import {
   ExternalDesignAssetLocatorValidationError,
   ExternalDesignAssetVerificationError,
   HandoffPackageDisclosureMismatchError,
+  SdlcIssueRenderBlockedError,
   VisualInspectionConsentRequiredError,
   VisualInspectionUnsupportedProviderError,
   VisualInspectionBoundsExceededError,
@@ -2661,6 +2662,21 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
         code: 'HANDOFF_PACKAGE_MISSING_ARCHITECTURE_CONTENT',
         message: error.message,
         details: { candidateId: error.candidateId, reason: error.reason }
+      }
+    };
+  }
+  if (error instanceof SdlcIssueRenderBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'SDLC_ISSUE_RENDER_BLOCKED',
+        message: error.message,
+        details: {
+          storyId: error.storyId,
+          blockerCodes: error.blockerCodes,
+          reasons: error.reasons,
+          blockers: error.blockers
+        }
       }
     };
   }
