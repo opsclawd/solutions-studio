@@ -1,10 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import type {
+  DesignArtifactSummaryDto,
   EpicDesignBranchConfigDto,
   EpicDesignBriefRevisionDto,
   EpicVisualIntentContractRevisionDto,
   VisualIntentContractLiveReportDto
 } from '@solutions-studio/contracts';
+import { listDesignArtifacts } from '../../knowledge/api/designArtifactsApi';
+import { buildScopedWorkflowUrl } from '../../workflow/routes';
 import {
   approveEpicVisualIntentContract,
   exportEpicDesignBriefMarkdown,
@@ -46,6 +50,13 @@ export function DesignReconciliationPanel({
   const [obsElement, setObsElement] = useState('');
   const [obsNote, setObsNote] = useState('');
   const [approvalRationale, setApprovalRationale] = useState('');
+  const [availableDesigns, setAvailableDesigns] = useState<readonly DesignArtifactSummaryDto[]>([]);
+
+  useEffect(() => {
+    listDesignArtifacts(productId)
+      .then((res) => setAvailableDesigns(res.artifacts))
+      .catch(() => setAvailableDesigns([]));
+  }, [productId]);
 
   const handleGenerateBrief = async () => {
     setBusy(true);
@@ -206,7 +217,19 @@ export function DesignReconciliationPanel({
             {designBranch.applicabilityRationale ? ` — ${designBranch.applicabilityRationale}` : ''}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href={buildScopedWorkflowUrl('/knowledge', {
+              productId,
+              initiativeId,
+              candidateId,
+              section: 'design'
+            })}
+            data-testid="design-reconciliation-import-link"
+            className="px-2.5 py-1 text-xs rounded border border-indigo-300 bg-indigo-50 text-indigo-800 font-medium hover:bg-indigo-100"
+          >
+            Import / Manage Design Packages
+          </Link>
           <button
             type="button"
             disabled={busy}
@@ -246,6 +269,24 @@ export function DesignReconciliationPanel({
             <label className="block text-xs font-medium text-slate-700">
               Attach External Design Package Revision ID
             </label>
+            {availableDesigns.some((d) => d.activeRevisionId) && (
+              <select
+                aria-label="Imported Design Package Revision"
+                data-testid="design-revision-picker"
+                value={packageRevisionId}
+                onChange={(e) => setPackageRevisionId(e.target.value)}
+                className="w-full px-2 py-1 text-xs border border-slate-300 rounded bg-white mb-1"
+              >
+                <option value="">-- Select imported design package revision --</option>
+                {availableDesigns
+                  .filter((d) => d.activeRevisionId)
+                  .map((d) => (
+                    <option key={d.id} value={d.activeRevisionId}>
+                      {d.title} ({d.artifactKind}) — {d.activeRevisionId}
+                    </option>
+                  ))}
+              </select>
+            )}
             <div className="flex gap-2">
               <input
                 type="text"

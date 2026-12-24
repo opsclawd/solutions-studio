@@ -20,9 +20,9 @@ import type {
 } from '@solutions-studio/contracts';
 import { getProductDetail } from '../../products/api/productsApi';
 import { listRepositories } from '../../products/api/repositoriesApi';
-import { ScopeHeaderBar } from '../../products/components/ScopeHeaderBar';
+import { FounderWorkflowShell } from '../../workflow/components/FounderWorkflowShell';
+import { buildScopedWorkflowUrl } from '../../workflow/routes';
 import { ApiError, setActiveRequestScope } from '../../review/api/client';
-import { ActorIdentity } from '../../review/components/ActorIdentity';
 import {
   approveRoadmapRevision,
   createBusinessGoal,
@@ -57,6 +57,8 @@ import { WishListInventoryTab } from './WishListInventoryTab';
 
 export interface RoadmapWorkspaceProps {
   readonly productId?: string;
+  readonly initiativeId?: string;
+  readonly initialTab?: string;
 }
 
 type WorkspaceTab = 'inventory' | 'priorities' | 'roadmap' | 'history';
@@ -82,9 +84,22 @@ async function pollJobUntilDone(productId: string, jobId: string): Promise<void>
   throw new Error(`Timed out waiting for background job ${jobId}`);
 }
 
-export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
+export function RoadmapWorkspace({ productId, initiativeId, initialTab }: RoadmapWorkspaceProps) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('inventory');
+  const [activeTab, setActiveTabState] = useState<WorkspaceTab>(
+    initialTab === 'priorities' || initialTab === 'roadmap' || initialTab === 'history'
+      ? initialTab
+      : 'inventory'
+  );
+  const setActiveTab = useCallback(
+    (tab: WorkspaceTab) => {
+      setActiveTabState(tab);
+      if (productId) {
+        router.replace(buildScopedWorkflowUrl('/roadmap', { productId, initiativeId, tab }));
+      }
+    },
+    [initiativeId, productId, router]
+  );
   const [loading, setLoading] = useState(true);
   const [busyMessage, setBusyMessage] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -454,8 +469,7 @@ export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
 
   if (!productId) {
     return (
-      <div className="min-h-screen bg-gray-50">
-        <ScopeHeaderBar currentView="roadmap" />
+      <FounderWorkflowShell currentView="roadmap">
         <div className="max-w-3xl mx-auto p-8 text-center">
           <h1 className="text-xl font-bold text-gray-900">Select a Product Workspace</h1>
           <p className="text-sm text-gray-600 mt-2">
@@ -468,15 +482,13 @@ export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
             Go to Products
           </Link>
         </div>
-      </div>
+      </FounderWorkflowShell>
     );
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
-      <ScopeHeaderBar productId={productId} currentView="roadmap" />
-
-      <header className="bg-white border-b border-gray-200 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+    <FounderWorkflowShell currentView="roadmap" productId={productId} initiativeId={initiativeId}>
+      <div className="bg-white border-b border-gray-200 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-xl font-bold text-gray-900">Roadmap &amp; Initiative Selection</h1>
@@ -504,7 +516,6 @@ export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
         </div>
 
         <div className="flex items-center gap-3">
-          <ActorIdentity />
           <button
             type="button"
             data-testid="roadmap-direct-epic-btn"
@@ -514,9 +525,26 @@ export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
             Direct One-Off Epic
           </button>
         </div>
-      </header>
+      </div>
 
-      <div className="bg-white border-b border-gray-200 px-6 flex items-center gap-6 text-xs font-semibold">
+      <div
+        role="tablist"
+        aria-label="Roadmap workspace sections"
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+          const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]'));
+          const idx = tabs.indexOf(e.target as HTMLElement);
+          if (idx === -1 || tabs.length === 0) return;
+          e.preventDefault();
+          const nextIdx =
+            e.key === 'ArrowRight'
+              ? (idx + 1) % tabs.length
+              : (idx - 1 + tabs.length) % tabs.length;
+          tabs[nextIdx].focus();
+          tabs[nextIdx].click();
+        }}
+        className="bg-white border-b border-gray-200 px-6 flex items-center gap-6 text-xs font-semibold"
+      >
         {(
           [
             ['inventory', '1. Wish List & Inventory'],
@@ -528,6 +556,8 @@ export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
           <button
             key={tabKey}
             type="button"
+            role="tab"
+            aria-selected={activeTab === tabKey}
             data-testid={`roadmap-tab-${tabKey}`}
             onClick={() => setActiveTab(tabKey)}
             className={`py-3 border-b-2 transition ${
@@ -688,12 +718,19 @@ export function RoadmapWorkspace({ productId }: RoadmapWorkspaceProps) {
           onClose={() => setShowDirectEpicModal(false)}
           onCreated={(res) => {
             setShowDirectEpicModal(false);
+            const targetPath = res.mode === 'greenfield-planning-only' ? '/epic' : '/discovery';
             router.push(
-              `/discovery?productId=${encodeURIComponent(productId)}&initiativeId=${encodeURIComponent(res.initiative.id)}`
+              buildScopedWorkflowUrl(targetPath, {
+                productId,
+                initiativeId: res.initiative.id,
+                ...(res.mode === 'greenfield-planning-only'
+                  ? { mode: 'greenfield-planning-only' }
+                  : {})
+              })
             );
           }}
         />
       )}
-    </div>
+    </FounderWorkflowShell>
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import type { RoadmapEpicDto, RoadmapRevisionDto } from '@solutions-studio/contracts';
 
 export interface RoadmapEditModalProps {
@@ -22,8 +22,18 @@ export function RoadmapEditModal({
   onClose,
   onSubmit
 }: RoadmapEditModalProps) {
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
   return (
     <div
+      role="dialog"
+      aria-modal="true"
       data-testid="roadmap-edit-modal"
       className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
     >

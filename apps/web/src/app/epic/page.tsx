@@ -5,6 +5,10 @@ interface EpicPageProps {
   searchParams?: Promise<{
     productId?: string;
     initiativeId?: string;
+    candidateId?: string;
+    jobId?: string;
+    stage?: string;
+    mode?: string;
   }>;
 }
 
@@ -15,6 +19,10 @@ export default async function EpicPage({ searchParams }: EpicPageProps) {
       <EpicCompilationWorkspace
         productId={resolved?.productId}
         initiativeId={resolved?.initiativeId}
+        initialCandidateId={resolved?.candidateId}
+        initialJobId={resolved?.jobId}
+        initialStage={resolved?.stage}
+        initialMode={resolved?.mode}
       />
     </Suspense>
   );

@@ -85,6 +85,7 @@ import { RetentionLifecyclePrunerAdapter } from '../infrastructure/persistence/l
 import { assertLiveDeploymentCredentials } from '../infrastructure/config/deploymentMode.js';
 import {
   CreateProductUseCase,
+  GetFounderWorkflowStatusUseCase,
   ListProductsUseCase,
   GetProductUseCase,
   RenameProductUseCase,
@@ -1453,6 +1454,13 @@ export function composeOrchestratorHttpServer(
     operationalLogger,
     telemetryRegistry
   });
+  const getFounderWorkflowStatusUseCase = new GetFounderWorkflowStatusUseCase({
+    requirementsRepo: repository,
+    architecturePolicyRepo: architecturePolicyRepository,
+    roadmapRepo: roadmapRepository,
+    backgroundJobRepo: jobRepository,
+    epicCompilationRepo: epicCompilationRepository
+  });
 
   const startEpicCompilationUseCase = new StartEpicCompilationUseCase(
     repository,
@@ -1936,6 +1944,7 @@ export function composeOrchestratorHttpServer(
       evaluateExportStalenessUseCase,
       getBacklogExportMappingsUseCase,
       createProductUseCase,
+      getFounderWorkflowStatusUseCase,
       listProductsUseCase,
       getProductUseCase,
       renameProductUseCase,

@@ -228,6 +228,7 @@ import type {
 } from '../application/use-cases/discovery/DiscoveryReadinessUseCases.js';
 import type {
   CreateProductUseCase,
+  GetFounderWorkflowStatusUseCase,
   ListProductsUseCase,
   GetProductUseCase,
   RenameProductUseCase,
@@ -337,6 +338,7 @@ export interface OrchestratorServerDependencies {
   readonly evaluateExportStalenessUseCase?: EvaluateExportStalenessUseCase;
   readonly getBacklogExportMappingsUseCase?: GetBacklogExportMappingsUseCase;
   readonly createProductUseCase?: CreateProductUseCase;
+  readonly getFounderWorkflowStatusUseCase?: GetFounderWorkflowStatusUseCase;
   readonly listProductsUseCase?: ListProductsUseCase;
   readonly getProductUseCase?: GetProductUseCase;
   readonly renameProductUseCase?: RenameProductUseCase;
@@ -1037,6 +1039,9 @@ export function buildServer(
       updateInitiativeUseCase: deps.updateInitiativeUseCase,
       archiveInitiativeUseCase: deps.archiveInitiativeUseCase,
       migrateLegacyScopeUseCase: deps.migrateLegacyScopeUseCase,
+      ...(deps.getFounderWorkflowStatusUseCase
+        ? { getFounderWorkflowStatusUseCase: deps.getFounderWorkflowStatusUseCase }
+        : {}),
       authorizer: deps.authorizer
     });
   }

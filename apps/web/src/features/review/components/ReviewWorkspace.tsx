@@ -50,7 +50,7 @@ import { DiscoveryContextPanel } from './DiscoveryContextPanel';
 import { DiscoveryReadinessPanel, type ReviewWorkspaceTab } from './DiscoveryReadinessPanel';
 import { FounderDecisionQueue } from '../../discovery/components/FounderDecisionQueue';
 import { setActiveRequestScope } from '../api/client';
-import { ScopeHeaderBar } from '../../products/components/ScopeHeaderBar';
+import { FounderWorkflowShell } from '../../workflow/components/FounderWorkflowShell';
 
 export interface ReviewWorkspaceProps {
   baselineId?: string;
@@ -585,481 +585,491 @@ export function ReviewWorkspace({
   const handoffQuery = handoffParams.toString();
 
   return (
-    <div data-testid="review-workspace" className="min-h-screen bg-gray-100 flex flex-col">
-      <ScopeHeaderBar
-        productId={productId}
-        initiativeId={initiativeId}
-        baselineId={activeBaselineId}
-        currentView="review"
-      />
-      {/* Header Bar */}
-      <header className="bg-white border-b border-gray-200 sticky top-0 z-30 shadow-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="h-8 w-8 rounded-lg bg-blue-600 flex items-center justify-center text-white font-black text-sm shadow-xs">
-              SS
-            </div>
-            <div>
-              <h1
-                data-testid="workspace-title"
-                className="text-base font-bold text-gray-900 leading-tight"
-              >
-                Requirements Review &amp; Reconciliation
-              </h1>
-              <p className="text-xs text-gray-500">
-                Phase 2.2 — Solutions Studio Reviewer Workspace
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {/* Baseline Selector and Create Successor Baseline */}
-            <div className="flex items-center gap-2">
-              <label htmlFor="baseline-selector" className="text-xs text-gray-500 font-medium">
-                Baseline:
-              </label>
-              <select
-                id="baseline-selector"
-                data-testid="baseline-selector"
-                value={activeBaselineId ?? ''}
-                onChange={(e) => selectBaseline(e.target.value)}
-                className="text-xs font-mono font-medium border border-gray-300 rounded-lg px-2 py-1 bg-white text-gray-900 shadow-xs focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-              >
-                {Array.from(
-                  new Set([
-                    ...(availableBaselines ?? []),
-                    ...(activeBaselineId ? [activeBaselineId] : [])
-                  ])
-                ).map((bId) => (
-                  <option key={bId} value={bId}>
-                    {bId}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                data-testid="open-create-baseline-modal-btn"
-                onClick={openCreateBaselineModal}
-                className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-medium transition shadow-xs flex items-center gap-1"
-                title="Create Successor Baseline"
-              >
-                + Baseline
-              </button>
+    <FounderWorkflowShell
+      currentView="review"
+      productId={productId}
+      initiativeId={initiativeId}
+      baselineId={activeBaselineId}
+      actorId={actorId}
+      hideStatusBanner
+    >
+      <div data-testid="review-workspace" className="min-h-screen bg-gray-100 flex flex-col">
+        {/* Header Bar */}
+        <div className="bg-white border-b border-gray-200 sticky top-0 z-30 shadow-xs">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="h-8 w-8 rounded-lg bg-blue-600 flex items-center justify-center text-white font-black text-sm shadow-xs">
+                SS
+              </div>
+              <div>
+                <h1
+                  data-testid="workspace-title"
+                  className="text-base font-bold text-gray-900 leading-tight"
+                >
+                  Requirements Review &amp; Reconciliation
+                </h1>
+                <p className="text-xs text-gray-500">
+                  Phase 2.2 — Solutions Studio Reviewer Workspace
+                </p>
+              </div>
             </div>
 
-            {/* View Switcher */}
-            {isIntegratedMode ? (
-              <div className="flex flex-wrap bg-gray-100 p-1 rounded-lg border border-gray-200 text-xs gap-0.5">
+            <div className="flex items-center gap-3">
+              {/* Baseline Selector and Create Successor Baseline */}
+              <div className="flex items-center gap-2">
+                <label htmlFor="baseline-selector" className="text-xs text-gray-500 font-medium">
+                  Baseline:
+                </label>
+                <select
+                  id="baseline-selector"
+                  data-testid="baseline-selector"
+                  value={activeBaselineId ?? ''}
+                  onChange={(e) => selectBaseline(e.target.value)}
+                  className="text-xs font-mono font-medium border border-gray-300 rounded-lg px-2 py-1 bg-white text-gray-900 shadow-xs focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                >
+                  {Array.from(
+                    new Set([
+                      ...(availableBaselines ?? []),
+                      ...(activeBaselineId ? [activeBaselineId] : [])
+                    ])
+                  ).map((bId) => (
+                    <option key={bId} value={bId}>
+                      {bId}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
-                  data-testid="tab-discovery-btn"
-                  onClick={() => handleSelectIntegratedTab('discovery')}
-                  className={`px-2.5 py-1 rounded-md font-medium transition ${
-                    integratedTab === 'discovery'
-                      ? 'bg-white text-gray-900 shadow-xs'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
+                  data-testid="open-create-baseline-modal-btn"
+                  onClick={openCreateBaselineModal}
+                  className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-medium transition shadow-xs flex items-center gap-1"
+                  title="Create Successor Baseline"
                 >
-                  Discovery
-                </button>
-                <button
-                  type="button"
-                  data-testid="tab-decisions-btn"
-                  onClick={() => handleSelectIntegratedTab('decisions')}
-                  className={`px-2.5 py-1 rounded-md font-medium transition ${
-                    integratedTab === 'decisions'
-                      ? 'bg-white text-gray-900 shadow-xs'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  Decisions ({proposals.filter((p) => p.status === 'OPEN').length})
-                </button>
-                <button
-                  type="button"
-                  data-testid="view-by-requirement-btn"
-                  onClick={() => handleSelectIntegratedTab('byRequirement')}
-                  className={`px-2.5 py-1 rounded-md font-medium transition ${
-                    integratedTab === 'byRequirement'
-                      ? 'bg-white text-gray-900 shadow-xs'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  Requirements ({data?.requirementRevisions.length ?? 0})
-                </button>
-                <button
-                  type="button"
-                  data-testid="view-all-findings-btn"
-                  onClick={() => handleSelectIntegratedTab('all')}
-                  className={`px-2.5 py-1 rounded-md font-medium transition ${
-                    integratedTab === 'all'
-                      ? 'bg-white text-gray-900 shadow-xs'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  Findings ({data?.findings.length ?? 0})
-                </button>
-                <button
-                  type="button"
-                  data-testid="tab-readiness-btn"
-                  onClick={() => handleSelectIntegratedTab('readiness')}
-                  className={`px-2.5 py-1 rounded-md font-medium transition ${
-                    integratedTab === 'readiness'
-                      ? 'bg-white text-gray-900 shadow-xs'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  Readiness
-                </button>
-                <button
-                  type="button"
-                  data-testid="view-projections-btn"
-                  onClick={() => handleSelectIntegratedTab('projections')}
-                  className={`px-2.5 py-1 rounded-md font-medium transition ${
-                    integratedTab === 'projections'
-                      ? 'bg-white text-gray-900 shadow-xs'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  Projections ({projections.length})
+                  + Baseline
                 </button>
               </div>
-            ) : (
-              <div className="flex bg-gray-100 p-1 rounded-lg border border-gray-200 text-xs">
-                <button
-                  type="button"
-                  data-testid="view-by-requirement-btn"
-                  onClick={() => setFindingsView('byRequirement')}
-                  className={`px-3 py-1 rounded-md font-medium transition ${
-                    findingsView === 'byRequirement'
-                      ? 'bg-white text-gray-900 shadow-xs'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  Requirements ({data?.requirementRevisions.length ?? 0})
-                </button>
-                <button
-                  type="button"
-                  data-testid="view-all-findings-btn"
-                  onClick={() => setFindingsView('all')}
-                  className={`px-3 py-1 rounded-md font-medium transition ${
-                    findingsView === 'all'
-                      ? 'bg-white text-gray-900 shadow-xs'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  All Findings ({data?.findings.length ?? 0})
-                </button>
-                <button
-                  type="button"
-                  data-testid="view-projections-btn"
-                  onClick={() => setFindingsView('projections')}
-                  className={`px-3 py-1 rounded-md font-medium transition ${
-                    findingsView === 'projections'
-                      ? 'bg-white text-gray-900 shadow-xs'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  Projections ({projections.length})
-                </button>
-              </div>
-            )}
 
-            <Link
-              href={`/handoff${handoffQuery ? `?${handoffQuery}` : ''}`}
-              data-testid="engineering-handoff-nav-link"
-              className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-medium transition shadow-xs flex items-center gap-1"
-              title="View story dependency graph and engineering handoff bundle"
-            >
-              <span>Engineering Handoff</span>
-              <span>→</span>
-            </Link>
-
-            <button
-              type="button"
-              data-testid="refresh-btn"
-              onClick={refresh}
-              className="p-1.5 text-gray-500 hover:text-gray-700 bg-white border border-gray-200 rounded-lg hover:bg-gray-50"
-              title="Refresh State"
-            >
-              ↻
-            </button>
-
-            <ActorIdentity actorId={actorId} />
-          </div>
-        </div>
-      </header>
-
-      {/* Integrated Discovery Readiness Summary Bar */}
-      {isIntegratedMode && (
-        <div
-          data-testid="integrated-readiness-bar"
-          className="bg-slate-900 text-white border-b border-slate-800"
-        >
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-slate-400">Session:</span>
-              <span className="font-mono text-slate-200">{activeSessionId ?? 'None'}</span>
-              {readiness && (
-                <>
-                  <span
-                    data-testid="header-readiness-pill"
-                    className={`px-2 py-0.5 rounded-full font-bold text-[11px] ${
-                      readiness.status === 'ready'
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                        : readiness.status === 'ready-with-advisories'
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                          : 'bg-red-500/20 text-red-300 border border-red-500/40'
+              {/* View Switcher */}
+              {isIntegratedMode ? (
+                <div className="flex flex-wrap bg-gray-100 p-1 rounded-lg border border-gray-200 text-xs gap-0.5">
+                  <button
+                    type="button"
+                    data-testid="tab-discovery-btn"
+                    onClick={() => handleSelectIntegratedTab('discovery')}
+                    className={`px-2.5 py-1 rounded-md font-medium transition ${
+                      integratedTab === 'discovery'
+                        ? 'bg-white text-gray-900 shadow-xs'
+                        : 'text-gray-600 hover:text-gray-900'
                     }`}
                   >
-                    {readiness.status === 'ready'
-                      ? 'Ready'
-                      : readiness.status === 'ready-with-advisories'
-                        ? 'Ready with Advisories'
-                        : `Blocked (${readiness.blockers.length})`}
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-medium">
-                    {readiness.designSummary.designMode === 'design-first'
-                      ? 'Design-First'
-                      : 'No-Design Path'}
-                  </span>
-                  <code className="font-mono text-[11px] text-slate-400">
-                    digest:{readiness.readinessInputDigest.slice(0, 12)}
-                  </code>
-                </>
+                    Discovery
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="tab-decisions-btn"
+                    onClick={() => handleSelectIntegratedTab('decisions')}
+                    className={`px-2.5 py-1 rounded-md font-medium transition ${
+                      integratedTab === 'decisions'
+                        ? 'bg-white text-gray-900 shadow-xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    Decisions ({proposals.filter((p) => p.status === 'OPEN').length})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="view-by-requirement-btn"
+                    onClick={() => handleSelectIntegratedTab('byRequirement')}
+                    className={`px-2.5 py-1 rounded-md font-medium transition ${
+                      integratedTab === 'byRequirement'
+                        ? 'bg-white text-gray-900 shadow-xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    Requirements ({data?.requirementRevisions.length ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="view-all-findings-btn"
+                    onClick={() => handleSelectIntegratedTab('all')}
+                    className={`px-2.5 py-1 rounded-md font-medium transition ${
+                      integratedTab === 'all'
+                        ? 'bg-white text-gray-900 shadow-xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    Findings ({data?.findings.length ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="tab-readiness-btn"
+                    onClick={() => handleSelectIntegratedTab('readiness')}
+                    className={`px-2.5 py-1 rounded-md font-medium transition ${
+                      integratedTab === 'readiness'
+                        ? 'bg-white text-gray-900 shadow-xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    Readiness
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="view-projections-btn"
+                    onClick={() => handleSelectIntegratedTab('projections')}
+                    className={`px-2.5 py-1 rounded-md font-medium transition ${
+                      integratedTab === 'projections'
+                        ? 'bg-white text-gray-900 shadow-xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    Projections ({projections.length})
+                  </button>
+                </div>
+              ) : (
+                <div className="flex bg-gray-100 p-1 rounded-lg border border-gray-200 text-xs">
+                  <button
+                    type="button"
+                    data-testid="view-by-requirement-btn"
+                    onClick={() => setFindingsView('byRequirement')}
+                    className={`px-3 py-1 rounded-md font-medium transition ${
+                      findingsView === 'byRequirement'
+                        ? 'bg-white text-gray-900 shadow-xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    Requirements ({data?.requirementRevisions.length ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="view-all-findings-btn"
+                    onClick={() => setFindingsView('all')}
+                    className={`px-3 py-1 rounded-md font-medium transition ${
+                      findingsView === 'all'
+                        ? 'bg-white text-gray-900 shadow-xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    All Findings ({data?.findings.length ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="view-projections-btn"
+                    onClick={() => setFindingsView('projections')}
+                    className={`px-3 py-1 rounded-md font-medium transition ${
+                      findingsView === 'projections'
+                        ? 'bg-white text-gray-900 shadow-xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    Projections ({projections.length})
+                  </button>
+                </div>
               )}
+
+              <Link
+                href={`/handoff${handoffQuery ? `?${handoffQuery}` : ''}`}
+                data-testid="engineering-handoff-nav-link"
+                className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-medium transition shadow-xs flex items-center gap-1"
+                title="View story dependency graph and engineering handoff bundle"
+              >
+                <span>Engineering Handoff</span>
+                <span>→</span>
+              </Link>
+
+              <button
+                type="button"
+                data-testid="refresh-btn"
+                onClick={refresh}
+                className="p-1.5 text-gray-500 hover:text-gray-700 bg-white border border-gray-200 rounded-lg hover:bg-gray-50"
+                title="Refresh State"
+              >
+                ↻
+              </button>
+
+              <ActorIdentity actorId={actorId} />
             </div>
-            <button
-              type="button"
-              data-testid="header-freeze-baseline-btn"
-              onClick={() => handleSelectIntegratedTab('readiness')}
-              className="px-3 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-semibold"
-            >
-              {readiness?.recommendedBaselineAction === 'freeze-successor'
-                ? 'Freeze Successor Baseline'
-                : 'Freeze Baseline'}
-            </button>
           </div>
         </div>
-      )}
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
-        {/* Stale Source Evidence Banner (non-destructive) */}
-        {data?.sourceStaleness?.isStale && (
+        {/* Integrated Discovery Readiness Summary Bar */}
+        {isIntegratedMode && (
           <div
-            data-testid="review-stale-sources-banner"
-            className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 shadow-xs"
+            data-testid="integrated-readiness-bar"
+            className="bg-slate-900 text-white border-b border-slate-800"
           >
-            <div className="font-semibold text-amber-900">
-              Stale Source Evidence Detected ({data.sourceStaleness.staleReferenceCount} reference
-              {data.sourceStaleness.staleReferenceCount === 1 ? '' : 's'})
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-slate-400">Session:</span>
+                <span className="font-mono text-slate-200">{activeSessionId ?? 'None'}</span>
+                {readiness && (
+                  <>
+                    <span
+                      data-testid="header-readiness-pill"
+                      className={`px-2 py-0.5 rounded-full font-bold text-[11px] ${
+                        readiness.status === 'ready'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          : readiness.status === 'ready-with-advisories'
+                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                            : 'bg-red-500/20 text-red-300 border border-red-500/40'
+                      }`}
+                    >
+                      {readiness.status === 'ready'
+                        ? 'Ready'
+                        : readiness.status === 'ready-with-advisories'
+                          ? 'Ready with Advisories'
+                          : `Blocked (${readiness.blockers.length})`}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-medium">
+                      {readiness.designSummary.designMode === 'design-first'
+                        ? 'Design-First'
+                        : 'No-Design Path'}
+                    </span>
+                    <code className="font-mono text-[11px] text-slate-400">
+                      digest:{readiness.readinessInputDigest.slice(0, 12)}
+                    </code>
+                  </>
+                )}
+              </div>
+              <button
+                type="button"
+                data-testid="header-freeze-baseline-btn"
+                onClick={() => handleSelectIntegratedTab('readiness')}
+                className="px-3 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-semibold"
+              >
+                {readiness?.recommendedBaselineAction === 'freeze-successor'
+                  ? 'Freeze Successor Baseline'
+                  : 'Freeze Baseline'}
+              </button>
             </div>
-            <p className="mt-1 text-amber-800">
-              One or more candidate requirements or findings reference superseded or archived source
-              revisions. Approved baselines remain intact and unchanged.
-            </p>
-            <ul className="mt-2 space-y-1 font-mono text-[11px]">
-              {data.sourceStaleness.staleInputs.map((stale) => (
-                <li key={`${stale.sourceId}-${stale.referencedRevisionId}`}>
-                  <span className="font-semibold">{stale.sourceTitle ?? stale.sourceId}</span> (
-                  {stale.cause}): referenced{' '}
-                  <span className="underline">{stale.referencedRevisionId}</span>
-                  {stale.activeRevisionId ? ` -> active ${stale.activeRevisionId}` : ''}
-                </li>
-              ))}
-            </ul>
           </div>
         )}
 
-        {/* Error Banners */}
-        {error && <ErrorBanner error={error} onReload={refresh} />}
+        {/* Main Content Area */}
+        <div className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
+          {/* Stale Source Evidence Banner (non-destructive) */}
+          {data?.sourceStaleness?.isStale && (
+            <div
+              data-testid="review-stale-sources-banner"
+              className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 shadow-xs"
+            >
+              <div className="font-semibold text-amber-900">
+                Stale Source Evidence Detected ({data.sourceStaleness.staleReferenceCount} reference
+                {data.sourceStaleness.staleReferenceCount === 1 ? '' : 's'})
+              </div>
+              <p className="mt-1 text-amber-800">
+                One or more candidate requirements or findings reference superseded or archived
+                source revisions. Approved baselines remain intact and unchanged.
+              </p>
+              <ul className="mt-2 space-y-1 font-mono text-[11px]">
+                {data.sourceStaleness.staleInputs.map((stale) => (
+                  <li key={`${stale.sourceId}-${stale.referencedRevisionId}`}>
+                    <span className="font-semibold">{stale.sourceTitle ?? stale.sourceId}</span> (
+                    {stale.cause}): referenced{' '}
+                    <span className="underline">{stale.referencedRevisionId}</span>
+                    {stale.activeRevisionId ? ` -> active ${stale.activeRevisionId}` : ''}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
-        {mutationError && (
-          <ErrorBanner
-            error={mutationError}
-            onDismiss={clearMutationError}
-            onReload={async () => {
-              clearMutationError();
-              await refresh();
-            }}
-          />
-        )}
+          {/* Error Banners */}
+          {error && <ErrorBanner error={error} onReload={refresh} />}
 
-        {isIntegratedMode && integratedTab === 'discovery' ? (
-          <DiscoveryContextPanel
-            sessions={sessions}
-            activeSession={sessionDetail?.session ?? null}
-            latestJob={sessionDetail?.latestJob ?? null}
-            jobAttempts={sessionDetail?.attempts ?? []}
-            readiness={readiness}
-            busy={discoveryBusy}
-            error={discoveryError}
-            onSelectSession={(sid) => {
-              setActiveSessionId(sid);
-              void loadDiscoveryState(sid);
-            }}
-            onStartDiscovery={handleStartDiscovery}
-            onReopenScope={handleReopenScope}
-            onCancelJob={handleCancelJob}
-            onResumeJob={handleResumeJob}
-            onRefresh={() => {
-              void loadDiscoveryState(activeSessionId);
-              void refresh();
-            }}
-          />
-        ) : isIntegratedMode && integratedTab === 'decisions' ? (
-          activeSessionId && productId ? (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between bg-white border border-gray-200 rounded-xl p-4">
-                <div>
-                  <h2 className="text-sm font-bold text-gray-900">
-                    Founder Decision Queue &amp; Iterative Reconciliation
-                  </h2>
-                  <p className="text-xs text-gray-500">
-                    Resolve material decisions, then reconcile them into canonical requirement
-                    revisions.
-                  </p>
+          {mutationError && (
+            <ErrorBanner
+              error={mutationError}
+              onDismiss={clearMutationError}
+              onReload={async () => {
+                clearMutationError();
+                await refresh();
+              }}
+            />
+          )}
+
+          {isIntegratedMode && integratedTab === 'discovery' ? (
+            <DiscoveryContextPanel
+              sessions={sessions}
+              activeSession={sessionDetail?.session ?? null}
+              latestJob={sessionDetail?.latestJob ?? null}
+              jobAttempts={sessionDetail?.attempts ?? []}
+              readiness={readiness}
+              busy={discoveryBusy}
+              error={discoveryError}
+              onSelectSession={(sid) => {
+                setActiveSessionId(sid);
+                void loadDiscoveryState(sid);
+              }}
+              onStartDiscovery={handleStartDiscovery}
+              onReopenScope={handleReopenScope}
+              onCancelJob={handleCancelJob}
+              onResumeJob={handleResumeJob}
+              onRefresh={() => {
+                void loadDiscoveryState(activeSessionId);
+                void refresh();
+              }}
+            />
+          ) : isIntegratedMode && integratedTab === 'decisions' ? (
+            activeSessionId && productId ? (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between bg-white border border-gray-200 rounded-xl p-4">
+                  <div>
+                    <h2 className="text-sm font-bold text-gray-900">
+                      Founder Decision Queue &amp; Iterative Reconciliation
+                    </h2>
+                    <p className="text-xs text-gray-500">
+                      Resolve material decisions, then reconcile them into canonical requirement
+                      revisions.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="reconcile-discovery-decisions-btn"
+                    disabled={reconcilingDecisions}
+                    onClick={handleReconcileDecisions}
+                    className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {reconcilingDecisions ? 'Reconciling...' : 'Reconcile Decisions'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  data-testid="reconcile-discovery-decisions-btn"
-                  disabled={reconcilingDecisions}
-                  onClick={handleReconcileDecisions}
-                  className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50"
-                >
-                  {reconcilingDecisions ? 'Reconciling...' : 'Reconcile Decisions'}
-                </button>
-              </div>
-              <FounderDecisionQueue
-                productId={productId}
-                initiativeId={initiativeId}
-                sessionId={activeSessionId}
-                proposals={proposals}
-                historicalProposals={historicalProposals}
-                remediationPaths={remediationPaths}
-                decisionReadiness={decisionReadiness}
-                founderDecisions={founderDecisions}
-                generatingProposals={generatingProposals}
-                onGenerateProposals={handleGenerateProposals}
-                onRefreshQueue={async () => {
-                  await loadDiscoveryState(activeSessionId);
-                  await refresh();
-                }}
-              />
-            </div>
-          ) : (
-            <div className="p-8 text-center text-gray-500 bg-white border border-gray-200 rounded-xl">
-              Start or select a discovery session first.
-            </div>
-          )
-        ) : isIntegratedMode && integratedTab === 'readiness' ? (
-          <DiscoveryReadinessPanel
-            readiness={readiness}
-            loading={readinessLoading}
-            error={readinessError}
-            availableBaselines={availableBaselines}
-            canFreeze={Boolean(auth.actor && auth.actor.actorType === 'human')}
-            isFreezing={isFreezingBaseline}
-            freezeError={freezeError}
-            onRefresh={() => {
-              void loadDiscoveryState(activeSessionId);
-            }}
-            onNavigateToTab={handleSelectIntegratedTab}
-            onSelectBaseline={(bId) => {
-              selectBaseline(bId);
-              handleSelectIntegratedTab('byRequirement');
-            }}
-            onFreezeBaseline={handleFreezeDiscoveryBaseline}
-          />
-        ) : status === 'loading' && !data ? (
-          <div data-testid="review-loading" className="p-12 text-center text-gray-500 font-medium">
-            Loading requirements review state...
-          </div>
-        ) : findingsView === 'projections' ? (
-          <ProjectionsPanel
-            baselineId={activeBaselineId}
-            projections={projections}
-            selectedProjectionId={selectedProjectionId}
-            actorId={actorId}
-            onSelectProjection={selectProjection}
-            onGenerateProjection={handleGenerateProjection}
-            onRefreshWorkspace={refresh}
-            onNavigateToRequirement={handleNavigateToRequirement}
-            onNavigateToFinding={handleNavigateToFinding}
-          />
-        ) : findingsView === 'all' ? (
-          <AllFindingsPanel
-            allFindings={data?.findings ?? []}
-            lineageIndex={revisionRequirementIndex}
-            actorId={actorId}
-            onDisposition={handleFindingDisposition}
-            onReopen={handleFindingReopen}
-            onNavigateToProjection={handleNavigateToProjection}
-            onNavigateToRequirement={handleNavigateToRequirement}
-          />
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left Pane: Requirement List */}
-            <div className="lg:col-span-4 sticky top-20">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                  Requirements List
-                </span>
-                <span data-testid="requirements-count" className="text-xs text-gray-400 font-mono">
-                  {data?.requirementRevisions.length ?? 0} total
-                </span>
-              </div>
-              <RequirementList
-                revisions={data?.requirementRevisions ?? []}
-                selectedRequirementId={selectedRequirementId}
-                onSelect={selectRequirement}
-                onAcceptGroup={isIntegratedMode ? handleAcceptGroup : undefined}
-              />
-            </div>
-
-            {/* Right Pane: Requirement Detail */}
-            <div className="lg:col-span-8">
-              {selectedRequirement ? (
-                <RequirementDetail
-                  revision={selectedRequirement}
-                  baselineId={activeBaselineId}
-                  evidenceByKey={evidenceByKey}
-                  findings={findingsForSelectedRequirement}
-                  historyRecords={historyForSelectedReq}
-                  actorId={actorId}
-                  onAccept={handleAccept}
-                  onReject={handleReject}
-                  onResolve={handleResolve}
-                  onRevise={handleRevise}
-                  onFindingDisposition={handleFindingDisposition}
-                  onFindingReopen={handleFindingReopen}
-                  onNavigateToProjection={handleNavigateToProjection}
-                  onNavigateToRequirement={handleNavigateToRequirement}
+                <FounderDecisionQueue
+                  productId={productId}
+                  initiativeId={initiativeId}
+                  sessionId={activeSessionId}
+                  proposals={proposals}
+                  historicalProposals={historicalProposals}
+                  remediationPaths={remediationPaths}
+                  decisionReadiness={decisionReadiness}
+                  founderDecisions={founderDecisions}
+                  generatingProposals={generatingProposals}
+                  onGenerateProposals={handleGenerateProposals}
+                  onRefreshQueue={async () => {
+                    await loadDiscoveryState(activeSessionId);
+                    await refresh();
+                  }}
                 />
-              ) : (
-                <div
-                  data-testid="no-requirement-selected"
-                  className="bg-white border border-gray-200 rounded-xl p-12 text-center text-gray-500"
-                >
-                  Select a requirement from the list to inspect details and perform reconciliation.
-                </div>
-              )}
+              </div>
+            ) : (
+              <div className="p-8 text-center text-gray-500 bg-white border border-gray-200 rounded-xl">
+                Start or select a discovery session first.
+              </div>
+            )
+          ) : isIntegratedMode && integratedTab === 'readiness' ? (
+            <DiscoveryReadinessPanel
+              readiness={readiness}
+              loading={readinessLoading}
+              error={readinessError}
+              availableBaselines={availableBaselines}
+              canFreeze={Boolean(auth.actor && auth.actor.actorType === 'human')}
+              isFreezing={isFreezingBaseline}
+              freezeError={freezeError}
+              onRefresh={() => {
+                void loadDiscoveryState(activeSessionId);
+              }}
+              onNavigateToTab={handleSelectIntegratedTab}
+              onSelectBaseline={(bId) => {
+                selectBaseline(bId);
+                handleSelectIntegratedTab('byRequirement');
+              }}
+              onFreezeBaseline={handleFreezeDiscoveryBaseline}
+            />
+          ) : status === 'loading' && !data ? (
+            <div
+              data-testid="review-loading"
+              className="p-12 text-center text-gray-500 font-medium"
+            >
+              Loading requirements review state...
             </div>
-          </div>
-        )}
+          ) : findingsView === 'projections' ? (
+            <ProjectionsPanel
+              baselineId={activeBaselineId}
+              projections={projections}
+              selectedProjectionId={selectedProjectionId}
+              actorId={actorId}
+              onSelectProjection={selectProjection}
+              onGenerateProjection={handleGenerateProjection}
+              onRefreshWorkspace={refresh}
+              onNavigateToRequirement={handleNavigateToRequirement}
+              onNavigateToFinding={handleNavigateToFinding}
+            />
+          ) : findingsView === 'all' ? (
+            <AllFindingsPanel
+              allFindings={data?.findings ?? []}
+              lineageIndex={revisionRequirementIndex}
+              actorId={actorId}
+              onDisposition={handleFindingDisposition}
+              onReopen={handleFindingReopen}
+              onNavigateToProjection={handleNavigateToProjection}
+              onNavigateToRequirement={handleNavigateToRequirement}
+            />
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Left Pane: Requirement List */}
+              <div className="lg:col-span-4 sticky top-20">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                    Requirements List
+                  </span>
+                  <span
+                    data-testid="requirements-count"
+                    className="text-xs text-gray-400 font-mono"
+                  >
+                    {data?.requirementRevisions.length ?? 0} total
+                  </span>
+                </div>
+                <RequirementList
+                  revisions={data?.requirementRevisions ?? []}
+                  selectedRequirementId={selectedRequirementId}
+                  onSelect={selectRequirement}
+                  onAcceptGroup={isIntegratedMode ? handleAcceptGroup : undefined}
+                />
+              </div>
 
-        {/* Create Successor Baseline Modal */}
-        {isCreatingBaseline && (
-          <CreateBaselineModal
-            currentBaselineId={activeBaselineId}
-            requirementRevisions={data?.requirementRevisions ?? []}
-            findings={data?.findings ?? []}
-            actorId={actorId}
-            onSubmit={handleCreateBaseline}
-            onCancel={closeCreateBaselineModal}
-          />
-        )}
-      </main>
-    </div>
+              {/* Right Pane: Requirement Detail */}
+              <div className="lg:col-span-8">
+                {selectedRequirement ? (
+                  <RequirementDetail
+                    revision={selectedRequirement}
+                    baselineId={activeBaselineId}
+                    evidenceByKey={evidenceByKey}
+                    findings={findingsForSelectedRequirement}
+                    historyRecords={historyForSelectedReq}
+                    actorId={actorId}
+                    onAccept={handleAccept}
+                    onReject={handleReject}
+                    onResolve={handleResolve}
+                    onRevise={handleRevise}
+                    onFindingDisposition={handleFindingDisposition}
+                    onFindingReopen={handleFindingReopen}
+                    onNavigateToProjection={handleNavigateToProjection}
+                    onNavigateToRequirement={handleNavigateToRequirement}
+                  />
+                ) : (
+                  <div
+                    data-testid="no-requirement-selected"
+                    className="bg-white border border-gray-200 rounded-xl p-12 text-center text-gray-500"
+                  >
+                    Select a requirement from the list to inspect details and perform
+                    reconciliation.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Create Successor Baseline Modal */}
+          {isCreatingBaseline && (
+            <CreateBaselineModal
+              currentBaselineId={activeBaselineId}
+              requirementRevisions={data?.requirementRevisions ?? []}
+              findings={data?.findings ?? []}
+              actorId={actorId}
+              onSubmit={handleCreateBaseline}
+              onCancel={closeCreateBaselineModal}
+            />
+          )}
+        </div>
+      </div>
+    </FounderWorkflowShell>
   );
 }

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import type {
   InitiativeDto,
   ProductDto,
@@ -18,7 +19,8 @@ import { getProductDetail } from '../../products/api/productsApi';
 import { listRepositories } from '../../products/api/repositoriesApi';
 import { refreshRepositorySnapshot } from '../../products/api/repositorySnapshotsApi';
 import { RepositorySnapshotPanel } from '../../products/components/RepositorySnapshotPanel';
-import { ScopeHeaderBar } from '../../products/components/ScopeHeaderBar';
+import { FounderWorkflowShell } from '../../workflow/components/FounderWorkflowShell';
+import { buildScopedWorkflowUrl } from '../../workflow/routes';
 import { ApiError } from '../../review/api/client';
 import {
   appendSourceRevision,
@@ -37,6 +39,17 @@ import { DesignPackagesPanel } from './DesignPackagesPanel';
 export interface KnowledgeWorkspaceProps {
   readonly productId?: string;
   readonly initiativeId?: string;
+  readonly candidateId?: string;
+  readonly initialSection?: string;
+}
+
+type KnowledgeSection = 'sources' | 'design' | 'repositories' | 'context';
+
+function parseKnowledgeSection(raw?: string): KnowledgeSection {
+  if (raw === 'design' || raw === 'repositories' || raw === 'context') {
+    return raw;
+  }
+  return 'sources';
 }
 
 const CATEGORY_OPTIONS: readonly { readonly value: SourceCategoryDto; readonly label: string }[] = [
@@ -89,10 +102,33 @@ function validateClientFile(
   };
 }
 
-export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspaceProps) {
-  const [workspaceSection, setWorkspaceSection] = useState<
-    'sources' | 'design' | 'repositories' | 'context'
-  >('sources');
+export function KnowledgeWorkspace({
+  productId,
+  initiativeId,
+  candidateId,
+  initialSection
+}: KnowledgeWorkspaceProps) {
+  const router = useRouter();
+  const [workspaceSection, setWorkspaceSection] = useState<KnowledgeSection>(
+    parseKnowledgeSection(initialSection)
+  );
+
+  const selectSection = useCallback(
+    (next: KnowledgeSection) => {
+      setWorkspaceSection(next);
+      if (productId) {
+        router.replace(
+          buildScopedWorkflowUrl('/knowledge', {
+            productId,
+            initiativeId,
+            candidateId,
+            section: next
+          })
+        );
+      }
+    },
+    [candidateId, initiativeId, productId, router]
+  );
   const [product, setProduct] = useState<ProductDto | undefined>(undefined);
   const [initiatives, setInitiatives] = useState<readonly InitiativeDto[]>([]);
   const [repositories, setRepositories] = useState<readonly RegisteredRepositoryDto[]>([]);
@@ -426,9 +462,8 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
 
   if (!productId) {
     return (
-      <div className="min-h-screen bg-slate-50">
-        <ScopeHeaderBar currentView="knowledge" />
-        <main className="max-w-3xl mx-auto p-6">
+      <FounderWorkflowShell currentView="knowledge">
+        <div className="max-w-3xl mx-auto p-6">
           <div className="bg-white border border-gray-200 rounded-xl p-6 text-center space-y-3">
             <h1 className="text-lg font-bold text-gray-900">Select a Product Workspace</h1>
             <p className="text-sm text-gray-600">
@@ -442,16 +477,19 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
               Go to Products
             </Link>
           </div>
-        </main>
-      </div>
+        </div>
+      </FounderWorkflowShell>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-gray-900">
-      <ScopeHeaderBar productId={productId} initiativeId={initiativeId} currentView="knowledge" />
-
-      <main className="max-w-7xl mx-auto p-6 space-y-6">
+    <FounderWorkflowShell
+      currentView="knowledge"
+      productId={productId}
+      initiativeId={initiativeId}
+      candidateId={candidateId}
+    >
+      <div className="max-w-7xl mx-auto p-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-gray-900" data-testid="knowledge-page-title">
@@ -514,6 +552,20 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
             )}
           </div>
           <div className="flex items-center gap-3">
+            {candidateId && initiativeId && (
+              <Link
+                href={buildScopedWorkflowUrl('/epic', {
+                  productId,
+                  initiativeId,
+                  candidateId,
+                  stage: 'design'
+                })}
+                data-testid="knowledge-return-to-epic"
+                className="px-2.5 py-1 rounded bg-indigo-600 text-white font-semibold hover:bg-indigo-700"
+              >
+                ← Return to Epic Compilation
+              </Link>
+            )}
             <Link
               href={
                 initiativeId
@@ -546,10 +598,29 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-2 border-b border-gray-200 pb-2">
+        <div
+          className="flex flex-wrap gap-2 border-b border-gray-200 pb-2"
+          role="tablist"
+          aria-label="Knowledge workspace sections"
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]'));
+            const idx = tabs.indexOf(e.target as HTMLElement);
+            if (idx === -1 || tabs.length === 0) return;
+            e.preventDefault();
+            const nextIdx =
+              e.key === 'ArrowRight'
+                ? (idx + 1) % tabs.length
+                : (idx - 1 + tabs.length) % tabs.length;
+            tabs[nextIdx].focus();
+            tabs[nextIdx].click();
+          }}
+        >
           <button
             type="button"
-            onClick={() => setWorkspaceSection('sources')}
+            role="tab"
+            aria-selected={workspaceSection === 'sources'}
+            onClick={() => selectSection('sources')}
             data-testid="workspace-tab-sources"
             className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
               workspaceSection === 'sources'
@@ -561,7 +632,9 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
           </button>
           <button
             type="button"
-            onClick={() => setWorkspaceSection('design')}
+            role="tab"
+            aria-selected={workspaceSection === 'design'}
+            onClick={() => selectSection('design')}
             data-testid="workspace-tab-design"
             className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
               workspaceSection === 'design'
@@ -573,7 +646,9 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
           </button>
           <button
             type="button"
-            onClick={() => setWorkspaceSection('repositories')}
+            role="tab"
+            aria-selected={workspaceSection === 'repositories'}
+            onClick={() => selectSection('repositories')}
             data-testid="workspace-tab-repositories"
             className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
               workspaceSection === 'repositories'
@@ -585,7 +660,9 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
           </button>
           <button
             type="button"
-            onClick={() => setWorkspaceSection('context')}
+            role="tab"
+            aria-selected={workspaceSection === 'context'}
+            onClick={() => selectSection('context')}
             data-testid="workspace-tab-context"
             className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
               workspaceSection === 'context'
@@ -1471,7 +1548,7 @@ export function KnowledgeWorkspace({ productId, initiativeId }: KnowledgeWorkspa
             </div>
           </>
         )}
-      </main>
-    </div>
+      </div>
+    </FounderWorkflowShell>
   );
 }
