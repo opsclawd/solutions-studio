@@ -100,6 +100,13 @@ import {
   EpicIndependentReviewValidationError,
   EpicRemediationAuthorityViolationError,
   EpicRemediationBoundExceededError,
+  EpicAcceptanceContractNotFoundError,
+  EpicAcceptanceContractValidationError,
+  EpicCandidateApprovalBlockedError,
+  EpicCandidateApprovalConflictError,
+  EpicCandidateApprovalStaleError,
+  EpicCandidateApprovalNotFoundError,
+  EpicPlanningSpecBlockedError,
   VisualInspectionConsentRequiredError,
   VisualInspectionUnsupportedProviderError,
   VisualInspectionBoundsExceededError,
@@ -2504,6 +2511,72 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
         code: 'EPIC_REMEDIATION_BOUND_EXCEEDED',
         message: error.message,
         details: { maxAttempts: error.maxAttempts, attemptedCount: error.attemptedCount }
+      }
+    };
+  }
+  if (error instanceof EpicAcceptanceContractNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_ACCEPTANCE_CONTRACT_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicAcceptanceContractValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_ACCEPTANCE_CONTRACT_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicCandidateApprovalBlockedError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'EPIC_CANDIDATE_APPROVAL_BLOCKED',
+        message: error.message,
+        details: { candidateId: error.candidateId, reasons: error.reasons }
+      }
+    };
+  }
+  if (error instanceof EpicCandidateApprovalConflictError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_CANDIDATE_APPROVAL_CONFLICT',
+        message: error.message,
+        details: { candidateId: error.candidateId }
+      }
+    };
+  }
+  if (error instanceof EpicCandidateApprovalStaleError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_CANDIDATE_APPROVAL_STALE',
+        message: error.message,
+        details: { candidateId: error.candidateId, reasons: error.reasons }
+      }
+    };
+  }
+  if (error instanceof EpicCandidateApprovalNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_CANDIDATE_APPROVAL_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicPlanningSpecBlockedError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'EPIC_PLANNING_SPEC_BLOCKED',
+        message: error.message,
+        details: { candidateId: error.candidateId, reasons: error.reasons }
       }
     };
   }

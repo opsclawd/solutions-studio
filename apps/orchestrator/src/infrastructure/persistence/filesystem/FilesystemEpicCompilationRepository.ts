@@ -22,6 +22,8 @@ import {
   EpicStorySetNotFoundError,
   EpicStorySetValidationError,
   EpicIndependentReviewNotFoundError,
+  EpicCandidateApprovalConflictError,
+  EpicCandidateApprovalNotFoundError,
   IdempotencyConflictError,
   isActiveEpicCompilationLifecycleStatus,
   StaleJobAttemptError,
@@ -49,6 +51,9 @@ import {
   type EpicStorySetRevisionId,
   type EpicIndependentReview,
   type EpicIndependentReviewId,
+  type EpicAcceptanceContractRevision,
+  type EpicAcceptanceContractRevisionId,
+  type EpicCandidateApprovalRecord,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -108,6 +113,8 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
   private readonly sharedSolutionDesignsDir: string;
   private readonly seedEvidenceDir: string;
   private readonly independentReviewsDir: string;
+  private readonly acceptanceContractsDir: string;
+  private readonly candidateApprovalsDir: string;
   private mutex: Promise<void> = Promise.resolve();
 
   constructor(
@@ -128,6 +135,8 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       'shared-solution-designs'
     );
     this.independentReviewsDir = path.join(baseDir, 'epic-compilation', 'independent-reviews');
+    this.acceptanceContractsDir = path.join(baseDir, 'epic-compilation', 'acceptance-contracts');
+    this.candidateApprovalsDir = path.join(baseDir, 'epic-compilation', 'candidate-approvals');
     this.seedEvidenceDir = path.join(baseDir, 'epic-compilation', 'seed-evidence');
     this.designBriefsDir = path.join(baseDir, 'epic-compilation', 'design-briefs');
     this.visualInspectionsDir = path.join(baseDir, 'epic-compilation', 'visual-inspections');
@@ -1547,5 +1556,203 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
     return existing
       .filter((r) => r.productId === productId && r.candidateId === candidateId)
       .sort((a, b) => b.reviewNumber - a.reviewNumber);
+  }
+
+  private acceptanceContractFilePath(candidateId: EpicCompilationCandidateId): string {
+    return path.join(this.acceptanceContractsDir, `${encodeURIComponent(candidateId)}.json`);
+  }
+
+  private candidateApprovalFilePath(candidateId: EpicCompilationCandidateId): string {
+    return path.join(this.candidateApprovalsDir, `${encodeURIComponent(candidateId)}.json`);
+  }
+
+  async createAcceptanceContractRevision(
+    revision: EpicAcceptanceContractRevision
+  ): Promise<EpicAcceptanceContractRevision> {
+    return this.withMutex(async () => {
+      const filePath = this.acceptanceContractFilePath(revision.candidateId);
+      const existing = (await readJson<EpicAcceptanceContractRevision[]>(filePath)) ?? [];
+      if (
+        existing.some(
+          (r) =>
+            r.id === revision.id ||
+            r.revisionNumber === revision.revisionNumber ||
+            (revision.idempotencyKey && r.idempotencyKey === revision.idempotencyKey)
+        )
+      ) {
+        throw new IdempotencyConflictError(revision.idempotencyKey ?? revision.id, revision.id);
+      }
+      await writeJsonAtomic(filePath, [...existing, revision]);
+      return revision;
+    });
+  }
+
+  async getAcceptanceContractRevision(
+    revisionId: EpicAcceptanceContractRevisionId,
+    productId: ProductId
+  ): Promise<EpicAcceptanceContractRevision | undefined> {
+    const all = await this.readAllFromDir<EpicAcceptanceContractRevision>(
+      this.acceptanceContractsDir
+    );
+    return all.find((r) => r.id === revisionId && r.productId === productId);
+  }
+
+  async getLatestAcceptanceContractRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicAcceptanceContractRevision | undefined> {
+    const list = await this.listAcceptanceContractRevisions(candidateId, productId);
+    return list[0];
+  }
+
+  async listAcceptanceContractRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicAcceptanceContractRevision[]> {
+    const existing =
+      (await readJson<EpicAcceptanceContractRevision[]>(
+        this.acceptanceContractFilePath(candidateId)
+      )) ?? [];
+    return existing
+      .filter((r) => r.productId === productId && r.candidateId === candidateId)
+      .sort((a, b) => b.revisionNumber - a.revisionNumber);
+  }
+
+  async findAcceptanceContractByIdempotencyKey(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    idempotencyKey: string
+  ): Promise<EpicAcceptanceContractRevision | undefined> {
+    const list = await this.listAcceptanceContractRevisions(candidateId, productId);
+    return list.find((r) => r.idempotencyKey === idempotencyKey);
+  }
+
+  async approveCandidateAtomic(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly expectedCandidateVersion: number;
+    readonly expectedCandidateDigest: string;
+    readonly approvalRecord: EpicCandidateApprovalRecord;
+    readonly updatedReadiness: EpicCompilationReadinessReport;
+    readonly now: Instant;
+  }): Promise<{
+    readonly approval: EpicCandidateApprovalRecord;
+    readonly candidate: EpicCompilationCandidate;
+  }> {
+    return this.withMutex(async () => {
+      const candidatePath = path.join(
+        this.candidatesDir,
+        `${encodeURIComponent(input.candidateId)}.json`
+      );
+      const candidate = await readJson<EpicCompilationCandidate>(candidatePath);
+      if (!candidate || candidate.productId !== input.productId) {
+        throw new EpicCompilationCandidateNotFoundError(input.candidateId, input.productId);
+      }
+      if (candidate.version !== input.expectedCandidateVersion) {
+        throw new EpicCandidateApprovalConflictError(
+          input.candidateId,
+          `Expected candidate version ${input.expectedCandidateVersion}, found ${candidate.version}`
+        );
+      }
+
+      const approvalPath = this.candidateApprovalFilePath(input.candidateId);
+      const existingApprovals = (await readJson<EpicCandidateApprovalRecord[]>(approvalPath)) ?? [];
+      const nextApprovals = existingApprovals.map((a) =>
+        a.status === 'ACTIVE' ? Object.freeze({ ...a, status: 'SUPERSEDED' as const }) : a
+      );
+      nextApprovals.push(input.approvalRecord);
+      await writeJsonAtomic(approvalPath, nextApprovals);
+
+      const restCandidate = { ...candidate };
+      Reflect.deleteProperty(restCandidate, 'approvalStaleReason');
+      const updatedCandidate: EpicCompilationCandidate = Object.freeze({
+        ...restCandidate,
+        readiness: input.updatedReadiness,
+        approvalStatus: 'approved',
+        approvalRef: input.approvalRecord.id,
+        candidateDigest: input.expectedCandidateDigest,
+        updatedAt: input.now,
+        version: candidate.version + 1
+      });
+      await writeJsonAtomic(candidatePath, updatedCandidate);
+
+      return {
+        approval: input.approvalRecord,
+        candidate: updatedCandidate
+      };
+    });
+  }
+
+  async revokeCandidateApprovalAtomic(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly revokedApproval: EpicCandidateApprovalRecord;
+    readonly staleReason: string;
+    readonly now: Instant;
+  }): Promise<{
+    readonly approval: EpicCandidateApprovalRecord;
+    readonly candidate: EpicCompilationCandidate;
+  }> {
+    return this.withMutex(async () => {
+      const candidatePath = path.join(
+        this.candidatesDir,
+        `${encodeURIComponent(input.candidateId)}.json`
+      );
+      const candidate = await readJson<EpicCompilationCandidate>(candidatePath);
+      if (!candidate || candidate.productId !== input.productId) {
+        throw new EpicCompilationCandidateNotFoundError(input.candidateId, input.productId);
+      }
+
+      const approvalPath = this.candidateApprovalFilePath(input.candidateId);
+      const existingApprovals = (await readJson<EpicCandidateApprovalRecord[]>(approvalPath)) ?? [];
+      const idx = existingApprovals.findIndex(
+        (a) =>
+          a.id === input.revokedApproval.id &&
+          a.productId === input.productId &&
+          a.status === 'ACTIVE'
+      );
+      if (idx === -1) {
+        throw new EpicCandidateApprovalNotFoundError(input.revokedApproval.id, input.productId);
+      }
+      const nextApprovals = existingApprovals.map((a, i) =>
+        i === idx ? input.revokedApproval : a
+      );
+      await writeJsonAtomic(approvalPath, nextApprovals);
+
+      const updatedCandidate: EpicCompilationCandidate = Object.freeze({
+        ...candidate,
+        approvalStatus: 'stale',
+        approvalStaleReason: input.staleReason,
+        updatedAt: input.now,
+        version: candidate.version + 1
+      });
+      await writeJsonAtomic(candidatePath, updatedCandidate);
+
+      return {
+        approval: input.revokedApproval,
+        candidate: updatedCandidate
+      };
+    });
+  }
+
+  async getLatestCandidateApproval(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicCandidateApprovalRecord | undefined> {
+    const list = await this.listCandidateApprovals(candidateId, productId);
+    return list[0];
+  }
+
+  async listCandidateApprovals(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicCandidateApprovalRecord[]> {
+    const existing =
+      (await readJson<EpicCandidateApprovalRecord[]>(
+        this.candidateApprovalFilePath(candidateId)
+      )) ?? [];
+    return existing
+      .filter((a) => a.productId === productId && a.candidateId === candidateId)
+      .sort((a, b) => b.decidedAt.localeCompare(a.decidedAt));
   }
 }

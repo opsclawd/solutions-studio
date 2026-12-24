@@ -67,7 +67,16 @@ export const EPIC_COMPILATION_BLOCKER_CODES = [
   'INDEPENDENT_REVIEW_STALE',
   'INDEPENDENT_REVIEW_BLOCKERS_UNRESOLVED',
   'INDEPENDENT_REVIEW_REMEDIATION_EXHAUSTED',
-  'INDEPENDENT_REVIEW_ESCALATED_DECISIONS'
+  'INDEPENDENT_REVIEW_ESCALATED_DECISIONS',
+  'ACCEPTANCE_CONTRACT_MISSING',
+  'ACCEPTANCE_CONTRACT_STALE',
+  'ACCEPTANCE_CONTRACT_INVALID',
+  'FINAL_INTEGRATION_STORY_INVALID',
+  'FINAL_INTEGRATION_STORY_MISSING_TERMINAL_DEPS',
+  'UNCOVERED_VISUAL_REQUIREMENTS',
+  'CANDIDATE_DIGEST_MISMATCH',
+  'STORY_SET_GRAPH_INVALID',
+  'NON_READY_STORIES_PRESENT'
 ] as const;
 export type EpicCompilationBlockerCode = (typeof EPIC_COMPILATION_BLOCKER_CODES)[number];
 
@@ -81,6 +90,8 @@ export interface EpicCompilationReadinessReport {
   readonly status: EpicCompilationReadinessStatus;
   readonly isExecutionReady: boolean;
   readonly isPlanningOnly: boolean;
+  readonly isPlanningDownloadable: boolean;
+  readonly canApproveForExecution: boolean;
   readonly blockers: readonly EpicCompilationReadinessBlocker[];
   readonly evaluatedAt: Instant;
 }
@@ -190,6 +201,27 @@ export interface EvaluateEpicCompilationReadinessInput {
     readonly awaitingRerunEscalationsCount?: number;
     readonly isRemediationExhausted?: boolean;
     readonly readinessBlockerMessages?: readonly string[];
+  };
+  readonly requireWholeEpicArtifacts?: boolean;
+  readonly storyReadinessGraphState?: {
+    readonly isGraphValid: boolean;
+    readonly graphErrors?: readonly string[];
+    readonly nonReadyStoryIds?: readonly string[];
+    readonly uncoveredRequirementIds?: readonly string[];
+  };
+  readonly acceptanceContractState?: {
+    readonly exists: boolean;
+    readonly isValid: boolean;
+    readonly isStale: boolean;
+    readonly staleReasons?: readonly string[];
+    readonly validationErrors?: readonly string[];
+    readonly missingTerminalDeps?: boolean;
+    readonly finalIntegrationStoryInvalid?: boolean;
+    readonly uncoveredVisualRequirementsCount?: number;
+  };
+  readonly candidateDigestMismatch?: {
+    readonly expectedDigest: string;
+    readonly actualDigest: string;
   };
   readonly evaluatedAt: Instant;
 }
@@ -867,11 +899,131 @@ export function evaluateEpicCompilationReadiness(
     }
   }
 
+  // 16. Whole-epic story readiness & dependency graph validation
+  if (input.storyReadinessGraphState) {
+    const graphState = input.storyReadinessGraphState;
+    if (!graphState.isGraphValid) {
+      blockers.push(
+        Object.freeze({
+          code: 'STORY_SET_GRAPH_INVALID',
+          message:
+            graphState.graphErrors && graphState.graphErrors.length > 0
+              ? `Story dependency graph is invalid: ${graphState.graphErrors.join('; ')}`
+              : 'Story dependency graph is invalid or cyclic'
+        })
+      );
+    }
+    if (graphState.nonReadyStoryIds && graphState.nonReadyStoryIds.length > 0) {
+      blockers.push(
+        Object.freeze({
+          code: 'NON_READY_STORIES_PRESENT',
+          message: `Non-ready stories present in epic: ${graphState.nonReadyStoryIds.join(', ')}`
+        })
+      );
+    }
+    if (graphState.uncoveredRequirementIds && graphState.uncoveredRequirementIds.length > 0) {
+      blockers.push(
+        Object.freeze({
+          code: 'STORY_SET_UNCOVERED_REQUIREMENTS',
+          message: `Uncovered in-scope requirements: ${graphState.uncoveredRequirementIds.join(', ')}`
+        })
+      );
+    }
+  }
+
+  // 17. Epic acceptance contract & final integration story readiness
+  const acceptanceContractState =
+    input.acceptanceContractState ??
+    (input.requireWholeEpicArtifacts
+      ? { exists: false, isValid: false, isStale: false }
+      : undefined);
+
+  if (acceptanceContractState) {
+    if (!acceptanceContractState.exists) {
+      blockers.push(
+        Object.freeze({
+          code: 'ACCEPTANCE_CONTRACT_MISSING',
+          message: 'Epic acceptance contract and final integration story have not been compiled'
+        })
+      );
+    } else {
+      if (acceptanceContractState.isStale) {
+        blockers.push(
+          Object.freeze({
+            code: 'ACCEPTANCE_CONTRACT_STALE',
+            message:
+              acceptanceContractState.staleReasons &&
+              acceptanceContractState.staleReasons.length > 0
+                ? `Epic acceptance contract is stale: ${acceptanceContractState.staleReasons.join('; ')}`
+                : 'Epic acceptance contract is stale and requires recompilation'
+          })
+        );
+      }
+      if (acceptanceContractState.missingTerminalDeps) {
+        blockers.push(
+          Object.freeze({
+            code: 'FINAL_INTEGRATION_STORY_MISSING_TERMINAL_DEPS',
+            message:
+              'Final integration story is missing prerequisite dependencies on one or more terminal implementation stories'
+          })
+        );
+      }
+      if (acceptanceContractState.finalIntegrationStoryInvalid) {
+        blockers.push(
+          Object.freeze({
+            code: 'FINAL_INTEGRATION_STORY_INVALID',
+            message:
+              acceptanceContractState.validationErrors &&
+              acceptanceContractState.validationErrors.length > 0
+                ? `Final integration story is invalid: ${acceptanceContractState.validationErrors.join('; ')}`
+                : 'Final integration story failed deterministic validation'
+          })
+        );
+      }
+      if ((acceptanceContractState.uncoveredVisualRequirementsCount ?? 0) > 0) {
+        blockers.push(
+          Object.freeze({
+            code: 'UNCOVERED_VISUAL_REQUIREMENTS',
+            message: `${acceptanceContractState.uncoveredVisualRequirementsCount} approved visual requirement(s) are uncovered`
+          })
+        );
+      }
+      if (
+        !acceptanceContractState.isValid &&
+        !acceptanceContractState.missingTerminalDeps &&
+        !acceptanceContractState.finalIntegrationStoryInvalid &&
+        (acceptanceContractState.uncoveredVisualRequirementsCount ?? 0) === 0
+      ) {
+        blockers.push(
+          Object.freeze({
+            code: 'ACCEPTANCE_CONTRACT_INVALID',
+            message:
+              acceptanceContractState.validationErrors &&
+              acceptanceContractState.validationErrors.length > 0
+                ? `Epic acceptance contract is invalid: ${acceptanceContractState.validationErrors.join('; ')}`
+                : 'Epic acceptance contract failed deterministic validation'
+          })
+        );
+      }
+    }
+  }
+
+  // 18. Exact candidate digest verification
+  if (input.candidateDigestMismatch) {
+    blockers.push(
+      Object.freeze({
+        code: 'CANDIDATE_DIGEST_MISMATCH',
+        message: `Candidate digest mismatch: expected '${input.candidateDigestMismatch.expectedDigest}', computed '${input.candidateDigestMismatch.actualDigest}'`
+      })
+    );
+  }
+
   for (const b of blockers) {
-    if (
-      b.code !== 'UNSEEDED_GREENFIELD_TARGET' &&
-      b.code !== 'GREENFIELD_SEED_EVIDENCE_UNVERIFIED'
-    ) {
+    const isGreenfieldOnlyBlocker =
+      b.code === 'UNSEEDED_GREENFIELD_TARGET' ||
+      b.code === 'GREENFIELD_SEED_EVIDENCE_UNVERIFIED' ||
+      (isGreenfieldPlanningOnly && b.code === 'WAITING_FOR_BOOTSTRAP_EVIDENCE');
+    if (!isGreenfieldOnlyBlocker) {
       hasNonGreenfieldHardBlocker = true;
       break;
     }
@@ -888,6 +1040,8 @@ export function evaluateEpicCompilationReadiness(
     status,
     isExecutionReady: status === 'execution-ready',
     isPlanningOnly: status === 'planning-only',
+    isPlanningDownloadable: status === 'planning-only' || status === 'execution-ready',
+    canApproveForExecution: status === 'execution-ready',
     blockers: Object.freeze(blockers),
     evaluatedAt: input.evaluatedAt
   });

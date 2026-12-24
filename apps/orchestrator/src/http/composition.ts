@@ -155,6 +155,11 @@ import {
   RunIndependentEpicReviewUseCase,
   GetIndependentEpicReviewUseCase,
   ResolveIndependentReviewEscalationUseCase,
+  CompileEpicAcceptanceContractUseCase,
+  GetEpicAcceptanceContractUseCase,
+  ExportPlanningOnlyEpicSpecUseCase,
+  ApproveEpicCompilationCandidateUseCase,
+  RevokeEpicCandidateApprovalUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
   ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
@@ -516,6 +521,11 @@ export interface ComposedHttpServer {
   readonly runIndependentEpicReviewUseCase: RunIndependentEpicReviewUseCase;
   readonly getIndependentEpicReviewUseCase: GetIndependentEpicReviewUseCase;
   readonly resolveIndependentReviewEscalationUseCase: ResolveIndependentReviewEscalationUseCase;
+  readonly compileEpicAcceptanceContractUseCase: CompileEpicAcceptanceContractUseCase;
+  readonly getEpicAcceptanceContractUseCase: GetEpicAcceptanceContractUseCase;
+  readonly exportPlanningOnlyEpicSpecUseCase: ExportPlanningOnlyEpicSpecUseCase;
+  readonly approveEpicCompilationCandidateUseCase: ApproveEpicCompilationCandidateUseCase;
+  readonly revokeEpicCandidateApprovalUseCase: RevokeEpicCandidateApprovalUseCase;
   readonly architecturePolicyRepository: IArchitecturePolicyRepository;
   readonly listArchitecturePolicyProfilesUseCase: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase: ListArchitecturePoliciesUseCase;
@@ -884,7 +894,9 @@ export function composeOrchestratorHttpServer(
       evaluateStoryReadinessUseCase,
       buildStoryDependencyGraphUseCase,
       evaluateExportStalenessUseCase,
-      telemetryRegistry
+      telemetryRegistry,
+      epicCompilationRepository,
+      architecturePolicyRepository
     );
 
   const getBacklogExportMappingsUseCase =
@@ -1248,6 +1260,37 @@ export function composeOrchestratorHttpServer(
     authorizer,
     architecturePolicyRepository
   );
+  const compileEpicAcceptanceContractUseCase = new CompileEpicAcceptanceContractUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository,
+    generationGateway
+  );
+  const getEpicAcceptanceContractUseCase = new GetEpicAcceptanceContractUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const exportPlanningOnlyEpicSpecUseCase = new ExportPlanningOnlyEpicSpecUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const approveEpicCompilationCandidateUseCase = new ApproveEpicCompilationCandidateUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const revokeEpicCandidateApprovalUseCase = new RevokeEpicCandidateApprovalUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
   const epicCompilationPipeline = new EpicCompilationStagePipeline({
     epicCompilationRepo: epicCompilationRepository,
     requirementsRepo: repository,
@@ -1259,6 +1302,7 @@ export function composeOrchestratorHttpServer(
     compileEpicConditionalArtifactsUseCase,
     compileEpicStorySetUseCase,
     runIndependentEpicReviewUseCase,
+    compileEpicAcceptanceContractUseCase,
     generateEpicDesignBriefUseCase,
     reconcileEpicDesignUseCase,
     getAuthorityBundleUseCase,
@@ -1922,6 +1966,11 @@ export function composeOrchestratorHttpServer(
       runIndependentEpicReviewUseCase,
       getIndependentEpicReviewUseCase,
       resolveIndependentReviewEscalationUseCase,
+      compileEpicAcceptanceContractUseCase,
+      getEpicAcceptanceContractUseCase,
+      exportPlanningOnlyEpicSpecUseCase,
+      approveEpicCompilationCandidateUseCase,
+      revokeEpicCandidateApprovalUseCase,
       listArchitecturePolicyProfilesUseCase,
       listArchitecturePoliciesUseCase,
       getArchitecturePolicyUseCase,
@@ -2085,6 +2134,11 @@ export function composeOrchestratorHttpServer(
     runIndependentEpicReviewUseCase,
     getIndependentEpicReviewUseCase,
     resolveIndependentReviewEscalationUseCase,
+    compileEpicAcceptanceContractUseCase,
+    getEpicAcceptanceContractUseCase,
+    exportPlanningOnlyEpicSpecUseCase,
+    approveEpicCompilationCandidateUseCase,
+    revokeEpicCandidateApprovalUseCase,
     architecturePolicyRepository,
     listArchitecturePolicyProfilesUseCase,
     listArchitecturePoliciesUseCase,

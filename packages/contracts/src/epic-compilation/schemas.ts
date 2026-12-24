@@ -69,7 +69,12 @@ import {
   EPIC_REVIEW_FINDING_STATUSES,
   EPIC_REVIEW_ESCALATION_STATUSES,
   EPIC_REVIEW_ESCALATION_DISPOSITIONS,
-  MAX_EPIC_REMEDIATION_ATTEMPTS_HARD_CAP
+  MAX_EPIC_REMEDIATION_ATTEMPTS_HARD_CAP,
+  EPIC_ACCEPTANCE_CONTRACT_STATUSES,
+  EPIC_ACCEPTANCE_OUTCOME_CATEGORIES,
+  FINAL_INTEGRATION_GENERATION_MODES,
+  EPIC_CANDIDATE_APPROVAL_RECORD_STATUSES,
+  EPIC_CANDIDATE_APPROVAL_DISPOSITIONS
 } from '@solutions-studio/domain';
 import {
   BackgroundJobAttemptDtoSchema,
@@ -86,6 +91,7 @@ import {
 } from '../requirements/schemas.js';
 import { DesignVisualInspectionDisclosureDtoSchema } from '../product/designArtifactSchemas.js';
 import { DesignEvidenceCitationDtoSchema } from '../product/repositorySnapshotSchemas.js';
+import { ApprovalActorDtoSchema, ApprovalRevocationDtoSchema } from '../governance/schemas.js';
 
 const InstantDtoSchema = z.string().refine(isValidInstant, {
   message: 'Invalid RFC 3339/ISO-8601 instant string with timezone and calendar validity'
@@ -292,6 +298,8 @@ export const EpicCompilationReadinessReportDtoSchema = z.object({
   status: EpicCompilationReadinessStatusSchema,
   isExecutionReady: z.boolean(),
   isPlanningOnly: z.boolean(),
+  isPlanningDownloadable: z.boolean(),
+  canApproveForExecution: z.boolean(),
   blockers: z.array(EpicCompilationReadinessBlockerDtoSchema),
   evaluatedAt: InstantDtoSchema
 });
@@ -2782,7 +2790,12 @@ export const EpicCompilationCandidateDetailResponseDtoSchema = z.object({
   latestStorySet: EpicStorySetRevisionDtoSchema.optional(),
   storySetLiveReport: StorySetLiveReportDtoSchema.optional(),
   latestIndependentReview: z.lazy(() => EpicIndependentReviewDtoSchema).optional(),
-  independentReviewLiveReport: z.lazy(() => IndependentReviewLiveReportDtoSchema).optional()
+  independentReviewLiveReport: z.lazy(() => IndependentReviewLiveReportDtoSchema).optional(),
+  latestAcceptanceContract: z.lazy(() => EpicAcceptanceContractRevisionDtoSchema).optional(),
+  acceptanceContractLiveReport: z.lazy(() => AcceptanceContractLiveReportDtoSchema).optional(),
+  candidateDigestManifest: z.lazy(() => CandidateDigestManifestDtoSchema).optional(),
+  approvalEvaluation: z.lazy(() => EpicCandidateApprovalEvaluationDtoSchema).optional(),
+  approvalHistory: z.array(z.lazy(() => EpicCandidateApprovalRecordDtoSchema)).optional()
 });
 
 export const EpicReviewStatusSchema = z.enum(EPIC_REVIEW_STATUSES);
@@ -2999,4 +3012,388 @@ export const ResolveIndependentReviewEscalationResponseDtoSchema = z.object({
   review: EpicIndependentReviewDtoSchema,
   liveReport: IndependentReviewLiveReportDtoSchema,
   candidate: EpicCompilationCandidateDtoSchema.optional()
+});
+
+// ============================================================================
+// Epic Acceptance Contract, Final Integration Story & Founder Approval (#146)
+// ============================================================================
+
+export const EpicAcceptanceContractStatusSchema = z.enum(EPIC_ACCEPTANCE_CONTRACT_STATUSES);
+export const EpicAcceptanceOutcomeCategorySchema = z.enum(EPIC_ACCEPTANCE_OUTCOME_CATEGORIES);
+export const FinalIntegrationGenerationModeSchema = z.enum(FINAL_INTEGRATION_GENERATION_MODES);
+export const EpicCandidateApprovalRecordStatusSchema = z.enum(
+  EPIC_CANDIDATE_APPROVAL_RECORD_STATUSES
+);
+export const EpicCandidateApprovalDispositionSchema = z.enum(EPIC_CANDIDATE_APPROVAL_DISPOSITIONS);
+
+export const EpicAcceptanceContractPinnedInputsDtoSchema = z.object({
+  approvedBaselineId: NonEmptyIdSchema,
+  approvedBaselineDigest: Sha256DtoSchema,
+  inScopeRequirementRevisionIds: z.array(NonEmptyIdSchema),
+  pinnedSourceRevisionIds: z.array(NonEmptyIdSchema),
+  pinnedDecisionRefs: z.array(PinnedDecisionRevisionRefDtoSchema),
+  contextManifestId: NonEmptyIdSchema.optional(),
+  contextManifestHash: Sha256DtoSchema.optional(),
+  compilationTarget: EpicCompilationTargetDtoSchema,
+  behavioralSpecRevisionId: NonEmptyIdSchema.optional(),
+  behavioralSpecDigest: Sha256DtoSchema.optional(),
+  architecturePolicyRevisionId: NonEmptyIdSchema.optional(),
+  architecturePolicyDigest: Sha256DtoSchema.optional(),
+  effectivePolicyDigest: Sha256DtoSchema.optional(),
+  approvedExceptionRefs: z.array(ArchitecturePolicyExceptionRefDtoSchema),
+  architectureFoundationRevisionId: NonEmptyIdSchema.optional(),
+  architectureFoundationDigest: Sha256DtoSchema.optional(),
+  sharedSolutionDesignRevisionId: NonEmptyIdSchema.optional(),
+  sharedSolutionDesignDigest: Sha256DtoSchema.optional(),
+  designBranchMode: EpicDesignBranchModeSchema,
+  designRequired: z.boolean(),
+  visualIntentContractRevisionId: NonEmptyIdSchema.optional(),
+  visualIntentContractDigest: Sha256DtoSchema.optional(),
+  productDesignSystemRevisionId: NonEmptyIdSchema.optional(),
+  productDesignSystemDigest: Sha256DtoSchema.optional(),
+  initiativeDesignPackageRevisionId: NonEmptyIdSchema.optional(),
+  initiativeDesignPackageDigest: Sha256DtoSchema.optional(),
+  approvedVisualAssetHashes: z.array(Sha256DtoSchema),
+  conditionalArtifactPlanRevisionId: NonEmptyIdSchema.optional(),
+  conditionalArtifactPlanDigest: Sha256DtoSchema.optional(),
+  validatedArtifactHashes: z.array(Sha256DtoSchema),
+  storySetId: NonEmptyIdSchema,
+  storySetRevisionId: NonEmptyIdSchema,
+  storySetContentDigest: Sha256DtoSchema,
+  orderedImplementationStoryIds: z.array(NonEmptyIdSchema),
+  orderedImplementationStoryHashes: z.array(
+    z.object({
+      storyId: NonEmptyIdSchema,
+      normativeContentHash: Sha256DtoSchema
+    })
+  ),
+  independentReviewId: NonEmptyIdSchema,
+  independentReviewDigest: Sha256DtoSchema
+});
+
+export const EpicMeasurableOutcomeDtoSchema = z.object({
+  outcomeId: NonEmptyIdSchema,
+  category: EpicAcceptanceOutcomeCategorySchema,
+  title: z.string().trim().min(1),
+  statement: z.string().trim().min(1),
+  measurableTarget: z.string().trim().min(1),
+  verificationMethod: z.string().trim().min(1),
+  requirementRevisionIds: z.array(NonEmptyIdSchema),
+  coveringStoryIds: z.array(NonEmptyIdSchema)
+});
+
+export const EpicEndToEndJourneyCheckDtoSchema = z.object({
+  journeyId: NonEmptyIdSchema,
+  title: z.string().trim().min(1),
+  description: z.string().trim().min(1),
+  participatingStoryIds: z.array(NonEmptyIdSchema),
+  terminalStoryIds: z.array(NonEmptyIdSchema),
+  requirementRevisionIds: z.array(NonEmptyIdSchema),
+  expectedEndToEndOutcome: z.string().trim().min(1),
+  verificationMethod: z.string().trim().min(1)
+});
+
+export const EpicSharedContractCheckDtoSchema = z.object({
+  contractKey: NonEmptyIdSchema,
+  producerStoryIds: z.array(NonEmptyIdSchema),
+  consumerStoryIds: z.array(NonEmptyIdSchema),
+  verificationStatement: z.string().trim().min(1),
+  sharedSolutionDesignRevisionId: NonEmptyIdSchema.optional(),
+  sharedSolutionDesignDigest: Sha256DtoSchema.optional()
+});
+
+export const EpicFailureRegressionCheckDtoSchema = z.object({
+  checkId: NonEmptyIdSchema,
+  category: z.enum(['authorization', 'validation', 'error-handling', 'concurrency', 'regression']),
+  trigger: z.string().trim().min(1),
+  expectedBehavior: z.string().trim().min(1),
+  requirementRevisionIds: z.array(NonEmptyIdSchema),
+  verificationMethod: z.string().trim().min(1)
+});
+
+export const EpicSeedEvidenceBindingDtoSchema = z.object({
+  seedEvidenceId: NonEmptyIdSchema,
+  commitSha: z.string().trim().min(7),
+  repositorySnapshotId: NonEmptyIdSchema,
+  observedRepositoryFacts: z.array(z.string()),
+  operatorAttestations: z.array(z.string()),
+  claimsActualGateExecution: z.literal(false)
+});
+
+export const EpicArchitectureVerificationContractDtoSchema = z.object({
+  applicable: z.boolean(),
+  policyRevisionId: NonEmptyIdSchema.optional(),
+  policyDigest: Sha256DtoSchema.optional(),
+  effectivePolicyDigest: Sha256DtoSchema.optional(),
+  architectureFoundationRevisionId: NonEmptyIdSchema.optional(),
+  architectureFoundationDigest: Sha256DtoSchema.optional(),
+  adrKeys: z.array(NonEmptyIdSchema),
+  approvedExceptionRefs: z.array(ArchitecturePolicyExceptionRefDtoSchema),
+  domainInvariants: z.array(z.string()),
+  boundaryChecks: z.array(z.string()),
+  seedEvidenceBinding: EpicSeedEvidenceBindingDtoSchema.optional(),
+  verificationProtocol: z.string().trim().min(1)
+});
+
+export const EpicVisualViewportStateTargetDtoSchema = z.object({
+  screenId: NonEmptyIdSchema,
+  route: z.string().trim().min(1),
+  viewport: z.string().trim().min(1),
+  states: z.array(NonEmptyIdSchema),
+  assetHashes: z.array(Sha256DtoSchema)
+});
+
+export const EpicVisualStoryScreenMappingDtoSchema = z.object({
+  storyId: NonEmptyIdSchema,
+  screenIds: z.array(NonEmptyIdSchema),
+  coveredStates: z.array(NonEmptyIdSchema)
+});
+
+export const EpicVisualVerificationContractDtoSchema = z.discriminatedUnion('applicable', [
+  z.object({
+    applicable: z.literal(false),
+    rationale: z.string().trim().min(1)
+  }),
+  z.object({
+    applicable: z.literal(true),
+    visualIntentContractRevisionId: NonEmptyIdSchema,
+    visualIntentContractDigest: Sha256DtoSchema,
+    productDesignSystemRevisionId: NonEmptyIdSchema.optional(),
+    productDesignSystemDigest: Sha256DtoSchema.optional(),
+    initiativeDesignPackageRevisionId: NonEmptyIdSchema.optional(),
+    initiativeDesignPackageDigest: Sha256DtoSchema.optional(),
+    approvedAssetHashes: z.array(Sha256DtoSchema),
+    screenViewportStateTargets: z.array(EpicVisualViewportStateTargetDtoSchema),
+    storyScreenMappings: z.array(EpicVisualStoryScreenMappingDtoSchema),
+    screenshotComparisonProtocol: z.string().trim().min(1),
+    claimsHumanVisualSignOff: z.literal(false)
+  })
+]);
+
+export const FinalIntegrationStorySpecDtoSchema = z.object({
+  story: StoryDtoSchema,
+  terminalPrerequisiteStoryIds: z.array(NonEmptyIdSchema),
+  prerequisiteLinks: z.array(StoryPrerequisiteLinkDtoSchema),
+  combinedExecutionOrder: z.array(NonEmptyIdSchema),
+  normativeContentHash: Sha256DtoSchema,
+  generationMode: FinalIntegrationGenerationModeSchema
+});
+
+export const EpicAcceptanceContractRevisionDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  contractId: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  scope: z.object({
+    kind: z.literal('initiative'),
+    productId: NonEmptyIdSchema,
+    initiativeId: NonEmptyIdSchema
+  }),
+  revisionNumber: z.number().int().positive(),
+  supersedesRevisionId: NonEmptyIdSchema.optional(),
+  idempotencyKey: NonEmptyIdSchema.optional(),
+  status: EpicAcceptanceContractStatusSchema,
+  pinnedInputs: EpicAcceptanceContractPinnedInputsDtoSchema,
+  measurableOutcomes: z.array(EpicMeasurableOutcomeDtoSchema),
+  endToEndJourneys: z.array(EpicEndToEndJourneyCheckDtoSchema),
+  sharedContractVerifications: z.array(EpicSharedContractCheckDtoSchema),
+  failureAndRegressionChecks: z.array(EpicFailureRegressionCheckDtoSchema),
+  architectureVerification: EpicArchitectureVerificationContractDtoSchema,
+  visualVerification: EpicVisualVerificationContractDtoSchema,
+  finalIntegrationStory: FinalIntegrationStorySpecDtoSchema,
+  acceptanceContractDigest: Sha256DtoSchema,
+  createdAt: InstantDtoSchema,
+  createdBy: NonEmptyIdSchema
+});
+
+export const CandidateDigestManifestDtoSchema = z.object({
+  schemaVersion: z.literal(1),
+  scope: z.object({
+    productId: NonEmptyIdSchema,
+    initiativeId: NonEmptyIdSchema,
+    candidateId: NonEmptyIdSchema,
+    candidateVersion: z.number().int().positive()
+  }),
+  baseline: z.object({
+    approvedBaselineId: NonEmptyIdSchema,
+    approvedBaselineDigest: Sha256DtoSchema,
+    inScopeRequirementRevisionIds: z.array(NonEmptyIdSchema)
+  }),
+  inputSnapshots: z.object({
+    inputDigest: Sha256DtoSchema,
+    contextManifestId: NonEmptyIdSchema.optional(),
+    contextManifestHash: Sha256DtoSchema.optional(),
+    pinnedSourceRevisions: z.array(PinnedSourceRevisionRefDtoSchema),
+    pinnedDecisionRevisions: z.array(PinnedDecisionRevisionRefDtoSchema),
+    target: EpicCompilationTargetDtoSchema
+  }),
+  architecture: z.object({
+    policyRevisionId: NonEmptyIdSchema.optional(),
+    policyDigest: Sha256DtoSchema.optional(),
+    effectivePolicyDigest: Sha256DtoSchema.optional(),
+    approvedExceptionRefs: z.array(ArchitecturePolicyExceptionRefDtoSchema),
+    foundationRevisionId: NonEmptyIdSchema.optional(),
+    foundationDigest: Sha256DtoSchema.optional(),
+    adrKeys: z.array(NonEmptyIdSchema),
+    seedEvidence: z
+      .object({
+        seedEvidenceId: NonEmptyIdSchema,
+        commitSha: z.string().trim().min(7),
+        repositorySnapshotId: NonEmptyIdSchema,
+        verificationSummary: z.string()
+      })
+      .optional()
+  }),
+  design: z.object({
+    behavioralSpecRevisionId: NonEmptyIdSchema.optional(),
+    behavioralSpecDigest: Sha256DtoSchema.optional(),
+    sharedSolutionDesignRevisionId: NonEmptyIdSchema.optional(),
+    sharedSolutionDesignDigest: Sha256DtoSchema.optional(),
+    designBranchMode: EpicDesignBranchModeSchema,
+    designRequired: z.boolean(),
+    visualIntentContractRevisionId: NonEmptyIdSchema.optional(),
+    visualIntentContractDigest: Sha256DtoSchema.optional(),
+    productDesignSystemRevisionId: NonEmptyIdSchema.optional(),
+    productDesignSystemDigest: Sha256DtoSchema.optional(),
+    productDesignSystemArtifactId: NonEmptyIdSchema.optional(),
+    initiativeDesignPackageRevisionId: NonEmptyIdSchema.optional(),
+    initiativeDesignPackageDigest: Sha256DtoSchema.optional(),
+    initiativeDesignPackageArtifactId: NonEmptyIdSchema.optional(),
+    approvedAssetHashes: z.array(Sha256DtoSchema),
+    storyDesignMappings: z.array(EpicVisualStoryScreenMappingDtoSchema)
+  }),
+  artifacts: z.object({
+    conditionalArtifactPlanRevisionId: NonEmptyIdSchema.optional(),
+    conditionalArtifactPlanDigest: Sha256DtoSchema.optional(),
+    validatedArtifactHashes: z.array(Sha256DtoSchema)
+  }),
+  storySet: z.object({
+    storySetId: NonEmptyIdSchema,
+    storySetRevisionId: NonEmptyIdSchema,
+    storySetContentDigest: Sha256DtoSchema,
+    orderedImplementationStories: z.array(
+      z.object({
+        storyId: NonEmptyIdSchema,
+        normativeContentHash: Sha256DtoSchema
+      })
+    )
+  }),
+  independentReview: z.object({
+    reviewId: NonEmptyIdSchema,
+    reviewContentDigest: Sha256DtoSchema,
+    finalStorySetRevisionId: NonEmptyIdSchema,
+    status: NonEmptyIdSchema
+  }),
+  acceptanceContract: z.object({
+    contractRevisionId: NonEmptyIdSchema,
+    acceptanceContractDigest: Sha256DtoSchema,
+    finalIntegrationStoryId: NonEmptyIdSchema,
+    finalIntegrationStoryNormativeHash: Sha256DtoSchema,
+    combinedExecutionOrder: z.array(NonEmptyIdSchema)
+  })
+});
+
+export const AcceptanceContractLiveReportDtoSchema = z.object({
+  exists: z.boolean(),
+  isValid: z.boolean(),
+  isStale: z.boolean(),
+  staleReasons: z.array(z.string()),
+  validationErrors: z.array(z.string()),
+  missingTerminalDeps: z.boolean(),
+  finalIntegrationStoryInvalid: z.boolean(),
+  uncoveredVisualRequirementsCount: z.number().int().nonnegative()
+});
+
+export const SeedEvidenceConfirmationDtoSchema = z.object({
+  seedEvidenceId: NonEmptyIdSchema,
+  commitSha: z.string().trim().min(7),
+  confirmedAt: InstantDtoSchema,
+  attestationNote: z.string().trim().min(1)
+});
+
+export const EpicCandidateApprovalRecordDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: Sha256DtoSchema,
+  digestManifest: CandidateDigestManifestDtoSchema,
+  acceptanceContractRevisionId: NonEmptyIdSchema,
+  acceptanceContractDigest: Sha256DtoSchema,
+  seedEvidenceConfirmation: SeedEvidenceConfirmationDtoSchema.optional(),
+  actor: ApprovalActorDtoSchema,
+  decidedAt: InstantDtoSchema,
+  rationale: z.string().trim().min(1),
+  status: EpicCandidateApprovalRecordStatusSchema,
+  supersedesApprovalId: NonEmptyIdSchema.optional(),
+  revocation: ApprovalRevocationDtoSchema.optional()
+});
+
+export const EpicCandidateApprovalEvaluationDtoSchema = z.object({
+  disposition: EpicCandidateApprovalDispositionSchema,
+  isApprovedForExecution: z.boolean(),
+  staleReasons: z.array(z.string()),
+  activeApproval: EpicCandidateApprovalRecordDtoSchema.optional(),
+  latestApproval: EpicCandidateApprovalRecordDtoSchema.optional(),
+  evaluatedAt: InstantDtoSchema
+});
+
+export const CompileEpicAcceptanceContractRequestDtoSchema = z.object({
+  forceRecompile: z.boolean().optional(),
+  idempotencyKey: NonEmptyIdSchema.optional()
+});
+
+export const CompileEpicAcceptanceContractResponseDtoSchema = z.object({
+  acceptanceContract: EpicAcceptanceContractRevisionDtoSchema,
+  liveReport: AcceptanceContractLiveReportDtoSchema,
+  readiness: EpicCompilationReadinessReportDtoSchema,
+  candidateDigest: Sha256DtoSchema,
+  digestManifest: CandidateDigestManifestDtoSchema,
+  reusedExisting: z.boolean(),
+  candidate: EpicCompilationCandidateDtoSchema.optional()
+});
+
+export const GetEpicAcceptanceContractResponseDtoSchema = z.object({
+  latestAcceptanceContract: EpicAcceptanceContractRevisionDtoSchema.optional(),
+  revisions: z.array(EpicAcceptanceContractRevisionDtoSchema),
+  liveReport: AcceptanceContractLiveReportDtoSchema.optional(),
+  readiness: EpicCompilationReadinessReportDtoSchema,
+  candidateDigest: Sha256DtoSchema.optional(),
+  digestManifest: CandidateDigestManifestDtoSchema.optional(),
+  approvalEvaluation: EpicCandidateApprovalEvaluationDtoSchema,
+  approvalHistory: z.array(EpicCandidateApprovalRecordDtoSchema)
+});
+
+export const ApproveEpicCandidateRequestDtoSchema = z.object({
+  expectedCandidateVersion: z.number().int().positive(),
+  expectedCandidateDigest: Sha256DtoSchema,
+  expectedAcceptanceContractRevisionId: NonEmptyIdSchema,
+  expectedAcceptanceContractDigest: Sha256DtoSchema,
+  rationale: z.string().trim().min(1).max(2000),
+  confirmSeedEvidenceAttestation: z.boolean().optional(),
+  seedAttestationNote: z.string().trim().max(1000).optional()
+});
+
+export const ApproveEpicCandidateResponseDtoSchema = z.object({
+  approval: EpicCandidateApprovalRecordDtoSchema,
+  approvalEvaluation: EpicCandidateApprovalEvaluationDtoSchema,
+  readiness: EpicCompilationReadinessReportDtoSchema,
+  candidate: EpicCompilationCandidateDtoSchema
+});
+
+export const RevokeEpicCandidateApprovalRequestDtoSchema = z.object({
+  rationale: z.string().trim().min(1).max(2000)
+});
+
+export const RevokeEpicCandidateApprovalResponseDtoSchema = z.object({
+  approval: EpicCandidateApprovalRecordDtoSchema,
+  approvalEvaluation: EpicCandidateApprovalEvaluationDtoSchema,
+  candidate: EpicCompilationCandidateDtoSchema
+});
+
+export const ListEpicCandidateApprovalsResponseDtoSchema = z.object({
+  approvalEvaluation: EpicCandidateApprovalEvaluationDtoSchema,
+  approvals: z.array(EpicCandidateApprovalRecordDtoSchema)
 });

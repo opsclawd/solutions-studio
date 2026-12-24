@@ -3,16 +3,21 @@ import {
   createInitiativeId,
   createProductId,
   EpicCompilationCandidateNotFoundError,
+  evaluateEpicCandidateApprovalStatus,
   now as nowInstant,
   type ArchitectureFoundationReadinessReport,
   type ArchitectureFoundationStalenessReport,
   type AuthenticatedActor,
   type BackgroundJob,
   type BackgroundJobAttempt,
+  type CandidateDigestManifest,
+  type EpicAcceptanceContractRevision,
   type EpicArchitectureFoundationRevision,
   type EpicBehavioralSpecReadinessReport,
   type EpicBehavioralSpecRevision,
   type EpicBehavioralSpecStalenessReport,
+  type EpicCandidateApprovalEvaluation,
+  type EpicCandidateApprovalRecord,
   type EpicCompilationCandidate,
   type EpicCompilationStageKey,
   type EpicConditionalArtifactPlanRevision,
@@ -52,6 +57,11 @@ import { resolveVisualIntentContractLiveState } from './resolveVisualIntentContr
 import { resolveConditionalArtifactPlanLiveState } from './resolveConditionalArtifactPlanLiveState.js';
 import { resolveStorySetLiveState } from './resolveStorySetLiveState.js';
 import { resolveIndependentReviewLiveState } from './resolveIndependentReviewLiveState.js';
+import {
+  buildLiveCandidateDigestManifest,
+  loadLiveEpicAcceptanceInputs,
+  resolveAcceptanceContractLiveState
+} from './resolveAcceptanceContractLiveState.js';
 import { evaluateLiveCandidateReadiness } from './resolveEpicCompilationInputs.js';
 
 export interface EpicCompilationCandidateDetail {
@@ -96,6 +106,20 @@ export interface EpicCompilationCandidateDetail {
   readonly storySetLiveReport?: EpicStorySetReadinessResult;
   readonly latestIndependentReview?: EpicIndependentReview;
   readonly independentReviewLiveReport?: IndependentReviewReadinessResult;
+  readonly latestAcceptanceContract?: EpicAcceptanceContractRevision;
+  readonly acceptanceContractLiveReport?: {
+    readonly exists: boolean;
+    readonly isValid: boolean;
+    readonly isStale: boolean;
+    readonly staleReasons: readonly string[];
+    readonly validationErrors: readonly string[];
+    readonly missingTerminalDeps: boolean;
+    readonly finalIntegrationStoryInvalid: boolean;
+    readonly uncoveredVisualRequirementsCount: number;
+  };
+  readonly candidateDigestManifest?: CandidateDigestManifest;
+  readonly approvalEvaluation?: EpicCandidateApprovalEvaluation;
+  readonly approvalHistory?: readonly EpicCandidateApprovalRecord[];
 }
 
 export class GetEpicCompilationCandidateUseCase {
@@ -141,6 +165,10 @@ export class GetEpicCompilationCandidateUseCase {
     }
 
     const attempts = await this.jobRepo.listJobAttempts(job.id, productId);
+    const now = nowInstant();
+    const hasAcceptanceContract = Boolean(
+      await this.epicCompilationRepo.getLatestAcceptanceContractRevision(candidate.id, productId)
+    );
     const liveReadiness = await evaluateLiveCandidateReadiness({
       candidate,
       requirementsRepo: this.requirementsRepo,
@@ -148,7 +176,8 @@ export class GetEpicCompilationCandidateUseCase {
       jobRepo: this.jobRepo,
       architecturePolicyRepo: this.architecturePolicyRepo,
       getEngineeringHandoffBundleUseCase: this.getEngineeringHandoffBundleUseCase,
-      now: nowInstant()
+      requireWholeEpicArtifacts: hasAcceptanceContract,
+      now
     });
 
     const latestSpec = await this.epicCompilationRepo.getLatestBehavioralSpecRevision(
@@ -361,31 +390,88 @@ export class GetEpicCompilationCandidateUseCase {
       .filter((s) => s.status === 'invalidated')
       .map((s) => s.stageKey);
 
-    const policyStaleBlockers = liveReadiness.blockers.filter(
-      (b) =>
-        b.code === 'STALE_ARCHITECTURE_POLICY' ||
-        b.code === 'INVALID_OR_STALE_POLICY_EXCEPTION' ||
-        b.code === 'INAPPLICABLE_ARCHITECTURE_POLICY' ||
-        b.code === 'ARCHITECTURE_FOUNDATION_STALE' ||
-        b.code === 'SHARED_SOLUTION_DESIGN_STALE' ||
-        b.code === 'CONDITIONAL_ARTIFACTS_STALE' ||
-        b.code === 'STORY_SET_STALE' ||
-        b.code === 'INDEPENDENT_REVIEW_STALE'
-    );
+    const [acceptanceLiveInputs, approvalHistory] = await Promise.all([
+      loadLiveEpicAcceptanceInputs({
+        candidate,
+        requirementsRepo: this.requirementsRepo,
+        epicCompilationRepo: this.epicCompilationRepo,
+        ...(this.architecturePolicyRepo
+          ? { architecturePolicyRepo: this.architecturePolicyRepo }
+          : {}),
+        now
+      }),
+      this.epicCompilationRepo.listCandidateApprovals(candidate.id, candidate.productId)
+    ]);
+
+    const latestAcceptanceContract = acceptanceLiveInputs.latestAcceptanceContract;
+    let acceptanceContractLiveReport:
+      EpicCompilationCandidateDetail['acceptanceContractLiveReport'] | undefined;
+    let candidateDigestManifest: CandidateDigestManifest | undefined;
+    let liveCandidateDigest: string | undefined = candidate.candidateDigest;
+
+    if (latestAcceptanceContract) {
+      const acState = resolveAcceptanceContractLiveState({
+        contract: latestAcceptanceContract,
+        live: acceptanceLiveInputs
+      });
+      acceptanceContractLiveReport = {
+        exists: true,
+        isValid: acState.validation.isValid,
+        isStale: acState.staleness.isStale,
+        staleReasons: acState.staleness.reasons,
+        validationErrors: acState.validation.issues.map((i) => i.message),
+        missingTerminalDeps: acState.validation.issues.some(
+          (i) => i.code === 'FINAL_INTEGRATION_MISSING_TERMINAL_DEPENDENCY'
+        ),
+        finalIntegrationStoryInvalid: acState.validation.issues.some(
+          (i) =>
+            i.code.startsWith('FINAL_STORY_') ||
+            i.code.startsWith('FINAL_INTEGRATION_') ||
+            i.code === 'COMBINED_STORY_GRAPH_INVALID'
+        ),
+        uncoveredVisualRequirementsCount:
+          acState.validation.uncoveredVisualScreens.length +
+          acState.validation.uncoveredVisualStates.length
+      };
+      const digestResult = buildLiveCandidateDigestManifest({
+        live: acceptanceLiveInputs,
+        acceptanceContract: latestAcceptanceContract
+      });
+      if (digestResult) {
+        candidateDigestManifest = digestResult.manifest;
+        liveCandidateDigest = digestResult.candidateDigest;
+      }
+    }
+
+    const approvalEvaluation = evaluateEpicCandidateApprovalStatus({
+      candidate,
+      liveReadiness,
+      liveCandidateDigest,
+      latestApproval: approvalHistory[0],
+      evaluatedAt: now
+    });
+
     const projectedApprovalStatus =
-      candidate.approvalStatus === 'approved' && policyStaleBlockers.length > 0
+      approvalEvaluation.disposition === 'STALE_APPROVAL' ||
+      approvalEvaluation.disposition === 'REVOKED'
         ? ('stale' as const)
-        : candidate.approvalStatus;
+        : approvalEvaluation.disposition === 'APPROVED'
+          ? ('approved' as const)
+          : candidate.approvalStatus;
     const projectedStaleReason =
       projectedApprovalStatus === 'stale'
-        ? (candidate.approvalStaleReason ?? policyStaleBlockers.map((b) => b.message).join('; '))
-        : candidate.approvalStaleReason;
+        ? (candidate.approvalStaleReason ??
+          (approvalEvaluation.staleReasons.length > 0
+            ? approvalEvaluation.staleReasons.join('; ')
+            : undefined))
+        : undefined;
 
     return {
       candidate: Object.freeze({
         ...candidate,
         approvalStatus: projectedApprovalStatus,
         ...(projectedStaleReason ? { approvalStaleReason: projectedStaleReason } : {}),
+        ...(liveCandidateDigest ? { candidateDigest: liveCandidateDigest } : {}),
         readiness: liveReadiness
       }),
       job,
@@ -415,7 +501,12 @@ export class GetEpicCompilationCandidateUseCase {
       ...(displayedLatestStorySet ? { latestStorySet: displayedLatestStorySet } : {}),
       ...(storySetLiveReport ? { storySetLiveReport } : {}),
       ...(latestIndependentReview ? { latestIndependentReview } : {}),
-      ...(independentReviewLiveReport ? { independentReviewLiveReport } : {})
+      ...(independentReviewLiveReport ? { independentReviewLiveReport } : {}),
+      ...(latestAcceptanceContract ? { latestAcceptanceContract } : {}),
+      ...(acceptanceContractLiveReport ? { acceptanceContractLiveReport } : {}),
+      ...(candidateDigestManifest ? { candidateDigestManifest } : {}),
+      approvalEvaluation,
+      approvalHistory
     };
   }
 }

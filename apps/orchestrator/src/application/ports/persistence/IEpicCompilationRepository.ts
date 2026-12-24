@@ -28,6 +28,9 @@ import type {
   EpicStorySetRevisionId,
   EpicIndependentReview,
   EpicIndependentReviewId,
+  EpicAcceptanceContractRevision,
+  EpicAcceptanceContractRevisionId,
+  EpicCandidateApprovalRecord,
   GreenfieldSeedEvidence,
   InitiativeId,
   Instant,
@@ -447,4 +450,63 @@ export interface IEpicCompilationRepository {
     candidateId: EpicCompilationCandidateId,
     productId: ProductId
   ): Promise<readonly EpicIndependentReview[]>;
+
+  createAcceptanceContractRevision(
+    revision: EpicAcceptanceContractRevision
+  ): Promise<EpicAcceptanceContractRevision>;
+
+  getAcceptanceContractRevision(
+    revisionId: EpicAcceptanceContractRevisionId,
+    productId: ProductId
+  ): Promise<EpicAcceptanceContractRevision | undefined>;
+
+  getLatestAcceptanceContractRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicAcceptanceContractRevision | undefined>;
+
+  listAcceptanceContractRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicAcceptanceContractRevision[]>;
+
+  findAcceptanceContractByIdempotencyKey(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    idempotencyKey: string
+  ): Promise<EpicAcceptanceContractRevision | undefined>;
+
+  approveCandidateAtomic(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly expectedCandidateVersion: number;
+    readonly expectedCandidateDigest: string;
+    readonly approvalRecord: EpicCandidateApprovalRecord;
+    readonly updatedReadiness: EpicCompilationReadinessReport;
+    readonly now: Instant;
+  }): Promise<{
+    readonly approval: EpicCandidateApprovalRecord;
+    readonly candidate: EpicCompilationCandidate;
+  }>;
+
+  revokeCandidateApprovalAtomic(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly revokedApproval: EpicCandidateApprovalRecord;
+    readonly staleReason: string;
+    readonly now: Instant;
+  }): Promise<{
+    readonly approval: EpicCandidateApprovalRecord;
+    readonly candidate: EpicCompilationCandidate;
+  }>;
+
+  getLatestCandidateApproval(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicCandidateApprovalRecord | undefined>;
+
+  listCandidateApprovals(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicCandidateApprovalRecord[]>;
 }

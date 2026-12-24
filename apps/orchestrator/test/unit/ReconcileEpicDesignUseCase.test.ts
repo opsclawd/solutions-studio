@@ -63,6 +63,8 @@ describe('ReconcileEpicDesignUseCase (#161)', () => {
         status: 'planning-only',
         isExecutionReady: false,
         isPlanningOnly: true,
+        isPlanningDownloadable: true,
+        canApproveForExecution: false,
         blockers: [],
         evaluatedAt: now()
       },

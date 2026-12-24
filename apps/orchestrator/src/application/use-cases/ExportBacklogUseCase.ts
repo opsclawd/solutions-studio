@@ -17,7 +17,10 @@ import type {
   ExportStoryItemResultDto
 } from '@solutions-studio/contracts';
 import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
+import type { IEpicCompilationRepository } from '../ports/persistence/IEpicCompilationRepository.js';
+import type { IArchitecturePolicyRepository } from '../ports/persistence/IArchitecturePolicyRepository.js';
 import type { IAuthorizationPolicy } from '../ports/identity/IAuthorizationPolicy.js';
+import { assertCandidateApprovedForExport } from './epic-compilation/assertCandidateApprovedForExport.js';
 import type { GetAuthorityBundleUseCase } from './GetAuthorityBundleUseCase.js';
 import type { EvaluateStoryReadinessUseCase } from './EvaluateStoryReadinessUseCase.js';
 import type { BuildStoryDependencyGraphUseCase } from './BuildStoryDependencyGraphUseCase.js';
@@ -79,7 +82,9 @@ export class ExportBacklogUseCase {
     private readonly evaluateStoryReadinessUseCase: EvaluateStoryReadinessUseCase,
     private readonly buildStoryDependencyGraphUseCase: BuildStoryDependencyGraphUseCase,
     evaluateExportStalenessUseCase?: EvaluateExportStalenessUseCase,
-    private readonly telemetryRegistry: ITelemetryRegistry = TelemetryProvider.default
+    private readonly telemetryRegistry: ITelemetryRegistry = TelemetryProvider.default,
+    private readonly epicCompilationRepo?: IEpicCompilationRepository,
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
   ) {
     this.evaluateExportStalenessUseCase =
       evaluateExportStalenessUseCase ??
@@ -112,6 +117,14 @@ export class ExportBacklogUseCase {
         if (!baseline) {
           throw new UnknownRequirementsBaselineError(input.baselineId);
         }
+
+        await assertCandidateApprovedForExport({
+          scope: input.scope,
+          baselineId,
+          epicCompilationRepo: this.epicCompilationRepo,
+          requirementsRepo: this.repository,
+          architecturePolicyRepo: this.architecturePolicyRepo
+        });
 
         const defaultProvider =
           typeof this.gatewayResolver === 'function'

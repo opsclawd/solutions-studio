@@ -330,3 +330,71 @@ export class EpicRemediationBoundExceededError extends DomainError {
     super(`Bounded remediation exceeded maximum attempts (${attemptedCount} > ${maxAttempts})`);
   }
 }
+
+export class EpicAcceptanceContractNotFoundError extends DomainError {
+  constructor(
+    public readonly identifier: string,
+    public readonly productId?: string
+  ) {
+    super(
+      `Epic acceptance contract '${identifier}' not found` +
+        (productId ? ` in product '${productId}'` : '')
+    );
+  }
+}
+
+export class EpicAcceptanceContractValidationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class EpicCandidateApprovalBlockedError extends DomainError {
+  constructor(
+    public readonly candidateId: string,
+    public readonly reasons: readonly string[]
+  ) {
+    super(`Epic compilation candidate '${candidateId}' cannot be approved: ${reasons.join('; ')}`);
+  }
+}
+
+export class EpicCandidateApprovalConflictError extends DomainError {
+  constructor(
+    public readonly candidateId: string,
+    message: string
+  ) {
+    super(`Epic compilation candidate '${candidateId}' approval conflict: ${message}`);
+  }
+}
+
+export class EpicCandidateApprovalStaleError extends DomainError {
+  constructor(
+    public readonly candidateId: string,
+    public readonly reasons: readonly string[]
+  ) {
+    super(`Epic compilation candidate '${candidateId}' approval is stale: ${reasons.join('; ')}`);
+  }
+}
+
+export class EpicCandidateApprovalNotFoundError extends DomainError {
+  constructor(
+    public readonly identifier: string,
+    public readonly productId?: string
+  ) {
+    super(
+      `Epic candidate approval '${identifier}' not found` +
+        (productId ? ` in product '${productId}'` : '')
+    );
+  }
+}
+
+export class EpicPlanningSpecBlockedError extends DomainError {
+  constructor(
+    public readonly candidateId: string,
+    public readonly reasons: readonly string[]
+  ) {
+    super(
+      `Planning specification for candidate '${candidateId}' cannot be exported: ${reasons.join('; ')}`
+    );
+  }
+}

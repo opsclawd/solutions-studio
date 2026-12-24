@@ -75,6 +75,18 @@ export type EpicRemediationAttemptId = string & {
 export type EpicReviewEscalationId = string & {
   readonly __brand: 'EpicReviewEscalationId';
 };
+export type EpicAcceptanceContractId = string & {
+  readonly __brand: 'EpicAcceptanceContractId';
+};
+export type EpicAcceptanceContractRevisionId = string & {
+  readonly __brand: 'EpicAcceptanceContractRevisionId';
+};
+export type EpicAcceptanceOutcomeId = string & {
+  readonly __brand: 'EpicAcceptanceOutcomeId';
+};
+export type EpicCandidateApprovalId = string & {
+  readonly __brand: 'EpicCandidateApprovalId';
+};
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
@@ -293,4 +305,44 @@ export function deriveEpicReviewEscalationId(
   const validFingerprint = assertValidEpicCompilationId(findingFingerprint, 'findingFingerprint');
   const hash = sha256Hex(`epic-review-escalation:${validReview}:${validFingerprint}`);
   return createEpicReviewEscalationId(`ere-${hash.slice(0, 24)}`);
+}
+
+export function createEpicAcceptanceContractId(value: string): EpicAcceptanceContractId {
+  return assertValidEpicCompilationId(
+    value,
+    'EpicAcceptanceContractId'
+  ) as EpicAcceptanceContractId;
+}
+
+export function createEpicAcceptanceContractRevisionId(
+  value: string
+): EpicAcceptanceContractRevisionId {
+  return assertValidEpicCompilationId(
+    value,
+    'EpicAcceptanceContractRevisionId'
+  ) as EpicAcceptanceContractRevisionId;
+}
+
+export function createEpicAcceptanceOutcomeId(value: string): EpicAcceptanceOutcomeId {
+  return assertValidEpicCompilationId(value, 'EpicAcceptanceOutcomeId') as EpicAcceptanceOutcomeId;
+}
+
+export function createEpicCandidateApprovalId(value: string): EpicCandidateApprovalId {
+  return assertValidEpicCompilationId(value, 'EpicCandidateApprovalId') as EpicCandidateApprovalId;
+}
+
+export function deriveEpicAcceptanceContractId(
+  candidateId: EpicCompilationCandidateId | string
+): EpicAcceptanceContractId {
+  const validCandidate = assertValidEpicCompilationId(candidateId, 'EpicCompilationCandidateId');
+  const hash = sha256Hex(`epic-acceptance-contract:${validCandidate}`);
+  return createEpicAcceptanceContractId(`eac-${hash.slice(0, 24)}`);
+}
+
+export function deriveFinalIntegrationStoryId(
+  candidateId: EpicCompilationCandidateId | string
+): StoryId {
+  const validCandidate = assertValidEpicCompilationId(candidateId, 'EpicCompilationCandidateId');
+  const hash = sha256Hex(`epic-final-integration-story:${validCandidate}`);
+  return createStoryId(`STORY-INT-${hash.slice(0, 12).toUpperCase()}`);
 }

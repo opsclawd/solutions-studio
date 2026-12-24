@@ -139,6 +139,8 @@ function createHarness(options: {
       status: 'blocked',
       isExecutionReady: false,
       isPlanningOnly: false,
+      isPlanningDownloadable: false,
+      canApproveForExecution: false,
       blockers: [],
       evaluatedAt: NOW
     },

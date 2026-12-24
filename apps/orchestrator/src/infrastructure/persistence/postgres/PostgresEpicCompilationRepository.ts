@@ -20,6 +20,8 @@ import {
   EpicStorySetNotFoundError,
   EpicStorySetValidationError,
   EpicIndependentReviewNotFoundError,
+  EpicCandidateApprovalConflictError,
+  EpicCandidateApprovalNotFoundError,
   IdempotencyConflictError,
   InvalidJobStateTransitionError,
   isActiveEpicCompilationLifecycleStatus,
@@ -51,6 +53,9 @@ import {
   type EpicStorySetRevisionId,
   type EpicIndependentReview,
   type EpicIndependentReviewId,
+  type EpicAcceptanceContractRevision,
+  type EpicAcceptanceContractRevisionId,
+  type EpicCandidateApprovalRecord,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -2357,5 +2362,292 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
       [candidateId, productId]
     );
     return res.rows.map((r) => parsePayload<EpicIndependentReview>(r.payload_json));
+  }
+
+  async createAcceptanceContractRevision(
+    revision: EpicAcceptanceContractRevision
+  ): Promise<EpicAcceptanceContractRevision> {
+    try {
+      await this.db.query(
+        `INSERT INTO epic_acceptance_contracts (
+           id, contract_id, product_id, initiative_id, candidate_id,
+           revision_number, supersedes_revision_id, idempotency_key,
+           status, acceptance_contract_digest,
+           final_integration_story_id, final_integration_story_hash,
+           created_at, created_by, payload_json
+         ) VALUES (
+           $1, $2, $3, $4, $5,
+           $6, $7, $8,
+           $9, $10,
+           $11, $12,
+           $13, $14, $15::jsonb
+         )`,
+        [
+          revision.id,
+          revision.contractId,
+          revision.productId,
+          revision.initiativeId,
+          revision.candidateId,
+          revision.revisionNumber,
+          revision.supersedesRevisionId ?? null,
+          revision.idempotencyKey ?? null,
+          revision.status,
+          revision.acceptanceContractDigest,
+          revision.finalIntegrationStory.story.id,
+          revision.finalIntegrationStory.normativeContentHash,
+          revision.createdAt,
+          revision.createdBy,
+          JSON.stringify(revision)
+        ]
+      );
+      return revision;
+    } catch (error) {
+      if (isUniqueViolationError(error)) {
+        throw new IdempotencyConflictError(revision.idempotencyKey ?? revision.id, revision.id);
+      }
+      throw error;
+    }
+  }
+
+  async getAcceptanceContractRevision(
+    revisionId: EpicAcceptanceContractRevisionId,
+    productId: ProductId
+  ): Promise<EpicAcceptanceContractRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_acceptance_contracts
+       WHERE id = $1 AND product_id = $2`,
+      [revisionId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicAcceptanceContractRevision>(res.rows[0].payload_json);
+  }
+
+  async getLatestAcceptanceContractRevision(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicAcceptanceContractRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_acceptance_contracts
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC
+       LIMIT 1`,
+      [candidateId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicAcceptanceContractRevision>(res.rows[0].payload_json);
+  }
+
+  async listAcceptanceContractRevisions(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicAcceptanceContractRevision[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_acceptance_contracts
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY revision_number DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicAcceptanceContractRevision>(r.payload_json));
+  }
+
+  async findAcceptanceContractByIdempotencyKey(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    idempotencyKey: string
+  ): Promise<EpicAcceptanceContractRevision | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_acceptance_contracts
+       WHERE candidate_id = $1 AND product_id = $2 AND idempotency_key = $3
+       ORDER BY revision_number DESC
+       LIMIT 1`,
+      [candidateId, productId, idempotencyKey]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicAcceptanceContractRevision>(res.rows[0].payload_json);
+  }
+
+  async approveCandidateAtomic(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly expectedCandidateVersion: number;
+    readonly expectedCandidateDigest: string;
+    readonly approvalRecord: EpicCandidateApprovalRecord;
+    readonly updatedReadiness: EpicCompilationReadinessReport;
+    readonly now: Instant;
+  }): Promise<{
+    readonly approval: EpicCandidateApprovalRecord;
+    readonly candidate: EpicCompilationCandidate;
+  }> {
+    return this.db.transaction(async (client) => {
+      const candidateRes = await client.query(
+        `SELECT payload_json FROM epic_compilation_candidates
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [input.candidateId, input.productId]
+      );
+      if (candidateRes.rows.length === 0) {
+        throw new EpicCompilationCandidateNotFoundError(input.candidateId, input.productId);
+      }
+      const candidate = parsePayload<EpicCompilationCandidate>(
+        (candidateRes.rows[0] as unknown as PayloadRow).payload_json
+      );
+      if (candidate.version !== input.expectedCandidateVersion) {
+        throw new EpicCandidateApprovalConflictError(
+          input.candidateId,
+          `Expected candidate version ${input.expectedCandidateVersion}, found ${candidate.version}`
+        );
+      }
+
+      const activeRes = await client.query(
+        `SELECT payload_json FROM epic_candidate_approvals
+         WHERE candidate_id = $1 AND product_id = $2 AND status = 'ACTIVE'
+         FOR UPDATE`,
+        [input.candidateId, input.productId]
+      );
+      for (const row of activeRes.rows) {
+        const active = parsePayload<EpicCandidateApprovalRecord>(
+          (row as unknown as PayloadRow).payload_json
+        );
+        const superseded: EpicCandidateApprovalRecord = Object.freeze({
+          ...active,
+          status: 'SUPERSEDED' as const
+        });
+        await client.query(
+          `UPDATE epic_candidate_approvals
+           SET status = 'SUPERSEDED', payload_json = $1::jsonb
+           WHERE id = $2`,
+          [JSON.stringify(superseded), active.id]
+        );
+      }
+
+      await client.query(
+        `INSERT INTO epic_candidate_approvals (
+           id, product_id, initiative_id, candidate_id,
+           candidate_version, candidate_digest,
+           acceptance_contract_revision_id, acceptance_contract_digest,
+           actor_id, actor_type, decided_at, status, supersedes_approval_id, payload_json
+         ) VALUES (
+           $1, $2, $3, $4,
+           $5, $6,
+           $7, $8,
+           $9, $10, $11, $12, $13, $14::jsonb
+         )`,
+        [
+          input.approvalRecord.id,
+          input.approvalRecord.productId,
+          input.approvalRecord.initiativeId,
+          input.approvalRecord.candidateId,
+          input.approvalRecord.candidateVersion,
+          input.approvalRecord.candidateDigest,
+          input.approvalRecord.acceptanceContractRevisionId,
+          input.approvalRecord.acceptanceContractDigest,
+          input.approvalRecord.actor.id,
+          input.approvalRecord.actor.actorType,
+          input.approvalRecord.decidedAt,
+          input.approvalRecord.status,
+          input.approvalRecord.supersedesApprovalId ?? null,
+          JSON.stringify(input.approvalRecord)
+        ]
+      );
+
+      const restCandidate = { ...candidate };
+      Reflect.deleteProperty(restCandidate, 'approvalStaleReason');
+      const updatedCandidate: EpicCompilationCandidate = Object.freeze({
+        ...restCandidate,
+        readiness: input.updatedReadiness,
+        approvalStatus: 'approved',
+        approvalRef: input.approvalRecord.id,
+        candidateDigest: input.expectedCandidateDigest,
+        updatedAt: input.now,
+        version: candidate.version + 1
+      });
+      const persistedCandidate = await this.updateCandidateRow(client, updatedCandidate);
+      return {
+        approval: input.approvalRecord,
+        candidate: persistedCandidate
+      };
+    });
+  }
+
+  async revokeCandidateApprovalAtomic(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly revokedApproval: EpicCandidateApprovalRecord;
+    readonly staleReason: string;
+    readonly now: Instant;
+  }): Promise<{
+    readonly approval: EpicCandidateApprovalRecord;
+    readonly candidate: EpicCompilationCandidate;
+  }> {
+    return this.db.transaction(async (client) => {
+      const candidateRes = await client.query(
+        `SELECT payload_json FROM epic_compilation_candidates
+         WHERE id = $1 AND product_id = $2
+         FOR UPDATE`,
+        [input.candidateId, input.productId]
+      );
+      if (candidateRes.rows.length === 0) {
+        throw new EpicCompilationCandidateNotFoundError(input.candidateId, input.productId);
+      }
+      const candidate = parsePayload<EpicCompilationCandidate>(
+        (candidateRes.rows[0] as unknown as PayloadRow).payload_json
+      );
+
+      const updRes = await client.query(
+        `UPDATE epic_candidate_approvals
+         SET status = 'REVOKED', payload_json = $1::jsonb
+         WHERE id = $2 AND candidate_id = $3 AND product_id = $4 AND status = 'ACTIVE'`,
+        [
+          JSON.stringify(input.revokedApproval),
+          input.revokedApproval.id,
+          input.candidateId,
+          input.productId
+        ]
+      );
+      if ((updRes.rowCount ?? 0) === 0) {
+        throw new EpicCandidateApprovalNotFoundError(input.revokedApproval.id, input.productId);
+      }
+
+      const updatedCandidate: EpicCompilationCandidate = Object.freeze({
+        ...candidate,
+        approvalStatus: 'stale',
+        approvalStaleReason: input.staleReason,
+        updatedAt: input.now,
+        version: candidate.version + 1
+      });
+      const persistedCandidate = await this.updateCandidateRow(client, updatedCandidate);
+      return {
+        approval: input.revokedApproval,
+        candidate: persistedCandidate
+      };
+    });
+  }
+
+  async getLatestCandidateApproval(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<EpicCandidateApprovalRecord | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_candidate_approvals
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY decided_at DESC
+       LIMIT 1`,
+      [candidateId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicCandidateApprovalRecord>(res.rows[0].payload_json);
+  }
+
+  async listCandidateApprovals(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicCandidateApprovalRecord[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_candidate_approvals
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY decided_at DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicCandidateApprovalRecord>(r.payload_json));
   }
 }

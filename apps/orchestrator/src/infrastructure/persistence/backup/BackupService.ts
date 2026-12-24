@@ -104,6 +104,8 @@ export const BACKUP_TABLES = [
   'epic_conditional_artifact_plan_revisions',
   'epic_story_set_revisions',
   'epic_independent_reviews',
+  'epic_acceptance_contracts',
+  'epic_candidate_approvals',
   'product_architecture_policies',
   'architecture_policy_revisions',
   'architecture_policy_exceptions',

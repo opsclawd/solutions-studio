@@ -38,6 +38,12 @@ import type { RunIndependentEpicReviewUseCase } from '../use-cases/epic-compilat
 import { resolveStorySetLiveState } from '../use-cases/epic-compilation/resolveStorySetLiveState.js';
 import type { GenerateEpicDesignBriefUseCase } from '../use-cases/epic-compilation/GenerateEpicDesignBriefUseCase.js';
 import type { ReconcileEpicDesignUseCase } from '../use-cases/epic-compilation/ReconcileEpicDesignUseCase.js';
+import type { CompileEpicAcceptanceContractUseCase } from '../use-cases/epic-compilation/CompileEpicAcceptanceContractUseCase.js';
+import {
+  buildLiveCandidateDigestManifest,
+  loadLiveEpicAcceptanceInputs
+} from '../use-cases/epic-compilation/resolveAcceptanceContractLiveState.js';
+import { evaluateLiveCandidateReadiness } from '../use-cases/epic-compilation/resolveEpicCompilationInputs.js';
 import {
   evaluateBehavioralSpecLiveReports,
   loadBehavioralSpecLiveInputs
@@ -68,6 +74,7 @@ export interface EpicCompilationStagePipelineDeps {
   readonly compileEpicConditionalArtifactsUseCase?: CompileEpicConditionalArtifactsUseCase;
   readonly compileEpicStorySetUseCase?: CompileEpicStorySetUseCase;
   readonly runIndependentEpicReviewUseCase?: RunIndependentEpicReviewUseCase;
+  readonly compileEpicAcceptanceContractUseCase?: CompileEpicAcceptanceContractUseCase;
   readonly generateEpicDesignBriefUseCase?: GenerateEpicDesignBriefUseCase;
   readonly reconcileEpicDesignUseCase?: ReconcileEpicDesignUseCase;
   readonly getAuthorityBundleUseCase: GetAuthorityBundleUseCase;
@@ -1704,30 +1711,69 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
         })
       : undefined;
 
-    const readiness = evaluateEpicCompilationReadiness({
-      inputManifest: updatedCandidate.inputManifest,
-      stages: updatedCandidate.stages,
-      ...(baselineId
-        ? {
-            liveBaselineState: {
-              isApprovedBaselineActive: true,
-              openBlockingFindingsCount
-            }
-          }
-        : {}),
-      ...(liveRepositoryState ? { liveRepositoryState } : {}),
-      ...(handoffBundleCheck ? { handoffBundleCheck } : {}),
-      ...(behavioralSpecState ? { behavioralSpecState } : {}),
-      ...(architecturePolicyState ? { architecturePolicyState } : {}),
-      ...(architectureFoundationState ? { architectureFoundationState } : {}),
-      ...(greenfieldSeedState ? { greenfieldSeedState } : {}),
-      ...(sharedSolutionDesignState ? { sharedSolutionDesignState } : {}),
-      ...(visualIntentContractState ? { visualIntentContractState } : {}),
-      ...(conditionalArtifactPlanState ? { conditionalArtifactPlanState } : {}),
-      ...(storySetState ? { storySetState } : {}),
-      ...(independentReviewState ? { independentReviewState } : {}),
-      evaluatedAt: now
-    });
+    let compiledCandidateDigest: string | undefined;
+    if (
+      this.deps.compileEpicAcceptanceContractUseCase &&
+      latestStorySet &&
+      independentReviewState?.exists
+    ) {
+      try {
+        const compiled = await this.deps.compileEpicAcceptanceContractUseCase.execute({
+          productId: updatedCandidate.productId,
+          initiativeId: updatedCandidate.initiativeId,
+          candidateId: updatedCandidate.id,
+          actor: createAuthenticatedActor({
+            id: 'system-epic-compiler',
+            name: 'System Epic Compiler',
+            actorType: 'system',
+            capabilities: ['product:manage']
+          })
+        });
+        compiledCandidateDigest = compiled.candidateDigest;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        await context.reportProgress(
+          `Acceptance contract compilation failed during finalization: ${reason}`
+        );
+        // Readiness evaluation below will fail closed if acceptance contract is missing/invalid
+      }
+    }
+
+    const useWholeEpicStrict = Boolean(this.deps.compileEpicAcceptanceContractUseCase);
+    const readiness = useWholeEpicStrict
+      ? await evaluateLiveCandidateReadiness({
+          candidate: updatedCandidate,
+          requirementsRepo: this.deps.requirementsRepo,
+          epicCompilationRepo: this.deps.epicCompilationRepo,
+          architecturePolicyRepo: this.deps.architecturePolicyRepo,
+          getEngineeringHandoffBundleUseCase: this.deps.getEngineeringHandoffBundleUseCase,
+          requireWholeEpicArtifacts: true,
+          now
+        })
+      : evaluateEpicCompilationReadiness({
+          inputManifest: updatedCandidate.inputManifest,
+          stages: updatedCandidate.stages,
+          ...(baselineId
+            ? {
+                liveBaselineState: {
+                  isApprovedBaselineActive: true,
+                  openBlockingFindingsCount
+                }
+              }
+            : {}),
+          ...(liveRepositoryState ? { liveRepositoryState } : {}),
+          ...(handoffBundleCheck ? { handoffBundleCheck } : {}),
+          ...(behavioralSpecState ? { behavioralSpecState } : {}),
+          ...(architecturePolicyState ? { architecturePolicyState } : {}),
+          ...(architectureFoundationState ? { architectureFoundationState } : {}),
+          ...(greenfieldSeedState ? { greenfieldSeedState } : {}),
+          ...(sharedSolutionDesignState ? { sharedSolutionDesignState } : {}),
+          ...(visualIntentContractState ? { visualIntentContractState } : {}),
+          ...(conditionalArtifactPlanState ? { conditionalArtifactPlanState } : {}),
+          ...(storySetState ? { storySetState } : {}),
+          ...(independentReviewState ? { independentReviewState } : {}),
+          evaluatedAt: now
+        });
 
     const lifecycleStatus =
       readiness.status === 'execution-ready'
@@ -1736,11 +1782,29 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
           ? 'compiled-planning-only'
           : 'compiled-blocked';
 
-    const candidateDigest = computeCandidateDigest({
-      inputManifest: updatedCandidate.inputManifest,
-      stages: updatedCandidate.stages,
-      readiness
-    });
+    let candidateDigest = compiledCandidateDigest;
+    if (!candidateDigest) {
+      const liveInputs = await loadLiveEpicAcceptanceInputs({
+        candidate: updatedCandidate,
+        requirementsRepo: this.deps.requirementsRepo,
+        epicCompilationRepo: this.deps.epicCompilationRepo,
+        architecturePolicyRepo: this.deps.architecturePolicyRepo,
+        now
+      });
+      if (liveInputs.latestAcceptanceContract) {
+        candidateDigest = buildLiveCandidateDigestManifest({
+          live: liveInputs,
+          acceptanceContract: liveInputs.latestAcceptanceContract
+        })?.candidateDigest;
+      }
+    }
+    if (!candidateDigest) {
+      candidateDigest = computeCandidateDigest({
+        inputManifest: updatedCandidate.inputManifest,
+        stages: updatedCandidate.stages,
+        readiness
+      });
+    }
 
     await this.deps.epicCompilationRepo.completeCandidateFenced({
       candidateId: updatedCandidate.id,

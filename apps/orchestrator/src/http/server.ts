@@ -84,6 +84,11 @@ import type {
   RunIndependentEpicReviewUseCase,
   GetIndependentEpicReviewUseCase,
   ResolveIndependentReviewEscalationUseCase,
+  CompileEpicAcceptanceContractUseCase,
+  GetEpicAcceptanceContractUseCase,
+  ExportPlanningOnlyEpicSpecUseCase,
+  ApproveEpicCompilationCandidateUseCase,
+  RevokeEpicCandidateApprovalUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
   ApproveEpicVisualIntentContractUseCase,
   CancelEpicCompilationUseCase,
@@ -483,6 +488,11 @@ export interface OrchestratorServerDependencies {
   readonly runIndependentEpicReviewUseCase?: RunIndependentEpicReviewUseCase;
   readonly getIndependentEpicReviewUseCase?: GetIndependentEpicReviewUseCase;
   readonly resolveIndependentReviewEscalationUseCase?: ResolveIndependentReviewEscalationUseCase;
+  readonly compileEpicAcceptanceContractUseCase?: CompileEpicAcceptanceContractUseCase;
+  readonly getEpicAcceptanceContractUseCase?: GetEpicAcceptanceContractUseCase;
+  readonly exportPlanningOnlyEpicSpecUseCase?: ExportPlanningOnlyEpicSpecUseCase;
+  readonly approveEpicCompilationCandidateUseCase?: ApproveEpicCompilationCandidateUseCase;
+  readonly revokeEpicCandidateApprovalUseCase?: RevokeEpicCandidateApprovalUseCase;
   readonly listArchitecturePolicyProfilesUseCase?: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase?: ListArchitecturePoliciesUseCase;
   readonly getArchitecturePolicyUseCase?: GetArchitecturePolicyUseCase;
@@ -1429,6 +1439,21 @@ export function buildServer(
             resolveIndependentReviewEscalationUseCase:
               deps.resolveIndependentReviewEscalationUseCase
           }
+        : {}),
+      ...(deps.compileEpicAcceptanceContractUseCase
+        ? { compileEpicAcceptanceContractUseCase: deps.compileEpicAcceptanceContractUseCase }
+        : {}),
+      ...(deps.getEpicAcceptanceContractUseCase
+        ? { getEpicAcceptanceContractUseCase: deps.getEpicAcceptanceContractUseCase }
+        : {}),
+      ...(deps.exportPlanningOnlyEpicSpecUseCase
+        ? { exportPlanningOnlyEpicSpecUseCase: deps.exportPlanningOnlyEpicSpecUseCase }
+        : {}),
+      ...(deps.approveEpicCompilationCandidateUseCase
+        ? { approveEpicCompilationCandidateUseCase: deps.approveEpicCompilationCandidateUseCase }
+        : {}),
+      ...(deps.revokeEpicCandidateApprovalUseCase
+        ? { revokeEpicCandidateApprovalUseCase: deps.revokeEpicCandidateApprovalUseCase }
         : {})
     });
   }

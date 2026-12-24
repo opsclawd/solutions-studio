@@ -159,6 +159,8 @@ export class RestoreService {
         DELETE FROM architecture_policy_exceptions;
         DELETE FROM architecture_policy_revisions;
         DELETE FROM product_architecture_policies;
+        DELETE FROM epic_candidate_approvals;
+        DELETE FROM epic_acceptance_contracts;
         DELETE FROM epic_independent_reviews;
         DELETE FROM epic_story_set_revisions;
         DELETE FROM epic_conditional_artifact_plan_revisions;
@@ -2943,6 +2945,81 @@ export class RestoreService {
             row.review_content_digest,
             row.created_at,
             row.updated_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 56. epic_acceptance_contracts
+      const acceptanceContracts = [...(await loadRows('epic_acceptance_contracts'))].sort(
+        (a, b) => Number(a.revision_number) - Number(b.revision_number)
+      );
+      for (const row of acceptanceContracts) {
+        await tx.query(
+          `INSERT INTO epic_acceptance_contracts (
+             id, contract_id, product_id, initiative_id, candidate_id,
+             revision_number, supersedes_revision_id, idempotency_key,
+             status, acceptance_contract_digest,
+             final_integration_story_id, final_integration_story_hash,
+             created_at, created_by, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8,
+             $9, $10,
+             $11, $12,
+             $13, $14, $15::jsonb
+           );`,
+          [
+            row.id,
+            row.contract_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.idempotency_key ?? null,
+            row.status,
+            row.acceptance_contract_digest,
+            row.final_integration_story_id,
+            row.final_integration_story_hash,
+            row.created_at,
+            row.created_by,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 57. epic_candidate_approvals
+      const candidateApprovals = [...(await loadRows('epic_candidate_approvals'))].sort(
+        (a, b) =>
+          (a.supersedes_approval_id ? 1 : 0) - (b.supersedes_approval_id ? 1 : 0) ||
+          String(a.decided_at).localeCompare(String(b.decided_at))
+      );
+      for (const row of candidateApprovals) {
+        await tx.query(
+          `INSERT INTO epic_candidate_approvals (
+             id, product_id, initiative_id, candidate_id,
+             candidate_version, candidate_digest,
+             acceptance_contract_revision_id, acceptance_contract_digest,
+             actor_id, actor_type, decided_at, status, supersedes_approval_id, payload_json
+           ) VALUES (
+             $1, $2, $3, $4,
+             $5, $6,
+             $7, $8,
+             $9, $10, $11, $12, $13, $14::jsonb
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.candidate_version,
+            row.candidate_digest,
+            row.acceptance_contract_revision_id,
+            row.acceptance_contract_digest,
+            row.actor_id,
+            row.actor_type,
+            row.decided_at,
+            row.status,
+            row.supersedes_approval_id ?? null,
             jsonCol(row.payload_json)
           ]
         );
