@@ -147,7 +147,7 @@ describe('Phase 3.7 — End-to-End Engineering Handoff Exit Gate & Candidate Val
     } finally {
       await fs.rm(result.storeDir, { recursive: true, force: true }).catch(() => {});
     }
-  }, 30000);
+  });
 
   it('rejects injected test adapter when provider is non-fake (fake-as-real guard)', async () => {
     const adapter = createPhase3TestAdapter();
@@ -179,7 +179,7 @@ describe('Phase 3.7 — End-to-End Engineering Handoff Exit Gate & Candidate Val
         silent: true
       })
     ).rejects.toThrow(/Historical immutability violation/);
-  }, 30000);
+  });
 
   it('runner report generation correctly renders measured values and suppresses positive invariants on run failure', async () => {
     const adapter = createPhase3TestAdapter();
@@ -240,5 +240,5 @@ describe('Phase 3.7 — End-to-End Engineering Handoff Exit Gate & Candidate Val
     expect(passingReport).toContain('100% (2/2)');
     expect(passingReport).toContain('2/2');
     expect(passingReport).toContain('Verified');
-  }, 30000);
+  });
 });

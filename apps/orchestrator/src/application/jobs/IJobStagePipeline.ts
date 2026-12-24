@@ -1,9 +1,11 @@
 import type {
   BackgroundJob,
   DiscoverySession,
+  Instant,
   JobAttemptId,
   JobResultReference,
-  JobStageCheckpoint
+  JobStageCheckpoint,
+  TypedJobFailure
 } from '@solutions-studio/domain';
 
 export interface JobStageDescriptor {
@@ -20,7 +22,14 @@ export type JobStageOutcome =
       readonly summary: string;
     }
   | {
-      readonly kind: 'waiting-for-decision';
+      readonly kind: 'skipped';
+      readonly outputDigest: string;
+      readonly resultRefs: readonly JobResultReference[];
+      readonly summary: string;
+    }
+  | {
+      readonly kind:
+        'waiting-for-decision' | 'waiting-for-design' | 'waiting-for-bootstrap-evidence';
       readonly outputDigest: string;
       readonly waitingReason: string;
       readonly resultRefs: readonly JobResultReference[];
@@ -44,4 +53,17 @@ export interface IJobStagePipeline {
     stage: JobStageDescriptor,
     context: JobStageExecutionContext
   ): Promise<JobStageOutcome>;
+  onJobCancelled?(input: {
+    readonly job: BackgroundJob;
+    readonly attemptId: JobAttemptId;
+    readonly now: Instant;
+    readonly reason?: string;
+  }): Promise<void>;
+  onJobFailed?(input: {
+    readonly job: BackgroundJob;
+    readonly attemptId: JobAttemptId;
+    readonly now: Instant;
+    readonly failure: TypedJobFailure;
+    readonly willRetry: boolean;
+  }): Promise<void>;
 }

@@ -72,7 +72,64 @@ import {
   RoadmapRevisionNotApprovedError,
   RoadmapEpicNotFoundError,
   RoadmapEpicNotExecutableError,
-  InitiativeSelectionConflictError
+  ActiveEpicCompilationJobExistsError,
+  EpicArchitectureFoundationApprovalBlockedError,
+  EpicArchitectureFoundationAuthorityViolationError,
+  EpicArchitectureFoundationNotFoundError,
+  EpicArchitectureFoundationValidationError,
+  EpicSharedSolutionDesignApprovalBlockedError,
+  EpicSharedSolutionDesignAuthorityViolationError,
+  EpicSharedSolutionDesignNotFoundError,
+  EpicSharedSolutionDesignValidationError,
+  EpicDesignBriefNotFoundError,
+  EpicDesignBriefValidationError,
+  EpicVisualIntentContractNotFoundError,
+  EpicVisualIntentContractValidationError,
+  EpicVisualIntentContractApprovalBlockedError,
+  EpicVisualIntentContractAuthorityViolationError,
+  EpicConditionalArtifactPlanNotFoundError,
+  EpicConditionalArtifactPlanValidationError,
+  EpicConditionalArtifactPlanApprovalBlockedError,
+  EpicConditionalArtifactPlanAuthorityViolationError,
+  EpicStorySetNotFoundError,
+  EpicStorySetValidationError,
+  EpicStorySetApprovalBlockedError,
+  EpicStorySetAuthorityViolationError,
+  EpicStorySetPromotionError,
+  EpicIndependentReviewNotFoundError,
+  EpicIndependentReviewValidationError,
+  EpicRemediationAuthorityViolationError,
+  EpicRemediationBoundExceededError,
+  EpicAcceptanceContractNotFoundError,
+  EpicAcceptanceContractValidationError,
+  EpicCandidateApprovalBlockedError,
+  EpicCandidateApprovalConflictError,
+  EpicCandidateApprovalStaleError,
+  EpicCandidateApprovalNotFoundError,
+  EpicPlanningSpecBlockedError,
+  VisualInspectionConsentRequiredError,
+  VisualInspectionUnsupportedProviderError,
+  VisualInspectionBoundsExceededError,
+  EpicBehavioralSpecApprovalBlockedError,
+  EpicBehavioralSpecAuthorityViolationError,
+  EpicBehavioralSpecNotFoundError,
+  EpicBehavioralSpecValidationError,
+  InvalidGreenfieldSeedEvidenceError,
+  EpicCompilationCandidateNotFoundError,
+  EpicCompilationInvalidStateError,
+  InitiativeSelectionConflictError,
+  InvalidEpicCompilationTargetError,
+  ArchitecturePolicyNotFoundError,
+  ArchitecturePolicyRevisionNotFoundError,
+  ArchitecturePolicyExceptionNotFoundError,
+  ArchitecturePolicyInvalidStateError,
+  ArchitecturePolicyImmutabilityError,
+  ArchitecturePolicyCompatibilityError,
+  ArchitecturePolicyConflictError,
+  StaleArchitecturePolicyExceptionError,
+  NonExecutableStoryDependencyError,
+  MissingStoryDependencyRationaleError,
+  StoryInvariantViolationError
 } from '@solutions-studio/domain';
 import {
   BusinessGoalNotFoundError,
@@ -676,6 +733,20 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
         code: 'STORY_NOT_FOUND',
         message: error.message,
         details: { storyId: error.storyId }
+      }
+    };
+  }
+
+  if (
+    error instanceof NonExecutableStoryDependencyError ||
+    error instanceof MissingStoryDependencyRationaleError ||
+    error instanceof StoryInvariantViolationError
+  ) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'VALIDATION_ERROR',
+        message: error.message
       }
     };
   }
@@ -2143,6 +2214,464 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
     return {
       statusCode: 400,
       body: { code: 'INVALID_ROADMAP', message: error.message }
+    };
+  }
+  if (error instanceof ActiveEpicCompilationJobExistsError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'ACTIVE_EPIC_COMPILATION_EXISTS',
+        message: error.message,
+        details: {
+          productId: error.productId,
+          initiativeId: error.initiativeId,
+          existingCandidateId: error.existingCandidateId,
+          existingJobId: error.existingJobId
+        }
+      }
+    };
+  }
+  if (error instanceof InvalidEpicCompilationTargetError) {
+    return {
+      statusCode: 422,
+      body: { code: 'INVALID_EPIC_COMPILATION_TARGET', message: error.message }
+    };
+  }
+  if (error instanceof EpicCompilationCandidateNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_COMPILATION_CANDIDATE_NOT_FOUND',
+        message: error.message,
+        details: { candidateId: error.candidateId, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicCompilationInvalidStateError) {
+    return {
+      statusCode: 409,
+      body: { code: 'EPIC_COMPILATION_INVALID_STATE', message: error.message }
+    };
+  }
+  if (error instanceof EpicBehavioralSpecNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_BEHAVIORAL_SPEC_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicBehavioralSpecValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_BEHAVIORAL_SPEC_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicBehavioralSpecApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_BEHAVIORAL_SPEC_APPROVAL_BLOCKED',
+        message: error.message,
+        details: { specRevisionId: error.specRevisionId, reasons: error.reasons }
+      }
+    };
+  }
+  if (error instanceof EpicBehavioralSpecAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_BEHAVIORAL_SPEC_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicArchitectureFoundationNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_ARCHITECTURE_FOUNDATION_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicArchitectureFoundationValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_ARCHITECTURE_FOUNDATION_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicArchitectureFoundationApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_ARCHITECTURE_FOUNDATION_APPROVAL_BLOCKED',
+        message: error.message,
+        details: {
+          foundationRevisionId: error.foundationRevisionId,
+          reasons: error.reasons
+        }
+      }
+    };
+  }
+  if (error instanceof EpicArchitectureFoundationAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_ARCHITECTURE_FOUNDATION_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicSharedSolutionDesignNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_SHARED_SOLUTION_DESIGN_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicSharedSolutionDesignValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_SHARED_SOLUTION_DESIGN_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicSharedSolutionDesignApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_SHARED_SOLUTION_DESIGN_APPROVAL_BLOCKED',
+        message: error.message,
+        details: {
+          designRevisionId: error.designRevisionId,
+          reasons: error.reasons
+        }
+      }
+    };
+  }
+  if (error instanceof EpicSharedSolutionDesignAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_SHARED_SOLUTION_DESIGN_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicDesignBriefNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_DESIGN_BRIEF_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicDesignBriefValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_DESIGN_BRIEF_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicVisualIntentContractNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_VISUAL_INTENT_CONTRACT_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicVisualIntentContractValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_VISUAL_INTENT_CONTRACT_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicVisualIntentContractApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_VISUAL_INTENT_CONTRACT_APPROVAL_BLOCKED',
+        message: error.message,
+        details: {
+          contractRevisionId: error.contractRevisionId,
+          reasons: error.reasons
+        }
+      }
+    };
+  }
+  if (error instanceof EpicVisualIntentContractAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_VISUAL_INTENT_CONTRACT_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicConditionalArtifactPlanNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_CONDITIONAL_ARTIFACT_PLAN_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicConditionalArtifactPlanValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_CONDITIONAL_ARTIFACT_PLAN_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicConditionalArtifactPlanApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_CONDITIONAL_ARTIFACT_PLAN_APPROVAL_BLOCKED',
+        message: error.message,
+        details: {
+          planRevisionId: error.planRevisionId,
+          reasons: error.reasons
+        }
+      }
+    };
+  }
+  if (error instanceof EpicConditionalArtifactPlanAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_CONDITIONAL_ARTIFACT_PLAN_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicStorySetNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_STORY_SET_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicStorySetValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_STORY_SET_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicStorySetApprovalBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_STORY_SET_APPROVAL_BLOCKED',
+        message: error.message,
+        details: {
+          storySetRevisionId: error.storySetRevisionId,
+          reasons: error.reasons
+        }
+      }
+    };
+  }
+  if (error instanceof EpicStorySetAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_STORY_SET_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicStorySetPromotionError) {
+    return {
+      statusCode: 500,
+      body: { code: 'EPIC_STORY_SET_PROMOTION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicIndependentReviewNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_INDEPENDENT_REVIEW_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicIndependentReviewValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_INDEPENDENT_REVIEW_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicRemediationAuthorityViolationError) {
+    return {
+      statusCode: 403,
+      body: { code: 'EPIC_REMEDIATION_AUTHORITY_VIOLATION', message: error.message }
+    };
+  }
+  if (error instanceof EpicRemediationBoundExceededError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_REMEDIATION_BOUND_EXCEEDED',
+        message: error.message,
+        details: { maxAttempts: error.maxAttempts, attemptedCount: error.attemptedCount }
+      }
+    };
+  }
+  if (error instanceof EpicAcceptanceContractNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_ACCEPTANCE_CONTRACT_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicAcceptanceContractValidationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'EPIC_ACCEPTANCE_CONTRACT_VALIDATION_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof EpicCandidateApprovalBlockedError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'EPIC_CANDIDATE_APPROVAL_BLOCKED',
+        message: error.message,
+        details: { candidateId: error.candidateId, reasons: error.reasons }
+      }
+    };
+  }
+  if (error instanceof EpicCandidateApprovalConflictError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_CANDIDATE_APPROVAL_CONFLICT',
+        message: error.message,
+        details: { candidateId: error.candidateId }
+      }
+    };
+  }
+  if (error instanceof EpicCandidateApprovalStaleError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_CANDIDATE_APPROVAL_STALE',
+        message: error.message,
+        details: { candidateId: error.candidateId, reasons: error.reasons }
+      }
+    };
+  }
+  if (error instanceof EpicCandidateApprovalNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_CANDIDATE_APPROVAL_NOT_FOUND',
+        message: error.message,
+        details: { identifier: error.identifier, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof EpicPlanningSpecBlockedError) {
+    return {
+      statusCode: 422,
+      body: {
+        code: 'EPIC_PLANNING_SPEC_BLOCKED',
+        message: error.message,
+        details: { candidateId: error.candidateId, reasons: error.reasons }
+      }
+    };
+  }
+  if (error instanceof VisualInspectionConsentRequiredError) {
+    return {
+      statusCode: 403,
+      body: { code: 'VISUAL_INSPECTION_CONSENT_REQUIRED', message: error.message }
+    };
+  }
+  if (error instanceof VisualInspectionUnsupportedProviderError) {
+    return {
+      statusCode: 422,
+      body: { code: 'VISUAL_INSPECTION_UNSUPPORTED_PROVIDER', message: error.message }
+    };
+  }
+  if (error instanceof VisualInspectionBoundsExceededError) {
+    return {
+      statusCode: 422,
+      body: { code: 'VISUAL_INSPECTION_BOUNDS_EXCEEDED', message: error.message }
+    };
+  }
+  if (error instanceof FabricatedVisualObservationError) {
+    return {
+      statusCode: 422,
+      body: { code: 'FABRICATED_VISUAL_OBSERVATION', message: error.message }
+    };
+  }
+  if (error instanceof InvalidGreenfieldSeedEvidenceError) {
+    return {
+      statusCode: 422,
+      body: { code: 'INVALID_GREENFIELD_SEED_EVIDENCE', message: error.message }
+    };
+  }
+  if (error instanceof ArchitecturePolicyNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'ARCHITECTURE_POLICY_NOT_FOUND',
+        message: error.message,
+        details: { policyId: error.policyId, productId: error.productId }
+      }
+    };
+  }
+  if (error instanceof ArchitecturePolicyRevisionNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'ARCHITECTURE_POLICY_REVISION_NOT_FOUND',
+        message: error.message,
+        details: { revisionId: error.revisionId, policyId: error.policyId }
+      }
+    };
+  }
+  if (error instanceof ArchitecturePolicyExceptionNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'ARCHITECTURE_POLICY_EXCEPTION_NOT_FOUND',
+        message: error.message,
+        details: { exceptionId: error.exceptionId, policyId: error.policyId }
+      }
+    };
+  }
+  if (error instanceof ArchitecturePolicyInvalidStateError) {
+    return {
+      statusCode: 409,
+      body: { code: 'ARCHITECTURE_POLICY_INVALID_STATE', message: error.message }
+    };
+  }
+  if (error instanceof ArchitecturePolicyImmutabilityError) {
+    return {
+      statusCode: 409,
+      body: { code: 'ARCHITECTURE_POLICY_IMMUTABILITY_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof ArchitecturePolicyCompatibilityError) {
+    return {
+      statusCode: 422,
+      body: { code: 'ARCHITECTURE_POLICY_COMPATIBILITY_ERROR', message: error.message }
+    };
+  }
+  if (error instanceof ArchitecturePolicyConflictError) {
+    return {
+      statusCode: 409,
+      body: { code: 'ARCHITECTURE_POLICY_CONFLICT', message: error.message }
+    };
+  }
+  if (error instanceof StaleArchitecturePolicyExceptionError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'STALE_ARCHITECTURE_POLICY_EXCEPTION',
+        message: error.message,
+        details: { exceptionId: error.exceptionId, reason: error.reason }
+      }
     };
   }
   if (error instanceof MalformedRoadmapGenerationOutputError) {

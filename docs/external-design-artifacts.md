@@ -51,3 +51,20 @@ Downloadable package contains actual approved design files and manifest; export 
 ## Deferred
 
 Direct Claude/Stitch API, MCP or auto-sync; native Figma/PSD import; in-app visual design generator; automatic asset publishing; proprietary formats; autonomous pixel-level fidelity service. No additional epic.
+
+## Visual Inspection & Founder-Confirmed Observation Procedures (#161)
+
+### 1. Text-Only Providers (`agy` / `opencode`) — Founder-Confirmed Structured Observations
+1. Generate and download the portable Markdown design brief (`POST .../design-brief/generate`, `GET .../design-brief/:revisionId/markdown`).
+2. Take the brief manually to an external design tool (e.g., Claude Design, Google Stitch) and import the resulting design package revision.
+3. Because `AntigravityCliAdapter` and `OpenCodeCliAdapter` declare `capabilities.supportsImageInput = false`, no screenshots are transmitted or visually analyzed by the LLM.
+4. Record structured `ConfirmedDesignObservation` entries via `PUT .../design-observations` (citing `designArtifactId`, `designRevisionId`, `screenId`, optional `regionRef`, `observedElement`, and `behavioralNote`), then resume/reconcile.
+
+### 2. Visual-Capable Provider Smoke Validation (`providerMode: 'live'`)
+1. Confirm the configured `IGenerationGateway` declares `capabilities.supportsImageInput === true` and implements `inspectVisuals`.
+2. Review the bounded image limits (max 6 images/request, max 2 MiB/image, max 8 MiB total, `image/png | image/jpeg | image/webp`) and grant explicit human `VisualTransmissionConsent` for exact asset SHA-256 hashes.
+3. Run reconciliation (`POST .../design-reconciliation/reconcile`), verify `visualAnalysisDisclosure.providerMode === 'live'`, `consentRecordRef` is persisted, and `inspectedAssets` SHA-256 hashes match the imported package.
+4. If bounded inspection omits excess images, combine with `ConfirmedDesignObservation` entries under `hybrid-provider-and-confirmed-observations`.
+
+### 3. CI Fixture Disclaimer (`providerMode: 'fixture'`)
+`FixtureVisualInspectionGateway` (`mode: 'fixture'`) provides deterministic CI coverage of consent, bounds, disclosure invariants, and reconciliation wiring only. Fixture runs **do not** constitute real visual validation.

@@ -155,8 +155,27 @@ export class RestoreService {
     // Truncate / delete all tables in reverse order
     await this.db.transaction(async (tx) => {
       await tx.exec(`
+        DELETE FROM architecture_policy_idempotency;
+        DELETE FROM architecture_policy_exceptions;
+        DELETE FROM architecture_policy_revisions;
+        DELETE FROM product_architecture_policies;
+        DELETE FROM epic_candidate_approvals;
+        DELETE FROM epic_acceptance_contracts;
+        DELETE FROM epic_independent_reviews;
+        DELETE FROM epic_story_set_revisions;
+        DELETE FROM epic_conditional_artifact_plan_revisions;
+        DELETE FROM epic_visual_intent_contract_revisions;
+        DELETE FROM epic_visual_inspection_records;
+        DELETE FROM epic_design_brief_revisions;
+        DELETE FROM epic_shared_solution_design_revisions;
+        DELETE FROM epic_greenfield_seed_evidence;
+        DELETE FROM epic_architecture_foundation_revisions;
         DELETE FROM backlog_export_history;
         DELETE FROM backlog_export_mappings;
+        DELETE FROM epic_candidate_confirmed_observations;
+        DELETE FROM epic_behavioral_spec_revisions;
+        DELETE FROM epic_compilation_stage_outputs;
+        DELETE FROM epic_compilation_candidates;
         DELETE FROM initiative_roadmap_selections;
         DELETE FROM roadmap_approval_audit_records;
         DELETE FROM roadmap_conflicts;
@@ -186,6 +205,7 @@ export class RestoreService {
         DELETE FROM governance_approvals;
         DELETE FROM validation_runs;
         DELETE FROM evaluation_runs;
+        DELETE FROM story_revisions;
         DELETE FROM stories;
         DELETE FROM projections;
         DELETE FROM engineering_decisions;
@@ -781,6 +801,7 @@ export class RestoreService {
              superseded_by_proposal_id, stale_reason, selected_alternative_id,
              modified_decision_content, decision_rationale, answered_by, answered_at,
              latest_decision_id, founder_evidence_source_revision_id,
+             affected_architecture_policy_ids, architecture_policy_context, architecture_policy_evidence,
              created_by, created_at, updated_at
            ) VALUES (
              $1, $2, $3, $4, $5,
@@ -795,7 +816,8 @@ export class RestoreService {
              $34, $35, $36,
              $37, $38, $39, $40,
              $41, $42,
-             $43, $44, $45
+             $43, $44, $45,
+             $46, $47, $48
            );`,
           [
             row.id,
@@ -844,6 +866,12 @@ export class RestoreService {
             row.answered_at ?? null,
             row.latest_decision_id ?? null,
             row.founder_evidence_source_revision_id ?? null,
+            jsonCol(row.affected_architecture_policy_ids ?? []),
+            row.architecture_policy_context !== null &&
+            row.architecture_policy_context !== undefined
+              ? jsonCol(row.architecture_policy_context)
+              : null,
+            jsonCol(row.architecture_policy_evidence ?? []),
             row.created_by,
             row.created_at,
             row.updated_at
@@ -1154,8 +1182,9 @@ export class RestoreService {
           `INSERT INTO stories (
              id, baseline_id, projection_id, title, narrative, requirement_revision_ids,
              policy_constraint_revision_ids, scenarios, acceptance_criteria, gherkin_text,
-             metadata, created_at, dependencies, version, product_id, initiative_id
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
+             metadata, created_at, dependencies, version, rich_specification, normative_content_hash,
+             product_id, initiative_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);`,
           [
             row.id,
             row.baseline_id,
@@ -1171,6 +1200,30 @@ export class RestoreService {
             row.created_at,
             jsonCol(row.dependencies),
             row.version ?? 1,
+            jsonCol(row.rich_specification),
+            row.normative_content_hash ?? null,
+            row.product_id ?? LEGACY_PRODUCT_ID,
+            row.initiative_id ?? LEGACY_INITIATIVE_ID
+          ]
+        );
+      }
+
+      // 13b. story_revisions
+      for (const row of await loadRows('story_revisions')) {
+        await tx.query(
+          `INSERT INTO story_revisions (
+             id, story_id, version, normative_content_hash, payload_json,
+             edited_by, edit_rationale, created_at, product_id, initiative_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);`,
+          [
+            row.id,
+            row.story_id,
+            row.version,
+            row.normative_content_hash ?? null,
+            jsonCol(row.payload_json),
+            row.edited_by ?? null,
+            row.edit_rationale ?? null,
+            row.created_at,
             row.product_id ?? LEGACY_PRODUCT_ID,
             row.initiative_id ?? LEGACY_INITIATIVE_ID
           ]
@@ -2327,6 +2380,647 @@ export class RestoreService {
             row.selected_by_actor_type,
             row.selected_at,
             row.rationale ?? null
+          ]
+        );
+      }
+
+      // 43. epic_compilation_candidates (sort by candidate_version ASC so supersedes_candidate_id FK is satisfied)
+      const epicCompilationCandidates = [...(await loadRows('epic_compilation_candidates'))].sort(
+        (a, b) => Number(a.candidate_version) - Number(b.candidate_version)
+      );
+      for (const row of epicCompilationCandidates) {
+        await tx.query(
+          `INSERT INTO epic_compilation_candidates (
+             id, product_id, initiative_id, candidate_version, supersedes_candidate_id,
+             job_id, origin_kind, selection_id, target_mode, target_status,
+             lifecycle_status, approval_status, input_digest, candidate_digest,
+             active_attempt_id, created_by, created_at, updated_at, version, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9, $10,
+             $11, $12, $13, $14,
+             $15, $16, $17, $18, $19, $20::jsonb
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_version,
+            row.supersedes_candidate_id ?? null,
+            row.job_id,
+            row.origin_kind,
+            row.selection_id ?? null,
+            row.target_mode,
+            row.target_status,
+            row.lifecycle_status,
+            row.approval_status,
+            row.input_digest,
+            row.candidate_digest ?? null,
+            row.active_attempt_id ?? null,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.version,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 44. epic_compilation_stage_outputs
+      for (const row of await loadRows('epic_compilation_stage_outputs')) {
+        await tx.query(
+          `INSERT INTO epic_compilation_stage_outputs (
+             id, candidate_id, product_id, initiative_id, stage_key, stage_order,
+             stage_input_digest, output_digest, status, attempt_id, committed_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11, $12::jsonb
+           );`,
+          [
+            row.id,
+            row.candidate_id,
+            row.product_id,
+            row.initiative_id,
+            row.stage_key,
+            row.stage_order,
+            row.stage_input_digest,
+            row.output_digest,
+            row.status,
+            row.attempt_id,
+            row.committed_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 45. epic_behavioral_spec_revisions (sort by revision_number ASC so supersedes_revision_id FK is satisfied)
+      const behavioralSpecRevisions = [...(await loadRows('epic_behavioral_spec_revisions'))].sort(
+        (a, b) => Number(a.revision_number) - Number(b.revision_number)
+      );
+      for (const row of behavioralSpecRevisions) {
+        await tx.query(
+          `INSERT INTO epic_behavioral_spec_revisions (
+             id, spec_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, authority_classification, planning_mode,
+             ui_applicability, spec_input_digest, spec_content_digest,
+             created_by, created_at, updated_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13,
+             $14, $15, $16, $17::jsonb
+           );`,
+          [
+            row.id,
+            row.spec_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.authority_classification,
+            row.planning_mode,
+            row.ui_applicability,
+            row.spec_input_digest,
+            row.spec_content_digest,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 46. epic_candidate_confirmed_observations
+      for (const row of await loadRows('epic_candidate_confirmed_observations')) {
+        await tx.query(
+          `INSERT INTO epic_candidate_confirmed_observations (
+             candidate_id, observation_id, product_id, confirmed_at, payload_json
+           ) VALUES ($1, $2, $3, $4, $5::jsonb);`,
+          [
+            row.candidate_id,
+            row.observation_id,
+            row.product_id,
+            row.confirmed_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 47. epic_architecture_foundation_revisions (sort by revision_number ASC so supersedes_revision_id FK is satisfied)
+      const foundationRevisions = [
+        ...(await loadRows('epic_architecture_foundation_revisions'))
+      ].sort((a, b) => Number(a.revision_number) - Number(b.revision_number));
+      for (const row of foundationRevisions) {
+        await tx.query(
+          `INSERT INTO epic_architecture_foundation_revisions (
+             id, foundation_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, authority_classification, planning_mode,
+             modeling_profile, foundation_input_digest, domain_model_digest,
+             adr_bundle_digest, bootstrap_spec_digest, foundation_content_digest,
+             created_by, created_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13,
+             $14, $15, $16,
+             $17, $18, $19::jsonb
+           );`,
+          [
+            row.id,
+            row.foundation_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.authority_classification,
+            row.planning_mode,
+            row.modeling_profile,
+            row.foundation_input_digest,
+            row.domain_model_digest,
+            row.adr_bundle_digest,
+            row.bootstrap_spec_digest,
+            row.foundation_content_digest,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 48. epic_greenfield_seed_evidence
+      for (const row of await loadRows('epic_greenfield_seed_evidence')) {
+        await tx.query(
+          `INSERT INTO epic_greenfield_seed_evidence (
+             id, product_id, initiative_id, candidate_id,
+             repository_id, repository_snapshot_id, commit_sha,
+             seed_evidence_digest, recorded_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4,
+             $5, $6, $7,
+             $8, $9, $10::jsonb
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.repository_id,
+            row.repository_snapshot_id,
+            row.commit_sha,
+            row.seed_evidence_digest,
+            row.recorded_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 47. product_architecture_policies
+      for (const row of await loadRows('product_architecture_policies')) {
+        await tx.query(
+          `INSERT INTO product_architecture_policies (
+             id, product_id, slug, name, lifecycle_state,
+             active_approved_revision_id, latest_revision_number,
+             created_by, created_at, updated_at,
+             archived_at, archived_by, archive_rationale, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7,
+             $8, $9, $10,
+             $11, $12, $13, $14::jsonb
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.slug,
+            row.name,
+            row.lifecycle_state,
+            row.active_approved_revision_id ?? null,
+            row.latest_revision_number,
+            row.created_by,
+            row.created_at,
+            row.updated_at,
+            row.archived_at ?? null,
+            row.archived_by ?? null,
+            row.archive_rationale ?? null,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 48. architecture_policy_revisions (sort by revision_number ASC for supersedes_revision_id FK)
+      const archPolicyRevisions = [...(await loadRows('architecture_policy_revisions'))].sort(
+        (a, b) => Number(a.revision_number) - Number(b.revision_number)
+      );
+      for (const row of archPolicyRevisions) {
+        await tx.query(
+          `INSERT INTO architecture_policy_revisions (
+             id, policy_id, product_id, revision_number, supersedes_revision_id,
+             profile_kind, status, authority_classification, policy_digest,
+             created_by, created_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12::jsonb
+           );`,
+          [
+            row.id,
+            row.policy_id,
+            row.product_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.profile_kind,
+            row.status,
+            row.authority_classification,
+            row.policy_digest,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 49. architecture_policy_exceptions
+      for (const row of await loadRows('architecture_policy_exceptions')) {
+        await tx.query(
+          `INSERT INTO architecture_policy_exceptions (
+             id, policy_id, product_id, base_policy_revision_id, base_policy_digest,
+             scope_kind, repository_id, initiative_id,
+             compatible_with_repository_exception_ids, supersedes_repository_rule_keys,
+             status, exception_digest, expires_at, created_by, created_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8,
+             $9::jsonb, $10::jsonb,
+             $11, $12, $13, $14, $15, $16::jsonb
+           );`,
+          [
+            row.id,
+            row.policy_id,
+            row.product_id,
+            row.base_policy_revision_id,
+            row.base_policy_digest,
+            row.scope_kind,
+            row.repository_id ?? null,
+            row.initiative_id ?? null,
+            row.compatible_with_repository_exception_ids !== null &&
+            row.compatible_with_repository_exception_ids !== undefined
+              ? jsonCol(row.compatible_with_repository_exception_ids)
+              : null,
+            row.supersedes_repository_rule_keys !== null &&
+            row.supersedes_repository_rule_keys !== undefined
+              ? jsonCol(row.supersedes_repository_rule_keys)
+              : null,
+            row.status,
+            row.exception_digest,
+            row.expires_at ?? null,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 50. architecture_policy_idempotency
+      for (const row of await loadRows('architecture_policy_idempotency')) {
+        await tx.query(
+          `INSERT INTO architecture_policy_idempotency (
+             product_id, operation, idempotency_key, request_digest, response_json, created_at
+           ) VALUES ($1, $2, $3, $4, $5::jsonb, $6);`,
+          [
+            row.product_id,
+            row.operation,
+            row.idempotency_key,
+            row.request_digest,
+            jsonCol(row.response_json),
+            row.created_at
+          ]
+        );
+      }
+      // 49. epic_shared_solution_design_revisions (sort by revision_number ASC so supersedes_revision_id FK is satisfied)
+      const sharedSolutionDesignRevisions = [
+        ...(await loadRows('epic_shared_solution_design_revisions'))
+      ].sort((a, b) => Number(a.revision_number) - Number(b.revision_number));
+      for (const row of sharedSolutionDesignRevisions) {
+        await tx.query(
+          `INSERT INTO epic_shared_solution_design_revisions (
+             id, design_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, authority_classification,
+             design_input_digest, contracts_digest, ui_constraints_digest,
+             downstream_bundle_digest, design_content_digest,
+             created_by, created_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9,
+             $10, $11, $12,
+             $13, $14,
+             $15, $16, $17::jsonb
+           );`,
+          [
+            row.id,
+            row.design_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.authority_classification,
+            row.design_input_digest,
+            row.contracts_digest,
+            row.ui_constraints_digest,
+            row.downstream_bundle_digest,
+            row.design_content_digest,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 50. epic_design_brief_revisions
+      const designBriefRevisions = [...(await loadRows('epic_design_brief_revisions'))].sort(
+        (a, b) => Number(a.revision_number) - Number(b.revision_number)
+      );
+      for (const row of designBriefRevisions) {
+        await tx.query(
+          `INSERT INTO epic_design_brief_revisions (
+             id, brief_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, input_digest, brief_content_digest,
+             created_by, created_at, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb);`,
+          [
+            row.id,
+            row.brief_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.input_digest,
+            row.brief_content_digest,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 51. epic_visual_inspection_records
+      for (const row of await loadRows('epic_visual_inspection_records')) {
+        await tx.query(
+          `INSERT INTO epic_visual_inspection_records (
+             id, product_id, initiative_id, candidate_id, design_revision_id,
+             provider_name, provider_mode, consent_record_id, consent_json,
+             created_by, created_at, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.design_revision_id,
+            row.provider_name,
+            row.provider_mode,
+            row.consent_record_id,
+            jsonCol(row.consent_json),
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 52. epic_visual_intent_contract_revisions
+      const visualIntentRevisions = [
+        ...(await loadRows('epic_visual_intent_contract_revisions'))
+      ].sort((a, b) => Number(a.revision_number) - Number(b.revision_number));
+      for (const row of visualIntentRevisions) {
+        await tx.query(
+          `INSERT INTO epic_visual_intent_contract_revisions (
+             id, contract_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, authority_classification, applicability,
+             input_digest, screens_digest, contract_content_digest, downstream_bundle_digest,
+             created_by, created_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13, $14,
+             $15, $16, $17::jsonb
+           );`,
+          [
+            row.id,
+            row.contract_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.authority_classification,
+            row.applicability,
+            row.input_digest,
+            row.screens_digest,
+            row.contract_content_digest,
+            row.downstream_bundle_digest,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 53. epic_conditional_artifact_plan_revisions
+      const conditionalArtifactPlanRevisions = [
+        ...(await loadRows('epic_conditional_artifact_plan_revisions'))
+      ].sort((a, b) => Number(a.revision_number) - Number(b.revision_number));
+      for (const row of conditionalArtifactPlanRevisions) {
+        await tx.query(
+          `INSERT INTO epic_conditional_artifact_plan_revisions (
+             id, plan_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, authority_classification,
+             input_digest, plan_content_digest, artifacts_digest, downstream_bundle_digest,
+             created_by, created_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9,
+             $10, $11, $12, $13,
+             $14, $15, $16::jsonb
+           );`,
+          [
+            row.id,
+            row.plan_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.authority_classification,
+            row.input_digest,
+            row.plan_content_digest,
+            row.artifacts_digest,
+            row.downstream_bundle_digest,
+            row.created_by,
+            row.created_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 54. epic_story_set_revisions
+      const storySetRevisions = [...(await loadRows('epic_story_set_revisions'))].sort(
+        (a, b) => Number(a.revision_number) - Number(b.revision_number)
+      );
+      for (const row of storySetRevisions) {
+        await tx.query(
+          `INSERT INTO epic_story_set_revisions (
+             id, story_set_id, product_id, initiative_id, candidate_id, revision_number,
+             supersedes_revision_id, status, authority_classification, promotion_status,
+             story_set_input_digest, decomposition_plan_digest, staged_stories_digest,
+             story_set_content_digest, created_at, updated_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13,
+             $14, $15, $16, $17::jsonb
+           );`,
+          [
+            row.id,
+            row.story_set_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.status,
+            row.authority_classification,
+            row.promotion_status,
+            row.story_set_input_digest,
+            row.decomposition_plan_digest,
+            row.staged_stories_digest,
+            row.story_set_content_digest,
+            row.created_at,
+            row.updated_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 55. epic_independent_reviews
+      const independentReviews = [...(await loadRows('epic_independent_reviews'))].sort(
+        (a, b) => Number(a.review_number) - Number(b.review_number)
+      );
+      for (const row of independentReviews) {
+        await tx.query(
+          `INSERT INTO epic_independent_reviews (
+             id, product_id, initiative_id, candidate_id, review_number, supersedes_review_id,
+             idempotency_key, story_set_id,
+             initial_story_set_revision_id, initial_review_input_digest,
+             final_story_set_revision_id, final_story_set_content_digest, final_review_input_digest,
+             status, convergence_status, review_content_digest,
+             created_at, updated_at, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8,
+             $9, $10,
+             $11, $12, $13,
+             $14, $15, $16,
+             $17, $18, $19::jsonb
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.review_number,
+            row.supersedes_review_id ?? null,
+            row.idempotency_key ?? null,
+            row.story_set_id,
+            row.initial_story_set_revision_id,
+            row.initial_review_input_digest,
+            row.final_story_set_revision_id,
+            row.final_story_set_content_digest,
+            row.final_review_input_digest,
+            row.status,
+            row.convergence_status,
+            row.review_content_digest,
+            row.created_at,
+            row.updated_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 56. epic_acceptance_contracts
+      const acceptanceContracts = [...(await loadRows('epic_acceptance_contracts'))].sort(
+        (a, b) => Number(a.revision_number) - Number(b.revision_number)
+      );
+      for (const row of acceptanceContracts) {
+        await tx.query(
+          `INSERT INTO epic_acceptance_contracts (
+             id, contract_id, product_id, initiative_id, candidate_id,
+             revision_number, supersedes_revision_id, idempotency_key,
+             status, acceptance_contract_digest,
+             final_integration_story_id, final_integration_story_hash,
+             created_at, created_by, payload_json
+           ) VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8,
+             $9, $10,
+             $11, $12,
+             $13, $14, $15::jsonb
+           );`,
+          [
+            row.id,
+            row.contract_id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.revision_number,
+            row.supersedes_revision_id ?? null,
+            row.idempotency_key ?? null,
+            row.status,
+            row.acceptance_contract_digest,
+            row.final_integration_story_id,
+            row.final_integration_story_hash,
+            row.created_at,
+            row.created_by,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+      // 57. epic_candidate_approvals
+      const candidateApprovals = [...(await loadRows('epic_candidate_approvals'))].sort(
+        (a, b) =>
+          (a.supersedes_approval_id ? 1 : 0) - (b.supersedes_approval_id ? 1 : 0) ||
+          String(a.decided_at).localeCompare(String(b.decided_at))
+      );
+      for (const row of candidateApprovals) {
+        await tx.query(
+          `INSERT INTO epic_candidate_approvals (
+             id, product_id, initiative_id, candidate_id,
+             candidate_version, candidate_digest,
+             acceptance_contract_revision_id, acceptance_contract_digest,
+             actor_id, actor_type, decided_at, status, supersedes_approval_id, payload_json
+           ) VALUES (
+             $1, $2, $3, $4,
+             $5, $6,
+             $7, $8,
+             $9, $10, $11, $12, $13, $14::jsonb
+           );`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.candidate_version,
+            row.candidate_digest,
+            row.acceptance_contract_revision_id,
+            row.acceptance_contract_digest,
+            row.actor_id,
+            row.actor_type,
+            row.decided_at,
+            row.status,
+            row.supersedes_approval_id ?? null,
+            jsonCol(row.payload_json)
           ]
         );
       }

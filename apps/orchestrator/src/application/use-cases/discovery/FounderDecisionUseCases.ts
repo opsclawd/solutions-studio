@@ -59,10 +59,14 @@ import {
   OptimisticConcurrencyConflictError
 } from '../ReconciliationErrors.js';
 
+import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
+import { inspectArchitecturePolicyProposalContextFreshness } from '../architecture-policy/ArchitecturePolicyDecisionUseCases.js';
+
 export interface FounderDecisionUseCaseDeps {
   readonly requirementsRepository: IRequirementsRepository;
   readonly jobRepository: IBackgroundJobRepository;
   readonly authorizer: IAuthorizationPolicy;
+  readonly architecturePolicyRepository?: IArchitecturePolicyRepository;
 }
 
 export interface BulkDecisionSelectionItem {
@@ -152,7 +156,8 @@ interface FreshnessCheckResult {
 
 async function inspectProposalLiveFreshness(
   repo: IRequirementsRepository,
-  proposal: ClarificationProposal
+  proposal: ClarificationProposal,
+  architecturePolicyRepo?: IArchitecturePolicyRepository
 ): Promise<FreshnessCheckResult> {
   const staleReasons: string[] = [];
   const findings: CandidateFinding[] = [];
@@ -262,6 +267,14 @@ async function inspectProposalLiveFreshness(
         `Referenced design revision '${ref.designRevisionId}' for '${ref.designArtifactId}' is no longer active`
       );
     }
+  }
+
+  if (architecturePolicyRepo && proposal.architecturePolicyContext) {
+    const policyStaleReasons = await inspectArchitecturePolicyProposalContextFreshness(
+      architecturePolicyRepo,
+      proposal
+    );
+    staleReasons.push(...policyStaleReasons);
   }
 
   return { findings, affectedRevisions, staleReasons };
@@ -498,7 +511,8 @@ export class RecordFounderDecisionUseCase {
 
     const freshness = await inspectProposalLiveFreshness(
       this.deps.requirementsRepository,
-      proposal
+      proposal,
+      this.deps.architecturePolicyRepository
     );
     if (freshness.staleReasons.length > 0) {
       throw new StaleClarificationProposalError(
@@ -906,7 +920,8 @@ export class BulkApproveFounderDecisionsUseCase {
 
       const freshness = await inspectProposalLiveFreshness(
         this.deps.requirementsRepository,
-        proposal
+        proposal,
+        this.deps.architecturePolicyRepository
       );
       if (freshness.staleReasons.length > 0) {
         throw new StaleClarificationProposalError(

@@ -32,6 +32,7 @@ import { TransitionEngineeringDecisionUseCase } from '../application/use-cases/T
 import { GetEngineeringDecisionsUseCase } from '../application/use-cases/GetEngineeringDecisionsUseCase.js';
 import { BuildStoryDependencyGraphUseCase } from '../application/use-cases/BuildStoryDependencyGraphUseCase.js';
 import { UpdateStoryDependenciesUseCase } from '../application/use-cases/UpdateStoryDependenciesUseCase.js';
+import { UpdateStoryUseCase } from '../application/use-cases/UpdateStoryUseCase.js';
 import { GetEngineeringHandoffBundleUseCase } from '../application/use-cases/GetEngineeringHandoffBundleUseCase.js';
 import { RecordValidationRunUseCase } from '../application/use-cases/governance/RecordValidationRunUseCase.js';
 import { ApproveCandidateUseCase } from '../application/use-cases/governance/ApproveCandidateUseCase.js';
@@ -139,6 +140,50 @@ import { GenerationContextRelevanceAdvisor } from '../infrastructure/context/Gen
 import type { IBackgroundJobRepository } from '../application/ports/persistence/IBackgroundJobRepository.js';
 import { PostgresBackgroundJobRepository } from '../infrastructure/persistence/postgres/PostgresBackgroundJobRepository.js';
 import { FilesystemBackgroundJobRepository } from '../infrastructure/persistence/filesystem/FilesystemBackgroundJobRepository.js';
+import { PostgresEpicCompilationRepository } from '../infrastructure/persistence/postgres/PostgresEpicCompilationRepository.js';
+import { FilesystemEpicCompilationRepository } from '../infrastructure/persistence/filesystem/FilesystemEpicCompilationRepository.js';
+import { EpicCompilationStagePipeline } from '../application/jobs/EpicCompilationStagePipeline.js';
+import {
+  AcceptSharedSolutionDesignDecisionUseCase,
+  ApplyArtifactApplicabilityOverrideUseCase,
+  ApproveEpicArchitectureFoundationUseCase,
+  ApproveEpicBehavioralSpecUseCase,
+  ApproveEpicConditionalArtifactPlanUseCase,
+  CompileEpicStorySetUseCase,
+  GetEpicStorySetUseCase,
+  ApproveEpicStorySetUseCase,
+  RunIndependentEpicReviewUseCase,
+  GetIndependentEpicReviewUseCase,
+  ResolveIndependentReviewEscalationUseCase,
+  CompileEpicAcceptanceContractUseCase,
+  GetEpicAcceptanceContractUseCase,
+  ExportPlanningOnlyEpicSpecUseCase,
+  ApproveEpicCompilationCandidateUseCase,
+  RevokeEpicCandidateApprovalUseCase,
+  ApproveEpicSharedSolutionDesignUseCase,
+  ApproveEpicVisualIntentContractUseCase,
+  CancelEpicCompilationUseCase,
+  CompileEpicArchitectureFoundationUseCase,
+  CompileEpicBehavioralSpecUseCase,
+  CompileEpicConditionalArtifactsUseCase,
+  CompileEpicSharedSolutionDesignUseCase,
+  ExportEpicArchitectureFoundationMarkdownUseCase,
+  ExportEpicDesignBriefMarkdownUseCase,
+  GenerateEpicDesignBriefUseCase,
+  GetEpicArchitectureFoundationUseCase,
+  GetEpicBehavioralSpecUseCase,
+  GetEpicCompilationCandidateUseCase,
+  GetEpicConditionalArtifactPlanUseCase,
+  GetEpicDesignBriefUseCase,
+  GetEpicSharedSolutionDesignUseCase,
+  GetEpicVisualIntentContractUseCase,
+  ReconcileEpicDesignUseCase,
+  RecordGreenfieldSeedEvidenceUseCase,
+  RefreshAndResumeEpicCompilationUseCase,
+  RetryEpicCompilationUseCase,
+  StartEpicCompilationUseCase,
+  UpsertCandidateDesignObservationsUseCase
+} from '../application/use-cases/epic-compilation/index.js';
 import { DiscoveryCompilationStagePipeline } from '../application/jobs/DiscoveryCompilationStagePipeline.js';
 import { BackgroundJobWorker } from '../application/jobs/BackgroundJobWorker.js';
 import { FeatureInventoryExtractionStagePipeline } from '../application/jobs/FeatureInventoryExtractionStagePipeline.js';
@@ -148,6 +193,25 @@ import { RoadmapPlanningStagePipeline } from '../application/jobs/RoadmapPlannin
 import type { IRoadmapRepository } from '../application/ports/persistence/IRoadmapRepository.js';
 import { PostgresRoadmapRepository } from '../infrastructure/persistence/postgres/PostgresRoadmapRepository.js';
 import { FilesystemRoadmapRepository } from '../infrastructure/persistence/filesystem/FilesystemRoadmapRepository.js';
+import type { IArchitecturePolicyRepository } from '../application/ports/persistence/IArchitecturePolicyRepository.js';
+import { PostgresArchitecturePolicyRepository } from '../infrastructure/persistence/postgres/PostgresArchitecturePolicyRepository.js';
+import { FilesystemArchitecturePolicyRepository } from '../infrastructure/persistence/filesystem/FilesystemArchitecturePolicyRepository.js';
+import {
+  ApproveArchitecturePolicyExceptionUseCase,
+  ApproveArchitecturePolicyRevisionUseCase,
+  ArchiveArchitecturePolicyUseCase,
+  CreateArchitecturePolicyExceptionUseCase,
+  CreateArchitecturePolicyRevisionUseCase,
+  CreateArchitecturePolicyUseCase,
+  GetArchitecturePolicyUseCase,
+  ListArchitecturePoliciesUseCase,
+  ListArchitecturePolicyProfilesUseCase,
+  ProposePreserveExistingArchitecturePolicyUseCase,
+  RaiseArchitecturePolicyDecisionProposalUseCase,
+  ResolveArchitecturePolicyDecisionUseCase,
+  ResolveEffectiveArchitecturePolicyUseCase,
+  RevokeArchitecturePolicyExceptionUseCase
+} from '../application/use-cases/architecture-policy/index.js';
 import { RoadmapGenerationStagePipeline } from '../application/jobs/RoadmapGenerationStagePipeline.js';
 import {
   ApproveRoadmapRevisionUseCase,
@@ -322,6 +386,7 @@ export interface ComposeHttpServerOptions {
   readonly getEngineeringDecisionsUseCase?: GetEngineeringDecisionsUseCase;
   readonly buildStoryDependencyGraphUseCase?: BuildStoryDependencyGraphUseCase;
   readonly updateStoryDependenciesUseCase?: UpdateStoryDependenciesUseCase;
+  readonly updateStoryUseCase?: UpdateStoryUseCase;
   readonly getEngineeringHandoffBundleUseCase?: GetEngineeringHandoffBundleUseCase;
   readonly recordValidationRunUseCase?: RecordValidationRunUseCase;
   readonly approveCandidateUseCase?: ApproveCandidateUseCase;
@@ -374,6 +439,7 @@ export interface ComposedHttpServer {
   readonly computeRequirementCoverageUseCase: ComputeRequirementCoverageUseCase;
   readonly buildStoryDependencyGraphUseCase: BuildStoryDependencyGraphUseCase;
   readonly updateStoryDependenciesUseCase: UpdateStoryDependenciesUseCase;
+  readonly updateStoryUseCase: UpdateStoryUseCase;
   readonly getEngineeringHandoffBundleUseCase: GetEngineeringHandoffBundleUseCase;
   readonly recordValidationRunUseCase: RecordValidationRunUseCase;
   readonly approveCandidateUseCase: ApproveCandidateUseCase;
@@ -421,6 +487,60 @@ export interface ComposedHttpServer {
   readonly getBackgroundJobUseCase: GetBackgroundJobUseCase;
   readonly cancelBackgroundJobUseCase: CancelBackgroundJobUseCase;
   readonly resumeBackgroundJobUseCase: ResumeBackgroundJobUseCase;
+  readonly startEpicCompilationUseCase: StartEpicCompilationUseCase;
+  readonly getEpicCompilationCandidateUseCase: GetEpicCompilationCandidateUseCase;
+  readonly refreshAndResumeEpicCompilationUseCase: RefreshAndResumeEpicCompilationUseCase;
+  readonly cancelEpicCompilationUseCase: CancelEpicCompilationUseCase;
+  readonly retryEpicCompilationUseCase: RetryEpicCompilationUseCase;
+  readonly compileEpicBehavioralSpecUseCase: CompileEpicBehavioralSpecUseCase;
+  readonly getEpicBehavioralSpecUseCase: GetEpicBehavioralSpecUseCase;
+  readonly approveEpicBehavioralSpecUseCase: ApproveEpicBehavioralSpecUseCase;
+  readonly compileEpicArchitectureFoundationUseCase: CompileEpicArchitectureFoundationUseCase;
+  readonly getEpicArchitectureFoundationUseCase: GetEpicArchitectureFoundationUseCase;
+  readonly exportEpicArchitectureFoundationMarkdownUseCase: ExportEpicArchitectureFoundationMarkdownUseCase;
+  readonly approveEpicArchitectureFoundationUseCase: ApproveEpicArchitectureFoundationUseCase;
+  readonly recordGreenfieldSeedEvidenceUseCase: RecordGreenfieldSeedEvidenceUseCase;
+  readonly compileEpicSharedSolutionDesignUseCase: CompileEpicSharedSolutionDesignUseCase;
+  readonly getEpicSharedSolutionDesignUseCase: GetEpicSharedSolutionDesignUseCase;
+  readonly approveEpicSharedSolutionDesignUseCase: ApproveEpicSharedSolutionDesignUseCase;
+  readonly acceptSharedSolutionDesignDecisionUseCase: AcceptSharedSolutionDesignDecisionUseCase;
+  readonly generateEpicDesignBriefUseCase: GenerateEpicDesignBriefUseCase;
+  readonly getEpicDesignBriefUseCase: GetEpicDesignBriefUseCase;
+  readonly exportEpicDesignBriefMarkdownUseCase: ExportEpicDesignBriefMarkdownUseCase;
+  readonly reconcileEpicDesignUseCase: ReconcileEpicDesignUseCase;
+  readonly getEpicVisualIntentContractUseCase: GetEpicVisualIntentContractUseCase;
+  readonly approveEpicVisualIntentContractUseCase: ApproveEpicVisualIntentContractUseCase;
+  readonly upsertCandidateDesignObservationsUseCase: UpsertCandidateDesignObservationsUseCase;
+  readonly compileEpicConditionalArtifactsUseCase: CompileEpicConditionalArtifactsUseCase;
+  readonly getEpicConditionalArtifactPlanUseCase: GetEpicConditionalArtifactPlanUseCase;
+  readonly applyArtifactApplicabilityOverrideUseCase: ApplyArtifactApplicabilityOverrideUseCase;
+  readonly approveEpicConditionalArtifactPlanUseCase: ApproveEpicConditionalArtifactPlanUseCase;
+  readonly compileEpicStorySetUseCase: CompileEpicStorySetUseCase;
+  readonly getEpicStorySetUseCase: GetEpicStorySetUseCase;
+  readonly approveEpicStorySetUseCase: ApproveEpicStorySetUseCase;
+  readonly runIndependentEpicReviewUseCase: RunIndependentEpicReviewUseCase;
+  readonly getIndependentEpicReviewUseCase: GetIndependentEpicReviewUseCase;
+  readonly resolveIndependentReviewEscalationUseCase: ResolveIndependentReviewEscalationUseCase;
+  readonly compileEpicAcceptanceContractUseCase: CompileEpicAcceptanceContractUseCase;
+  readonly getEpicAcceptanceContractUseCase: GetEpicAcceptanceContractUseCase;
+  readonly exportPlanningOnlyEpicSpecUseCase: ExportPlanningOnlyEpicSpecUseCase;
+  readonly approveEpicCompilationCandidateUseCase: ApproveEpicCompilationCandidateUseCase;
+  readonly revokeEpicCandidateApprovalUseCase: RevokeEpicCandidateApprovalUseCase;
+  readonly architecturePolicyRepository: IArchitecturePolicyRepository;
+  readonly listArchitecturePolicyProfilesUseCase: ListArchitecturePolicyProfilesUseCase;
+  readonly listArchitecturePoliciesUseCase: ListArchitecturePoliciesUseCase;
+  readonly getArchitecturePolicyUseCase: GetArchitecturePolicyUseCase;
+  readonly createArchitecturePolicyUseCase: CreateArchitecturePolicyUseCase;
+  readonly proposePreserveExistingArchitecturePolicyUseCase: ProposePreserveExistingArchitecturePolicyUseCase;
+  readonly createArchitecturePolicyRevisionUseCase: CreateArchitecturePolicyRevisionUseCase;
+  readonly approveArchitecturePolicyRevisionUseCase: ApproveArchitecturePolicyRevisionUseCase;
+  readonly archiveArchitecturePolicyUseCase: ArchiveArchitecturePolicyUseCase;
+  readonly createArchitecturePolicyExceptionUseCase: CreateArchitecturePolicyExceptionUseCase;
+  readonly approveArchitecturePolicyExceptionUseCase: ApproveArchitecturePolicyExceptionUseCase;
+  readonly revokeArchitecturePolicyExceptionUseCase: RevokeArchitecturePolicyExceptionUseCase;
+  readonly resolveEffectiveArchitecturePolicyUseCase: ResolveEffectiveArchitecturePolicyUseCase;
+  readonly raiseArchitecturePolicyDecisionProposalUseCase: RaiseArchitecturePolicyDecisionProposalUseCase;
+  readonly resolveArchitecturePolicyDecisionUseCase: ResolveArchitecturePolicyDecisionUseCase;
 }
 
 export function composeOrchestratorHttpServer(
@@ -604,19 +724,62 @@ export function composeOrchestratorHttpServer(
   const getEngineeringDecisionsUseCase =
     options.getEngineeringDecisionsUseCase ?? new GetEngineeringDecisionsUseCase(repository);
 
+  const dbClient: ISqlDatabaseClient | undefined =
+    options.dbClient ??
+    ('db' in repository && repository.db ? (repository.db as ISqlDatabaseClient) : undefined);
+
+  const architecturePolicyRepository: IArchitecturePolicyRepository = dbClient
+    ? new PostgresArchitecturePolicyRepository(dbClient)
+    : new FilesystemArchitecturePolicyRepository(storeDir);
+
+  const jobRepository: IBackgroundJobRepository =
+    options.jobRepository ??
+    (dbClient
+      ? new PostgresBackgroundJobRepository(dbClient)
+      : new FilesystemBackgroundJobRepository(storeDir));
+
+  const epicCompilationRepository = dbClient
+    ? new PostgresEpicCompilationRepository(dbClient, jobRepository)
+    : new FilesystemEpicCompilationRepository(storeDir, jobRepository);
+
   const evaluateStoryReadinessUseCase =
     options.evaluateStoryReadinessUseCase ??
-    new EvaluateStoryReadinessUseCase(repository, sqlValidatorGateway, openApiValidatorGateway);
+    new EvaluateStoryReadinessUseCase(
+      repository,
+      sqlValidatorGateway,
+      openApiValidatorGateway,
+      epicCompilationRepository,
+      architecturePolicyRepository
+    );
 
   const computeRequirementCoverageUseCase =
     options.computeRequirementCoverageUseCase ?? new ComputeRequirementCoverageUseCase(repository);
 
   const buildStoryDependencyGraphUseCase =
     options.buildStoryDependencyGraphUseCase ??
-    new BuildStoryDependencyGraphUseCase(repository, evaluateStoryReadinessUseCase);
+    new BuildStoryDependencyGraphUseCase(
+      repository,
+      evaluateStoryReadinessUseCase,
+      epicCompilationRepository,
+      architecturePolicyRepository
+    );
 
   const updateStoryDependenciesUseCase =
-    options.updateStoryDependenciesUseCase ?? new UpdateStoryDependenciesUseCase(repository);
+    options.updateStoryDependenciesUseCase ??
+    new UpdateStoryDependenciesUseCase(
+      repository,
+      epicCompilationRepository,
+      architecturePolicyRepository
+    );
+
+  const updateStoryUseCase =
+    options.updateStoryUseCase ??
+    new UpdateStoryUseCase(
+      repository,
+      gherkinValidatorGateway,
+      epicCompilationRepository,
+      architecturePolicyRepository
+    );
 
   const authorizer = options.authorizer ?? new DefaultAuthorizationPolicy(telemetryRegistry);
 
@@ -731,7 +894,9 @@ export function composeOrchestratorHttpServer(
       evaluateStoryReadinessUseCase,
       buildStoryDependencyGraphUseCase,
       evaluateExportStalenessUseCase,
-      telemetryRegistry
+      telemetryRegistry,
+      epicCompilationRepository,
+      architecturePolicyRepository
     );
 
   const getBacklogExportMappingsUseCase =
@@ -816,14 +981,17 @@ export function composeOrchestratorHttpServer(
     : undefined;
   const assembleProductContextUseCase = new AssembleProductContextUseCase(
     repository,
-    contextRelevanceAdvisor
+    contextRelevanceAdvisor,
+    architecturePolicyRepository
   );
-  const listContextManifestsUseCase = new ListContextManifestsUseCase(repository);
-  const getContextManifestUseCase = new GetContextManifestUseCase(repository);
-
-  const dbClient: ISqlDatabaseClient | undefined =
-    options.dbClient ??
-    ('db' in repository && repository.db ? (repository.db as ISqlDatabaseClient) : undefined);
+  const listContextManifestsUseCase = new ListContextManifestsUseCase(
+    repository,
+    architecturePolicyRepository
+  );
+  const getContextManifestUseCase = new GetContextManifestUseCase(
+    repository,
+    architecturePolicyRepository
+  );
   const objectStore: IObjectStore | undefined =
     options.objectStore ??
     ('objectStore' in repository && repository.objectStore
@@ -840,12 +1008,6 @@ export function composeOrchestratorHttpServer(
       : undefined);
 
   const defaultBacklogGateway = backlogGatewayFactory.getGateway('github-issues');
-
-  const jobRepository: IBackgroundJobRepository =
-    options.jobRepository ??
-    (dbClient
-      ? new PostgresBackgroundJobRepository(dbClient)
-      : new FilesystemBackgroundJobRepository(storeDir));
 
   const featureInventoryRepository: IFeatureInventoryRepository = dbClient
     ? new PostgresFeatureInventoryRepository(dbClient)
@@ -932,16 +1094,270 @@ export function composeOrchestratorHttpServer(
     featurePrioritizationPipeline,
     roadmapGenerationPipeline
   );
+  const compileEpicBehavioralSpecUseCase = new CompileEpicBehavioralSpecUseCase(
+    epicCompilationRepository,
+    repository,
+    jobRepository,
+    generationGateway,
+    getAuthorityBundleUseCase,
+    authorizer,
+    generateClarificationProposalsUseCase
+  );
+  const getEpicBehavioralSpecUseCase = new GetEpicBehavioralSpecUseCase(
+    epicCompilationRepository,
+    repository,
+    jobRepository,
+    authorizer
+  );
+  const approveEpicBehavioralSpecUseCase = new ApproveEpicBehavioralSpecUseCase(
+    epicCompilationRepository,
+    repository,
+    jobRepository,
+    baselineUseCase,
+    authorizer
+  );
+  const compileEpicArchitectureFoundationUseCase = new CompileEpicArchitectureFoundationUseCase(
+    repository,
+    epicCompilationRepository,
+    architecturePolicyRepository,
+    authorizer,
+    jobRepository
+  );
+  const getEpicArchitectureFoundationUseCase = new GetEpicArchitectureFoundationUseCase(
+    repository,
+    epicCompilationRepository,
+    authorizer,
+    architecturePolicyRepository,
+    jobRepository
+  );
+  const exportEpicArchitectureFoundationMarkdownUseCase =
+    new ExportEpicArchitectureFoundationMarkdownUseCase(epicCompilationRepository, authorizer);
+  const approveEpicArchitectureFoundationUseCase = new ApproveEpicArchitectureFoundationUseCase(
+    repository,
+    epicCompilationRepository,
+    authorizer,
+    architecturePolicyRepository,
+    jobRepository
+  );
+  const recordGreenfieldSeedEvidenceUseCase = new RecordGreenfieldSeedEvidenceUseCase(
+    repository,
+    epicCompilationRepository,
+    authorizer,
+    architecturePolicyRepository,
+    jobRepository
+  );
+  const compileEpicSharedSolutionDesignUseCase = new CompileEpicSharedSolutionDesignUseCase(
+    repository,
+    epicCompilationRepository,
+    getAuthorityBundleUseCase,
+    authorizer,
+    architecturePolicyRepository,
+    generationGateway
+  );
+  const getEpicSharedSolutionDesignUseCase = new GetEpicSharedSolutionDesignUseCase(
+    repository,
+    epicCompilationRepository,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const approveEpicSharedSolutionDesignUseCase = new ApproveEpicSharedSolutionDesignUseCase(
+    repository,
+    epicCompilationRepository,
+    authorizer,
+    architecturePolicyRepository,
+    jobRepository
+  );
+  const acceptSharedSolutionDesignDecisionUseCase = new AcceptSharedSolutionDesignDecisionUseCase(
+    repository,
+    epicCompilationRepository,
+    recordEngineeringDecisionUseCase,
+    transitionEngineeringDecisionUseCase,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const generateEpicDesignBriefUseCase = new GenerateEpicDesignBriefUseCase(
+    epicCompilationRepository,
+    repository
+  );
+  const getEpicDesignBriefUseCase = new GetEpicDesignBriefUseCase(epicCompilationRepository);
+  const exportEpicDesignBriefMarkdownUseCase = new ExportEpicDesignBriefMarkdownUseCase(
+    epicCompilationRepository
+  );
+  const reconcileEpicDesignUseCase = new ReconcileEpicDesignUseCase(
+    epicCompilationRepository,
+    repository,
+    generationGateway
+  );
+  const getEpicVisualIntentContractUseCase = new GetEpicVisualIntentContractUseCase(
+    epicCompilationRepository,
+    repository,
+    architecturePolicyRepository
+  );
+  const approveEpicVisualIntentContractUseCase = new ApproveEpicVisualIntentContractUseCase(
+    epicCompilationRepository,
+    repository,
+    architecturePolicyRepository
+  );
+  const upsertCandidateDesignObservationsUseCase = new UpsertCandidateDesignObservationsUseCase(
+    epicCompilationRepository
+  );
+  const compileEpicConditionalArtifactsUseCase = new CompileEpicConditionalArtifactsUseCase(
+    epicCompilationRepository,
+    repository,
+    projectBaselineUseCase,
+    authorizer,
+    recordDiscoveryUseCase,
+    gherkinValidatorGateway
+  );
+  const getEpicConditionalArtifactPlanUseCase = new GetEpicConditionalArtifactPlanUseCase(
+    epicCompilationRepository,
+    repository
+  );
+  const applyArtifactApplicabilityOverrideUseCase = new ApplyArtifactApplicabilityOverrideUseCase(
+    epicCompilationRepository,
+    compileEpicConditionalArtifactsUseCase,
+    authorizer
+  );
+  const approveEpicConditionalArtifactPlanUseCase = new ApproveEpicConditionalArtifactPlanUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer
+  );
+  const compileEpicStorySetUseCase = new CompileEpicStorySetUseCase(
+    epicCompilationRepository,
+    repository,
+    generateStoriesProjectionUseCase,
+    generationGateway,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const getEpicStorySetUseCase = new GetEpicStorySetUseCase(
+    epicCompilationRepository,
+    repository,
+    architecturePolicyRepository
+  );
+  const approveEpicStorySetUseCase = new ApproveEpicStorySetUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const runIndependentEpicReviewUseCase = new RunIndependentEpicReviewUseCase(
+    epicCompilationRepository,
+    repository,
+    generationGateway,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const getIndependentEpicReviewUseCase = new GetIndependentEpicReviewUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const resolveIndependentReviewEscalationUseCase = new ResolveIndependentReviewEscalationUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const compileEpicAcceptanceContractUseCase = new CompileEpicAcceptanceContractUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository,
+    generationGateway
+  );
+  const getEpicAcceptanceContractUseCase = new GetEpicAcceptanceContractUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const exportPlanningOnlyEpicSpecUseCase = new ExportPlanningOnlyEpicSpecUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const approveEpicCompilationCandidateUseCase = new ApproveEpicCompilationCandidateUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const revokeEpicCandidateApprovalUseCase = new RevokeEpicCandidateApprovalUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const epicCompilationPipeline = new EpicCompilationStagePipeline({
+    epicCompilationRepo: epicCompilationRepository,
+    requirementsRepo: repository,
+    architecturePolicyRepo: architecturePolicyRepository,
+    jobRepo: jobRepository,
+    compileEpicBehavioralSpecUseCase,
+    compileEpicArchitectureFoundationUseCase,
+    compileEpicSharedSolutionDesignUseCase,
+    compileEpicConditionalArtifactsUseCase,
+    compileEpicStorySetUseCase,
+    runIndependentEpicReviewUseCase,
+    compileEpicAcceptanceContractUseCase,
+    generateEpicDesignBriefUseCase,
+    reconcileEpicDesignUseCase,
+    getAuthorityBundleUseCase,
+    getEngineeringHandoffBundleUseCase,
+    getStoriesUseCase,
+    projectBaselineUseCase
+  });
   const backgroundJobWorker = new BackgroundJobWorker({
     jobRepository,
     pipelines: new Map<JobKind, IJobStagePipeline>([
       ['discovery', discoveryPipeline],
       ['requirements-compile', discoveryPipeline],
-      ['roadmap-planning', roadmapPlanningPipeline]
+      ['roadmap-planning', roadmapPlanningPipeline],
+      ['epic-compilation', epicCompilationPipeline]
     ]),
     operationalLogger,
     telemetryRegistry
   });
+
+  const startEpicCompilationUseCase = new StartEpicCompilationUseCase(
+    repository,
+    epicCompilationRepository,
+    roadmapRepository,
+    authorizer,
+    backgroundJobWorker,
+    architecturePolicyRepository
+  );
+  const getEpicCompilationCandidateUseCase = new GetEpicCompilationCandidateUseCase(
+    epicCompilationRepository,
+    jobRepository,
+    repository,
+    getEngineeringHandoffBundleUseCase,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const refreshAndResumeEpicCompilationUseCase = new RefreshAndResumeEpicCompilationUseCase(
+    repository,
+    epicCompilationRepository,
+    authorizer,
+    backgroundJobWorker,
+    architecturePolicyRepository
+  );
+  const cancelEpicCompilationUseCase = new CancelEpicCompilationUseCase(
+    epicCompilationRepository,
+    jobRepository,
+    authorizer,
+    backgroundJobWorker
+  );
+  const retryEpicCompilationUseCase = new RetryEpicCompilationUseCase(
+    epicCompilationRepository,
+    jobRepository,
+    authorizer,
+    backgroundJobWorker
+  );
 
   const startFeatureExtractionUseCase = new StartFeatureInventoryExtractionUseCase(
     repository,
@@ -1262,7 +1678,54 @@ export function composeOrchestratorHttpServer(
   });
   const listDiscoveryProposalsUseCase = new ListDiscoveryProposalsUseCase(discoveryUseCaseDeps);
   const getDiscoveryProposalUseCase = new GetDiscoveryProposalUseCase(discoveryUseCaseDeps);
-  const founderDecisionDeps = { ...discoveryUseCaseDeps, authorizer };
+  const founderDecisionDeps = {
+    ...discoveryUseCaseDeps,
+    authorizer,
+    architecturePolicyRepository
+  };
+  const architecturePolicyDeps = {
+    architecturePolicyRepo: architecturePolicyRepository,
+    requirementsRepo: repository,
+    authorizer
+  };
+  const listArchitecturePolicyProfilesUseCase = new ListArchitecturePolicyProfilesUseCase(
+    authorizer
+  );
+  const listArchitecturePoliciesUseCase = new ListArchitecturePoliciesUseCase(
+    architecturePolicyDeps
+  );
+  const getArchitecturePolicyUseCase = new GetArchitecturePolicyUseCase(architecturePolicyDeps);
+  const createArchitecturePolicyUseCase = new CreateArchitecturePolicyUseCase(
+    architecturePolicyDeps
+  );
+  const proposePreserveExistingArchitecturePolicyUseCase =
+    new ProposePreserveExistingArchitecturePolicyUseCase(architecturePolicyDeps);
+  const createArchitecturePolicyRevisionUseCase = new CreateArchitecturePolicyRevisionUseCase(
+    architecturePolicyDeps
+  );
+  const approveArchitecturePolicyRevisionUseCase = new ApproveArchitecturePolicyRevisionUseCase(
+    architecturePolicyDeps
+  );
+  const archiveArchitecturePolicyUseCase = new ArchiveArchitecturePolicyUseCase(
+    architecturePolicyDeps
+  );
+  const createArchitecturePolicyExceptionUseCase = new CreateArchitecturePolicyExceptionUseCase(
+    architecturePolicyDeps
+  );
+  const approveArchitecturePolicyExceptionUseCase = new ApproveArchitecturePolicyExceptionUseCase(
+    architecturePolicyDeps
+  );
+  const revokeArchitecturePolicyExceptionUseCase = new RevokeArchitecturePolicyExceptionUseCase(
+    architecturePolicyDeps
+  );
+  const resolveEffectiveArchitecturePolicyUseCase = new ResolveEffectiveArchitecturePolicyUseCase(
+    architecturePolicyDeps
+  );
+  const raiseArchitecturePolicyDecisionProposalUseCase =
+    new RaiseArchitecturePolicyDecisionProposalUseCase(architecturePolicyDeps);
+  const resolveArchitecturePolicyDecisionUseCase = new ResolveArchitecturePolicyDecisionUseCase(
+    architecturePolicyDeps
+  );
   const recordFounderDecisionUseCase = new RecordFounderDecisionUseCase(founderDecisionDeps);
   const previewBulkFounderDecisionsUseCase = new PreviewBulkFounderDecisionsUseCase(
     founderDecisionDeps
@@ -1331,6 +1794,7 @@ export function composeOrchestratorHttpServer(
       computeRequirementCoverageUseCase,
       buildStoryDependencyGraphUseCase,
       updateStoryDependenciesUseCase,
+      updateStoryUseCase,
       getEngineeringHandoffBundleUseCase,
       recordValidationRunUseCase,
       approveCandidateUseCase,
@@ -1468,7 +1932,60 @@ export function composeOrchestratorHttpServer(
       listBackgroundJobsUseCase,
       getBackgroundJobUseCase,
       cancelBackgroundJobUseCase,
-      resumeBackgroundJobUseCase
+      resumeBackgroundJobUseCase,
+      startEpicCompilationUseCase,
+      getEpicCompilationCandidateUseCase,
+      refreshAndResumeEpicCompilationUseCase,
+      cancelEpicCompilationUseCase,
+      retryEpicCompilationUseCase,
+      compileEpicBehavioralSpecUseCase,
+      getEpicBehavioralSpecUseCase,
+      approveEpicBehavioralSpecUseCase,
+      compileEpicArchitectureFoundationUseCase,
+      getEpicArchitectureFoundationUseCase,
+      exportEpicArchitectureFoundationMarkdownUseCase,
+      approveEpicArchitectureFoundationUseCase,
+      recordGreenfieldSeedEvidenceUseCase,
+      compileEpicSharedSolutionDesignUseCase,
+      getEpicSharedSolutionDesignUseCase,
+      approveEpicSharedSolutionDesignUseCase,
+      acceptSharedSolutionDesignDecisionUseCase,
+      generateEpicDesignBriefUseCase,
+      getEpicDesignBriefUseCase,
+      exportEpicDesignBriefMarkdownUseCase,
+      reconcileEpicDesignUseCase,
+      getEpicVisualIntentContractUseCase,
+      approveEpicVisualIntentContractUseCase,
+      upsertCandidateDesignObservationsUseCase,
+      compileEpicConditionalArtifactsUseCase,
+      getEpicConditionalArtifactPlanUseCase,
+      applyArtifactApplicabilityOverrideUseCase,
+      approveEpicConditionalArtifactPlanUseCase,
+      compileEpicStorySetUseCase,
+      getEpicStorySetUseCase,
+      approveEpicStorySetUseCase,
+      runIndependentEpicReviewUseCase,
+      getIndependentEpicReviewUseCase,
+      resolveIndependentReviewEscalationUseCase,
+      compileEpicAcceptanceContractUseCase,
+      getEpicAcceptanceContractUseCase,
+      exportPlanningOnlyEpicSpecUseCase,
+      approveEpicCompilationCandidateUseCase,
+      revokeEpicCandidateApprovalUseCase,
+      listArchitecturePolicyProfilesUseCase,
+      listArchitecturePoliciesUseCase,
+      getArchitecturePolicyUseCase,
+      createArchitecturePolicyUseCase,
+      proposePreserveExistingArchitecturePolicyUseCase,
+      createArchitecturePolicyRevisionUseCase,
+      approveArchitecturePolicyRevisionUseCase,
+      archiveArchitecturePolicyUseCase,
+      createArchitecturePolicyExceptionUseCase,
+      approveArchitecturePolicyExceptionUseCase,
+      revokeArchitecturePolicyExceptionUseCase,
+      resolveEffectiveArchitecturePolicyUseCase,
+      raiseArchitecturePolicyDecisionProposalUseCase,
+      resolveArchitecturePolicyDecisionUseCase
     },
     options.fastifyOptions
   );
@@ -1521,6 +2038,7 @@ export function composeOrchestratorHttpServer(
     computeRequirementCoverageUseCase,
     buildStoryDependencyGraphUseCase,
     updateStoryDependenciesUseCase,
+    updateStoryUseCase,
     getEngineeringHandoffBundleUseCase,
     recordValidationRunUseCase,
     approveCandidateUseCase,
@@ -1582,7 +2100,61 @@ export function composeOrchestratorHttpServer(
     selectRoadmapEpicInitiativeUseCase,
     listRoadmapInitiativeSelectionsUseCase,
     getInitiativeSelectionUseCase,
-    createDirectEpicInitiativeUseCase
+    createDirectEpicInitiativeUseCase,
+    startEpicCompilationUseCase,
+    getEpicCompilationCandidateUseCase,
+    refreshAndResumeEpicCompilationUseCase,
+    cancelEpicCompilationUseCase,
+    retryEpicCompilationUseCase,
+    compileEpicBehavioralSpecUseCase,
+    getEpicBehavioralSpecUseCase,
+    approveEpicBehavioralSpecUseCase,
+    compileEpicArchitectureFoundationUseCase,
+    getEpicArchitectureFoundationUseCase,
+    exportEpicArchitectureFoundationMarkdownUseCase,
+    approveEpicArchitectureFoundationUseCase,
+    recordGreenfieldSeedEvidenceUseCase,
+    compileEpicSharedSolutionDesignUseCase,
+    getEpicSharedSolutionDesignUseCase,
+    approveEpicSharedSolutionDesignUseCase,
+    acceptSharedSolutionDesignDecisionUseCase,
+    generateEpicDesignBriefUseCase,
+    getEpicDesignBriefUseCase,
+    exportEpicDesignBriefMarkdownUseCase,
+    reconcileEpicDesignUseCase,
+    getEpicVisualIntentContractUseCase,
+    approveEpicVisualIntentContractUseCase,
+    upsertCandidateDesignObservationsUseCase,
+    compileEpicConditionalArtifactsUseCase,
+    getEpicConditionalArtifactPlanUseCase,
+    applyArtifactApplicabilityOverrideUseCase,
+    approveEpicConditionalArtifactPlanUseCase,
+    compileEpicStorySetUseCase,
+    getEpicStorySetUseCase,
+    approveEpicStorySetUseCase,
+    runIndependentEpicReviewUseCase,
+    getIndependentEpicReviewUseCase,
+    resolveIndependentReviewEscalationUseCase,
+    compileEpicAcceptanceContractUseCase,
+    getEpicAcceptanceContractUseCase,
+    exportPlanningOnlyEpicSpecUseCase,
+    approveEpicCompilationCandidateUseCase,
+    revokeEpicCandidateApprovalUseCase,
+    architecturePolicyRepository,
+    listArchitecturePolicyProfilesUseCase,
+    listArchitecturePoliciesUseCase,
+    getArchitecturePolicyUseCase,
+    createArchitecturePolicyUseCase,
+    proposePreserveExistingArchitecturePolicyUseCase,
+    createArchitecturePolicyRevisionUseCase,
+    approveArchitecturePolicyRevisionUseCase,
+    archiveArchitecturePolicyUseCase,
+    createArchitecturePolicyExceptionUseCase,
+    approveArchitecturePolicyExceptionUseCase,
+    revokeArchitecturePolicyExceptionUseCase,
+    resolveEffectiveArchitecturePolicyUseCase,
+    raiseArchitecturePolicyDecisionProposalUseCase,
+    resolveArchitecturePolicyDecisionUseCase
   };
 }
 

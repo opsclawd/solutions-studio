@@ -5,6 +5,7 @@ import type {
 } from '../../application/ports/generation/IGenerationGateway.js';
 
 export class DeterministicFallbackGateway implements IGenerationGateway {
+  readonly capabilities = Object.freeze({ supportsImageInput: false as const });
   private defaultResponse: string =
     'graph TD;\n  Start([Start Request]) --> Step1[Validate];\n  Step1 --> Complete([Complete]);';
 
@@ -15,6 +16,10 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
   }
 
   async generate(request: GenerationRequest): Promise<GenerationResult> {
+    const isEpicIndependentReview = request.prompt.includes('EPIC_INDEPENDENT_REVIEW_V1');
+    const isEpicBoundedRemediation = request.prompt.includes('EPIC_BOUNDED_REMEDIATION_V1');
+    const isEpicStorySetDecomposition = request.prompt.includes('EPIC_STORY_SET_DECOMPOSITION_V1');
+    const isEpicBehavioralSpec = request.prompt.includes('EPIC_BEHAVIORAL_SPEC_COMPILATION_V1');
     const isFeatureInventoryExtraction = request.prompt.includes('FEATURE_INVENTORY_EXTRACTION_V1');
     const isCapabilityBacklogAlignment = request.prompt.includes('CAPABILITY_BACKLOG_ALIGNMENT_V1');
     const isFeaturePrioritization = request.prompt.includes(
@@ -59,7 +64,15 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       request.prompt.toLowerCase().includes('state diagram');
 
     let text: string;
-    if (isFeatureInventoryExtraction) {
+    if (isEpicIndependentReview) {
+      text = JSON.stringify({ findings: [] });
+    } else if (isEpicBoundedRemediation) {
+      text = JSON.stringify({ repairs: [] });
+    } else if (isEpicStorySetDecomposition) {
+      text = this.buildEpicStorySetDecompositionResponse(request.prompt);
+    } else if (isEpicBehavioralSpec) {
+      text = this.buildEpicBehavioralSpecResponse(request.prompt);
+    } else if (isFeatureInventoryExtraction) {
       text = this.buildFeatureInventoryExtractionResponse(request.prompt);
     } else if (isCapabilityBacklogAlignment) {
       text = this.buildCapabilityBacklogAlignmentResponse(request.prompt);
@@ -74,7 +87,7 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
     } else if (isRequirementsCompiler) {
       text = this.buildRequirementsCompilerResponse(request.prompt);
     } else if (isStory) {
-      const baselineMatch = request.prompt.match(/baseline\s+([A-Za-z0-9_-]+)/i);
+      const baselineMatch = request.prompt.match(/baseline(?:\s+id)?[:\s]+([A-Za-z0-9_-]+)/i);
       const baselineId = baselineMatch ? baselineMatch[1] : 'BASE-001';
       const reqMatches = [...request.prompt.matchAll(/-\s*\[([A-Za-z0-9_-]+)\]/g)].map((m) => m[1]);
       const revisions = reqMatches.length > 0 ? reqMatches : ['REQ-001-R1'];
@@ -122,7 +135,7 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
         '```'
       ].join('\n');
     } else if (isOpenApi) {
-      const baselineMatch = request.prompt.match(/baseline\s+([A-Za-z0-9_-]+)/i);
+      const baselineMatch = request.prompt.match(/baseline(?:\s+id)?[:\s]+([A-Za-z0-9_-]+)/i);
       const baselineId = baselineMatch ? baselineMatch[1] : 'BASE-001';
       const reqMatches = [...request.prompt.matchAll(/-\s*\[([A-Za-z0-9_-]+)\]/g)].map((m) => m[1]);
       const revisions = reqMatches.length > 0 ? reqMatches.join(', ') : 'REQ-001-R1';
@@ -164,7 +177,7 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
         '```'
       ].join('\n');
     } else if (isSql) {
-      const baselineMatch = request.prompt.match(/baseline\s+([A-Za-z0-9_-]+)/i);
+      const baselineMatch = request.prompt.match(/baseline(?:\s+id)?[:\s]+([A-Za-z0-9_-]+)/i);
       const baselineId = baselineMatch ? baselineMatch[1] : 'BASE-001';
       const reqMatches = [...request.prompt.matchAll(/-\s*\[([A-Za-z0-9_-]+)\]/g)].map((m) => m[1]);
       const revisions = reqMatches.length > 0 ? reqMatches.join(', ') : 'REQ-001-R1';
@@ -192,7 +205,7 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
         '```'
       ].join('\n');
     } else if (isPrototype) {
-      const baselineMatch = request.prompt.match(/baseline\s+([A-Za-z0-9_-]+)/i);
+      const baselineMatch = request.prompt.match(/baseline(?:\s+id)?[:\s]+([A-Za-z0-9_-]+)/i);
       const baselineId = baselineMatch ? baselineMatch[1] : 'BASE-001';
       const reqMatches = [...request.prompt.matchAll(/-\s*\[([A-Za-z0-9_-]+)\]/g)].map((m) => m[1]);
       const revisions = reqMatches.length > 0 ? reqMatches.join(', ') : 'REQ-001-R1';
@@ -1012,5 +1025,457 @@ export class DeterministicFallbackGateway implements IGenerationGateway {
       null,
       2
     );
+  }
+
+  private buildEpicBehavioralSpecResponse(prompt: string): string {
+    const extractJsonLine = <T>(prefix: string, fallback: T): T => {
+      const line = prompt.split('\n').find((l) => l.startsWith(prefix));
+      if (!line) return fallback;
+      try {
+        return JSON.parse(line.slice(prefix.length).trim()) as T;
+      } catch {
+        return fallback;
+      }
+    };
+
+    const planningMode = prompt.includes('PlanningMode: brownfield-delta')
+      ? 'brownfield-delta'
+      : 'greenfield-planning-only';
+    const uiApplicability = prompt.includes('UiApplicability: applicable')
+      ? 'applicable'
+      : 'not-applicable';
+
+    const targetContext = extractJsonLine<{
+      repositorySnapshotId?: string;
+      commitSha?: string;
+      hasObservedImplementation?: boolean;
+    }>('TargetContext:', {});
+    const reqs = extractJsonLine<
+      Array<{
+        revisionId: string;
+        requirementId: string;
+        statement: string;
+        evidence?: Array<{ sourceRevisionId: string; locator: string }>;
+      }>
+    >('AcceptedRequirements:', []);
+    const policies = extractJsonLine<Array<{ revisionId: string; statement: string }>>(
+      'AcceptedPolicies:',
+      []
+    );
+    const designRefs = extractJsonLine<
+      Array<{
+        designArtifactId: string;
+        designRevisionId: string;
+        screenId?: string;
+      }>
+    >('DesignReferences:', []);
+    const confirmedObs = extractJsonLine<
+      Array<{
+        observationId: string;
+        designArtifactId: string;
+        designRevisionId: string;
+        screenId: string;
+        regionRef?: string;
+        observedElement: string;
+        behavioralNote?: string;
+      }>
+    >('ConfirmedDesignObservations:', []);
+
+    const firstReq = reqs[0];
+    const reqIds = firstReq ? [firstReq.revisionId] : [];
+    const firstPolIds = policies[0] ? [policies[0].revisionId] : [];
+    const firstSourceRefs = firstReq?.evidence ?? [];
+    const authorityStatus =
+      reqIds.length > 0 || firstPolIds.length > 0 ? 'canonical-approved' : 'proposed-derived';
+
+    const observedRepoRefs =
+      planningMode === 'brownfield-delta' &&
+      targetContext.repositorySnapshotId &&
+      targetContext.commitSha
+        ? [
+            {
+              snapshotId: targetContext.repositorySnapshotId,
+              commitSha: targetContext.commitSha,
+              filePath: 'src/index.ts'
+            }
+          ]
+        : [];
+
+    const makeClause = (clauseId: string, statement: string, extra?: Record<string, unknown>) => ({
+      clauseId,
+      statement,
+      behaviorChangeKind:
+        planningMode === 'brownfield-delta' && observedRepoRefs.length > 0
+          ? 'changed-delta'
+          : 'new-planned',
+      ...(planningMode === 'brownfield-delta' && observedRepoRefs.length > 0
+        ? {
+            observedBehaviorSummary: `Observed baseline implementation in snapshot ${targetContext.repositorySnapshotId}`,
+            observedRepoRefs
+          }
+        : { observedRepoRefs: [] }),
+      authorityStatus,
+      requirementRevisionIds: reqIds,
+      policyConstraintRevisionIds: firstPolIds,
+      sourceRefs: firstSourceRefs,
+      designRefs: [],
+      ...extra
+    });
+
+    const frClauses =
+      reqs.length > 0
+        ? reqs.map((r, idx) => ({
+            clauseId: `fr-${idx + 1}`,
+            statement: r.statement,
+            behaviorChangeKind:
+              planningMode === 'brownfield-delta' && observedRepoRefs.length > 0
+                ? 'changed-delta'
+                : 'new-planned',
+            ...(planningMode === 'brownfield-delta' && observedRepoRefs.length > 0
+              ? {
+                  observedBehaviorSummary: `Observed existing behavior prior to delta for ${r.requirementId}`,
+                  observedRepoRefs
+                }
+              : { observedRepoRefs: [] }),
+            authorityStatus: 'canonical-approved',
+            requirementRevisionIds: [r.revisionId],
+            policyConstraintRevisionIds: firstPolIds,
+            sourceRefs: r.evidence ?? [],
+            designRefs: [],
+            actors: ['founder', 'operator'],
+            failureAndRecoveryPaths: [
+              'Surface actionable validation error and preserve prior state'
+            ]
+          }))
+        : [
+            makeClause('fr-draft-1', 'Pending canonical requirement definition for epic scope.', {
+              actors: ['founder'],
+              failureAndRecoveryPaths: ['Block approval until canonical requirements are accepted']
+            })
+          ];
+
+    const sections = [
+      {
+        sectionKey: 'objective',
+        applicability: 'applicable',
+        summary: 'Epic behavioral objective grounded in pinned initiative scope.',
+        clauses: [
+          makeClause('obj-1', 'Deliver verified epic scope grounded in canonical authority.')
+        ]
+      },
+      {
+        sectionKey: 'actors',
+        applicability: 'applicable',
+        summary: 'Authorized actors and role boundaries.',
+        clauses: [
+          makeClause(
+            'act-1',
+            'Authenticated founder and operator actors hold explicit role permissions.',
+            {
+              actors: ['founder', 'operator']
+            }
+          )
+        ]
+      },
+      {
+        sectionKey: 'journeys',
+        applicability: 'applicable',
+        summary: 'Primary end-to-end behavioral journeys.',
+        clauses: [
+          makeClause(
+            'jrn-1',
+            'Authorized actor executes epic workflow and receives verified state outcome.',
+            {
+              actors: ['founder', 'operator'],
+              failureAndRecoveryPaths: ['On failure, roll back and display recovery guidance']
+            }
+          )
+        ]
+      },
+      {
+        sectionKey: 'business-rules',
+        applicability: 'applicable',
+        summary: 'Deterministic business rules and policy constraints.',
+        clauses: [
+          makeClause(
+            'br-1',
+            policies[0]?.statement ??
+              'All normative behavior requires canonical requirement or policy backing.',
+            { behaviorChangeKind: 'constraint', observedRepoRefs: [] }
+          )
+        ]
+      },
+      {
+        sectionKey: 'functional-requirements',
+        applicability: 'applicable',
+        summary: 'Normative functional requirements mapped to canonical revisions.',
+        clauses: frClauses
+      },
+      {
+        sectionKey: 'scope-and-exclusions',
+        applicability: 'applicable',
+        summary: 'Explicit scope boundaries and exclusions.',
+        clauses: [
+          makeClause(
+            'scope-1',
+            'Exclude unrequested external side effects and unapproved implementation code generation.',
+            { behaviorChangeKind: 'constraint', observedRepoRefs: [], isExplicitExclusion: true }
+          )
+        ]
+      },
+      {
+        sectionKey: 'state-data-permission-error-recovery',
+        applicability: 'applicable',
+        summary: 'State transitions, data integrity, permissions, error handling, and recovery.',
+        clauses: [
+          makeClause(
+            'sdper-1',
+            'Enforce authenticated actor permission checks; on error or failure, preserve state and provide recovery retry.',
+            {
+              actors: ['founder', 'operator'],
+              failureAndRecoveryPaths: ['Preserve immutable state and allow safe retry']
+            }
+          )
+        ]
+      },
+      {
+        sectionKey: 'nfrs',
+        applicability: 'applicable',
+        summary: 'Auditability, determinism, and scope isolation NFRs.',
+        clauses: [
+          makeClause(
+            'nfr-1',
+            'All specification revisions and approvals are immutable and product/initiative scoped.',
+            { behaviorChangeKind: 'constraint', observedRepoRefs: [] }
+          )
+        ]
+      },
+      {
+        sectionKey: 'risks',
+        applicability: 'applicable',
+        summary: 'Identified specification and staleness risks.',
+        clauses: [
+          makeClause(
+            'risk-1',
+            'Upstream source, baseline, or design changes mark the specification stale until recompiled.',
+            { behaviorChangeKind: 'constraint', observedRepoRefs: [] }
+          )
+        ]
+      },
+      {
+        sectionKey: 'measurable-outcomes',
+        applicability: 'applicable',
+        summary: 'Measurable verification outcomes.',
+        clauses: [
+          makeClause(
+            'mo-1',
+            'Zero unresolved blocking findings or unaccepted assumptions remain at approval.',
+            { behaviorChangeKind: 'constraint', observedRepoRefs: [] }
+          )
+        ]
+      }
+    ];
+
+    const uiContext =
+      uiApplicability === 'not-applicable'
+        ? {
+            uiApplicability: 'not-applicable',
+            notApplicableRationale: 'Non-UI epic; no design artifacts are required.',
+            knownInteractions: [],
+            unresolvedBehavioralGaps: []
+          }
+        : {
+            uiApplicability: 'applicable',
+            knownInteractions: confirmedObs.map((o, idx) => ({
+              interactionId: `ui-int-${idx + 1}`,
+              screenId: o.screenId,
+              ...(o.regionRef ? { regionRef: o.regionRef } : {}),
+              trigger: `Interact with ${o.observedElement}`,
+              expectedBehavior:
+                o.behavioralNote ?? `Handle ${o.observedElement} per canonical requirement`,
+              stateRequirements: ['loading', 'empty', 'error', 'permission-denied'],
+              authorityStatus:
+                reqIds.length > 0 ? 'canonical-approved' : 'proposed-design-observation',
+              confirmedObservationId: o.observationId,
+              requirementRevisionIds: reqIds
+            })),
+            unresolvedBehavioralGaps:
+              designRefs.length > 0 && confirmedObs.length === 0
+                ? [
+                    {
+                      gapId: 'ui-gap-missing-observations',
+                      kind: 'ungrounded-design-behavior',
+                      ...(designRefs[0]?.screenId ? { screenId: designRefs[0].screenId } : {}),
+                      description:
+                        'Design artifact is attached without confirmed design observations or canonical UI interaction states.'
+                    }
+                  ]
+                : []
+          };
+
+    return JSON.stringify({
+      sections,
+      uiContext,
+      assumptions: []
+    });
+  }
+
+  private buildEpicStorySetDecompositionResponse(prompt: string): string {
+    const reqMatches = [...prompt.matchAll(/^- ([A-Za-z0-9_.-]+):\s*(.+)$/gm)];
+    const reqIds = reqMatches.length > 0 ? reqMatches.map((m) => m[1]!) : ['REQ-1-R1'];
+
+    const foundationModeMatch = prompt.match(/^Architecture Foundation Mode:\s*(.+)$/m);
+    const foundationMode = foundationModeMatch?.[1]?.trim();
+
+    const excludedSeedMatch = prompt.match(/^Excluded Operator Seed Tasks:\s*(.+)$/m);
+    const excludedOperatorSeedTaskIds = excludedSeedMatch
+      ? excludedSeedMatch[1]!
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
+    const execFoundationMatch = prompt.match(/^Executable Foundation Stories:\s*(.+)$/m);
+    const execFoundationStories = execFoundationMatch
+      ? execFoundationMatch[1]!
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((entry) => {
+            const m = entry.match(/^([^\s(]+)\s*\(([^)]+)\)$/);
+            return m
+              ? { storyKey: m[1]!.trim(), boundedContextKey: m[2]!.trim() }
+              : { storyKey: entry, boundedContextKey: 'core-domain' };
+          })
+      : [];
+
+    const visualScreensMatch = prompt.match(/^Visual Intent Screens:\s*(.+)$/m);
+    const visualScreens = visualScreensMatch
+      ? visualScreensMatch[1]!
+          .split(';')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((entry) => {
+            const m = entry.match(/^([^\s[]+)\s*\[([^\]]*)\]$/);
+            if (!m) return { screenId: entry, states: ['default'] };
+            const states = m[2]!
+              .split(',')
+              .map((st) => st.trim())
+              .filter(Boolean);
+            return {
+              screenId: m[1]!.trim(),
+              states: states.length > 0 ? states : ['default']
+            };
+          })
+      : [];
+
+    const strategy =
+      foundationMode === 'greenfield-foundation'
+        ? 'greenfield-foundation-then-capabilities'
+        : 'brownfield-capability-slices';
+
+    const slices: Record<string, unknown>[] = [];
+    const baseTraceability = (boundedContextKey?: string, execKey?: string) => ({
+      ...(execKey ? { executableFoundationStoryKey: execKey } : {}),
+      ...(boundedContextKey ? { boundedContextKey } : {}),
+      layerScope: ['domain', 'application'],
+      requiredPolicyRuleKeys: ['clean-architecture-boundaries']
+    });
+
+    if (foundationMode === 'greenfield-foundation' && execFoundationStories.length > 0) {
+      const foundationKeys: string[] = [];
+      if (reqIds.length <= execFoundationStories.length) {
+        execFoundationStories.forEach((es, idx) => {
+          const sliceKey = `foundation-${idx + 1}`;
+          foundationKeys.push(sliceKey);
+          const assignedReqs =
+            idx === 0
+              ? reqIds.slice(0, Math.max(1, reqIds.length - (execFoundationStories.length - 1)))
+              : [reqIds[Math.min(idx, reqIds.length - 1)]!];
+          slices.push({
+            sliceKey,
+            title: `Foundation: ${es.storyKey}`,
+            sliceKind: 'foundation',
+            postSeedOnly: true,
+            objective: `Establish ${es.boundedContextKey} foundation for ${es.storyKey}`,
+            inScope: [`${es.storyKey} domain and application foundation`],
+            outOfScope: ['Operator bootstrap tasks', 'Unrelated capabilities'],
+            requirementRevisionIds: assignedReqs,
+            prerequisiteSliceKeys: [],
+            independentVerificationSummary: `Verify ${es.storyKey} foundation contract`,
+            architectureTraceability: baseTraceability(es.boundedContextKey, es.storyKey)
+          });
+        });
+      } else {
+        const es = execFoundationStories[0]!;
+        const fKey = 'foundation-1';
+        foundationKeys.push(fKey);
+        slices.push({
+          sliceKey: fKey,
+          title: `Foundation: ${es.storyKey}`,
+          sliceKind: 'foundation',
+          postSeedOnly: true,
+          objective: `Establish ${es.boundedContextKey} foundation for ${es.storyKey}`,
+          inScope: [`${es.storyKey} domain and application foundation`],
+          outOfScope: ['Operator bootstrap tasks', 'Consumer feature capabilities'],
+          requirementRevisionIds: [reqIds[0]!],
+          prerequisiteSliceKeys: [],
+          independentVerificationSummary: `Verify ${es.storyKey} foundation contract`,
+          architectureTraceability: baseTraceability(es.boundedContextKey, es.storyKey)
+        });
+        reqIds.slice(1).forEach((reqId, idx) => {
+          slices.push({
+            sliceKey: `capability-${idx + 1}`,
+            title: `Capability Slice ${idx + 1}`,
+            sliceKind: 'domain-capability',
+            objective: `Deliver capability for ${reqId}`,
+            inScope: [`Implement ${reqId}`],
+            outOfScope: ['Foundation bootstrap', 'Other capability slices'],
+            requirementRevisionIds: [reqId],
+            prerequisiteSliceKeys: foundationKeys,
+            independentVerificationSummary: `Verify ${reqId} independently`,
+            architectureTraceability: baseTraceability(es.boundedContextKey)
+          });
+        });
+      }
+    } else {
+      reqIds.forEach((reqId, idx) => {
+        slices.push({
+          sliceKey: `capability-${idx + 1}`,
+          title: `Capability Slice ${idx + 1}`,
+          sliceKind: 'domain-capability',
+          objective: `Deliver capability for ${reqId}`,
+          inScope: [`Implement ${reqId}`],
+          outOfScope: ['Other capability slices'],
+          requirementRevisionIds: [reqId],
+          prerequisiteSliceKeys: [],
+          independentVerificationSummary: `Verify ${reqId} independently`,
+          architectureTraceability: baseTraceability('core-domain')
+        });
+      });
+    }
+
+    if (visualScreens.length > 0 && slices.length > 0) {
+      const targetSlice = slices[slices.length - 1]!;
+      targetSlice.sliceKind = 'ui-capability';
+      targetSlice.uiDesignRefs = {
+        screenRefs: visualScreens.map((s) => ({
+          screenId: s.screenId,
+          coveredStates: s.states,
+          assetHashes: []
+        })),
+        sharedComponentTokenRuleKeys: []
+      };
+    }
+
+    return JSON.stringify({
+      strategy,
+      slicingRationale:
+        'Coherent deterministic capability decomposition aligned with pinned scope.',
+      slices,
+      uncoveredRequirements: [],
+      excludedOperatorSeedTaskIds,
+      splitDecisions: []
+    });
   }
 }

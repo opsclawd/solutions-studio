@@ -1,5 +1,6 @@
 import type {
   IGherkinValidatorGateway,
+  GherkinValidationOptions,
   GherkinValidationResult,
   GherkinValidationErrorDetails,
   ParsedGherkinDocument,
@@ -7,9 +8,24 @@ import type {
 } from '../../application/ports/validation/IGherkinValidatorGateway.js';
 
 const STEP_KEYWORDS = ['Given', 'When', 'Then', 'And', 'But'] as const;
+const SCENARIO_CATEGORY_TAGS = new Set([
+  'behavioral',
+  'negative',
+  'auth',
+  'error',
+  'architecture',
+  'visual',
+  'a11y',
+  'responsive'
+]);
+const PLACEHOLDER_THEN_PATTERN =
+  /^(?:todo|tbd|placeholder|ac\d+|works?\s+as\s+expected|handles?\s+errors?\s+appropriately|meets?\s+requirements?|implement\s+feature)$/i;
 
 export class GherkinValidatorAdapter implements IGherkinValidatorGateway {
-  async validate(gherkinText: string): Promise<GherkinValidationResult> {
+  async validate(
+    gherkinText: string,
+    options?: GherkinValidationOptions
+  ): Promise<GherkinValidationResult> {
     const raw = this.stripMarkdownFences(gherkinText).trim();
     if (!raw) {
       return {
@@ -28,9 +44,14 @@ export class GherkinValidatorAdapter implements IGherkinValidatorGateway {
     const narrativeLines: string[] = [];
 
     let declaredBaselineId: string | undefined;
+    let declaredArchitecturePolicyRef: string | undefined;
+    let declaredArchitectureFoundationRef: string | undefined;
+    let declaredVisualContractRef: string | undefined;
+    let declaredScreenRef: string | undefined;
     const declaredStoryReqIds = new Set<string>();
     const declaredStoryPolIds = new Set<string>();
     const declaredStoryDependencies = new Set<string>();
+    const declaredStoryDependencyRationales: { storyId: string; rationale?: string }[] = [];
 
     const scenarios: ParsedGherkinScenario[] = [];
 
@@ -54,9 +75,35 @@ export class GherkinValidatorAdapter implements IGherkinValidatorGateway {
             line: currentScenarioLine
           });
         }
+        if (options?.strictRichAc) {
+          const hasThen = currentScenarioSteps.some((s) => s.keyword === 'Then');
+          if (!hasThen) {
+            errors.push({
+              message: `Scenario '${currentScenarioTitle}' must include a 'Then' outcome in strict mode.`,
+              line: currentScenarioLine
+            });
+          }
+          for (const st of currentScenarioSteps) {
+            if (st.keyword === 'Then' && PLACEHOLDER_THEN_PATTERN.test(st.text.trim())) {
+              errors.push({
+                message: `Scenario '${currentScenarioTitle}' has a placeholder 'Then' assertion: '${st.text}'.`,
+                line: st.line
+              });
+            }
+          }
+        }
+        const categories = currentScenarioTags
+          .map((t) => t.replace(/^@/, '').toLowerCase())
+          .filter((t) => SCENARIO_CATEGORY_TAGS.has(t));
         scenarios.push({
           title: currentScenarioTitle,
           tags: Object.freeze([...currentScenarioTags]),
+          ...(categories.length > 0
+            ? {
+                categories: Object.freeze(categories),
+                scenarioKind: categories[0]
+              }
+            : {}),
           steps: Object.freeze(
             currentScenarioSteps.map((s) => ({ keyword: s.keyword, text: s.text, line: s.line }))
           ),
@@ -116,9 +163,21 @@ export class GherkinValidatorAdapter implements IGherkinValidatorGateway {
         }
       }
 
-      // story dependencies
+      // story dependencies (including optional rationale: STORY-1 (rationale: ...))
+      const depWithRationaleMatches = text.matchAll(
+        /(?:#\s*@depends-on|@depends-on)(?::)?\s*([A-Za-z0-9_-]+)\s*\(\s*rationale:\s*([^)]+)\)/gi
+      );
+      for (const m of depWithRationaleMatches) {
+        const depId = m[1].trim();
+        const rationale = m[2].trim();
+        declaredStoryDependencies.add(depId);
+        if (!declaredStoryDependencyRationales.some((d) => d.storyId === depId)) {
+          declaredStoryDependencyRationales.push({ storyId: depId, rationale });
+        }
+      }
+
       const depMatches = text.matchAll(
-        /(?:#\s*(?:@depends-on|@dependencies)|(?:@depends-on|@dependencies))(?::)?\s*([^\r\n@#]+)/gi
+        /(?:#\s*(?:@depends-on|@dependencies)|(?:@depends-on|@dependencies))(?::)?\s*([^\r\n@#()]+)/gi
       );
       for (const m of depMatches) {
         const cleaned = m[1].replace(/^[:\s]+/, '').trim();
@@ -128,7 +187,27 @@ export class GherkinValidatorAdapter implements IGherkinValidatorGateway {
           .filter((s) => s.length > 0 && !s.startsWith('@') && !s.startsWith('#') && s !== ':');
         for (const id of ids) {
           declaredStoryDependencies.add(id);
+          if (!declaredStoryDependencyRationales.some((d) => d.storyId === id)) {
+            declaredStoryDependencyRationales.push({ storyId: id });
+          }
         }
+      }
+
+      const archPolicyMatch = text.match(/#\s*@architecture-policy:\s*([^\r\n]+)/i);
+      if (archPolicyMatch && !declaredArchitecturePolicyRef) {
+        declaredArchitecturePolicyRef = archPolicyMatch[1].trim();
+      }
+      const archFoundationMatch = text.match(/#\s*@architecture-foundation:\s*([^\r\n]+)/i);
+      if (archFoundationMatch && !declaredArchitectureFoundationRef) {
+        declaredArchitectureFoundationRef = archFoundationMatch[1].trim();
+      }
+      const visualContractMatch = text.match(/#\s*@visual-contract:\s*([^\r\n]+)/i);
+      if (visualContractMatch && !declaredVisualContractRef) {
+        declaredVisualContractRef = visualContractMatch[1].trim();
+      }
+      const screenMatch = text.match(/#\s*@screen:\s*([^\r\n]+)/i);
+      if (screenMatch && !declaredScreenRef) {
+        declaredScreenRef = screenMatch[1].trim();
       }
     };
 
@@ -146,7 +225,7 @@ export class GherkinValidatorAdapter implements IGherkinValidatorGateway {
       if (insideScenario && currentScenarioSteps.length > 0) {
         if (
           line.startsWith('@') ||
-          /^#\s*@(requirements|req|implements|policy-constraints|baseline|depends-on|dependencies)/i.test(
+          /^#\s*@(requirements|req|implements|policy-constraints|baseline|depends-on|dependencies|architecture-policy|architecture-foundation|visual-contract|screen)/i.test(
             line
           )
         ) {
@@ -298,6 +377,12 @@ export class GherkinValidatorAdapter implements IGherkinValidatorGateway {
       });
     }
 
+    if (options?.strictRichAc && declaredStoryReqIds.size === 0) {
+      errors.push({
+        message: 'Gherkin document must declare @requirements provenance in strict mode.'
+      });
+    }
+
     if (errors.length > 0) {
       return {
         isValid: false,
@@ -356,6 +441,17 @@ export class GherkinValidatorAdapter implements IGherkinValidatorGateway {
         declaredStoryDependencies.size > 0
           ? Object.freeze([...declaredStoryDependencies])
           : undefined,
+      ...(declaredStoryDependencyRationales.length > 0
+        ? {
+            declaredStoryDependencyRationales: Object.freeze(
+              declaredStoryDependencyRationales.map((d) => Object.freeze(d))
+            )
+          }
+        : {}),
+      ...(declaredArchitecturePolicyRef ? { declaredArchitecturePolicyRef } : {}),
+      ...(declaredArchitectureFoundationRef ? { declaredArchitectureFoundationRef } : {}),
+      ...(declaredVisualContractRef ? { declaredVisualContractRef } : {}),
+      ...(declaredScreenRef ? { declaredScreenRef } : {}),
       scenarios: Object.freeze(scenarios)
     };
 

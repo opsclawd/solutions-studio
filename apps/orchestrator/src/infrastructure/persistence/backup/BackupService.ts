@@ -59,6 +59,7 @@ export const BACKUP_TABLES = [
   'engineering_decisions',
   'projections',
   'stories',
+  'story_revisions',
   'backlog_export_mappings',
   'backlog_export_history',
   'evaluation_runs',
@@ -89,7 +90,26 @@ export const BACKUP_TABLES = [
   'roadmap_cross_repo_flags',
   'roadmap_conflicts',
   'roadmap_approval_audit_records',
-  'initiative_roadmap_selections'
+  'initiative_roadmap_selections',
+  'epic_compilation_candidates',
+  'epic_compilation_stage_outputs',
+  'epic_behavioral_spec_revisions',
+  'epic_candidate_confirmed_observations',
+  'epic_architecture_foundation_revisions',
+  'epic_greenfield_seed_evidence',
+  'epic_shared_solution_design_revisions',
+  'epic_design_brief_revisions',
+  'epic_visual_inspection_records',
+  'epic_visual_intent_contract_revisions',
+  'epic_conditional_artifact_plan_revisions',
+  'epic_story_set_revisions',
+  'epic_independent_reviews',
+  'epic_acceptance_contracts',
+  'epic_candidate_approvals',
+  'product_architecture_policies',
+  'architecture_policy_revisions',
+  'architecture_policy_exceptions',
+  'architecture_policy_idempotency'
 ] as const;
 
 export function resolveSafeBlobPath(baseDir: string, key: string): string {

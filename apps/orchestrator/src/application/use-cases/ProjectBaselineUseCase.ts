@@ -37,6 +37,7 @@ export interface ProjectBaselineInput {
   readonly options?: GenerateArtifactOptions;
   readonly id?: string;
   readonly sqlSchemaProjectionId?: string;
+  readonly autoRecordDiscoveries?: boolean;
   readonly scope?: InitiativeScope;
 }
 
@@ -81,6 +82,7 @@ export class ProjectBaselineUseCase {
         prompt: input.prompt,
         options: input.options,
         id: input.id,
+        autoRecordDiscoveries: input.autoRecordDiscoveries,
         scope: input.scope
       });
     }
@@ -97,6 +99,7 @@ export class ProjectBaselineUseCase {
         options: input.options,
         id: input.id,
         sqlSchemaProjectionId: input.sqlSchemaProjectionId,
+        autoRecordDiscoveries: input.autoRecordDiscoveries,
         scope: input.scope
       });
     }
@@ -112,6 +115,7 @@ export class ProjectBaselineUseCase {
         prompt: input.prompt,
         options: input.options,
         id: input.id,
+        autoRecordDiscoveries: input.autoRecordDiscoveries,
         scope: input.scope
       });
     }

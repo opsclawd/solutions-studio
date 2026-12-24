@@ -53,6 +53,8 @@ export function mapStoryRecordToDomainStory(record: StoryRecord): Story {
         : ['AC1'],
     gherkinText: record.gherkinText,
     dependencies: record.dependencies,
+    ...(record.richSpecification ? { richSpecification: record.richSpecification } : {}),
+    ...(record.normativeContentHash ? { normativeContentHash: record.normativeContentHash } : {}),
     version: record.version,
     createdAt: record.createdAt
   });

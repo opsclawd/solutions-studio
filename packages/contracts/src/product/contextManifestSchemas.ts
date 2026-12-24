@@ -19,6 +19,10 @@ import {
   SnapshotStalenessReasonSchema
 } from './repositorySnapshotSchemas.js';
 import {
+  ArchitectureObservedEvidenceRefDtoSchema,
+  ArchitecturePolicyProfileKindSchema
+} from '../architecture-policy/schemas.js';
+import {
   DesignAlignmentConflictDtoSchema,
   DesignApplicabilitySchema,
   DesignAssetRoleSchema,
@@ -284,6 +288,29 @@ export const ContextTruncationEntryDtoSchema = z.object({
   rationale: z.string().min(1)
 });
 
+export const ContextArchitecturePolicyExceptionPinDtoSchema = z.object({
+  exceptionId: NonEmptyIdSchema,
+  scopeKind: z.enum(['repository', 'initiative']),
+  exceptionDigest: Sha256DtoSchema,
+  approvedBy: NonEmptyIdSchema,
+  approvedAt: InstantDtoSchema,
+  expiresAt: InstantDtoSchema.optional()
+});
+
+export const ContextArchitecturePolicyPinDtoSchema = z.object({
+  policyId: NonEmptyIdSchema,
+  policyRevisionId: NonEmptyIdSchema,
+  revisionNumber: z.number().int().positive(),
+  policyDigest: Sha256DtoSchema,
+  effectivePolicyDigest: Sha256DtoSchema,
+  profileKind: ArchitecturePolicyProfileKindSchema,
+  authorityClassification: z.literal('founder-approved-policy'),
+  approvedBy: NonEmptyIdSchema,
+  approvedAt: InstantDtoSchema,
+  approvedExceptions: z.array(ContextArchitecturePolicyExceptionPinDtoSchema),
+  observedRepositoryConventions: ArchitectureObservedEvidenceRefDtoSchema.optional()
+});
+
 export const ContextManifestDtoSchema = z.object({
   id: NonEmptyIdSchema,
   productId: NonEmptyIdSchema,
@@ -301,6 +328,7 @@ export const ContextManifestDtoSchema = z.object({
   sources: z.array(ContextSourceEntryDtoSchema),
   repositorySnapshot: ContextRepositorySnapshotPinDtoSchema.optional(),
   designContext: ContextDesignPinDtoSchema,
+  architecturePolicy: ContextArchitecturePolicyPinDtoSchema.optional(),
   exclusions: z.array(ContextExclusionEntryDtoSchema),
   truncations: z.array(ContextTruncationEntryDtoSchema)
 });
@@ -353,7 +381,13 @@ export const ContextManifestStalenessDtoSchema = z.object({
         message: z.string()
       })
     )
-  })
+  }),
+  architecturePolicyStaleness: z
+    .object({
+      isStale: z.boolean(),
+      reasons: z.array(z.string())
+    })
+    .optional()
 });
 
 export const ResolvedContextEvidenceDtoSchema = z.object({

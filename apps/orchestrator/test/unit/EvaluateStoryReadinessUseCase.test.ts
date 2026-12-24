@@ -192,7 +192,7 @@ describe('EvaluateStoryReadinessUseCase', () => {
     expect(report.isReady).toBe(true);
     expect(report.status).toBe('implementation-ready');
     expect(report.failures).toHaveLength(0);
-    expect(report.passedRules).toHaveLength(10);
+    expect(report.passedRules).toHaveLength(14);
   });
 
   it('throws UnknownStoryError when story does not exist in repository', async () => {

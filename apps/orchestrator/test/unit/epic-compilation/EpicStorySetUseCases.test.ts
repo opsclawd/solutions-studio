@@ -1,0 +1,631 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  createAuthenticatedActor,
+  createEpicCompilationCandidateId,
+  createEpicCompilationInputManifest,
+  createEpicCompilationTarget,
+  createInitiativeId,
+  createInitiativeScope,
+  createInstant,
+  createProductId,
+  createRequirementId,
+  createRequirementRevision,
+  createRequirementRevisionId,
+  createRequirementsBaseline,
+  createRequirementsBaselineId,
+  createReviewerId,
+  createStoryId,
+  deriveEpicStorySetStoryId,
+  type EpicCompilationCandidate
+} from '@solutions-studio/domain';
+import type { IAuthorizationPolicy } from '../../../src/application/ports/identity/IAuthorizationPolicy.js';
+import type { IGenerationGateway } from '../../../src/application/ports/generation/IGenerationGateway.js';
+import { GenerateStoriesProjectionUseCase } from '../../../src/application/use-cases/GenerateStoriesProjectionUseCase.js';
+import { ApproveEpicStorySetUseCase } from '../../../src/application/use-cases/epic-compilation/ApproveEpicStorySetUseCase.js';
+import { CompileEpicStorySetUseCase } from '../../../src/application/use-cases/epic-compilation/CompileEpicStorySetUseCase.js';
+import { FilesystemRequirementsRepository } from '../../../src/infrastructure/persistence/filesystem/FilesystemRequirementsRepository.js';
+import { FilesystemEpicCompilationRepository } from '../../../src/infrastructure/persistence/filesystem/FilesystemEpicCompilationRepository.js';
+import { FilesystemBackgroundJobRepository } from '../../../src/infrastructure/persistence/filesystem/FilesystemBackgroundJobRepository.js';
+import { GherkinValidatorAdapter } from '../../../src/infrastructure/validation/GherkinValidatorAdapter.js';
+
+const NOW = createInstant('2026-12-23T05:00:00.000Z');
+const PRODUCT_ID = createProductId('prod-143');
+const INITIATIVE_ID = createInitiativeId('init-143');
+const SCOPE = createInitiativeScope(PRODUCT_ID, INITIATIVE_ID);
+const CANDIDATE_ID = createEpicCompilationCandidateId('cand-143');
+const BASELINE_ID = createRequirementsBaselineId('base-143');
+const REQ_1 = createRequirementRevisionId('REQ-1-R1');
+const REQ_2 = createRequirementRevisionId('REQ-2-R1');
+const DIGEST_A = 'a'.repeat(64);
+
+const HUMAN_ACTOR = createAuthenticatedActor({
+  id: 'founder-1',
+  name: 'Founder',
+  actorType: 'human',
+  capabilities: ['product:manage']
+});
+
+const ALLOW_AUTHZ: IAuthorizationPolicy = {
+  authorize: vi.fn(),
+  isAuthorized: vi.fn().mockResolvedValue(true)
+};
+
+async function seedBaseline(repo: FilesystemRequirementsRepository) {
+  const rev1 = createRequirementRevision({
+    id: REQ_1,
+    requirementId: createRequirementId('REQ-1'),
+    revision: 1,
+    statement: 'User can sign in with email',
+    category: 'business-rule',
+    origin: 'ASSUMED',
+    reviewState: 'ACCEPTED',
+    resolutionState: 'CLEAR',
+    scope: SCOPE
+  });
+  const rev2 = createRequirementRevision({
+    id: REQ_2,
+    requirementId: createRequirementId('REQ-2'),
+    revision: 1,
+    statement: 'User can view billing invoices',
+    category: 'business-rule',
+    origin: 'ASSUMED',
+    reviewState: 'ACCEPTED',
+    resolutionState: 'CLEAR',
+    scope: SCOPE
+  });
+  await repo.saveRequirementRevision(rev1);
+  await repo.saveRequirementRevision(rev2);
+
+  const baseline = createRequirementsBaseline({
+    id: BASELINE_ID,
+    requirements: [rev1, rev2],
+    policyConstraints: [],
+    createdBy: createReviewerId('founder-1'),
+    createdAt: NOW,
+    scope: SCOPE
+  });
+  await repo.saveRequirementsBaseline(baseline);
+  return baseline;
+}
+
+function makeCandidate(): EpicCompilationCandidate {
+  const manifest = createEpicCompilationInputManifest({
+    productId: PRODUCT_ID,
+    initiativeId: INITIATIVE_ID,
+    originKind: 'direct-epic',
+    target: createEpicCompilationTarget({
+      mode: 'greenfield-planning-only',
+      prospectiveRepositorySlug: 'org-app',
+      targetStatus: 'prospective-unseeded'
+    }),
+    approvedBaselineId: BASELINE_ID,
+    approvedBaselineDigest: DIGEST_A,
+    designBranch: {
+      mode: 'no-design',
+      required: false
+    }
+  });
+  return {
+    id: CANDIDATE_ID,
+    productId: PRODUCT_ID,
+    initiativeId: INITIATIVE_ID,
+    candidateVersion: 1,
+    version: 1,
+    originKind: 'direct-epic',
+    inputManifest: manifest,
+    lifecycleStatus: 'running',
+    approvalStatus: 'unapproved',
+    stages: [],
+    jobId: 'job-1' as any,
+    readiness: {
+      status: 'blocked',
+      isExecutionReady: false,
+      isPlanningOnly: false,
+      isPlanningDownloadable: false,
+      canApproveForExecution: false,
+      blockers: [],
+      evaluatedAt: NOW
+    },
+    candidateDigest: DIGEST_A,
+    createdBy: 'founder-1' as any,
+    createdAt: NOW,
+    updatedAt: NOW
+  };
+}
+
+describe('EpicStorySet UseCases & Staging/Atomic Promotion (#143)', () => {
+  it('GenerateStoriesProjectionUseCase supports persist: false and exact targetRequirementRevisionIds scoping', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'story-set-gen-'));
+    try {
+      const repo = new FilesystemRequirementsRepository({ baseDir: tmpDir });
+      await seedBaseline(repo);
+
+      const gateway: IGenerationGateway = {
+        generate: vi.fn().mockResolvedValue({
+          text: [
+            `# @baseline ${BASELINE_ID}`,
+            `# @requirements ${REQ_1}`,
+            'Feature: Auth sign in',
+            '  As a user',
+            '  I want to sign in',
+            '  So that I can access my account',
+            '',
+            `  @requirements:${REQ_1}`,
+            '  Scenario: Email sign in',
+            '    Given a registered user',
+            '    When they submit valid credentials',
+            '    Then they are signed in'
+          ].join('\n'),
+          metadata: { model: 'fake-model' }
+        })
+      };
+
+      const useCase = new GenerateStoriesProjectionUseCase(
+        gateway,
+        new GherkinValidatorAdapter(),
+        repo,
+        'fake'
+      );
+
+      const result = await useCase.execute({
+        baselineId: BASELINE_ID,
+        id: createStoryId('STORY-SCOPED-1'),
+        targetRequirementRevisionIds: [REQ_1],
+        persist: false,
+        autoRecordDiscoveries: false,
+        scope: SCOPE
+      });
+
+      expect(result.story.requirementRevisionIds).toEqual([REQ_1]);
+      expect(result.projectionRecord).toBeDefined();
+      // Nothing written to live repository
+      const persistedStories = await repo.listStories(BASELINE_ID, SCOPE);
+      expect(persistedStories).toHaveLength(0);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('CompileEpicStorySetUseCase checkpoints slices, prevents retry duplicates, and ApproveEpicStorySetUseCase promotes atomically with crash recovery', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'story-set-e2e-'));
+    try {
+      const reqRepo = new FilesystemRequirementsRepository({ baseDir: tmpDir });
+      const jobRepo = new FilesystemBackgroundJobRepository(tmpDir);
+      const epicRepo = new FilesystemEpicCompilationRepository(tmpDir, jobRepo);
+      await seedBaseline(reqRepo);
+
+      const candidate = makeCandidate();
+      vi.spyOn(epicRepo, 'getCandidate').mockResolvedValue(candidate);
+
+      let genCalls = 0;
+      const gateway: IGenerationGateway = {
+        generate: vi.fn().mockImplementation(async ({ prompt }) => {
+          genCalls++;
+          if (prompt.includes('Decompose this epic')) {
+            return {
+              text: JSON.stringify({
+                strategy: 'brownfield-capability-slices',
+                slicingRationale: 'Separate auth and billing slices',
+                slices: [
+                  {
+                    sliceKey: 'auth',
+                    title: 'User Authentication',
+                    sliceKind: 'domain-capability',
+                    objective: 'Allow users to sign in with email',
+                    inScope: ['Email sign-in'],
+                    outOfScope: ['Billing'],
+                    requirementRevisionIds: [REQ_1],
+                    prerequisiteSliceKeys: [],
+                    independentVerificationSummary: 'Verify sign-in'
+                  },
+                  {
+                    sliceKey: 'billing',
+                    title: 'Billing Invoices',
+                    sliceKind: 'domain-capability',
+                    objective: 'Allow users to view billing invoices',
+                    inScope: ['Invoice list'],
+                    outOfScope: ['Authentication'],
+                    requirementRevisionIds: [REQ_2],
+                    prerequisiteSliceKeys: ['auth'],
+                    independentVerificationSummary: 'Verify invoice list'
+                  }
+                ],
+                uncoveredRequirements: [],
+                excludedOperatorSeedTaskIds: [],
+                splitDecisions: []
+              }),
+              metadata: { model: 'fake-model' }
+            };
+          }
+          const isAuth = prompt.includes(REQ_1);
+          const reqId = isAuth ? REQ_1 : REQ_2;
+          const prereqId = deriveEpicStorySetStoryId(CANDIDATE_ID, 'auth');
+          return {
+            text: [
+              `# @baseline ${BASELINE_ID}`,
+              `# @requirements ${reqId}`,
+              !isAuth ? `# @depends-on: ${prereqId}` : '',
+              `Feature: ${isAuth ? 'Auth' : 'Billing'}`,
+              '  As a user',
+              `  I want ${isAuth ? 'auth' : 'billing'}`,
+              '  So that I get value',
+              '',
+              `  @requirements:${reqId}`,
+              `  Scenario: ${isAuth ? 'Sign in' : 'View invoices'}`,
+              '    Given a user',
+              '    When they act',
+              '    Then it works'
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            metadata: { model: 'fake-model' }
+          };
+        })
+      };
+
+      const genStories = new GenerateStoriesProjectionUseCase(
+        gateway,
+        new GherkinValidatorAdapter(),
+        reqRepo,
+        'fake'
+      );
+      const compileUseCase = new CompileEpicStorySetUseCase(
+        epicRepo,
+        reqRepo,
+        genStories,
+        gateway,
+        ALLOW_AUTHZ
+      );
+
+      const compiled = await compileUseCase.execute({
+        productId: PRODUCT_ID,
+        initiativeId: INITIATIVE_ID,
+        candidateId: CANDIDATE_ID,
+        actor: HUMAN_ACTOR
+      });
+
+      expect(compiled.storySetRevision.status).toBe('READY_FOR_APPROVAL');
+      expect(compiled.storySetRevision.promotionStatus).toBe('staged');
+      expect(compiled.storySetRevision.stagedStories).toHaveLength(2);
+      // Staged stories are NOT yet in live IRequirementsRepository
+      expect(await reqRepo.listStories(BASELINE_ID, SCOPE)).toHaveLength(0);
+
+      // Retry reuses existing READY_FOR_APPROVAL revision without duplicate generation
+      const callsBeforeRetry = genCalls;
+      const retried = await compileUseCase.execute({
+        productId: PRODUCT_ID,
+        initiativeId: INITIATIVE_ID,
+        candidateId: CANDIDATE_ID,
+        actor: HUMAN_ACTOR
+      });
+      expect(retried.reusedExisting).toBe(true);
+      expect(genCalls).toBe(callsBeforeRetry);
+
+      // Approve promotes all stories atomically
+      const approveUseCase = new ApproveEpicStorySetUseCase(epicRepo, reqRepo, ALLOW_AUTHZ);
+      const approved = await approveUseCase.execute({
+        productId: PRODUCT_ID,
+        initiativeId: INITIATIVE_ID,
+        candidateId: CANDIDATE_ID,
+        revisionId: compiled.storySetRevision.id,
+        expectedStorySetContentDigest: compiled.storySetRevision.storySetContentDigest,
+        actor: HUMAN_ACTOR
+      });
+
+      expect(approved.storySetRevision.status).toBe('APPROVED');
+      expect(approved.storySetRevision.promotionStatus).toBe('promoted');
+      expect(approved.promotedStoryIds).toHaveLength(2);
+
+      const liveStories = await reqRepo.listStories(BASELINE_ID, SCOPE);
+      expect(liveStories).toHaveLength(2);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('FilesystemRequirementsRepository.promoteStorySetAtomic rolls back all items on mid-batch failure', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'story-set-rollback-'));
+    try {
+      const reqRepo = new FilesystemRequirementsRepository({ baseDir: tmpDir });
+      await seedBaseline(reqRepo);
+
+      const story1Id = createStoryId('STORY-RB-1');
+      const story2Id = createStoryId('STORY-RB-2');
+      const makeItem = (id: typeof story1Id, reqId: typeof REQ_1) => ({
+        story: {
+          id,
+          baselineId: BASELINE_ID,
+          projectionId: `PROJ-${id}`,
+          title: `Title ${id}`,
+          narrative: { role: 'User', feature: 'Feat', benefit: 'Ben' },
+          requirementRevisionIds: [reqId],
+          scenarios: [
+            {
+              title: 'Sc',
+              requirementRevisionIds: [reqId],
+              steps: [{ keyword: 'Given' as const, text: 'x' }]
+            }
+          ],
+          acceptanceCriteria: ['Sc'],
+          gherkinText: 'Feature: X',
+          metadata: {
+            baselineId: BASELINE_ID,
+            requirementRevisionIds: [reqId],
+            artifactType: 'stories' as const,
+            declaredProvenance: { baselineId: BASELINE_ID, requirementRevisionIds: [reqId] },
+            configuredExecution: { provider: 'fake', artifactType: 'stories' as const },
+            measuredVerification: {
+              repairsNeeded: 0,
+              attemptCount: 1,
+              contentHash: DIGEST_A,
+              verifiedAt: NOW
+            }
+          },
+          createdAt: NOW,
+          scope: SCOPE
+        },
+        projection: {
+          id: `PROJ-${id}`,
+          baselineId: BASELINE_ID,
+          requirementRevisionIds: [reqId],
+          artifactType: 'stories',
+          content: 'Feature: X',
+          metadata: {
+            baselineId: BASELINE_ID,
+            requirementRevisionIds: [reqId],
+            artifactType: 'stories' as const,
+            declaredProvenance: { baselineId: BASELINE_ID, requirementRevisionIds: [reqId] },
+            configuredExecution: { provider: 'fake', artifactType: 'stories' as const },
+            measuredVerification: {
+              repairsNeeded: 0,
+              attemptCount: 1,
+              contentHash: DIGEST_A,
+              verifiedAt: NOW
+            }
+          },
+          createdAt: NOW,
+          scope: SCOPE
+        }
+      });
+
+      // Item 1 creates, Item 2 attempts update on non-existent story -> must roll back Item 1
+      await expect(
+        reqRepo.promoteStorySetAtomic({
+          baselineId: BASELINE_ID,
+          scope: SCOPE,
+          items: [
+            { ...makeItem(story1Id, REQ_1), mode: 'create' },
+            { ...makeItem(story2Id, REQ_2), mode: 'update', expectedStoryVersion: 1 }
+          ]
+        })
+      ).rejects.toThrow();
+
+      expect(await reqRepo.getStory(story1Id, SCOPE)).toBeUndefined();
+      expect(await reqRepo.listStories(BASELINE_ID, SCOPE)).toHaveLength(0);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('resumes from per-slice checkpoint after mid-batch slice failure without re-invoking generation for already-valid slices', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'story-set-resume-'));
+    try {
+      const reqRepo = new FilesystemRequirementsRepository({ baseDir: tmpDir });
+      const jobRepo = new FilesystemBackgroundJobRepository(tmpDir);
+      const epicRepo = new FilesystemEpicCompilationRepository(tmpDir, jobRepo);
+      await seedBaseline(reqRepo);
+
+      const candidate = makeCandidate();
+      vi.spyOn(epicRepo, 'getCandidate').mockResolvedValue(candidate);
+
+      let slice1GenCalls = 0;
+      let slice2GenCalls = 0;
+      let failSlice2 = true;
+
+      const gateway: IGenerationGateway = {
+        generate: vi.fn().mockImplementation(async ({ prompt }) => {
+          if (prompt.includes('EPIC_STORY_SET_DECOMPOSITION_V1')) {
+            return {
+              text: JSON.stringify({
+                strategy: 'brownfield-capability-slices',
+                slicingRationale: 'Separate auth and billing slices',
+                slices: [
+                  {
+                    sliceKey: 'auth',
+                    title: 'User Authentication',
+                    sliceKind: 'domain-capability',
+                    objective: 'Allow users to sign in with email',
+                    inScope: ['Email sign-in'],
+                    outOfScope: ['Billing'],
+                    requirementRevisionIds: [REQ_1],
+                    prerequisiteSliceKeys: [],
+                    independentVerificationSummary: 'Verify sign-in'
+                  },
+                  {
+                    sliceKey: 'billing',
+                    title: 'Billing Invoices',
+                    sliceKind: 'domain-capability',
+                    objective: 'Allow users to view billing invoices',
+                    inScope: ['Invoice list'],
+                    outOfScope: ['Authentication'],
+                    requirementRevisionIds: [REQ_2],
+                    prerequisiteSliceKeys: ['auth'],
+                    independentVerificationSummary: 'Verify invoice list'
+                  }
+                ],
+                uncoveredRequirements: [],
+                excludedOperatorSeedTaskIds: [],
+                splitDecisions: []
+              }),
+              metadata: { model: 'fake-model' }
+            };
+          }
+
+          if (prompt.includes(REQ_1)) {
+            slice1GenCalls++;
+            return {
+              text: [
+                `# @baseline ${BASELINE_ID}`,
+                `# @requirements ${REQ_1}`,
+                'Feature: Auth',
+                '  As a user',
+                '  I want auth',
+                '  So that I get value',
+                '',
+                `  @requirements:${REQ_1}`,
+                '  Scenario: Sign in',
+                '    Given a user',
+                '    When they act',
+                '    Then it works'
+              ].join('\n'),
+              metadata: { model: 'fake-model' }
+            };
+          }
+
+          slice2GenCalls++;
+          if (failSlice2) {
+            throw new Error('Transient LLM timeout on slice 2');
+          }
+          const prereqId = deriveEpicStorySetStoryId(CANDIDATE_ID, 'auth');
+          return {
+            text: [
+              `# @baseline ${BASELINE_ID}`,
+              `# @requirements ${REQ_2}`,
+              `# @depends-on: ${prereqId}`,
+              'Feature: Billing',
+              '  As a user',
+              '  I want billing',
+              '  So that I get value',
+              '',
+              `  @requirements:${REQ_2}`,
+              '  Scenario: View invoices',
+              '    Given a user',
+              '    When they act',
+              '    Then it works'
+            ].join('\n'),
+            metadata: { model: 'fake-model' }
+          };
+        })
+      };
+
+      const genStories = new GenerateStoriesProjectionUseCase(
+        gateway,
+        new GherkinValidatorAdapter(),
+        reqRepo,
+        'fake'
+      );
+      const compileUseCase = new CompileEpicStorySetUseCase(
+        epicRepo,
+        reqRepo,
+        genStories,
+        gateway,
+        ALLOW_AUTHZ
+      );
+
+      // Attempt 1: slice 1 succeeds, slice 2 fails -> PENDING_DECISIONS with slice 1 checkpointed
+      const attempt1 = await compileUseCase.execute({
+        productId: PRODUCT_ID,
+        initiativeId: INITIATIVE_ID,
+        candidateId: CANDIDATE_ID,
+        actor: HUMAN_ACTOR
+      });
+      expect(attempt1.storySetRevision.status).toBe('PENDING_DECISIONS');
+      expect(attempt1.storySetRevision.stagedStories[0]?.status).toBe('generated');
+      expect(attempt1.storySetRevision.stagedStories[1]?.status).toBe('generation-failed');
+      expect(slice1GenCalls).toBe(1);
+      expect(slice2GenCalls).toBe(1);
+
+      // Attempt 2: slice 2 now succeeds; slice 1 checkpoint must be reused without re-invoking generation
+      failSlice2 = false;
+      const attempt2 = await compileUseCase.execute({
+        productId: PRODUCT_ID,
+        initiativeId: INITIATIVE_ID,
+        candidateId: CANDIDATE_ID,
+        actor: HUMAN_ACTOR
+      });
+      expect(attempt2.reusedExisting).toBe(false);
+      expect(attempt2.storySetRevision.id).toBe(attempt1.storySetRevision.id);
+      expect(attempt2.storySetRevision.status).toBe('READY_FOR_APPROVAL');
+      expect(slice1GenCalls).toBe(1);
+      expect(slice2GenCalls).toBe(2);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects malformed JSON and invalid enum values in decomposition plan with EpicStorySetValidationError', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'story-set-enum-'));
+    try {
+      const reqRepo = new FilesystemRequirementsRepository({ baseDir: tmpDir });
+      const jobRepo = new FilesystemBackgroundJobRepository(tmpDir);
+      const epicRepo = new FilesystemEpicCompilationRepository(tmpDir, jobRepo);
+      await seedBaseline(reqRepo);
+
+      const candidate = makeCandidate();
+      vi.spyOn(epicRepo, 'getCandidate').mockResolvedValue(candidate);
+
+      const badJsonGateway: IGenerationGateway = {
+        generate: vi.fn().mockResolvedValue({ text: 'not valid json {{{', metadata: {} })
+      };
+      const genStories = new GenerateStoriesProjectionUseCase(
+        badJsonGateway,
+        new GherkinValidatorAdapter(),
+        reqRepo,
+        'fake'
+      );
+      const compileBadJson = new CompileEpicStorySetUseCase(
+        epicRepo,
+        reqRepo,
+        genStories,
+        badJsonGateway,
+        ALLOW_AUTHZ
+      );
+      await expect(
+        compileBadJson.execute({
+          productId: PRODUCT_ID,
+          initiativeId: INITIATIVE_ID,
+          candidateId: CANDIDATE_ID,
+          actor: HUMAN_ACTOR
+        })
+      ).rejects.toThrow('not valid JSON');
+
+      const badEnumGateway: IGenerationGateway = {
+        generate: vi.fn().mockResolvedValue({
+          text: JSON.stringify({
+            strategy: 'bogus-strategy',
+            slices: [
+              {
+                sliceKey: 's1',
+                title: 'S1',
+                sliceKind: 'domain-capability',
+                objective: 'Obj',
+                requirementRevisionIds: [REQ_1]
+              }
+            ]
+          }),
+          metadata: {}
+        })
+      };
+      const compileBadEnum = new CompileEpicStorySetUseCase(
+        epicRepo,
+        reqRepo,
+        genStories,
+        badEnumGateway,
+        ALLOW_AUTHZ
+      );
+      await expect(
+        compileBadEnum.execute({
+          productId: PRODUCT_ID,
+          initiativeId: INITIATIVE_ID,
+          candidateId: CANDIDATE_ID,
+          actor: HUMAN_ACTOR
+        })
+      ).rejects.toThrow('Invalid decomposition strategy');
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

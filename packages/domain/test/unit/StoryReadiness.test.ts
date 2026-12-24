@@ -113,7 +113,7 @@ describe('StoryReadiness and RequirementCoverage', () => {
       expect(report.isReady).toBe(true);
       expect(report.status).toBe('implementation-ready');
       expect(report.failures).toHaveLength(0);
-      expect(report.passedRules).toHaveLength(10);
+      expect(report.passedRules).toHaveLength(14);
       expect(report.passedRules).toContain('baseline-exists');
       expect(report.passedRules).toContain('requirement-revisions-belong-to-baseline');
       expect(report.passedRules).toContain('requirements-accepted-and-clear');

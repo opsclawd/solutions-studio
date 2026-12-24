@@ -45,6 +45,11 @@
       "types": "./src/roadmap/index.ts",
       "import": "./dist/src/roadmap/index.js",
       "default": "./dist/src/roadmap/index.js"
+    },
+    "./epic-compilation": {
+      "types": "./src/epic-compilation/index.ts",
+      "import": "./dist/src/epic-compilation/index.js",
+      "default": "./dist/src/epic-compilation/index.js"
     }
   },
   "scripts": {
