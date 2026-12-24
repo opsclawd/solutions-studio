@@ -5,6 +5,8 @@ interface KnowledgePageProps {
   searchParams?: Promise<{
     productId?: string;
     initiativeId?: string;
+    candidateId?: string;
+    section?: string;
   }>;
 }
 
@@ -15,6 +17,8 @@ export default async function KnowledgePage({ searchParams }: KnowledgePageProps
       <KnowledgeWorkspace
         productId={resolvedSearchParams?.productId}
         initiativeId={resolvedSearchParams?.initiativeId}
+        candidateId={resolvedSearchParams?.candidateId}
+        initialSection={resolvedSearchParams?.section}
       />
     </Suspense>
   );

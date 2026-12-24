@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type {
   CreateDirectEpicInitiativeResponse,
+  InitiativeDto,
   RegisteredRepositoryDto
 } from '@solutions-studio/contracts';
 import { ApiError } from '../../review/api/client';
+import { createInitiative } from '../../products/api/productsApi';
 import { createDirectEpicInitiative } from '../api/roadmapApi';
 
 function toSlug(value: string): string {
@@ -16,11 +18,15 @@ function toSlug(value: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+export type DirectEpicCreatedResult =
+  | (CreateDirectEpicInitiativeResponse & { readonly mode?: 'registered-execution' })
+  | { readonly initiative: InitiativeDto; readonly mode: 'greenfield-planning-only' };
+
 export interface DirectEpicModalProps {
   readonly productId: string;
   readonly repositories: readonly RegisteredRepositoryDto[];
   readonly onClose: () => void;
-  readonly onCreated: (result: CreateDirectEpicInitiativeResponse) => void;
+  readonly onCreated: (result: DirectEpicCreatedResult) => void;
 }
 
 export function DirectEpicModal({
@@ -30,6 +36,9 @@ export function DirectEpicModal({
   onCreated
 }: DirectEpicModalProps) {
   const activeRepos = repositories.filter((r) => r.status === 'ACTIVE');
+  const [targetMode, setTargetMode] = useState<'registered' | 'greenfield-planning-only'>(
+    activeRepos.length > 0 ? 'registered' : 'greenfield-planning-only'
+  );
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [targetRepositoryId, setTargetRepositoryId] = useState<string>(activeRepos[0]?.id ?? '');
@@ -37,28 +46,62 @@ export function DirectEpicModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(undefined);
-    if (!targetRepositoryId) {
-      setError('An active target repository is required for a direct one-off epic.');
+    const resolvedSlug = (slug || toSlug(name)).trim();
+    if (targetMode === 'registered') {
+      if (!targetRepositoryId) {
+        setError('An active target repository is required for a registered direct epic.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const result = await createDirectEpicInitiative(productId, {
+          name: name.trim(),
+          slug: resolvedSlug,
+          founderIntentSummary: founderIntentSummary.trim(),
+          targetRepositoryId,
+          createIntentSource: true
+        });
+        onCreated({ ...result, mode: 'registered-execution' });
+      } catch (err) {
+        if (err instanceof ApiError) {
+          setError(`${err.code}: ${err.message}`);
+        } else {
+          setError(err instanceof Error ? err.message : 'Failed to create direct epic initiative');
+        }
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
+
     setSubmitting(true);
     try {
-      const result = await createDirectEpicInitiative(productId, {
+      const initiative = await createInitiative(productId, {
         name: name.trim(),
-        slug: (slug || toSlug(name)).trim(),
-        founderIntentSummary: founderIntentSummary.trim(),
-        targetRepositoryId,
-        createIntentSource: true
+        slug: resolvedSlug,
+        description: founderIntentSummary.trim() || undefined
       });
-      onCreated(result);
+      onCreated({ initiative, mode: 'greenfield-planning-only' });
     } catch (err) {
       if (err instanceof ApiError) {
         setError(`${err.code}: ${err.message}`);
       } else {
-        setError(err instanceof Error ? err.message : 'Failed to create direct epic initiative');
+        setError(
+          err instanceof Error ? err.message : 'Failed to create greenfield planning initiative'
+        );
       }
     } finally {
       setSubmitting(false);
@@ -67,12 +110,17 @@ export function DirectEpicModal({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="direct-epic-modal-title"
       data-testid="direct-epic-modal"
       className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
     >
       <div className="bg-white rounded-xl shadow-xl border border-gray-200 max-w-lg w-full p-6 space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-lg font-bold text-gray-900">Direct One-Off Epic</h3>
+          <h3 id="direct-epic-modal-title" className="text-lg font-bold text-gray-900">
+            Direct One-Off Epic
+          </h3>
           <button
             type="button"
             onClick={onClose}
@@ -88,6 +136,7 @@ export function DirectEpicModal({
 
         {error && (
           <div
+            role="alert"
             data-testid="direct-epic-error"
             className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700"
           >
@@ -96,6 +145,33 @@ export function DirectEpicModal({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-3">
+          <div className="flex gap-2" role="radiogroup" aria-label="Direct epic target mode">
+            <button
+              type="button"
+              data-testid="direct-epic-mode-registered"
+              onClick={() => setTargetMode('registered')}
+              className={`flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                targetMode === 'registered'
+                  ? 'bg-indigo-50 border-indigo-500 text-indigo-800'
+                  : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              Registered Repository
+            </button>
+            <button
+              type="button"
+              data-testid="direct-epic-mode-greenfield"
+              onClick={() => setTargetMode('greenfield-planning-only')}
+              className={`flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                targetMode === 'greenfield-planning-only'
+                  ? 'bg-amber-50 border-amber-500 text-amber-900'
+                  : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              Greenfield Planning-Only (No Source Tree)
+            </button>
+          </div>
+
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">
               Epic / Initiative Name
@@ -125,24 +201,26 @@ export function DirectEpicModal({
               className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg"
             />
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">
-              Target Repository (Required)
-            </label>
-            <select
-              data-testid="direct-epic-repo-select"
-              value={targetRepositoryId}
-              onChange={(e) => setTargetRepositoryId(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white"
-            >
-              <option value="">-- Select active repository --</option>
-              {activeRepos.map((repo) => (
-                <option key={repo.id} value={repo.id}>
-                  {repo.repositorySlug} ({repo.provider})
-                </option>
-              ))}
-            </select>
-          </div>
+          {targetMode === 'registered' && (
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Target Repository (Required)
+              </label>
+              <select
+                data-testid="direct-epic-repo-select"
+                value={targetRepositoryId}
+                onChange={(e) => setTargetRepositoryId(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white"
+              >
+                <option value="">-- Select active repository --</option>
+                {activeRepos.map((repo) => (
+                  <option key={repo.id} value={repo.id}>
+                    {repo.repositorySlug} ({repo.provider})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">
               Founder Intent Summary

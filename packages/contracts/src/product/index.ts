@@ -8,3 +8,5 @@ export * from './designArtifactSchemas.js';
 export * from './designArtifactDto.js';
 export * from './contextManifestSchemas.js';
 export * from './contextManifestDto.js';
+export * from './workflowStatusSchemas.js';
+export * from './workflowStatusDto.js';

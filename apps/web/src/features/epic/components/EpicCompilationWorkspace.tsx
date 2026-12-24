@@ -1,12 +1,17 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import type {
   EpicCompilationCandidateDetailResponseDto,
   EpicCompilationCandidateDto,
-  EpicDesignBranchModeDto
+  EpicDesignBranchModeDto,
+  RegisteredRepositoryDto
 } from '@solutions-studio/contracts';
-import { ScopeHeaderBar } from '../../products/components/ScopeHeaderBar';
+import { listRepositories } from '../../products/api/repositoriesApi';
+import { FounderWorkflowShell } from '../../workflow/components/FounderWorkflowShell';
+import { buildScopedWorkflowUrl } from '../../workflow/routes';
 import {
   cancelEpicCompilation,
   getEpicCompilationCandidateDetail,
@@ -27,9 +32,30 @@ import { EpicHandoffPackagePanel } from './EpicHandoffPackagePanel';
 import { EpicGitHubExportPanel } from './EpicGitHubExportPanel';
 import { EpicSdlcBatchManifestPanel } from './EpicSdlcBatchManifestPanel';
 
+export type EpicStageFilter =
+  'all' | 'spec' | 'architecture' | 'design' | 'stories' | 'approval' | 'delivery';
+
+function parseEpicStageFilter(raw?: string): EpicStageFilter {
+  if (
+    raw === 'spec' ||
+    raw === 'architecture' ||
+    raw === 'design' ||
+    raw === 'stories' ||
+    raw === 'approval' ||
+    raw === 'delivery'
+  ) {
+    return raw;
+  }
+  return 'all';
+}
+
 export interface EpicCompilationWorkspaceProps {
   readonly productId?: string;
   readonly initiativeId?: string;
+  readonly initialCandidateId?: string;
+  readonly initialJobId?: string;
+  readonly initialStage?: string;
+  readonly initialMode?: string;
 }
 
 const STAGE_BADGE_COLORS: Record<string, string> = {
@@ -46,10 +72,19 @@ const STAGE_BADGE_COLORS: Record<string, string> = {
 
 export function EpicCompilationWorkspace({
   productId,
-  initiativeId
+  initiativeId,
+  initialCandidateId,
+  initialJobId,
+  initialStage,
+  initialMode
 }: EpicCompilationWorkspaceProps) {
+  const router = useRouter();
   const [candidates, setCandidates] = useState<readonly EpicCompilationCandidateDto[]>([]);
-  const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
+  const [repositories, setRepositories] = useState<readonly RegisteredRepositoryDto[]>([]);
+  const [selectedId, setSelectedId] = useState<string | undefined>(initialCandidateId);
+  const [stageFilter, setStageFilter] = useState<EpicStageFilter>(
+    parseEpicStageFilter(initialStage)
+  );
   const [detail, setDetail] = useState<EpicCompilationCandidateDetailResponseDto | undefined>(
     undefined
   );
@@ -58,13 +93,58 @@ export function EpicCompilationWorkspace({
 
   // Start form state
   const [targetMode, setTargetMode] = useState<'registered-execution' | 'greenfield-planning-only'>(
-    'registered-execution'
+    initialMode === 'greenfield-planning-only' ? 'greenfield-planning-only' : 'registered-execution'
   );
   const [repositoryId, setRepositoryId] = useState('');
   const [prospectiveSlug, setProspectiveSlug] = useState('');
   const [pauseForBootstrap, setPauseForBootstrap] = useState(false);
   const [designBranchMode, setDesignBranchMode] = useState<EpicDesignBranchModeDto>('no-design');
   const [rationale, setRationale] = useState('Operator refresh and resume');
+
+  useEffect(() => {
+    if (!productId) {
+      setRepositories([]);
+      return;
+    }
+    listRepositories(productId, { includeArchived: false })
+      .then((res) => setRepositories(res.repositories))
+      .catch(() => setRepositories([]));
+  }, [productId]);
+
+  useEffect(() => {
+    if (initialCandidateId) {
+      setSelectedId(initialCandidateId);
+    }
+  }, [initialCandidateId]);
+
+  useEffect(() => {
+    setStageFilter(parseEpicStageFilter(initialStage));
+  }, [initialStage]);
+
+  const syncEpicUrl = useCallback(
+    (nextCandidateId?: string, nextJobId?: string, nextStage?: EpicStageFilter) => {
+      if (!productId || !initiativeId) return;
+      const effectiveStage = nextStage ?? stageFilter;
+      router.replace(
+        buildScopedWorkflowUrl('/epic', {
+          productId,
+          initiativeId,
+          candidateId: nextCandidateId,
+          jobId: nextJobId,
+          stage: effectiveStage === 'all' ? undefined : effectiveStage
+        })
+      );
+    },
+    [initiativeId, productId, router, stageFilter]
+  );
+
+  const handleSelectStageFilter = useCallback(
+    (nextStage: EpicStageFilter) => {
+      setStageFilter(nextStage);
+      syncEpicUrl(selectedId, initialJobId, nextStage);
+    },
+    [initialJobId, selectedId, syncEpicUrl]
+  );
 
   const refreshList = useCallback(
     async (overrideSelectedId?: string, options?: { readonly silent?: boolean }) => {
@@ -127,6 +207,7 @@ export function EpicCompilationWorkspace({
         designBranchMode
       });
       setSelectedId(res.candidate.id);
+      syncEpicUrl(res.candidate.id, res.candidate.jobId);
       await refreshList(res.candidate.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start epic compilation');
@@ -151,6 +232,7 @@ export function EpicCompilationWorkspace({
         }
       );
       setSelectedId(res.candidate.id);
+      syncEpicUrl(res.candidate.id, res.candidate.jobId);
       await refreshList(res.candidate.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to refresh and resume');
@@ -168,6 +250,7 @@ export function EpicCompilationWorkspace({
         rationale: rationale.trim() || 'Operator retry'
       });
       setSelectedId(res.candidate.id);
+      syncEpicUrl(res.candidate.id, res.candidate.jobId);
       await refreshList(res.candidate.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to retry');
@@ -193,9 +276,14 @@ export function EpicCompilationWorkspace({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <ScopeHeaderBar productId={productId} initiativeId={initiativeId} currentView="epic" />
-      <main className="max-w-6xl mx-auto p-6 space-y-6">
+    <FounderWorkflowShell
+      currentView="epic"
+      productId={productId}
+      initiativeId={initiativeId}
+      candidateId={detail?.candidate.id ?? selectedId}
+      jobId={detail?.candidate.jobId ?? initialJobId}
+    >
+      <div className="max-w-6xl mx-auto p-6 space-y-6 text-slate-900">
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Epic Compilation Lifecycle</h1>
@@ -257,14 +345,22 @@ export function EpicCompilationWorkspace({
               {targetMode === 'registered-execution' ? (
                 <label className="flex flex-col gap-1">
                   <span className="font-medium text-slate-700">Repository ID (optional)</span>
-                  <input
+                  <select
                     aria-label="Repository ID"
-                    type="text"
+                    data-testid="epic-start-repo-select"
                     value={repositoryId}
                     onChange={(e) => setRepositoryId(e.target.value)}
-                    placeholder="repo-..."
-                    className="rounded border border-slate-300 px-2.5 py-1.5"
-                  />
+                    className="rounded border border-slate-300 px-2.5 py-1.5 bg-white"
+                  >
+                    <option value="">-- Use Initiative Default / None --</option>
+                    {repositories
+                      .filter((r) => r.status === 'ACTIVE')
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.repositorySlug} ({r.id})
+                        </option>
+                      ))}
+                  </select>
                 </label>
               ) : (
                 <label className="flex flex-col gap-1">
@@ -460,98 +556,201 @@ export function EpicCompilationWorkspace({
 
             {productId && initiativeId && (
               <>
-                <BehavioralSpecPanel
-                  productId={productId}
-                  initiativeId={initiativeId}
-                  candidateId={detail.candidate.id}
-                  latestSpec={detail.latestBehavioralSpec}
-                  readiness={detail.behavioralSpecReadiness}
-                  staleness={detail.behavioralSpecStaleness}
-                  onUpdated={() => refreshList(detail.candidate.id)}
-                />
-                <ArchitectureFoundationPanel
-                  productId={productId}
-                  initiativeId={initiativeId}
-                  candidateId={detail.candidate.id}
-                  candidateReadiness={detail.candidate.readiness}
-                  latestFoundation={detail.latestArchitectureFoundation}
-                  readiness={detail.architectureFoundationReadiness}
-                  staleness={detail.architectureFoundationStaleness}
-                  latestSeedEvidence={detail.latestSeedEvidence}
-                  onUpdated={() => refreshList(detail.candidate.id)}
-                />
-                <SharedSolutionDesignPanel
-                  productId={productId}
-                  initiativeId={initiativeId}
-                  candidateId={detail.candidate.id}
-                  latestDesign={detail.latestSharedSolutionDesign}
-                  readiness={detail.sharedSolutionDesignReadiness}
-                  staleness={detail.sharedSolutionDesignStaleness}
-                  onUpdated={() => refreshList(detail.candidate.id)}
-                />
-                <DesignReconciliationPanel
-                  productId={productId}
-                  initiativeId={initiativeId}
-                  candidateId={detail.candidate.id}
-                  designBranch={detail.candidate.inputManifest.designBranch}
-                  latestDesignBrief={detail.latestDesignBrief}
-                  latestVisualIntentContract={detail.latestVisualIntentContract}
-                  liveReport={detail.visualIntentContractLiveReport}
-                  onUpdated={() => refreshList(detail.candidate.id)}
-                />
-                <ConditionalArtifactsPanel
-                  productId={productId}
-                  initiativeId={initiativeId}
-                  candidateId={detail.candidate.id}
-                  latestPlan={detail.latestConditionalArtifactPlan}
-                  liveReport={detail.conditionalArtifactPlanLiveReport}
-                  onUpdated={() => refreshList(detail.candidate.id)}
-                />
-                <StorySetPanel
-                  productId={productId}
-                  initiativeId={initiativeId}
-                  candidateId={detail.candidate.id}
-                  latestStorySet={detail.latestStorySet}
-                  liveReport={detail.storySetLiveReport}
-                  onUpdated={() => refreshList(detail.candidate.id)}
-                />
-                <IndependentReviewPanel
-                  productId={productId}
-                  initiativeId={initiativeId}
-                  candidateId={detail.candidate.id}
-                  latestReview={detail.latestIndependentReview}
-                  liveReport={detail.independentReviewLiveReport}
-                  onUpdated={() => refreshList(detail.candidate.id)}
-                />
-                <EpicAcceptanceContractPanel
-                  productId={productId}
-                  initiativeId={initiativeId}
-                  candidate={detail.candidate}
-                  latestAcceptanceContract={detail.latestAcceptanceContract}
-                  liveReport={detail.acceptanceContractLiveReport}
-                  candidateDigestManifest={detail.candidateDigestManifest}
-                  approvalEvaluation={detail.approvalEvaluation}
-                  approvalHistory={detail.approvalHistory}
-                  onUpdated={() => refreshList(detail.candidate.id)}
-                />
-                <EpicHandoffPackagePanel
-                  productId={productId}
-                  initiativeId={initiativeId}
-                  candidate={detail.candidate}
-                  onUpdated={() => refreshList(detail.candidate.id)}
-                />
-                <EpicGitHubExportPanel
-                  productId={productId}
-                  initiativeId={initiativeId}
-                  candidate={detail.candidate}
-                  onUpdated={() => refreshList(detail.candidate.id)}
-                />
-                <EpicSdlcBatchManifestPanel
-                  productId={productId}
-                  initiativeId={initiativeId}
-                  candidate={detail.candidate}
-                  onUpdated={() => refreshList(detail.candidate.id)}
-                />
+                <div
+                  data-testid="epic-stage-navigator"
+                  role="tablist"
+                  aria-label="Epic compilation stage sections"
+                  onKeyDown={(e) => {
+                    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                    const tabs = Array.from(
+                      e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')
+                    );
+                    const idx = tabs.indexOf(e.target as HTMLElement);
+                    if (idx === -1 || tabs.length === 0) return;
+                    e.preventDefault();
+                    const nextIdx =
+                      e.key === 'ArrowRight'
+                        ? (idx + 1) % tabs.length
+                        : (idx - 1 + tabs.length) % tabs.length;
+                    tabs[nextIdx].focus();
+                    tabs[nextIdx].click();
+                  }}
+                  className="flex flex-wrap items-center gap-1.5 border-y border-slate-200 py-2.5"
+                >
+                  {(
+                    [
+                      ['all', 'All Stages'],
+                      ['spec', 'Specification'],
+                      ['architecture', 'Architecture & Seed'],
+                      ['design', 'Design & Artifacts'],
+                      ['stories', 'Stories & Review'],
+                      ['approval', 'Approval'],
+                      ['delivery', 'Delivery & Export']
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={stageFilter === key}
+                      data-testid={`epic-stage-tab-${key}`}
+                      onClick={() => handleSelectStageFilter(key)}
+                      className={`px-2.5 py-1 rounded text-xs font-medium transition ${
+                        stageFilter === key
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {(stageFilter === 'all' || stageFilter === 'spec') && (
+                  <BehavioralSpecPanel
+                    productId={productId}
+                    initiativeId={initiativeId}
+                    candidateId={detail.candidate.id}
+                    latestSpec={detail.latestBehavioralSpec}
+                    readiness={detail.behavioralSpecReadiness}
+                    staleness={detail.behavioralSpecStaleness}
+                    onUpdated={() => refreshList(detail.candidate.id)}
+                  />
+                )}
+                {(stageFilter === 'all' || stageFilter === 'architecture') && (
+                  <ArchitectureFoundationPanel
+                    productId={productId}
+                    initiativeId={initiativeId}
+                    candidateId={detail.candidate.id}
+                    candidateReadiness={detail.candidate.readiness}
+                    isGreenfieldPlanningOnly={
+                      detail.candidate.inputManifest.target.mode === 'greenfield-planning-only'
+                    }
+                    latestFoundation={detail.latestArchitectureFoundation}
+                    readiness={detail.architectureFoundationReadiness}
+                    staleness={detail.architectureFoundationStaleness}
+                    latestSeedEvidence={detail.latestSeedEvidence}
+                    repositories={repositories}
+                    onUpdated={() => refreshList(detail.candidate.id)}
+                  />
+                )}
+                {(stageFilter === 'all' || stageFilter === 'design') && (
+                  <>
+                    <SharedSolutionDesignPanel
+                      productId={productId}
+                      initiativeId={initiativeId}
+                      candidateId={detail.candidate.id}
+                      latestDesign={detail.latestSharedSolutionDesign}
+                      readiness={detail.sharedSolutionDesignReadiness}
+                      staleness={detail.sharedSolutionDesignStaleness}
+                      onUpdated={() => refreshList(detail.candidate.id)}
+                    />
+                    <DesignReconciliationPanel
+                      productId={productId}
+                      initiativeId={initiativeId}
+                      candidateId={detail.candidate.id}
+                      designBranch={detail.candidate.inputManifest.designBranch}
+                      latestDesignBrief={detail.latestDesignBrief}
+                      latestVisualIntentContract={detail.latestVisualIntentContract}
+                      liveReport={detail.visualIntentContractLiveReport}
+                      onUpdated={() => refreshList(detail.candidate.id)}
+                    />
+                    <ConditionalArtifactsPanel
+                      productId={productId}
+                      initiativeId={initiativeId}
+                      candidateId={detail.candidate.id}
+                      latestPlan={detail.latestConditionalArtifactPlan}
+                      liveReport={detail.conditionalArtifactPlanLiveReport}
+                      onUpdated={() => refreshList(detail.candidate.id)}
+                    />
+                  </>
+                )}
+                {(stageFilter === 'all' || stageFilter === 'stories') && (
+                  <>
+                    <StorySetPanel
+                      productId={productId}
+                      initiativeId={initiativeId}
+                      candidateId={detail.candidate.id}
+                      latestStorySet={detail.latestStorySet}
+                      liveReport={detail.storySetLiveReport}
+                      onUpdated={() => refreshList(detail.candidate.id)}
+                    />
+                    <IndependentReviewPanel
+                      productId={productId}
+                      initiativeId={initiativeId}
+                      candidateId={detail.candidate.id}
+                      latestReview={detail.latestIndependentReview}
+                      liveReport={detail.independentReviewLiveReport}
+                      onUpdated={() => refreshList(detail.candidate.id)}
+                    />
+                  </>
+                )}
+                {(stageFilter === 'all' || stageFilter === 'approval') && (
+                  <EpicAcceptanceContractPanel
+                    productId={productId}
+                    initiativeId={initiativeId}
+                    candidate={detail.candidate}
+                    latestAcceptanceContract={detail.latestAcceptanceContract}
+                    liveReport={detail.acceptanceContractLiveReport}
+                    candidateDigestManifest={detail.candidateDigestManifest}
+                    approvalEvaluation={detail.approvalEvaluation}
+                    approvalHistory={detail.approvalHistory}
+                    onUpdated={() => refreshList(detail.candidate.id)}
+                  />
+                )}
+                {(stageFilter === 'all' || stageFilter === 'delivery') && (
+                  <>
+                    <EpicHandoffPackagePanel
+                      productId={productId}
+                      initiativeId={initiativeId}
+                      candidate={detail.candidate}
+                      onUpdated={() => refreshList(detail.candidate.id)}
+                    />
+                    <EpicGitHubExportPanel
+                      productId={productId}
+                      initiativeId={initiativeId}
+                      candidate={detail.candidate}
+                      onUpdated={() => refreshList(detail.candidate.id)}
+                    />
+                    <EpicSdlcBatchManifestPanel
+                      productId={productId}
+                      initiativeId={initiativeId}
+                      candidate={detail.candidate}
+                      onUpdated={() => refreshList(detail.candidate.id)}
+                    />
+                  </>
+                )}
+
+                <details
+                  data-testid="epic-provenance-disclosure"
+                  className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs"
+                >
+                  <summary className="cursor-pointer font-semibold text-slate-700">
+                    Provenance &amp; Advanced Controls
+                  </summary>
+                  <div className="mt-2 space-y-2 text-slate-600">
+                    <div>
+                      <strong>Candidate ID:</strong> <code>{detail.candidate.id}</code> ·{' '}
+                      <strong>Job ID:</strong> <code>{detail.candidate.jobId}</code> ·{' '}
+                      <strong>Input Digest:</strong>{' '}
+                      <code>{detail.candidate.inputManifest.inputDigest.slice(0, 16)}…</code>
+                    </div>
+                    <div className="flex flex-wrap gap-3">
+                      <Link
+                        href={buildScopedWorkflowUrl('/review', { productId, initiativeId })}
+                        className="text-indigo-700 hover:underline font-medium"
+                      >
+                        Open Contextual Requirements Review →
+                      </Link>
+                      <Link
+                        href={buildScopedWorkflowUrl('/handoff', { productId, initiativeId })}
+                        className="text-indigo-700 hover:underline font-medium"
+                      >
+                        Open Contextual Engineering Handoff →
+                      </Link>
+                    </div>
+                  </div>
+                </details>
               </>
             )}
           </section>
@@ -565,7 +764,10 @@ export function EpicCompilationWorkspace({
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => setSelectedId(c.id)}
+                  onClick={() => {
+                    setSelectedId(c.id);
+                    syncEpicUrl(c.id, c.jobId);
+                  }}
                   className={`px-3 py-1 rounded text-xs border ${
                     c.id === detail?.candidate.id
                       ? 'bg-indigo-50 border-indigo-400 text-indigo-800 font-semibold'
@@ -578,7 +780,7 @@ export function EpicCompilationWorkspace({
             </div>
           </section>
         )}
-      </main>
-    </div>
+      </div>
+    </FounderWorkflowShell>
   );
 }
