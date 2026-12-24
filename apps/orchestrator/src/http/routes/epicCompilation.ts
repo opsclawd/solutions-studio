@@ -10,8 +10,11 @@ import {
   createEpicVisualIntentContractRevisionId,
   createEpicAcceptanceContractRevisionId,
   createEpicHandoffPackageId,
+  createEpicExportRunId,
   createInitiativeId,
   createProductId,
+  EpicCompilationCandidateNotFoundError,
+  EpicExportRunNotFoundError,
   InvalidScopeError
 } from '@solutions-studio/domain';
 import {
@@ -34,6 +37,9 @@ import {
   ApproveSourceDisclosureExcerptRequestDtoSchema,
   PinExternalDesignAssetLocatorsRequestDtoSchema,
   PreviewSdlcGitHubIssuesRequestDtoSchema,
+  PreviewEpicExportRequestDtoSchema,
+  ExecuteEpicExportRequestDtoSchema,
+  GetEpicExportStalenessQueryDtoSchema,
   RenderEpicHandoffPackageRequestDtoSchema,
   RevokeEpicCandidateApprovalRequestDtoSchema,
   CompileEpicSharedSolutionDesignRequestDtoSchema,
@@ -94,6 +100,13 @@ import type {
   StartEpicCompilationUseCase,
   UpsertCandidateDesignObservationsUseCase
 } from '../../application/use-cases/epic-compilation/index.js';
+import type { ExportBacklogUseCase } from '../../application/use-cases/ExportBacklogUseCase.js';
+import type { EvaluateExportStalenessUseCase } from '../../application/use-cases/EvaluateExportStalenessUseCase.js';
+import type { IEpicCompilationRepository } from '../../application/ports/persistence/IEpicCompilationRepository.js';
+import {
+  AuthenticationError,
+  type IAuthorizationPolicy
+} from '../../application/ports/identity/index.js';
 
 export interface EpicCompilationRoutesOptions {
   readonly startEpicCompilationUseCase: StartEpicCompilationUseCase;
@@ -142,6 +155,10 @@ export interface EpicCompilationRoutesOptions {
   readonly renderEpicHandoffPackageUseCase?: RenderEpicHandoffPackageUseCase;
   readonly getEpicHandoffPackageUseCase?: GetEpicHandoffPackageUseCase;
   readonly exportPlanningOnlyPackageUseCase?: ExportPlanningOnlyPackageUseCase;
+  readonly exportBacklogUseCase?: ExportBacklogUseCase;
+  readonly evaluateExportStalenessUseCase?: EvaluateExportStalenessUseCase;
+  readonly epicCompilationRepo?: IEpicCompilationRepository;
+  readonly authorizer?: IAuthorizationPolicy;
 }
 
 const InitiativeParamsSchema = z.object({
@@ -178,6 +195,16 @@ function assertHeaderProductMatchesPath(request: FastifyRequest, productId: stri
     throw new InvalidScopeError(
       `Header X-Product-Id '${headerProductId.trim()}' does not match path productId '${productId}'`
     );
+  }
+}
+
+function assertAuthenticatedNonAnonymousActor(
+  actor: FastifyRequest['actor']
+): asserts actor is NonNullable<FastifyRequest['actor']> {
+  if (!actor || Boolean(actor.metadata?.isAnonymousFallback)) {
+    throw new AuthenticationError('Explicit authentication required for epic export operations', {
+      reason: 'AUTHENTICATION_REQUIRED'
+    });
   }
 }
 
@@ -1425,5 +1452,147 @@ export async function epicCompilationRoutes(
         return res.archiveBuffer;
       }
     );
+  }
+
+  if (options.exportBacklogUseCase) {
+    const exportBacklog = options.exportBacklogUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/export/preview',
+      async (request) => {
+        assertAuthenticatedNonAnonymousActor(request.actor);
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = PreviewEpicExportRequestDtoSchema.parse(request.body ?? {});
+        return exportBacklog.previewEpicExport({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          targetContainer: body.targetContainer,
+          trackingIssueNumber: body.trackingIssueNumber,
+          actor: request.actor
+        });
+      }
+    );
+
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/export/execute',
+      async (request) => {
+        assertAuthenticatedNonAnonymousActor(request.actor);
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = ExecuteEpicExportRequestDtoSchema.parse(request.body ?? {});
+        return exportBacklog.executeEpicExport({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          targetContainer: body.targetContainer,
+          expectedCandidateDigest: body.expectedCandidateDigest,
+          expectedDisclosurePreviewDigest: body.expectedDisclosurePreviewDigest,
+          operationMode: body.operationMode,
+          updateRationale: body.updateRationale,
+          expectedConflictPreviewDigest: body.expectedConflictPreviewDigest,
+          acknowledgeExternalConflicts: body.acknowledgeExternalConflicts,
+          trackingIssueNumber: body.trackingIssueNumber,
+          actor: request.actor
+        });
+      }
+    );
+  }
+
+  if (options.epicCompilationRepo) {
+    const repo = options.epicCompilationRepo;
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/export/runs',
+      async (request) => {
+        assertAuthenticatedNonAnonymousActor(request.actor);
+        options.authorizer?.authorize(request.actor, 'backlog:export');
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const prodId = createProductId(productId);
+        const candId = createEpicCompilationCandidateId(candidateId);
+        const candidate = await repo.getCandidate(candId, prodId);
+        if (!candidate || candidate.initiativeId !== initiativeId) {
+          throw new EpicCompilationCandidateNotFoundError(candidateId, productId);
+        }
+        const runs = await repo.listEpicExportRuns(candId, prodId);
+        return { runs };
+      }
+    );
+
+    app.get(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/export/runs/:runId',
+      async (request) => {
+        assertAuthenticatedNonAnonymousActor(request.actor);
+        options.authorizer?.authorize(request.actor, 'backlog:export');
+        const { productId, initiativeId, candidateId, runId } = z
+          .object({
+            productId: z.string().min(1),
+            initiativeId: z.string().min(1),
+            candidateId: z.string().min(1),
+            runId: z.string().min(1)
+          })
+          .parse(request.params);
+        assertHeaderProductMatchesPath(request, productId);
+        const prodId = createProductId(productId);
+        const candId = createEpicCompilationCandidateId(candidateId);
+        const candidate = await repo.getCandidate(candId, prodId);
+        if (!candidate || candidate.initiativeId !== initiativeId) {
+          throw new EpicCompilationCandidateNotFoundError(candidateId, productId);
+        }
+        const run = await repo.getEpicExportRun(createEpicExportRunId(runId), prodId);
+        if (!run || run.candidateId !== candId) {
+          throw new EpicExportRunNotFoundError(runId, candidateId);
+        }
+        return run;
+      }
+    );
+
+    if (options.evaluateExportStalenessUseCase) {
+      const evalStaleness = options.evaluateExportStalenessUseCase;
+      app.get(
+        '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/export/staleness',
+        async (request) => {
+          assertAuthenticatedNonAnonymousActor(request.actor);
+          options.authorizer?.authorize(request.actor, 'backlog:export');
+          const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+            request.params
+          );
+          assertHeaderProductMatchesPath(request, productId);
+          const query = GetEpicExportStalenessQueryDtoSchema.parse(request.query ?? {});
+          const prodId = createProductId(productId);
+          const initId = createInitiativeId(initiativeId);
+          const candId = createEpicCompilationCandidateId(candidateId);
+          const candidate = await repo.getCandidate(candId, prodId);
+          if (!candidate || candidate.initiativeId !== initId) {
+            throw new EpicCompilationCandidateNotFoundError(candidateId, productId);
+          }
+          const target = candidate.inputManifest.target;
+          const targetContainer =
+            target.mode === 'registered-execution'
+              ? target.repositorySlug
+              : target.prospectiveRepositorySlug;
+          return evalStaleness.execute({
+            baselineId: candidate.inputManifest.approvedBaselineId ?? 'unbaselined',
+            provider: 'github-issues',
+            targetContainer,
+            actor: request.actor,
+            scope: {
+              kind: 'initiative',
+              productId: prodId,
+              initiativeId: initId
+            },
+            candidateId: candId,
+            productId: prodId,
+            inspectRemote: query.inspectRemote
+          });
+        }
+      );
+    }
   }
 }

@@ -602,4 +602,121 @@ describe('GitHubIssuesBacklogExportAdapter Contract & Protocol Tests', () => {
       SdlcIssueRenderBlockedError
     );
   });
+
+  it('verifies target permissions with dedicated export token without falling back to readToken', async () => {
+    const adapterMissingExport = new GitHubIssuesBacklogExportAdapter({
+      baseUrl: stubServer.url,
+      readToken: 'ghp_read_only_token'
+    });
+    const missingRes = await adapterMissingExport.verifyTargetPermissions({
+      targetContainer: 'acme/security-app'
+    });
+    expect(missingRes.permitted).toBe(false);
+    expect(missingRes.blockerCode).toBe('EXPORT_CREDENTIALS_UNCONFIGURED');
+
+    stubServer.on('GET', '/repos/acme/archived-repo', () => ({
+      status: 200,
+      body: {
+        full_name: 'acme/archived-repo',
+        archived: true,
+        has_issues: true,
+        permissions: { push: true }
+      }
+    }));
+
+    const adapterWithExport = new GitHubIssuesBacklogExportAdapter({
+      baseUrl: stubServer.url,
+      readToken: 'ghp_read_only_token',
+      exportToken: 'ghp_export_write_token'
+    });
+
+    const archivedRes = await adapterWithExport.verifyTargetPermissions({
+      targetContainer: 'acme/archived-repo'
+    });
+    expect(archivedRes.permitted).toBe(false);
+    expect(archivedRes.blockerCode).toBe('TARGET_PERMISSION_DENIED');
+
+    const okRes = await adapterWithExport.verifyTargetPermissions({
+      targetContainer: 'acme/security-app'
+    });
+    expect(okRes.permitted).toBe(true);
+  });
+
+  it('getWorkItem returns snapshot on 200, undefined on 404, and throws on 500 (fail-closed)', async () => {
+    stubServer.issues.push({
+      id: 901,
+      number: 77,
+      title: '[STORY-1] Test',
+      body:
+        'Body content\n<!-- solutions-studio-provenance:start\n{"storyId":"STORY-1","renderedContentHash":"' +
+        'a'.repeat(64) +
+        '"}\nsolutions-studio-provenance:end -->',
+      html_url: 'https://github.com/acme/security-app/issues/77',
+      state: 'open'
+    });
+
+    const adapter = new GitHubIssuesBacklogExportAdapter({
+      baseUrl: stubServer.url,
+      readToken: 'ghp_read_token'
+    });
+
+    const found = await adapter.getWorkItem({
+      targetContainer: 'acme/security-app',
+      externalWorkItemId: '77'
+    });
+    expect(found?.externalWorkItemId).toBe('77');
+    expect(found?.parsedProvenance?.storyId).toBe('STORY-1');
+    expect(found?.remoteContentSha256).toMatch(/^[a-f0-9]{64}$/);
+
+    const missing = await adapter.getWorkItem({
+      targetContainer: 'acme/security-app',
+      externalWorkItemId: '9999'
+    });
+    expect(missing).toBeUndefined();
+
+    stubServer.queueResponse(500, { message: 'Internal Server Error' });
+    await expect(
+      adapter.getWorkItem({
+        targetContainer: 'acme/security-app',
+        externalWorkItemId: '77'
+      })
+    ).rejects.toThrow(/500/);
+  });
+
+  it('findWorkItemByMarker skips pull requests and matches exact exportMarker', async () => {
+    const marker = 'solutions-studio:export:v1:prod-1:init-1:STORY-1';
+    stubServer.on('GET', '/repos/acme/security-app/issues', () => ({
+      status: 200,
+      body: [
+        {
+          id: 1,
+          number: 10,
+          title: '[STORY-1] PR',
+          body: `<!-- solutions-studio-provenance:start\n{"exportMarker":"${marker}"}\nsolutions-studio-provenance:end -->`,
+          html_url: 'https://github.com/acme/security-app/pull/10',
+          state: 'open',
+          pull_request: { url: 'https://api.github.com/repos/acme/security-app/pulls/10' }
+        },
+        {
+          id: 2,
+          number: 11,
+          title: '[STORY-1] Real Issue',
+          body: `<!-- solutions-studio-provenance:start\n{"exportMarker":"${marker}","renderedContentHash":"${'b'.repeat(64)}"}\nsolutions-studio-provenance:end -->`,
+          html_url: 'https://github.com/acme/security-app/issues/11',
+          state: 'open'
+        }
+      ]
+    }));
+
+    const adapter = new GitHubIssuesBacklogExportAdapter({
+      baseUrl: stubServer.url,
+      readToken: 'ghp_read_token'
+    });
+
+    const found = await adapter.findWorkItemByMarker({
+      targetContainer: 'acme/security-app',
+      exportMarker: marker
+    });
+    expect(found?.externalWorkItemId).toBe('11');
+  });
 });

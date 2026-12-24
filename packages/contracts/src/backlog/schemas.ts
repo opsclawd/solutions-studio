@@ -6,6 +6,36 @@ const InstantDtoSchema = z.string().refine(isValidInstant, {
   message: 'Invalid RFC 3339/ISO-8601 instant string with timezone and calendar validity'
 });
 
+export const EpicExportDesignAssetRefDtoSchema = z.object({
+  designArtifactId: z.string().min(1),
+  designRevisionId: z.string().min(1),
+  assetRelativePath: z.string().min(1),
+  contentHash: z.string().min(1),
+  locatorRef: z.string().min(1)
+});
+
+export const EpicExportMappingLineageDtoSchema = z.object({
+  candidateId: z.string().min(1),
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: z.string().min(1),
+  handoffPackageDigest: z.string().min(1),
+  targetCommitSha: z.string().min(1).optional(),
+  seedEvidenceId: z.string().min(1).optional(),
+  seedEvidenceDigest: z.string().min(1).optional(),
+  policyRevisionId: z.string().min(1).optional(),
+  effectivePolicyDigest: z.string().min(1).optional(),
+  architectureFoundationRevisionId: z.string().min(1).optional(),
+  architectureFoundationContentDigest: z.string().min(1).optional(),
+  visualIntentContractRevisionId: z.string().min(1).optional(),
+  visualIntentContractDigest: z.string().min(1).optional(),
+  designAssetRefs: z.array(EpicExportDesignAssetRefDtoSchema).optional(),
+  storyContentHash: z.string().min(1),
+  renderedContentHash: z.string(),
+  remoteContentSha256: z.string().min(1).optional(),
+  exportMarker: z.string().min(1),
+  isFinalIntegrationStory: z.boolean()
+});
+
 export const BacklogExportHistoryEntryDtoSchema = z.object({
   exportVersion: z.number().int().positive(),
   baselineId: z.string().min(1),
@@ -19,7 +49,8 @@ export const BacklogExportHistoryEntryDtoSchema = z.object({
   exportedBy: z.string().min(1),
   externalWorkItemId: z.string().min(1),
   externalUrl: z.string().url().optional(),
-  updateRationale: z.string().optional()
+  updateRationale: z.string().optional(),
+  epicExportLineage: EpicExportMappingLineageDtoSchema.optional()
 });
 
 export const BacklogExportMappingDtoSchema = z.object({
@@ -42,14 +73,16 @@ export const BacklogExportMappingDtoSchema = z.object({
   metadata: z.record(z.unknown()).optional(),
   history: z.array(BacklogExportHistoryEntryDtoSchema).optional().default([]),
   scope: InitiativeScopeDtoSchema.optional(),
-  targetRepositoryId: z.string().min(1).optional()
+  targetRepositoryId: z.string().min(1).optional(),
+  epicExportLineage: EpicExportMappingLineageDtoSchema.optional()
 });
 
 export const ExportStalenessClassificationDtoSchema = z.enum([
   'CURRENT',
   'STALE',
   'IMPACTED',
-  'UNEXPORTED'
+  'UNEXPORTED',
+  'CONFLICTED'
 ]);
 
 export const StalenessCauseCategoryDtoSchema = z.enum([
@@ -61,7 +94,15 @@ export const StalenessCauseCategoryDtoSchema = z.enum([
   'STORY_VERSION_SUPERSEDED',
   'CONTENT_HASH_MISMATCH',
   'PREREQUISITE_STALE',
-  'PREREQUISITE_VERSION_SUPERSEDED'
+  'PREREQUISITE_VERSION_SUPERSEDED',
+  'CANDIDATE_SUPERSEDED',
+  'ARCHITECTURE_POLICY_CHANGED',
+  'ARCHITECTURE_FOUNDATION_CHANGED',
+  'GREENFIELD_SEED_EVIDENCE_CHANGED',
+  'DESIGN_REVISION_CHANGED',
+  'EXTERNAL_ISSUE_EDITED',
+  'EXTERNAL_ISSUE_MISSING',
+  'EXTERNAL_ISSUE_CLOSED'
 ]);
 
 export const StalenessCauseDtoSchema = z.object({
@@ -81,7 +122,8 @@ export const ExportedStoryLineageDtoSchema = z.object({
   prerequisiteExportVersions: z.record(z.number().int().positive()).optional(),
   exportedAt: InstantDtoSchema,
   externalWorkItemId: z.string().min(1),
-  externalUrl: z.string().url().optional()
+  externalUrl: z.string().url().optional(),
+  epicExportLineage: EpicExportMappingLineageDtoSchema.optional()
 });
 
 export const AdvisorySemanticImpactResultDtoSchema = z.object({
@@ -111,6 +153,11 @@ export const BaselineExportStalenessReportDtoSchema = z.object({
   staleCount: z.number().int().nonnegative(),
   impactedCount: z.number().int().nonnegative(),
   unexportedCount: z.number().int().nonnegative(),
+  conflictedCount: z.number().int().nonnegative().optional().default(0),
+  conflictPreviewDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .optional(),
   stories: z.array(StoryExportStalenessReportDtoSchema)
 });
 

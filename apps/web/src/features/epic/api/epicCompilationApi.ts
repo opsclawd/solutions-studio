@@ -74,7 +74,13 @@ import type {
   ApproveSourceDisclosureExcerptResponseDto,
   ListApprovedSourceDisclosureExcerptsResponseDto,
   PreviewSdlcGitHubIssuesRequestDto,
-  PreviewSdlcGitHubIssuesResponseDto
+  PreviewSdlcGitHubIssuesResponseDto,
+  PreviewEpicExportRequestDto,
+  PreviewEpicExportResponseDto,
+  ExecuteEpicExportRequestDto,
+  EpicExportRunDto,
+  ListEpicExportRunsResponseDto,
+  BaselineExportStalenessReportDto
 } from '@solutions-studio/contracts';
 import { apiClient, apiFetchBlob, apiFetchText } from '../../review/api/client';
 
@@ -873,6 +879,68 @@ export async function previewSdlcGitHubIssues(
     {
       method: 'POST',
       body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function previewEpicExport(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: PreviewEpicExportRequestDto = {}
+): Promise<PreviewEpicExportResponseDto> {
+  return apiClient<PreviewEpicExportResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/export/preview`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function executeEpicExport(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: ExecuteEpicExportRequestDto
+): Promise<EpicExportRunDto> {
+  return apiClient<EpicExportRunDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/export/execute`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function listEpicExportRuns(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<ListEpicExportRunsResponseDto> {
+  return apiClient<ListEpicExportRunsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/export/runs`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function getEpicExportStaleness(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  options: { readonly inspectRemote?: boolean } = {}
+): Promise<BaselineExportStalenessReportDto> {
+  const qs = options.inspectRemote ? '?inspectRemote=true' : '';
+  return apiClient<BaselineExportStalenessReportDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/export/staleness${qs}`,
+    {
+      method: 'GET',
       scope: { productId }
     }
   );

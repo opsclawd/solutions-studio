@@ -6411,8 +6411,9 @@ export class PostgresRequirementsRepository
          exported_at, exported_by, metadata, export_version, story_version,
          requirement_revision_ids, policy_constraint_revision_ids, history,
          export_content_hash_version, prerequisite_export_versions,
+         target_repository_id, epic_export_lineage, export_marker,
          product_id, initiative_id, created_at, updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, NOW(), NOW());`,
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, NOW(), NOW());`,
       [
         mapping.id,
         mapping.storyId,
@@ -6434,6 +6435,9 @@ export class PostgresRequirementsRepository
         JSON.stringify(mapping.history ?? []),
         mapping.exportContentHashVersion ?? 1,
         JSON.stringify(mapping.prerequisiteExportVersions ?? {}),
+        mapping.targetRepositoryId ?? null,
+        mapping.epicExportLineage ? JSON.stringify(mapping.epicExportLineage) : null,
+        mapping.epicExportLineage?.exportMarker ?? null,
         scope.productId,
         scope.initiativeId
       ]
@@ -6466,6 +6470,8 @@ export class PostgresRequirementsRepository
       history?: BacklogExportHistoryEntry[];
       export_content_hash_version?: number;
       prerequisite_export_versions?: Record<string, number> | null;
+      target_repository_id?: string | null;
+      epic_export_lineage?: BacklogExportMapping['epicExportLineage'] | null;
       product_id: string;
       initiative_id: string;
     }>(
@@ -6474,6 +6480,7 @@ export class PostgresRequirementsRepository
               exported_at, exported_by, metadata, export_version, story_version,
               requirement_revision_ids, policy_constraint_revision_ids, history,
               export_content_hash_version, prerequisite_export_versions,
+              target_repository_id, epic_export_lineage,
               product_id, initiative_id
        FROM backlog_export_mappings WHERE id = $1 AND product_id = $2 AND initiative_id = $3;`,
       [id, effectiveScope.productId, effectiveScope.initiativeId]
@@ -6511,6 +6518,8 @@ export class PostgresRequirementsRepository
         Object.keys(row.prerequisite_export_versions).length > 0
           ? (row.prerequisite_export_versions as Record<string, number>)
           : undefined,
+      targetRepositoryId: row.target_repository_id ?? undefined,
+      epicExportLineage: row.epic_export_lineage ?? undefined,
       scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
     });
   }
@@ -6545,6 +6554,8 @@ export class PostgresRequirementsRepository
       history?: BacklogExportHistoryEntry[];
       export_content_hash_version?: number;
       prerequisite_export_versions?: Record<string, number> | null;
+      target_repository_id?: string | null;
+      epic_export_lineage?: BacklogExportMapping['epicExportLineage'] | null;
       product_id: string;
       initiative_id: string;
     }>(
@@ -6553,6 +6564,7 @@ export class PostgresRequirementsRepository
               exported_at, exported_by, metadata, export_version, story_version,
               requirement_revision_ids, policy_constraint_revision_ids, history,
               export_content_hash_version, prerequisite_export_versions,
+              target_repository_id, epic_export_lineage,
               product_id, initiative_id
        FROM backlog_export_mappings
        WHERE provider = $1 AND external_container = $2 AND story_id = $3 AND product_id = $4 AND initiative_id = $5;`,
@@ -6597,6 +6609,8 @@ export class PostgresRequirementsRepository
         Object.keys(row.prerequisite_export_versions).length > 0
           ? (row.prerequisite_export_versions as Record<string, number>)
           : undefined,
+      targetRepositoryId: row.target_repository_id ?? undefined,
+      epicExportLineage: row.epic_export_lineage ?? undefined,
       scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
     });
   }
@@ -6653,6 +6667,8 @@ export class PostgresRequirementsRepository
       history?: BacklogExportHistoryEntry[];
       export_content_hash_version?: number;
       prerequisite_export_versions?: Record<string, number> | null;
+      target_repository_id?: string | null;
+      epic_export_lineage?: BacklogExportMapping['epicExportLineage'] | null;
       product_id: string;
       initiative_id: string;
     }>(
@@ -6661,6 +6677,7 @@ export class PostgresRequirementsRepository
               exported_at, exported_by, metadata, export_version, story_version,
               requirement_revision_ids, policy_constraint_revision_ids, history,
               export_content_hash_version, prerequisite_export_versions,
+              target_repository_id, epic_export_lineage,
               product_id, initiative_id
        FROM backlog_export_mappings
        ${whereClause}
@@ -6701,6 +6718,8 @@ export class PostgresRequirementsRepository
             Object.keys(row.prerequisite_export_versions).length > 0
               ? (row.prerequisite_export_versions as Record<string, number>)
               : undefined,
+          targetRepositoryId: row.target_repository_id ?? undefined,
+          epicExportLineage: row.epic_export_lineage ?? undefined,
           scope: columnsToInitiativeScope(row.product_id, row.initiative_id)
         })
       )
@@ -6737,8 +6756,9 @@ export class PostgresRequirementsRepository
                story_version, requirement_revision_ids, policy_constraint_revision_ids,
                export_content_hash, exported_at, exported_by, external_work_item_id,
                external_url, update_rationale, export_content_hash_version,
-               prerequisite_export_versions, product_id, initiative_id, created_at
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, NOW());`,
+               prerequisite_export_versions, target_repository_id, epic_export_lineage, export_marker,
+               product_id, initiative_id, created_at
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, NOW());`,
             [
               `${mapping.id}-v${snapshot.exportVersion}`,
               mapping.id,
@@ -6758,6 +6778,9 @@ export class PostgresRequirementsRepository
               snapshot.updateRationale ?? null,
               snapshot.exportContentHashVersion ?? 1,
               JSON.stringify(snapshot.prerequisiteExportVersions ?? {}),
+              mapping.targetRepositoryId ?? null,
+              snapshot.epicExportLineage ? JSON.stringify(snapshot.epicExportLineage) : null,
+              snapshot.epicExportLineage?.exportMarker ?? null,
               scope.productId,
               scope.initiativeId
             ]
@@ -6781,8 +6804,11 @@ export class PostgresRequirementsRepository
              history = $12,
              export_content_hash_version = $13,
              prerequisite_export_versions = $14,
+             target_repository_id = $15,
+             epic_export_lineage = $16,
+             export_marker = $17,
              updated_at = NOW()
-         WHERE id = $15 AND product_id = $16 AND initiative_id = $17;`,
+         WHERE id = $18 AND product_id = $19 AND initiative_id = $20;`,
         [
           mapping.baselineId,
           mapping.externalWorkItemId,
@@ -6800,6 +6826,9 @@ export class PostgresRequirementsRepository
           JSON.stringify(mapping.history ?? []),
           mapping.exportContentHashVersion ?? 1,
           JSON.stringify(mapping.prerequisiteExportVersions ?? {}),
+          mapping.targetRepositoryId ?? null,
+          mapping.epicExportLineage ? JSON.stringify(mapping.epicExportLineage) : null,
+          mapping.epicExportLineage?.exportMarker ?? null,
           mapping.id,
           scope.productId,
           scope.initiativeId

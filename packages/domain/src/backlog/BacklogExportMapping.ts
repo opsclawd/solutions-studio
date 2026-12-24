@@ -21,6 +21,37 @@ import type { InitiativeScope } from '../product/Scope.js';
 import { resolveInitiativeScope } from '../product/Scope.js';
 import type { RegisteredRepositoryId } from '../product/ids.js';
 import { createRegisteredRepositoryId } from '../product/ids.js';
+import { sha256Hex } from '../roadmap/sha256.js';
+
+export interface EpicExportDesignAssetRef {
+  readonly designArtifactId: string;
+  readonly designRevisionId: string;
+  readonly assetRelativePath: string;
+  readonly contentHash: string;
+  readonly locatorRef: string;
+}
+
+export interface EpicExportMappingLineage {
+  readonly candidateId: string;
+  readonly candidateVersion: number;
+  readonly candidateDigest: string;
+  readonly handoffPackageDigest: string;
+  readonly targetCommitSha?: string;
+  readonly seedEvidenceId?: string;
+  readonly seedEvidenceDigest?: string;
+  readonly policyRevisionId?: string;
+  readonly effectivePolicyDigest?: string;
+  readonly architectureFoundationRevisionId?: string;
+  readonly architectureFoundationContentDigest?: string;
+  readonly visualIntentContractRevisionId?: string;
+  readonly visualIntentContractDigest?: string;
+  readonly designAssetRefs?: readonly EpicExportDesignAssetRef[];
+  readonly storyContentHash: string;
+  readonly renderedContentHash: string;
+  readonly remoteContentSha256?: string;
+  readonly exportMarker: string;
+  readonly isFinalIntegrationStory: boolean;
+}
 
 export interface BacklogExportHistoryEntry {
   readonly exportVersion: number;
@@ -36,6 +67,7 @@ export interface BacklogExportHistoryEntry {
   readonly externalWorkItemId: string;
   readonly externalUrl?: string;
   readonly updateRationale?: string;
+  readonly epicExportLineage?: EpicExportMappingLineage;
 }
 
 export interface BacklogExportMapping {
@@ -59,6 +91,7 @@ export interface BacklogExportMapping {
   readonly history?: readonly BacklogExportHistoryEntry[];
   readonly scope?: InitiativeScope;
   readonly targetRepositoryId?: RegisteredRepositoryId;
+  readonly epicExportLineage?: EpicExportMappingLineage;
 }
 
 export interface CreateBacklogExportMappingParams {
@@ -82,6 +115,175 @@ export interface CreateBacklogExportMappingParams {
   readonly history?: readonly BacklogExportHistoryEntry[];
   readonly scope?: InitiativeScope;
   readonly targetRepositoryId?: RegisteredRepositoryId | string;
+  readonly epicExportLineage?: EpicExportMappingLineage;
+}
+
+export function buildStableExportMarker(params: {
+  readonly productId: string;
+  readonly initiativeId: string;
+  readonly storyId: string;
+}): string {
+  const productId = params.productId?.trim();
+  const initiativeId = params.initiativeId?.trim();
+  const storyId = params.storyId?.trim();
+  if (!productId || !initiativeId || !storyId) {
+    throw new InvalidBacklogMappingError(
+      'productId, initiativeId, and storyId must be non-empty to build export marker'
+    );
+  }
+  return `solutions-studio:export:v1:${productId}:${initiativeId}:${storyId}`;
+}
+
+export function computeRemoteIssueContentHash(title: string, body: string): string {
+  const normalizedTitle = title.replace(/\r\n/g, '\n').trimEnd();
+  const normalizedBody = body.replace(/\r\n/g, '\n').trimEnd();
+  return sha256Hex(`${normalizedTitle}\n${normalizedBody}`);
+}
+
+function validateAndFreezeEpicExportLineage(
+  lineage: EpicExportMappingLineage
+): EpicExportMappingLineage {
+  if (!lineage || typeof lineage !== 'object') {
+    throw new InvalidBacklogMappingError('epicExportLineage must be an object');
+  }
+  const requireNonEmpty = (value: unknown, field: string): string => {
+    if (typeof value !== 'string' || value.trim().length === 0) {
+      throw new InvalidBacklogMappingError(`epicExportLineage.${field} must be a non-empty string`);
+    }
+    return value.trim();
+  };
+  const optionalNonEmpty = (value: unknown, field: string): string | undefined => {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== 'string' || value.trim().length === 0) {
+      throw new InvalidBacklogMappingError(
+        `epicExportLineage.${field} must be a non-empty string if provided`
+      );
+    }
+    return value.trim();
+  };
+
+  if (
+    typeof lineage.candidateVersion !== 'number' ||
+    !Number.isInteger(lineage.candidateVersion) ||
+    lineage.candidateVersion < 1
+  ) {
+    throw new InvalidBacklogMappingError(
+      'epicExportLineage.candidateVersion must be an integer >= 1'
+    );
+  }
+  if (typeof lineage.renderedContentHash !== 'string') {
+    throw new InvalidBacklogMappingError('epicExportLineage.renderedContentHash must be a string');
+  }
+  if (typeof lineage.isFinalIntegrationStory !== 'boolean') {
+    throw new InvalidBacklogMappingError(
+      'epicExportLineage.isFinalIntegrationStory must be a boolean'
+    );
+  }
+
+  const seedEvidenceId = optionalNonEmpty(lineage.seedEvidenceId, 'seedEvidenceId');
+  const seedEvidenceDigest = optionalNonEmpty(lineage.seedEvidenceDigest, 'seedEvidenceDigest');
+  if ((seedEvidenceId !== undefined) !== (seedEvidenceDigest !== undefined)) {
+    throw new InvalidBacklogMappingError(
+      'epicExportLineage.seedEvidenceId and seedEvidenceDigest must both be provided together'
+    );
+  }
+
+  let designAssetRefs: readonly EpicExportDesignAssetRef[] | undefined;
+  if (lineage.designAssetRefs !== undefined) {
+    if (!Array.isArray(lineage.designAssetRefs)) {
+      throw new InvalidBacklogMappingError('epicExportLineage.designAssetRefs must be an array');
+    }
+    designAssetRefs = Object.freeze(
+      lineage.designAssetRefs.map((ref, idx) => {
+        if (!ref || typeof ref !== 'object') {
+          throw new InvalidBacklogMappingError(
+            `epicExportLineage.designAssetRefs[${idx}] must be an object`
+          );
+        }
+        return Object.freeze({
+          designArtifactId: requireNonEmpty(
+            ref.designArtifactId,
+            `designAssetRefs[${idx}].designArtifactId`
+          ),
+          designRevisionId: requireNonEmpty(
+            ref.designRevisionId,
+            `designAssetRefs[${idx}].designRevisionId`
+          ),
+          assetRelativePath: requireNonEmpty(
+            ref.assetRelativePath,
+            `designAssetRefs[${idx}].assetRelativePath`
+          ),
+          contentHash: requireNonEmpty(ref.contentHash, `designAssetRefs[${idx}].contentHash`),
+          locatorRef: requireNonEmpty(ref.locatorRef, `designAssetRefs[${idx}].locatorRef`)
+        });
+      })
+    );
+  }
+
+  return Object.freeze({
+    candidateId: requireNonEmpty(lineage.candidateId, 'candidateId'),
+    candidateVersion: lineage.candidateVersion,
+    candidateDigest: requireNonEmpty(lineage.candidateDigest, 'candidateDigest'),
+    handoffPackageDigest: requireNonEmpty(lineage.handoffPackageDigest, 'handoffPackageDigest'),
+    ...(lineage.targetCommitSha !== undefined
+      ? { targetCommitSha: optionalNonEmpty(lineage.targetCommitSha, 'targetCommitSha') }
+      : {}),
+    ...(seedEvidenceId !== undefined ? { seedEvidenceId } : {}),
+    ...(seedEvidenceDigest !== undefined ? { seedEvidenceDigest } : {}),
+    ...(lineage.policyRevisionId !== undefined
+      ? { policyRevisionId: optionalNonEmpty(lineage.policyRevisionId, 'policyRevisionId') }
+      : {}),
+    ...(lineage.effectivePolicyDigest !== undefined
+      ? {
+          effectivePolicyDigest: optionalNonEmpty(
+            lineage.effectivePolicyDigest,
+            'effectivePolicyDigest'
+          )
+        }
+      : {}),
+    ...(lineage.architectureFoundationRevisionId !== undefined
+      ? {
+          architectureFoundationRevisionId: optionalNonEmpty(
+            lineage.architectureFoundationRevisionId,
+            'architectureFoundationRevisionId'
+          )
+        }
+      : {}),
+    ...(lineage.architectureFoundationContentDigest !== undefined
+      ? {
+          architectureFoundationContentDigest: optionalNonEmpty(
+            lineage.architectureFoundationContentDigest,
+            'architectureFoundationContentDigest'
+          )
+        }
+      : {}),
+    ...(lineage.visualIntentContractRevisionId !== undefined
+      ? {
+          visualIntentContractRevisionId: optionalNonEmpty(
+            lineage.visualIntentContractRevisionId,
+            'visualIntentContractRevisionId'
+          )
+        }
+      : {}),
+    ...(lineage.visualIntentContractDigest !== undefined
+      ? {
+          visualIntentContractDigest: optionalNonEmpty(
+            lineage.visualIntentContractDigest,
+            'visualIntentContractDigest'
+          )
+        }
+      : {}),
+    ...(designAssetRefs !== undefined ? { designAssetRefs } : {}),
+    storyContentHash: requireNonEmpty(lineage.storyContentHash, 'storyContentHash'),
+    renderedContentHash: lineage.renderedContentHash.trim(),
+    ...(lineage.remoteContentSha256 !== undefined
+      ? {
+          remoteContentSha256: optionalNonEmpty(lineage.remoteContentSha256, 'remoteContentSha256')
+        }
+      : {}),
+    exportMarker: requireNonEmpty(lineage.exportMarker, 'exportMarker'),
+    isFinalIntegrationStory: lineage.isFinalIntegrationStory
+  });
 }
 
 const SHA256_REGEX = /^[a-f0-9]{64}$/i;
@@ -357,7 +559,10 @@ export function createBacklogExportMapping(
           exportedBy: createActorId(entry.exportedBy),
           externalWorkItemId: entry.externalWorkItemId.trim(),
           externalUrl: entry.externalUrl?.trim(),
-          updateRationale: entry.updateRationale
+          updateRationale: entry.updateRationale,
+          ...(entry.epicExportLineage !== undefined
+            ? { epicExportLineage: validateAndFreezeEpicExportLineage(entry.epicExportLineage) }
+            : {})
         })
       );
     }
@@ -376,6 +581,10 @@ export function createBacklogExportMapping(
   const targetRepositoryId =
     params.targetRepositoryId !== undefined
       ? createRegisteredRepositoryId(params.targetRepositoryId)
+      : undefined;
+  const epicExportLineage =
+    params.epicExportLineage !== undefined
+      ? validateAndFreezeEpicExportLineage(params.epicExportLineage)
       : undefined;
 
   return Object.freeze({
@@ -398,6 +607,7 @@ export function createBacklogExportMapping(
     metadata,
     history: frozenHistory,
     ...(scope !== undefined ? { scope } : {}),
-    ...(targetRepositoryId !== undefined ? { targetRepositoryId } : {})
+    ...(targetRepositoryId !== undefined ? { targetRepositoryId } : {}),
+    ...(epicExportLineage !== undefined ? { epicExportLineage } : {})
   });
 }

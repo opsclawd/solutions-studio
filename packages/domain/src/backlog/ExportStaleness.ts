@@ -2,9 +2,14 @@ import type { StoryId, RequirementsBaselineId, Instant } from '../requirements/i
 import type { Story } from '../requirements/Story.js';
 import type { RequirementsBaseline } from '../requirements/RequirementsBaseline.js';
 import type { StoryDependencyGraph } from '../requirements/StoryDependencyGraph.js';
-import type { BacklogExportMapping, BacklogExportHistoryEntry } from './BacklogExportMapping.js';
+import type {
+  BacklogExportMapping,
+  BacklogExportHistoryEntry,
+  EpicExportMappingLineage
+} from './BacklogExportMapping.js';
 
-export type ExportStalenessClassification = 'CURRENT' | 'STALE' | 'IMPACTED' | 'UNEXPORTED';
+export type ExportStalenessClassification =
+  'CURRENT' | 'STALE' | 'IMPACTED' | 'UNEXPORTED' | 'CONFLICTED';
 
 export type StalenessCauseCategory =
   | 'BASELINE_SUPERSEDED'
@@ -15,7 +20,15 @@ export type StalenessCauseCategory =
   | 'STORY_VERSION_SUPERSEDED'
   | 'CONTENT_HASH_MISMATCH'
   | 'PREREQUISITE_STALE'
-  | 'PREREQUISITE_VERSION_SUPERSEDED';
+  | 'PREREQUISITE_VERSION_SUPERSEDED'
+  | 'CANDIDATE_SUPERSEDED'
+  | 'ARCHITECTURE_POLICY_CHANGED'
+  | 'ARCHITECTURE_FOUNDATION_CHANGED'
+  | 'GREENFIELD_SEED_EVIDENCE_CHANGED'
+  | 'DESIGN_REVISION_CHANGED'
+  | 'EXTERNAL_ISSUE_EDITED'
+  | 'EXTERNAL_ISSUE_MISSING'
+  | 'EXTERNAL_ISSUE_CLOSED';
 
 export interface StalenessCause {
   readonly category: StalenessCauseCategory;
@@ -35,6 +48,7 @@ export interface ExportedStoryLineage {
   readonly exportedAt: Instant;
   readonly externalWorkItemId: string;
   readonly externalUrl?: string;
+  readonly epicExportLineage?: EpicExportMappingLineage;
 }
 
 export interface StoryExportStalenessReport {
@@ -55,6 +69,7 @@ export interface BaselineExportStalenessReport {
   readonly staleCount: number;
   readonly impactedCount: number;
   readonly unexportedCount: number;
+  readonly conflictedCount: number;
   readonly stories: readonly StoryExportStalenessReport[];
 }
 
@@ -65,6 +80,42 @@ export interface AdvisorySemanticImpactResult {
   readonly reasoning: string;
   readonly suggestedActions: readonly string[];
   readonly modelAssisted: boolean;
+}
+
+export interface EpicStalenessDesignAssetExpectation {
+  readonly designArtifactId: string;
+  readonly designRevisionId: string;
+  readonly assetRelativePath: string;
+  readonly contentHash: string;
+  readonly locatorRef: string;
+}
+
+export interface EpicStalenessEvaluationContext {
+  readonly candidateId: string;
+  readonly candidateVersion: number;
+  readonly candidateDigest: string;
+  readonly targetCommitSha?: string;
+  readonly seedEvidenceId?: string;
+  readonly seedEvidenceDigest?: string;
+  readonly policyRevisionId?: string;
+  readonly effectivePolicyDigest?: string;
+  readonly architectureFoundationRevisionId?: string;
+  readonly architectureFoundationContentDigest?: string;
+  readonly visualIntentContractRevisionId?: string;
+  readonly visualIntentContractDigest?: string;
+  readonly designAssets?: readonly EpicStalenessDesignAssetExpectation[];
+  readonly expectedRenderedContentHashes?: ReadonlyMap<string, string>;
+}
+
+export interface RemoteIssueStalenessState {
+  readonly exists: boolean;
+  readonly state: 'open' | 'closed' | 'missing';
+  readonly title?: string;
+  readonly body?: string;
+  readonly remoteContentSha256?: string;
+  readonly parsedRenderedContentHash?: string;
+  readonly observedRenderedContentHash?: string;
+  readonly provenanceValid?: boolean;
 }
 
 export interface EvaluateExportStalenessParams {
@@ -84,6 +135,8 @@ export interface EvaluateExportStalenessParams {
   readonly matchesStoryHash?: (mapping: BacklogExportMapping, story: Story) => boolean;
   readonly advisorySemanticImpacts?: ReadonlyMap<string, AdvisorySemanticImpactResult>;
   readonly targetStoryIds?: readonly (StoryId | string)[];
+  readonly epicContext?: EpicStalenessEvaluationContext;
+  readonly remoteIssueStates?: ReadonlyMap<string, RemoteIssueStalenessState>;
 }
 
 interface MutableStoryEvaluation {
@@ -130,10 +183,26 @@ export function evaluateExportStaleness(
       prerequisiteExportVersions: mapping.prerequisiteExportVersions,
       exportedAt: mapping.exportedAt,
       externalWorkItemId: mapping.externalWorkItemId,
-      externalUrl: mapping.externalUrl
+      externalUrl: mapping.externalUrl,
+      ...(mapping.epicExportLineage !== undefined
+        ? { epicExportLineage: mapping.epicExportLineage }
+        : {})
     });
 
     const causes: StalenessCause[] = [];
+
+    // 0. Baseline supersession (epic-scoped export lineage pins exact baselineId)
+    if (params.epicContext && mapping.baselineId !== params.baseline.id) {
+      causes.push(
+        Object.freeze({
+          category: 'BASELINE_SUPERSEDED',
+          message: `Mapping baseline '${mapping.baselineId}' is superseded by target baseline '${params.baseline.id}'`,
+          entityId: story.id,
+          exportedRevision: mapping.baselineId,
+          currentRevision: params.baseline.id
+        })
+      );
+    }
 
     // 1. Story version supersession
     if (story.version !== undefined && story.version > (mapping.storyVersion ?? 1)) {
@@ -223,7 +292,183 @@ export function evaluateExportStaleness(
       }
     }
 
-    const classification: ExportStalenessClassification = causes.length > 0 ? 'STALE' : 'CURRENT';
+    // 5. Epic compilation lineage drift (candidate, architecture policy/foundation, seed evidence, design)
+    if (params.epicContext && mapping.epicExportLineage) {
+      const ctx = params.epicContext;
+      const lin = mapping.epicExportLineage;
+
+      if (
+        lin.candidateId !== ctx.candidateId ||
+        lin.candidateVersion !== ctx.candidateVersion ||
+        lin.candidateDigest !== ctx.candidateDigest
+      ) {
+        causes.push(
+          Object.freeze({
+            category: 'CANDIDATE_SUPERSEDED',
+            message: `Epic candidate '${lin.candidateId}@v${lin.candidateVersion}' is superseded by '${ctx.candidateId}@v${ctx.candidateVersion}'`,
+            entityId: ctx.candidateId,
+            exportedRevision: `${lin.candidateId}@v${lin.candidateVersion}:${lin.candidateDigest}`,
+            currentRevision: `${ctx.candidateId}@v${ctx.candidateVersion}:${ctx.candidateDigest}`
+          })
+        );
+      }
+
+      if (
+        lin.policyRevisionId !== ctx.policyRevisionId ||
+        lin.effectivePolicyDigest !== ctx.effectivePolicyDigest
+      ) {
+        causes.push(
+          Object.freeze({
+            category: 'ARCHITECTURE_POLICY_CHANGED',
+            message: `Architecture policy revision or effective digest changed since export`,
+            entityId: ctx.policyRevisionId ?? lin.policyRevisionId ?? story.id,
+            exportedRevision: `${lin.policyRevisionId ?? 'none'}:${lin.effectivePolicyDigest ?? 'none'}`,
+            currentRevision: `${ctx.policyRevisionId ?? 'none'}:${ctx.effectivePolicyDigest ?? 'none'}`
+          })
+        );
+      }
+
+      if (
+        lin.architectureFoundationRevisionId !== ctx.architectureFoundationRevisionId ||
+        lin.architectureFoundationContentDigest !== ctx.architectureFoundationContentDigest
+      ) {
+        causes.push(
+          Object.freeze({
+            category: 'ARCHITECTURE_FOUNDATION_CHANGED',
+            message: `Epic architecture foundation revision or digest changed since export`,
+            entityId:
+              ctx.architectureFoundationRevisionId ??
+              lin.architectureFoundationRevisionId ??
+              story.id,
+            exportedRevision: `${lin.architectureFoundationRevisionId ?? 'none'}:${lin.architectureFoundationContentDigest ?? 'none'}`,
+            currentRevision: `${ctx.architectureFoundationRevisionId ?? 'none'}:${ctx.architectureFoundationContentDigest ?? 'none'}`
+          })
+        );
+      }
+
+      if (
+        lin.seedEvidenceId !== ctx.seedEvidenceId ||
+        lin.seedEvidenceDigest !== ctx.seedEvidenceDigest
+      ) {
+        causes.push(
+          Object.freeze({
+            category: 'GREENFIELD_SEED_EVIDENCE_CHANGED',
+            message: `Greenfield seed evidence changed since export`,
+            entityId: ctx.seedEvidenceId ?? lin.seedEvidenceId ?? story.id,
+            exportedRevision: `${lin.seedEvidenceId ?? 'none'}:${lin.seedEvidenceDigest ?? 'none'}`,
+            currentRevision: `${ctx.seedEvidenceId ?? 'none'}:${ctx.seedEvidenceDigest ?? 'none'}`
+          })
+        );
+      }
+
+      const designContractChanged =
+        lin.visualIntentContractRevisionId !== ctx.visualIntentContractRevisionId ||
+        lin.visualIntentContractDigest !== ctx.visualIntentContractDigest;
+
+      const exportedAssets = lin.designAssetRefs ?? [];
+      const currentAssets = ctx.designAssets ?? [];
+      const assetKey = (a: { designArtifactId: string; assetRelativePath: string }) =>
+        `${a.designArtifactId}:${a.assetRelativePath}`;
+      const exportedAssetMap = new Map(exportedAssets.map((a) => [assetKey(a), a]));
+      const currentAssetMap = new Map(currentAssets.map((a) => [assetKey(a), a]));
+      let designAssetsChanged = exportedAssetMap.size !== currentAssetMap.size;
+      if (!designAssetsChanged) {
+        for (const [k, cur] of currentAssetMap) {
+          const exp = exportedAssetMap.get(k);
+          if (
+            !exp ||
+            exp.designRevisionId !== cur.designRevisionId ||
+            exp.contentHash !== cur.contentHash ||
+            exp.locatorRef !== cur.locatorRef
+          ) {
+            designAssetsChanged = true;
+            break;
+          }
+        }
+      }
+
+      if (designContractChanged || designAssetsChanged) {
+        causes.push(
+          Object.freeze({
+            category: 'DESIGN_REVISION_CHANGED',
+            message: `Approved design contract or external design asset revision/hash changed since export`,
+            entityId:
+              ctx.visualIntentContractRevisionId ?? lin.visualIntentContractRevisionId ?? story.id,
+            exportedRevision: `${lin.visualIntentContractRevisionId ?? 'none'}:${lin.visualIntentContractDigest ?? 'none'}`,
+            currentRevision: `${ctx.visualIntentContractRevisionId ?? 'none'}:${ctx.visualIntentContractDigest ?? 'none'}`
+          })
+        );
+      }
+    }
+
+    // 6. Remote GitHub issue state / external edit detection
+    let hasExternalConflict = false;
+    const remoteState = params.remoteIssueStates?.get(story.id);
+    if (remoteState) {
+      if (!remoteState.exists || remoteState.state === 'missing') {
+        hasExternalConflict = true;
+        causes.push(
+          Object.freeze({
+            category: 'EXTERNAL_ISSUE_MISSING',
+            message: `External work item '${mapping.externalWorkItemId}' is missing or deleted in '${mapping.externalContainer}'`,
+            entityId: mapping.externalWorkItemId
+          })
+        );
+      } else if (remoteState.state === 'closed') {
+        hasExternalConflict = true;
+        causes.push(
+          Object.freeze({
+            category: 'EXTERNAL_ISSUE_CLOSED',
+            message: `External work item '${mapping.externalWorkItemId}' was closed externally`,
+            entityId: mapping.externalWorkItemId,
+            exportedRevision: 'open',
+            currentRevision: 'closed'
+          })
+        );
+      } else {
+        const provenanceInvalid = remoteState.provenanceValid === false;
+        const renderedMismatch =
+          remoteState.observedRenderedContentHash !== undefined &&
+          remoteState.parsedRenderedContentHash !== undefined &&
+          remoteState.observedRenderedContentHash !== remoteState.parsedRenderedContentHash;
+        const remoteShaMismatch =
+          mapping.epicExportLineage?.remoteContentSha256 !== undefined &&
+          remoteState.remoteContentSha256 !== undefined &&
+          remoteState.remoteContentSha256 !== mapping.epicExportLineage.remoteContentSha256;
+        const reconciledCorruptLineage =
+          mapping.epicExportLineage !== undefined &&
+          mapping.epicExportLineage.remoteContentSha256 === undefined &&
+          mapping.epicExportLineage.renderedContentHash === '';
+
+        if (
+          provenanceInvalid ||
+          renderedMismatch ||
+          remoteShaMismatch ||
+          reconciledCorruptLineage
+        ) {
+          hasExternalConflict = true;
+          causes.push(
+            Object.freeze({
+              category: 'EXTERNAL_ISSUE_EDITED',
+              message: `External work item '${mapping.externalWorkItemId}' was edited externally after export`,
+              entityId: mapping.externalWorkItemId,
+              exportedRevision:
+                mapping.epicExportLineage?.remoteContentSha256 ??
+                mapping.epicExportLineage?.renderedContentHash ??
+                mapping.exportContentHash,
+              currentRevision:
+                remoteState.remoteContentSha256 ?? remoteState.observedRenderedContentHash
+            })
+          );
+        }
+      }
+    }
+
+    const classification: ExportStalenessClassification = hasExternalConflict
+      ? 'CONFLICTED'
+      : causes.length > 0
+        ? 'STALE'
+        : 'CURRENT';
 
     evaluations.set(story.id, {
       story,
@@ -256,7 +501,12 @@ export function evaluateExportStaleness(
 
       for (const depId of dependencies) {
         const depEv = evaluations.get(depId);
-        if (depEv && (depEv.classification === 'STALE' || depEv.classification === 'IMPACTED')) {
+        if (
+          depEv &&
+          (depEv.classification === 'STALE' ||
+            depEv.classification === 'IMPACTED' ||
+            depEv.classification === 'CONFLICTED')
+        ) {
           stalePrereqs.push(depId);
         }
 
@@ -344,6 +594,7 @@ export function evaluateExportStaleness(
   const staleCount = resultStories.filter((s) => s.classification === 'STALE').length;
   const impactedCount = resultStories.filter((s) => s.classification === 'IMPACTED').length;
   const unexportedCount = resultStories.filter((s) => s.classification === 'UNEXPORTED').length;
+  const conflictedCount = resultStories.filter((s) => s.classification === 'CONFLICTED').length;
 
   return Object.freeze({
     baselineId: params.baseline.id,
@@ -352,6 +603,7 @@ export function evaluateExportStaleness(
     staleCount,
     impactedCount,
     unexportedCount,
+    conflictedCount,
     stories: Object.freeze(resultStories)
   });
 }

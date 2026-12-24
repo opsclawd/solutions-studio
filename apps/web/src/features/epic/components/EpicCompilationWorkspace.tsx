@@ -24,6 +24,7 @@ import { StorySetPanel } from './StorySetPanel';
 import { IndependentReviewPanel } from './IndependentReviewPanel';
 import { EpicAcceptanceContractPanel } from './EpicAcceptanceContractPanel';
 import { EpicHandoffPackagePanel } from './EpicHandoffPackagePanel';
+import { EpicGitHubExportPanel } from './EpicGitHubExportPanel';
 
 export interface EpicCompilationWorkspaceProps {
   readonly productId?: string;
@@ -533,6 +534,12 @@ export function EpicCompilationWorkspace({
                   onUpdated={() => refreshList(detail.candidate.id)}
                 />
                 <EpicHandoffPackagePanel
+                  productId={productId}
+                  initiativeId={initiativeId}
+                  candidate={detail.candidate}
+                  onUpdated={() => refreshList(detail.candidate.id)}
+                />
+                <EpicGitHubExportPanel
                   productId={productId}
                   initiativeId={initiativeId}
                   candidate={detail.candidate}

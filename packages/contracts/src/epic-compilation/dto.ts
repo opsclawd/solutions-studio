@@ -206,7 +206,18 @@ import type {
   SdlcGitHubIssueBlockerDtoSchema,
   SdlcGitHubIssuePrivacyPreviewDtoSchema,
   RenderedSdlcGitHubIssueDtoSchema,
-  PreviewSdlcGitHubIssuesResponseDtoSchema
+  PreviewSdlcGitHubIssuesResponseDtoSchema,
+  EpicExportBlockerDtoSchema,
+  EpicExportOperationModeDtoSchema,
+  EpicExportRunStatusDtoSchema,
+  EpicExportStoryItemStatusDtoSchema,
+  EpicExportStoryItemResultDtoSchema,
+  EpicExportRunDtoSchema,
+  PreviewEpicExportRequestDtoSchema,
+  PreviewEpicExportResponseDtoSchema,
+  ExecuteEpicExportRequestDtoSchema,
+  ListEpicExportRunsResponseDtoSchema,
+  GetEpicExportStalenessQueryDtoSchema
 } from './schemas.js';
 
 export type EpicCompilationStageKeyDto = z.infer<typeof EpicCompilationStageKeySchema>;
@@ -607,3 +618,14 @@ export type RenderedSdlcGitHubIssueDto = z.infer<typeof RenderedSdlcGitHubIssueD
 export type PreviewSdlcGitHubIssuesResponseDto = z.infer<
   typeof PreviewSdlcGitHubIssuesResponseDtoSchema
 >;
+export type EpicExportBlockerDto = z.infer<typeof EpicExportBlockerDtoSchema>;
+export type EpicExportOperationModeDto = z.infer<typeof EpicExportOperationModeDtoSchema>;
+export type EpicExportRunStatusDto = z.infer<typeof EpicExportRunStatusDtoSchema>;
+export type EpicExportStoryItemStatusDto = z.infer<typeof EpicExportStoryItemStatusDtoSchema>;
+export type EpicExportStoryItemResultDto = z.infer<typeof EpicExportStoryItemResultDtoSchema>;
+export type EpicExportRunDto = z.infer<typeof EpicExportRunDtoSchema>;
+export type PreviewEpicExportRequestDto = z.input<typeof PreviewEpicExportRequestDtoSchema>;
+export type PreviewEpicExportResponseDto = z.infer<typeof PreviewEpicExportResponseDtoSchema>;
+export type ExecuteEpicExportRequestDto = z.input<typeof ExecuteEpicExportRequestDtoSchema>;
+export type ListEpicExportRunsResponseDto = z.infer<typeof ListEpicExportRunsResponseDtoSchema>;
+export type GetEpicExportStalenessQueryDto = z.input<typeof GetEpicExportStalenessQueryDtoSchema>;

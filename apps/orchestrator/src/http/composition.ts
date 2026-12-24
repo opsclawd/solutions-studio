@@ -799,6 +799,8 @@ export function composeOrchestratorHttpServer(
 
   const authorizer = options.authorizer ?? new DefaultAuthorizationPolicy(telemetryRegistry);
 
+  const backlogGatewayFactory = options.backlogGatewayFactory ?? new BacklogExportGatewayFactory();
+
   const evaluateExportStalenessUseCase =
     options.evaluateExportStalenessUseCase ??
     new EvaluateExportStalenessUseCase(
@@ -807,7 +809,10 @@ export function composeOrchestratorHttpServer(
       buildStoryDependencyGraphUseCase,
       authorizer,
       undefined,
-      telemetryRegistry
+      telemetryRegistry,
+      epicCompilationRepository,
+      architecturePolicyRepository,
+      (providerId) => backlogGatewayFactory.getGateway(providerId)
     );
 
   const getEngineeringHandoffBundleUseCase =
@@ -898,22 +903,6 @@ export function composeOrchestratorHttpServer(
   const exportGovernanceAuditUseCase =
     options.exportGovernanceAuditUseCase ??
     new ExportGovernanceAuditUseCase(repository, evaluateCandidatePromotionStatusUseCase);
-
-  const backlogGatewayFactory = options.backlogGatewayFactory ?? new BacklogExportGatewayFactory();
-  const exportBacklogUseCase =
-    options.exportBacklogUseCase ??
-    new ExportBacklogUseCase(
-      repository,
-      (providerId) => backlogGatewayFactory.getGateway(providerId),
-      authorizer,
-      getAuthorityBundleUseCase,
-      evaluateStoryReadinessUseCase,
-      buildStoryDependencyGraphUseCase,
-      evaluateExportStalenessUseCase,
-      telemetryRegistry,
-      epicCompilationRepository,
-      architecturePolicyRepository
-    );
 
   const getBacklogExportMappingsUseCase =
     options.getBacklogExportMappingsUseCase ?? new GetBacklogExportMappingsUseCase(repository);
@@ -1352,6 +1341,25 @@ export function composeOrchestratorHttpServer(
     allowedArtifactRepositories,
     allowedArtifactOrigins
   );
+  const exportBacklogUseCase =
+    options.exportBacklogUseCase ??
+    new ExportBacklogUseCase(
+      repository,
+      (providerId) => backlogGatewayFactory.getGateway(providerId),
+      authorizer,
+      getAuthorityBundleUseCase,
+      evaluateStoryReadinessUseCase,
+      buildStoryDependencyGraphUseCase,
+      evaluateExportStalenessUseCase,
+      telemetryRegistry,
+      epicCompilationRepository,
+      architecturePolicyRepository,
+      handoffObjectStore,
+      getEngineeringHandoffBundleUseCase,
+      externalArtifactVerifier,
+      allowedArtifactRepositories,
+      allowedArtifactOrigins
+    );
   const renderEpicHandoffPackageUseCase = new RenderEpicHandoffPackageUseCase(
     epicCompilationRepository,
     repository,
@@ -2063,6 +2071,7 @@ export function composeOrchestratorHttpServer(
       renderEpicHandoffPackageUseCase,
       getEpicHandoffPackageUseCase,
       exportPlanningOnlyPackageUseCase,
+      epicCompilationRepository,
       listArchitecturePolicyProfilesUseCase,
       listArchitecturePoliciesUseCase,
       getArchitecturePolicyUseCase,

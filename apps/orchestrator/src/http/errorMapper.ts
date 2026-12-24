@@ -118,6 +118,9 @@ import {
   ExternalDesignAssetVerificationError,
   HandoffPackageDisclosureMismatchError,
   SdlcIssueRenderBlockedError,
+  EpicExportBlockedError,
+  EpicExportAuthorizationMismatchError,
+  EpicExportRunNotFoundError,
   VisualInspectionConsentRequiredError,
   VisualInspectionUnsupportedProviderError,
   VisualInspectionBoundsExceededError,
@@ -2676,6 +2679,48 @@ export function mapErrorToResponse(error: unknown): MappedErrorResponse {
           blockerCodes: error.blockerCodes,
           reasons: error.reasons,
           blockers: error.blockers
+        }
+      }
+    };
+  }
+  if (error instanceof EpicExportBlockedError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_EXPORT_BLOCKED',
+        message: error.message,
+        details: {
+          candidateId: error.candidateId,
+          blockers: error.blockers,
+          ...(error.runId ? { runId: error.runId } : {})
+        }
+      }
+    };
+  }
+  if (error instanceof EpicExportAuthorizationMismatchError) {
+    return {
+      statusCode: 409,
+      body: {
+        code: 'EPIC_EXPORT_AUTHORIZATION_MISMATCH',
+        message: error.message,
+        details: {
+          field: error.field,
+          expectedValue: error.expectedValue,
+          actualValue: error.actualValue,
+          ...(error.runId ? { runId: error.runId } : {})
+        }
+      }
+    };
+  }
+  if (error instanceof EpicExportRunNotFoundError) {
+    return {
+      statusCode: 404,
+      body: {
+        code: 'EPIC_EXPORT_RUN_NOT_FOUND',
+        message: error.message,
+        details: {
+          runId: error.runId,
+          ...(error.candidateId ? { candidateId: error.candidateId } : {})
         }
       }
     };
