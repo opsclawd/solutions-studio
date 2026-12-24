@@ -1,5 +1,12 @@
 import { z } from 'zod';
 import {
+  BacklogExportMappingDtoSchema,
+  BaselineExportStalenessReportDtoSchema,
+  ExportStalenessClassificationDtoSchema,
+  StalenessCauseDtoSchema
+} from '../backlog/schemas.js';
+import { InitiativeScopeDtoSchema } from '../product/schemas.js';
+import {
   ARCHITECTURE_FOUNDATION_AUTHORITY_CLASSIFICATIONS,
   ARCHITECTURE_FOUNDATION_MODELING_PROFILES,
   ARCHITECTURE_FOUNDATION_PLANNING_MODES,
@@ -3676,4 +3683,120 @@ export const PreviewSdlcGitHubIssuesResponseDtoSchema = z.object({
   disclosurePreviewDigest: Sha256DtoSchema,
   issues: z.array(RenderedSdlcGitHubIssueDtoSchema),
   blockers: z.array(SdlcGitHubIssueBlockerDtoSchema)
+});
+
+export const EpicExportBlockerDtoSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  entityId: z.string().optional()
+});
+
+export const EpicExportOperationModeDtoSchema = z.enum(['initial-or-resume', 'authorized-update']);
+
+export const EpicExportRunStatusDtoSchema = z.enum(['blocked', 'completed', 'partial', 'failed']);
+
+export const EpicExportStoryItemStatusDtoSchema = z.enum([
+  'created',
+  'updated',
+  'reconciled',
+  'unchanged',
+  'skipped-stale',
+  'skipped-conflicted',
+  'blocked-unmapped-prereq',
+  'failed'
+]);
+
+export const EpicExportStoryItemResultDtoSchema = z.object({
+  storyId: NonEmptyIdSchema,
+  isFinalIntegrationStory: z.boolean(),
+  status: EpicExportStoryItemStatusDtoSchema,
+  stalenessClassification: ExportStalenessClassificationDtoSchema,
+  externalWorkItemId: z.string().min(1).optional(),
+  externalUrl: z.string().url().optional(),
+  exportVersion: z.number().int().positive().optional(),
+  exportMarker: z.string().min(1),
+  renderedContentHash: Sha256DtoSchema.optional(),
+  retryable: z.boolean(),
+  reason: z.string().optional(),
+  causes: z.array(StalenessCauseDtoSchema).optional()
+});
+
+export const EpicExportRunDtoSchema = z.object({
+  id: NonEmptyIdSchema,
+  scope: InitiativeScopeDtoSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: z.string(),
+  handoffPackageDigest: z.string(),
+  disclosurePreviewDigest: z.string(),
+  conflictPreviewDigest: z.string().optional(),
+  operationMode: EpicExportOperationModeDtoSchema,
+  status: EpicExportRunStatusDtoSchema,
+  targetRepositoryId: NonEmptyIdSchema.optional(),
+  targetContainer: z.string().min(1),
+  targetCommitSha: z.string().optional(),
+  seedEvidenceId: NonEmptyIdSchema.optional(),
+  seedEvidenceDigest: z.string().optional(),
+  authorizedBy: NonEmptyIdSchema,
+  authorizedAt: InstantDtoSchema,
+  updateRationale: z.string().optional(),
+  acknowledgeExternalConflicts: z.boolean(),
+  allRequiredMappingsVerified: z.boolean(),
+  blockers: z.array(EpicExportBlockerDtoSchema),
+  items: z.array(EpicExportStoryItemResultDtoSchema),
+  createdCount: z.number().int().nonnegative(),
+  updatedCount: z.number().int().nonnegative(),
+  reconciledCount: z.number().int().nonnegative(),
+  unchangedCount: z.number().int().nonnegative(),
+  skippedCount: z.number().int().nonnegative(),
+  blockedCount: z.number().int().nonnegative(),
+  failedCount: z.number().int().nonnegative()
+});
+
+export const PreviewEpicExportRequestDtoSchema = z.object({
+  targetContainer: z.string().trim().min(1).optional(),
+  trackingIssueNumber: z.number().int().positive().optional()
+});
+
+export const PreviewEpicExportResponseDtoSchema = z.object({
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: Sha256DtoSchema,
+  handoffPackageDigest: Sha256DtoSchema.optional(),
+  disclosurePreviewDigest: Sha256DtoSchema,
+  conflictPreviewDigest: Sha256DtoSchema,
+  targetRepositoryId: NonEmptyIdSchema.optional(),
+  targetContainer: z.string().min(1),
+  targetCommitSha: z.string().optional(),
+  seedEvidenceId: NonEmptyIdSchema.optional(),
+  seedEvidenceDigest: z.string().optional(),
+  isReadyToExport: z.boolean(),
+  blockers: z.array(EpicExportBlockerDtoSchema),
+  issues: z.array(RenderedSdlcGitHubIssueDtoSchema),
+  stalenessReport: BaselineExportStalenessReportDtoSchema.optional(),
+  existingMappings: z.array(BacklogExportMappingDtoSchema)
+});
+
+export const ExecuteEpicExportRequestDtoSchema = z.object({
+  targetContainer: z.string().trim().min(1).optional(),
+  expectedCandidateDigest: Sha256DtoSchema,
+  expectedDisclosurePreviewDigest: Sha256DtoSchema,
+  operationMode: EpicExportOperationModeDtoSchema.optional().default('initial-or-resume'),
+  updateRationale: z.string().optional(),
+  expectedConflictPreviewDigest: Sha256DtoSchema.optional(),
+  acknowledgeExternalConflicts: z.boolean().optional().default(false),
+  trackingIssueNumber: z.number().int().positive().optional()
+});
+
+export const ListEpicExportRunsResponseDtoSchema = z.object({
+  runs: z.array(EpicExportRunDtoSchema)
+});
+
+export const GetEpicExportStalenessQueryDtoSchema = z.object({
+  inspectRemote: z
+    .union([z.boolean(), z.enum(['true', 'false'])])
+    .optional()
+    .transform((v) => v === true || v === 'true')
 });

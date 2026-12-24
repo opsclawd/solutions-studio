@@ -41,6 +41,8 @@ import {
   type EpicCompilationReadinessReport,
   type EpicCompilationStageKey,
   type EpicCompilationStageOutputRecord,
+  type EpicExportRun,
+  type EpicExportRunId,
   type EpicDesignBriefRevision,
   type EpicDesignBriefRevisionId,
   type EpicSharedSolutionDesignRevision,
@@ -2828,5 +2830,67 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
     );
     const maxVer = res.rows[0]?.max_ver ?? 0;
     return Number(maxVer) + 1;
+  }
+
+  async saveEpicExportRun(run: EpicExportRun): Promise<EpicExportRun> {
+    await this.db.query(
+      `INSERT INTO epic_export_runs (
+         id, product_id, initiative_id, candidate_id, candidate_version,
+         candidate_digest, handoff_package_digest, disclosure_preview_digest,
+         conflict_preview_digest, operation_mode, status,
+         target_repository_id, target_container, target_commit_sha,
+         seed_evidence_id, seed_evidence_digest,
+         authorized_by, authorized_at, all_required_mappings_verified, payload_json
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::jsonb)`,
+      [
+        run.id,
+        run.scope.productId,
+        run.scope.initiativeId,
+        run.candidateId,
+        run.candidateVersion,
+        run.candidateDigest,
+        run.handoffPackageDigest,
+        run.disclosurePreviewDigest,
+        run.conflictPreviewDigest ?? null,
+        run.operationMode,
+        run.status,
+        run.targetRepositoryId ?? null,
+        run.targetContainer,
+        run.targetCommitSha ?? null,
+        run.seedEvidenceId ?? null,
+        run.seedEvidenceDigest ?? null,
+        run.authorizedBy,
+        run.authorizedAt,
+        run.allRequiredMappingsVerified,
+        JSON.stringify(run)
+      ]
+    );
+    return run;
+  }
+
+  async getEpicExportRun(
+    runId: EpicExportRunId,
+    productId: ProductId
+  ): Promise<EpicExportRun | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_export_runs
+       WHERE id = $1 AND product_id = $2`,
+      [runId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicExportRun>(res.rows[0].payload_json);
+  }
+
+  async listEpicExportRuns(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicExportRun[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_export_runs
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY authorized_at DESC, id DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicExportRun>(r.payload_json));
   }
 }

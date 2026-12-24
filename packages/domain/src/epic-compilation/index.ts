@@ -33,3 +33,4 @@ export * from './SdlcMarkdownEscaping.js';
 export * from './SdlcGitHubIssue.js';
 export * from './SdlcDependencyParser.js';
 export * from './SdlcGitHubIssueRenderer.js';
+export * from './EpicExportRun.js';

@@ -1,4 +1,5 @@
 import fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import type { IEpicCompilationRepository } from '../application/ports/persistence/IEpicCompilationRepository.js';
 import cors from '@fastify/cors';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import type { AuthenticatedActor } from '@solutions-studio/domain';
@@ -507,6 +508,7 @@ export interface OrchestratorServerDependencies {
   readonly renderEpicHandoffPackageUseCase?: RenderEpicHandoffPackageUseCase;
   readonly getEpicHandoffPackageUseCase?: GetEpicHandoffPackageUseCase;
   readonly exportPlanningOnlyPackageUseCase?: ExportPlanningOnlyPackageUseCase;
+  readonly epicCompilationRepository?: IEpicCompilationRepository;
   readonly listArchitecturePolicyProfilesUseCase?: ListArchitecturePolicyProfilesUseCase;
   readonly listArchitecturePoliciesUseCase?: ListArchitecturePoliciesUseCase;
   readonly getArchitecturePolicyUseCase?: GetArchitecturePolicyUseCase;
@@ -1489,7 +1491,15 @@ export function buildServer(
         : {}),
       ...(deps.exportPlanningOnlyPackageUseCase
         ? { exportPlanningOnlyPackageUseCase: deps.exportPlanningOnlyPackageUseCase }
-        : {})
+        : {}),
+      ...(deps.exportBacklogUseCase ? { exportBacklogUseCase: deps.exportBacklogUseCase } : {}),
+      ...(deps.evaluateExportStalenessUseCase
+        ? { evaluateExportStalenessUseCase: deps.evaluateExportStalenessUseCase }
+        : {}),
+      ...(deps.epicCompilationRepository
+        ? { epicCompilationRepo: deps.epicCompilationRepository }
+        : {}),
+      ...(deps.authorizer ? { authorizer: deps.authorizer } : {})
     });
   }
 

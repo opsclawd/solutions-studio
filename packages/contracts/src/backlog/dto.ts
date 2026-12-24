@@ -1,5 +1,7 @@
 import type { z } from 'zod';
 import type {
+  EpicExportDesignAssetRefDtoSchema,
+  EpicExportMappingLineageDtoSchema,
   BacklogExportHistoryEntryDtoSchema,
   BacklogExportMappingDtoSchema,
   ExportStalenessClassificationDtoSchema,
@@ -22,6 +24,8 @@ import type {
   BacklogExportMappingListResponseDtoSchema
 } from './schemas.js';
 
+export type EpicExportDesignAssetRefDto = z.infer<typeof EpicExportDesignAssetRefDtoSchema>;
+export type EpicExportMappingLineageDto = z.infer<typeof EpicExportMappingLineageDtoSchema>;
 export type BacklogExportHistoryEntryDto = z.infer<typeof BacklogExportHistoryEntryDtoSchema>;
 export type BacklogExportMappingDto = z.infer<typeof BacklogExportMappingDtoSchema>;
 export type ExportStalenessClassificationDto = z.infer<

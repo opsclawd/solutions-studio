@@ -43,7 +43,29 @@ export interface ExportWorkItemParams {
 export interface ExportWorkItemResult {
   readonly externalWorkItemId: string;
   readonly externalUrl?: string;
+  readonly title?: string;
+  readonly body?: string;
+  readonly remoteContentSha256?: string;
   readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+export interface RemoteWorkItemSnapshot {
+  readonly externalWorkItemId: string;
+  readonly externalUrl?: string;
+  readonly state: 'open' | 'closed';
+  readonly title: string;
+  readonly body: string;
+  readonly remoteContentSha256: string;
+  readonly parsedProvenance?: Readonly<Record<string, unknown>>;
+}
+
+export interface TargetPermissionCheckResult {
+  readonly permitted: boolean;
+  readonly reason?: string;
+  readonly blockerCode?:
+    'EXPORT_CREDENTIALS_UNCONFIGURED' | 'REAL_MUTATION_FORBIDDEN' | 'TARGET_PERMISSION_DENIED';
+  readonly repositorySlug: string;
+  readonly permissions?: Readonly<Record<string, boolean>>;
 }
 
 export interface BacklogHealthReport {
@@ -69,5 +91,21 @@ export interface IBacklogExportGateway {
     params: ExportWorkItemParams & { readonly existingMapping: BacklogExportMapping }
   ): Promise<ExportWorkItemResult>;
   findWorkItem?(params: ExportWorkItemParams): Promise<ExportWorkItemResult | undefined>;
+  getWorkItem?(params: {
+    readonly targetContainer: string;
+    readonly externalWorkItemId: string;
+    readonly credentials?: { readonly token?: string };
+  }): Promise<RemoteWorkItemSnapshot | undefined>;
+  findWorkItemByMarker?(params: {
+    readonly targetContainer: string;
+    readonly exportMarker: string;
+    readonly storyId?: string;
+    readonly baselineId?: string;
+    readonly credentials?: { readonly token?: string };
+  }): Promise<RemoteWorkItemSnapshot | undefined>;
+  verifyTargetPermissions?(params: {
+    readonly targetContainer: string;
+    readonly credentials?: { readonly token?: string };
+  }): Promise<TargetPermissionCheckResult>;
   checkHealth?(): Promise<BacklogHealthReport>;
 }

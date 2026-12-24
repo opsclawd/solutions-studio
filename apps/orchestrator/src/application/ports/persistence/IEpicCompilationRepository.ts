@@ -21,6 +21,8 @@ import type {
   EpicDesignBriefRevisionId,
   EpicHandoffPackageId,
   EpicHandoffPackageRecord,
+  EpicExportRun,
+  EpicExportRunId,
   EpicSharedSolutionDesignRevision,
   EpicSharedSolutionDesignRevisionId,
   EpicVisualIntentContractRevision,
@@ -556,4 +558,16 @@ export interface IEpicCompilationRepository {
     candidateId: EpicCompilationCandidateId,
     productId: ProductId
   ): Promise<number>;
+
+  saveEpicExportRun(run: EpicExportRun): Promise<EpicExportRun>;
+
+  getEpicExportRun(
+    runId: EpicExportRunId,
+    productId: ProductId
+  ): Promise<EpicExportRun | undefined>;
+
+  listEpicExportRuns(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicExportRun[]>;
 }

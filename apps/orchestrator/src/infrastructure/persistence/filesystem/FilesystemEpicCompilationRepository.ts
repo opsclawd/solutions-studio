@@ -39,6 +39,8 @@ import {
   type EpicCompilationReadinessReport,
   type EpicCompilationStageKey,
   type EpicCompilationStageOutputRecord,
+  type EpicExportRun,
+  type EpicExportRunId,
   type EpicDesignBriefRevision,
   type EpicDesignBriefRevisionId,
   type EpicSharedSolutionDesignRevision,
@@ -1885,5 +1887,45 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
     const existing = await this.listHandoffPackages(candidateId, productId);
     if (existing.length === 0) return 1;
     return Math.max(...existing.map((p) => p.packageVersion)) + 1;
+  }
+
+  private epicExportRunsFilePath(candidateId: string): string {
+    return path.join(this.candidateApprovalsDir, `epic-export-runs-${candidateId}.json`);
+  }
+
+  async saveEpicExportRun(run: EpicExportRun): Promise<EpicExportRun> {
+    return this.withMutex(async () => {
+      const filePath = this.epicExportRunsFilePath(run.candidateId);
+      const existing = (await readJson<EpicExportRun[]>(filePath)) ?? [];
+      const next = [run, ...existing];
+      await writeJsonAtomic(filePath, next);
+      return run;
+    });
+  }
+
+  async getEpicExportRun(
+    runId: EpicExportRunId,
+    productId: ProductId
+  ): Promise<EpicExportRun | undefined> {
+    const files = await fs.readdir(this.candidateApprovalsDir).catch(() => [] as string[]);
+    for (const file of files) {
+      if (!file.startsWith('epic-export-runs-') || !file.endsWith('.json')) continue;
+      const list =
+        (await readJson<EpicExportRun[]>(path.join(this.candidateApprovalsDir, file))) ?? [];
+      const found = list.find((r) => r.id === runId && r.scope.productId === productId);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  async listEpicExportRuns(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicExportRun[]> {
+    const existing =
+      (await readJson<EpicExportRun[]>(this.epicExportRunsFilePath(candidateId))) ?? [];
+    return existing
+      .filter((r) => r.scope.productId === productId && r.candidateId === candidateId)
+      .sort((a, b) => b.authorizedAt.localeCompare(a.authorizedAt) || b.id.localeCompare(a.id));
   }
 }

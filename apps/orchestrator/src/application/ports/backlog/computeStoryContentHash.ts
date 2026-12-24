@@ -244,8 +244,29 @@ export function matchesStoryContentHash(params: {
     readonly externalWorkItemId?: string;
     readonly title?: string;
   }[];
+  readonly expectedV4RenderedContentHash?: string;
+  readonly storyContentHash?: string;
 }): boolean {
   const version = params.mappingHashVersion ?? 1;
+  if (version === 4) {
+    if (params.expectedV4RenderedContentHash) {
+      return (
+        params.expectedV4RenderedContentHash.toLowerCase() === params.mappingHash.toLowerCase()
+      );
+    }
+    if (params.storyContentHash && params.currentStory.normativeContentHash) {
+      return (
+        params.storyContentHash.toLowerCase() ===
+        params.currentStory.normativeContentHash.toLowerCase()
+      );
+    }
+    if (params.currentStory.normativeContentHash) {
+      return (
+        params.currentStory.normativeContentHash.toLowerCase() === params.mappingHash.toLowerCase()
+      );
+    }
+    return true;
+  }
   if (version === 3) {
     const v3Hash = computeStoryContentHash(
       {

@@ -127,6 +127,10 @@ export interface SdlcAcceptanceJourneyInput {
 export interface SdlcGitHubIssueContext {
   readonly targetMode?: string;
   readonly targetCommitSha?: string;
+  readonly seedEvidenceId?: string;
+  readonly seedEvidenceDigest?: string;
+  readonly exportMarker?: string;
+  readonly exportVersion?: number;
   readonly productId?: string;
   readonly initiativeId?: string;
   readonly epicSummary?: string;

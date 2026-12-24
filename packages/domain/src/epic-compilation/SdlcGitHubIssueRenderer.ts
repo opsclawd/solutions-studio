@@ -1,4 +1,5 @@
 import { canonicalJsonStringify } from '../architecture-policy/ArchitecturePolicy.js';
+import { buildStableExportMarker } from '../backlog/BacklogExportMapping.js';
 import { sha256Hex } from '../roadmap/sha256.js';
 import {
   formatExternalDesignLocatorRef,
@@ -77,6 +78,14 @@ function isLightweightPolicy(profileKind?: string): boolean {
 
 function isBrownfieldPolicy(profileKind?: string): boolean {
   return profileKind === 'preserve-existing' || profileKind === 'brownfield-delta';
+}
+
+export function stripSdlcProvenanceComment(body: string): string {
+  const normalized = body.replace(/\r\n/g, '\n');
+  return normalized.replace(
+    /\n?<!--\s*solutions-studio-provenance:start[\s\S]*?solutions-studio-provenance:end\s*-->\s*$/i,
+    ''
+  );
 }
 
 export interface RenderSdlcGitHubIssueOptions {
@@ -909,6 +918,16 @@ export function renderSdlcGitHubIssue(
     canonicalBodyWithoutHash: bodyWithoutProvenance
   });
 
+  const exportMarker =
+    sdlcContext.exportMarker ??
+    (sdlcContext.productId && sdlcContext.initiativeId
+      ? buildStableExportMarker({
+          productId: sdlcContext.productId,
+          initiativeId: sdlcContext.initiativeId,
+          storyId: story.id
+        })
+      : null);
+
   const machineProvenance = {
     rendererVersion: SDLC_ISSUE_RENDERER_VERSION,
     storyId: story.id,
@@ -921,6 +940,10 @@ export function renderSdlcGitHubIssue(
     handoffPackageDigest: sdlcContext.handoffPackageDigest ?? null,
     targetContainer,
     targetCommitSha: sdlcContext.targetCommitSha ?? null,
+    seedEvidenceId: sdlcContext.seedEvidenceId ?? null,
+    seedEvidenceDigest: sdlcContext.seedEvidenceDigest ?? null,
+    exportMarker,
+    exportVersion: sdlcContext.exportVersion ?? null,
     policyRevisionId: archAc?.policyRevisionId ?? archCtx?.policyRevisionId ?? null,
     policyDigest: archAc?.policyDigest ?? archCtx?.policyDigest ?? null,
     architectureFoundationRevisionId:

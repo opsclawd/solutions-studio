@@ -508,3 +508,44 @@ export class SdlcIssueRenderBlockedError extends DomainError {
     super(`SDLC GitHub issue rendering for story '${storyId}' is blocked: ${reasons.join('; ')}`);
   }
 }
+
+export class EpicExportBlockedError extends DomainError {
+  constructor(
+    public readonly candidateId: string,
+    public readonly blockers: readonly {
+      readonly code: string;
+      readonly message: string;
+      readonly entityId?: string;
+    }[],
+    public readonly runId?: string
+  ) {
+    super(
+      `Epic export for candidate '${candidateId}' is blocked: ${blockers.map((b) => b.message).join('; ')}`
+    );
+  }
+}
+
+export class EpicExportAuthorizationMismatchError extends DomainError {
+  constructor(
+    public readonly field: string,
+    public readonly expectedValue: string,
+    public readonly actualValue: string,
+    public readonly runId?: string
+  ) {
+    super(
+      `Epic export authorization mismatch for '${field}': expected '${expectedValue}', got '${actualValue}'`
+    );
+  }
+}
+
+export class EpicExportRunNotFoundError extends DomainError {
+  constructor(
+    public readonly runId: string,
+    public readonly candidateId?: string
+  ) {
+    super(
+      `Epic export run '${runId}' not found` +
+        (candidateId ? ` for candidate '${candidateId}'` : '')
+    );
+  }
+}
