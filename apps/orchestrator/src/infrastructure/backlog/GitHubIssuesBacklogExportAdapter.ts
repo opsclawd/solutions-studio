@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { now, type BacklogExportMapping } from '@solutions-studio/domain';
+import {
+  escapeMarkdownHeadingText,
+  now,
+  renderSdlcGitHubIssue,
+  type BacklogExportMapping
+} from '@solutions-studio/domain';
 import {
   type IBacklogExportGateway,
   type ExportWorkItemParams,
@@ -39,6 +44,29 @@ export function formatGitHubIssueBody(
   payload: BacklogExportPayload,
   targetContainer: string
 ): string {
+  if (payload.sdlcContext) {
+    return renderSdlcGitHubIssue(
+      {
+        targetContainer,
+        story: payload.story,
+        baseline: payload.baseline,
+        requirements: payload.requirements,
+        policyConstraints: payload.policyConstraints,
+        engineeringDecisions: payload.engineeringDecisions,
+        prerequisites: payload.prerequisites.map((p) => ({
+          storyId: p.storyId,
+          externalWorkItemId: p.externalWorkItemId,
+          externalContainer: p.externalContainer,
+          isHumanGateOrTracker: p.isHumanGateOrTracker,
+          title: p.title
+        })),
+        storyContentHash: payload.contentHash,
+        sdlcContext: payload.sdlcContext
+      },
+      { mode: 'executable' }
+    ).body;
+  }
+
   const story = payload.story;
   const baseline = payload.baseline;
 
@@ -502,7 +530,9 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
     const token = this.resolveExportToken(params.credentials);
     const { owner, repo } = this.parseTargetContainer(params.targetContainer);
 
-    const title = `[${params.payload.story.id}] ${params.payload.story.title}`;
+    const title = params.payload.sdlcContext
+      ? `[${params.payload.story.id}] ${escapeMarkdownHeadingText(params.payload.story.title)}`
+      : `[${params.payload.story.id}] ${params.payload.story.title}`;
     const body = formatGitHubIssueBody(params.payload, params.targetContainer);
     const labels = ['solutions-studio', `baseline:${params.payload.baseline.id}`];
 
@@ -544,7 +574,9 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
     const token = this.resolveExportToken(params.credentials);
     const { owner, repo } = this.parseTargetContainer(params.targetContainer);
 
-    const title = `[${params.payload.story.id}] ${params.payload.story.title}`;
+    const title = params.payload.sdlcContext
+      ? `[${params.payload.story.id}] ${escapeMarkdownHeadingText(params.payload.story.title)}`
+      : `[${params.payload.story.id}] ${params.payload.story.title}`;
     const body = formatGitHubIssueBody(params.payload, params.targetContainer);
 
     const issueNumber = params.existingMapping.externalWorkItemId;

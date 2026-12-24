@@ -3624,3 +3624,56 @@ export const ListEpicHandoffPackagesResponseDtoSchema = z.object({
 export const GetEpicHandoffPackageResponseDtoSchema = z.object({
   handoffPackage: EpicHandoffPackageDtoSchema
 });
+
+export const SdlcGitHubIssueRenderModeSchema = z.enum(['executable', 'preview']);
+
+export const PreviewSdlcGitHubIssuesRequestDtoSchema = z.object({
+  mode: SdlcGitHubIssueRenderModeSchema.optional(),
+  targetContainer: z.string().trim().min(1).optional(),
+  prerequisiteIssueNumberMap: z.record(z.string().min(1), z.string().min(1)).optional(),
+  trackingIssueNumber: z.number().int().positive().optional()
+});
+
+export const SdlcGitHubIssueBlockerDtoSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  refId: z.string().optional()
+});
+
+export const SdlcGitHubIssuePrivacyPreviewDtoSchema = z.object({
+  includedSections: z.array(z.string()),
+  approvedSourceExcerptIds: z.array(z.string()),
+  sourceProvenanceIds: z.array(z.string()),
+  verifiedExternalDesignRefs: z.array(z.string()),
+  excludedRawPrivateSourcesCount: z.number().int().nonnegative(),
+  secretFindings: z.array(SecretScanFindingDtoSchema)
+});
+
+export const RenderedSdlcGitHubIssueDtoSchema = z.object({
+  rendererVersion: z.literal('sdlc-github-issue/v1'),
+  storyId: NonEmptyIdSchema,
+  title: z.string().min(1),
+  body: z.string().min(1),
+  renderedContentHash: Sha256DtoSchema,
+  targetContainer: z.string().min(1),
+  mappedDependencyIssueNumbers: z.array(z.number().int().positive()),
+  unmappedPrerequisiteStoryIds: z.array(z.string()),
+  hasVisualCriteria: z.boolean(),
+  isRenderableForExport: z.boolean(),
+  blockers: z.array(SdlcGitHubIssueBlockerDtoSchema),
+  privacyPreview: SdlcGitHubIssuePrivacyPreviewDtoSchema
+});
+
+export const PreviewSdlcGitHubIssuesResponseDtoSchema = z.object({
+  rendererVersion: z.literal('sdlc-github-issue/v1'),
+  productId: NonEmptyIdSchema,
+  initiativeId: NonEmptyIdSchema,
+  candidateId: NonEmptyIdSchema,
+  candidateVersion: z.number().int().positive(),
+  candidateDigest: Sha256DtoSchema,
+  targetContainer: z.string().min(1),
+  isRenderableForExport: z.boolean(),
+  disclosurePreviewDigest: Sha256DtoSchema,
+  issues: z.array(RenderedSdlcGitHubIssueDtoSchema),
+  blockers: z.array(SdlcGitHubIssueBlockerDtoSchema)
+});

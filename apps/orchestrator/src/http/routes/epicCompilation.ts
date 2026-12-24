@@ -33,6 +33,7 @@ import {
   ApproveEpicCandidateRequestDtoSchema,
   ApproveSourceDisclosureExcerptRequestDtoSchema,
   PinExternalDesignAssetLocatorsRequestDtoSchema,
+  PreviewSdlcGitHubIssuesRequestDtoSchema,
   RenderEpicHandoffPackageRequestDtoSchema,
   RevokeEpicCandidateApprovalRequestDtoSchema,
   CompileEpicSharedSolutionDesignRequestDtoSchema,
@@ -64,6 +65,7 @@ import type {
   GetEpicHandoffPackageUseCase,
   PinExternalDesignAssetLocatorsUseCase,
   PreviewEpicHandoffPackageUseCase,
+  PreviewSdlcGitHubIssuesUseCase,
   RenderEpicHandoffPackageUseCase,
   RevokeEpicCandidateApprovalUseCase,
   ApproveEpicSharedSolutionDesignUseCase,
@@ -136,6 +138,7 @@ export interface EpicCompilationRoutesOptions {
   readonly pinExternalDesignAssetLocatorsUseCase?: PinExternalDesignAssetLocatorsUseCase;
   readonly approveSourceDisclosureExcerptUseCase?: ApproveSourceDisclosureExcerptUseCase;
   readonly previewEpicHandoffPackageUseCase?: PreviewEpicHandoffPackageUseCase;
+  readonly previewSdlcGitHubIssuesUseCase?: PreviewSdlcGitHubIssuesUseCase;
   readonly renderEpicHandoffPackageUseCase?: RenderEpicHandoffPackageUseCase;
   readonly getEpicHandoffPackageUseCase?: GetEpicHandoffPackageUseCase;
   readonly exportPlanningOnlyPackageUseCase?: ExportPlanningOnlyPackageUseCase;
@@ -1290,6 +1293,30 @@ export async function epicCompilationRoutes(
           initiativeId: createInitiativeId(initiativeId),
           candidateId: createEpicCompilationCandidateId(candidateId),
           actor: request.actor!
+        });
+      }
+    );
+  }
+
+  if (options.previewSdlcGitHubIssuesUseCase) {
+    const previewSdlcIssues = options.previewSdlcGitHubIssuesUseCase;
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/sdlc-issues/preview',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        const body = PreviewSdlcGitHubIssuesRequestDtoSchema.parse(request.body ?? {});
+        return previewSdlcIssues.execute({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!,
+          mode: body.mode,
+          targetContainer: body.targetContainer,
+          prerequisiteIssueNumberMap: body.prerequisiteIssueNumberMap,
+          trackingIssueNumber: body.trackingIssueNumber
         });
       }
     );

@@ -491,3 +491,20 @@ export class HandoffPackageDisclosureMismatchError extends DomainError {
     );
   }
 }
+
+export interface SdlcIssueBlockerDetail {
+  readonly code: string;
+  readonly message: string;
+  readonly refId?: string;
+}
+
+export class SdlcIssueRenderBlockedError extends DomainError {
+  constructor(
+    public readonly storyId: string,
+    public readonly blockerCodes: readonly string[],
+    public readonly reasons: readonly string[],
+    public readonly blockers: readonly SdlcIssueBlockerDetail[] = []
+  ) {
+    super(`SDLC GitHub issue rendering for story '${storyId}' is blocked: ${reasons.join('; ')}`);
+  }
+}

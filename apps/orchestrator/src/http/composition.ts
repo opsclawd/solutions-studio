@@ -164,6 +164,7 @@ import {
   GetEpicHandoffPackageUseCase,
   PinExternalDesignAssetLocatorsUseCase,
   PreviewEpicHandoffPackageUseCase,
+  PreviewSdlcGitHubIssuesUseCase,
   RenderEpicHandoffPackageUseCase,
   ApproveSourceDisclosureExcerptUseCase,
   ApproveEpicCompilationCandidateUseCase,
@@ -537,6 +538,7 @@ export interface ComposedHttpServer {
   readonly pinExternalDesignAssetLocatorsUseCase: PinExternalDesignAssetLocatorsUseCase;
   readonly approveSourceDisclosureExcerptUseCase: ApproveSourceDisclosureExcerptUseCase;
   readonly previewEpicHandoffPackageUseCase: PreviewEpicHandoffPackageUseCase;
+  readonly previewSdlcGitHubIssuesUseCase: PreviewSdlcGitHubIssuesUseCase;
   readonly renderEpicHandoffPackageUseCase: RenderEpicHandoffPackageUseCase;
   readonly getEpicHandoffPackageUseCase: GetEpicHandoffPackageUseCase;
   readonly exportPlanningOnlyPackageUseCase: ExportPlanningOnlyPackageUseCase;
@@ -1339,6 +1341,17 @@ export function composeOrchestratorHttpServer(
     allowedArtifactRepositories,
     allowedArtifactOrigins
   );
+  const previewSdlcGitHubIssuesUseCase = new PreviewSdlcGitHubIssuesUseCase(
+    epicCompilationRepository,
+    repository,
+    authorizer,
+    architecturePolicyRepository,
+    handoffObjectStore,
+    getEngineeringHandoffBundleUseCase,
+    externalArtifactVerifier,
+    allowedArtifactRepositories,
+    allowedArtifactOrigins
+  );
   const renderEpicHandoffPackageUseCase = new RenderEpicHandoffPackageUseCase(
     epicCompilationRepository,
     repository,
@@ -2046,6 +2059,7 @@ export function composeOrchestratorHttpServer(
       pinExternalDesignAssetLocatorsUseCase,
       approveSourceDisclosureExcerptUseCase,
       previewEpicHandoffPackageUseCase,
+      previewSdlcGitHubIssuesUseCase,
       renderEpicHandoffPackageUseCase,
       getEpicHandoffPackageUseCase,
       exportPlanningOnlyPackageUseCase,
@@ -2220,6 +2234,7 @@ export function composeOrchestratorHttpServer(
     pinExternalDesignAssetLocatorsUseCase,
     approveSourceDisclosureExcerptUseCase,
     previewEpicHandoffPackageUseCase,
+    previewSdlcGitHubIssuesUseCase,
     renderEpicHandoffPackageUseCase,
     getEpicHandoffPackageUseCase,
     exportPlanningOnlyPackageUseCase,

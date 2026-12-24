@@ -72,7 +72,9 @@ import type {
   ListExternalDesignAssetLocatorsResponseDto,
   ApproveSourceDisclosureExcerptRequestDto,
   ApproveSourceDisclosureExcerptResponseDto,
-  ListApprovedSourceDisclosureExcerptsResponseDto
+  ListApprovedSourceDisclosureExcerptsResponseDto,
+  PreviewSdlcGitHubIssuesRequestDto,
+  PreviewSdlcGitHubIssuesResponseDto
 } from '@solutions-studio/contracts';
 import { apiClient, apiFetchBlob, apiFetchText } from '../../review/api/client';
 
@@ -855,6 +857,22 @@ export async function listApprovedSourceDisclosureExcerpts(
     `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/source-excerpts`,
     {
       method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function previewSdlcGitHubIssues(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: PreviewSdlcGitHubIssuesRequestDto = {}
+): Promise<PreviewSdlcGitHubIssuesResponseDto> {
+  return apiClient<PreviewSdlcGitHubIssuesResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/sdlc-issues/preview`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
       scope: { productId }
     }
   );
