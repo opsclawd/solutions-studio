@@ -623,6 +623,9 @@ export function EpicCompilationWorkspace({
                     initiativeId={initiativeId}
                     candidateId={detail.candidate.id}
                     candidateReadiness={detail.candidate.readiness}
+                    isGreenfieldPlanningOnly={
+                      detail.candidate.inputManifest.target.mode === 'greenfield-planning-only'
+                    }
                     latestFoundation={detail.latestArchitectureFoundation}
                     readiness={detail.architectureFoundationReadiness}
                     staleness={detail.architectureFoundationStaleness}

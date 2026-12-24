@@ -35,7 +35,7 @@ test.describe('Design System & External Design Package Intake', () => {
     await expect(page).toHaveURL(/\/knowledge\?productId=.*&initiativeId=/);
 
     // 2. Switch to Design System & Packages tab and verify clean no-design path
-    await page.getByRole('button', { name: 'Design System & Packages' }).click();
+    await page.getByRole('tab', { name: 'Design System & Packages' }).click();
     await expect(page.getByTestId('design-packages-panel')).toBeVisible();
     await expect(page.getByTestId('no-design-empty-state')).toBeVisible();
 

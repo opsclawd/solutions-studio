@@ -161,7 +161,9 @@ export function EpicHandoffPackagePanel({
     }
   };
 
-  const isPlanningOnly = candidate.readiness.isPlanningOnly;
+  const isPlanningOnly =
+    candidate.readiness.isPlanningOnly ||
+    candidate.inputManifest.target.mode === 'greenfield-planning-only';
 
   const handlePreviewSdlcIssues = async () => {
     setLoadingSdlcPreview(true);

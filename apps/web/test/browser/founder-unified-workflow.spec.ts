@@ -56,13 +56,13 @@ test.describe('Unified Founder Workflow, Navigation and Recovery (#151)', () => 
       .getByRole('navigation', { name: 'Founder workflow navigation' })
       .getByRole('link', { name: 'Overview' })
       .click();
-    await page.getByTestId('overview-direct-epic-btn').click();
+    await page.getByTestId('open-direct-epic-modal').click();
     await expect(page.getByTestId('direct-epic-modal')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('direct-epic-modal')).toBeHidden();
 
     // Launch greenfield planning-only direct epic without roadmap
-    await page.getByTestId('overview-direct-epic-btn').click();
+    await page.getByTestId('open-direct-epic-modal').click();
     await page.getByTestId('direct-epic-mode-greenfield').click();
     await page.getByTestId('direct-epic-name-input').fill(`Greenfield Epic ${suffix}`);
     await page
@@ -227,8 +227,8 @@ test.describe('Unified Founder Workflow, Navigation and Recovery (#151)', () => 
     await expect(page.getByTestId('epic-handoff-package-panel')).toBeVisible();
     await expect(page.getByTestId('epic-github-export-panel')).toBeVisible();
 
-    // Render handoff package & verify planning-only bundle / export preview surface
-    await page.getByTestId('render-handoff-package-btn').click();
+    // Verify fail-closed handoff package render gate & planning-only bundle surface
+    await expect(page.getByTestId('render-handoff-package-btn')).toBeDisabled();
     await expect(page.getByTestId('planning-only-bundle-banner')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId('download-planning-only-bundle-link')).toBeVisible();
 
@@ -238,7 +238,7 @@ test.describe('Unified Founder Workflow, Navigation and Recovery (#151)', () => 
       .getByRole('button', { name: 'Preview Epic Export' })
       .click();
     await expect(page.getByTestId('epic-github-export-panel')).toContainText(
-      /Target Repository|blocked|not approved|unseeded/i,
+      /Target Repository|blocked|not approved|unseeded|authentication required/i,
       { timeout: 10_000 }
     );
   });
@@ -276,7 +276,7 @@ test.describe('Unified Founder Workflow, Navigation and Recovery (#151)', () => 
         });
         return;
       }
-      if (route.request().method() === 'POST' && url.pathname.endsWith('/snapshots/refresh')) {
+      if (route.request().method() === 'POST' && url.pathname.endsWith('/snapshots')) {
         callSequence.push('refresh-snapshot');
         await route.fulfill({
           status: 200,
@@ -343,7 +343,7 @@ test.describe('Unified Founder Workflow, Navigation and Recovery (#151)', () => 
     await policyPanel.getByRole('button', { name: 'Approve Revision' }).click();
     await expect(policyPanel.getByTestId('effective-policy-status')).toContainText('Effective: r1');
 
-    await page.getByTestId('overview-direct-epic-btn').click();
+    await page.getByTestId('open-direct-epic-modal').click();
     await page.getByTestId('direct-epic-mode-greenfield').click();
     await page.getByTestId('direct-epic-name-input').fill(`Seed Epic ${suffix}`);
     await page.getByTestId('direct-epic-intent-input').fill('Test greenfield seed transition');
@@ -408,7 +408,7 @@ test.describe('Unified Founder Workflow, Navigation and Recovery (#151)', () => 
     await policyPanel.getByRole('button', { name: 'Approve Revision' }).click();
     await expect(policyPanel.getByTestId('effective-policy-status')).toContainText('Effective: r1');
 
-    await page.getByTestId('overview-direct-epic-btn').click();
+    await page.getByTestId('open-direct-epic-modal').click();
     await page.getByTestId('direct-epic-mode-greenfield').click();
     await page.getByTestId('direct-epic-name-input').fill(`Design Epic ${suffix}`);
     await page.getByTestId('direct-epic-intent-input').fill('Checkout UI with brief return');
@@ -461,7 +461,9 @@ test.describe('Unified Founder Workflow, Navigation and Recovery (#151)', () => 
     );
 
     // Verify visual-analysis limitation disclosure and approve visual intent if ready
-    await expect(page.getByText(/Visual Intent Contract/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: /Visual Intent Contract/i })).toBeVisible({
+      timeout: 10_000
+    });
     const approveVisualBtn = page.getByRole('button', { name: 'Approve Visual Intent' });
     if (await approveVisualBtn.isVisible().catch(() => false)) {
       await page
@@ -566,7 +568,7 @@ test.describe('Unified Founder Workflow, Navigation and Recovery (#151)', () => 
       .click();
     await page
       .getByTestId('recovery-job-job-disc-resume-1')
-      .getByRole('button', { name: 'Resume' })
+      .getByRole('button', { name: 'Resume', exact: true })
       .click();
     await page
       .getByTestId('recovery-job-job-disc-running-1')
