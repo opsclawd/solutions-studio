@@ -56,6 +56,10 @@ import {
   type EpicAcceptanceContractRevision,
   type EpicAcceptanceContractRevisionId,
   type EpicCandidateApprovalRecord,
+  type ApprovedSourceDisclosureExcerpt,
+  type EpicHandoffPackageId,
+  type EpicHandoffPackageRecord,
+  type ExternalDesignAssetLocator,
   type GreenfieldSeedEvidence,
   type InitiativeId,
   type Instant,
@@ -2649,5 +2653,180 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
       [candidateId, productId]
     );
     return res.rows.map((r) => parsePayload<EpicCandidateApprovalRecord>(r.payload_json));
+  }
+
+  async upsertExternalDesignAssetLocators(input: {
+    readonly candidateId: EpicCompilationCandidateId;
+    readonly productId: ProductId;
+    readonly locators: readonly ExternalDesignAssetLocator[];
+  }): Promise<readonly ExternalDesignAssetLocator[]> {
+    return this.db.transaction(async (client) => {
+      for (const loc of input.locators) {
+        await client.query(
+          `INSERT INTO epic_external_design_asset_locators (
+             id, product_id, initiative_id, candidate_id,
+             design_artifact_id, design_revision_id, asset_relative_path,
+             expected_content_hash, pinned_at, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+           ON CONFLICT (candidate_id, design_revision_id, asset_relative_path)
+           DO UPDATE SET
+             id = EXCLUDED.id,
+             expected_content_hash = EXCLUDED.expected_content_hash,
+             pinned_at = EXCLUDED.pinned_at,
+             payload_json = EXCLUDED.payload_json`,
+          [
+            loc.id,
+            loc.productId,
+            loc.initiativeId,
+            loc.candidateId,
+            loc.designArtifactId,
+            loc.designRevisionId,
+            loc.assetRelativePath,
+            loc.expectedContentHash,
+            loc.pinnedAt,
+            JSON.stringify(loc)
+          ]
+        );
+      }
+      const res = await client.query<PayloadRow>(
+        `SELECT payload_json FROM epic_external_design_asset_locators
+         WHERE candidate_id = $1 AND product_id = $2
+         ORDER BY asset_relative_path ASC`,
+        [input.candidateId, input.productId]
+      );
+      return res.rows.map((r) => parsePayload<ExternalDesignAssetLocator>(r.payload_json));
+    });
+  }
+
+  async listExternalDesignAssetLocators(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly ExternalDesignAssetLocator[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_external_design_asset_locators
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY asset_relative_path ASC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<ExternalDesignAssetLocator>(r.payload_json));
+  }
+
+  async saveApprovedSourceDisclosureExcerpt(
+    excerpt: ApprovedSourceDisclosureExcerpt
+  ): Promise<ApprovedSourceDisclosureExcerpt> {
+    await this.db.query(
+      `INSERT INTO epic_approved_source_excerpts (
+         id, product_id, initiative_id, candidate_id,
+         source_id, source_revision_id, excerpt_hash, approved_at, payload_json
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
+      [
+        excerpt.id,
+        excerpt.productId,
+        excerpt.initiativeId,
+        excerpt.candidateId,
+        excerpt.sourceId,
+        excerpt.sourceRevisionId,
+        excerpt.excerptHash,
+        excerpt.approvedAt,
+        JSON.stringify(excerpt)
+      ]
+    );
+    return excerpt;
+  }
+
+  async listApprovedSourceDisclosureExcerpts(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly ApprovedSourceDisclosureExcerpt[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_approved_source_excerpts
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY approved_at DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<ApprovedSourceDisclosureExcerpt>(r.payload_json));
+  }
+
+  async saveHandoffPackage(record: EpicHandoffPackageRecord): Promise<EpicHandoffPackageRecord> {
+    await this.db.query(
+      `INSERT INTO epic_handoff_packages (
+         id, product_id, initiative_id, candidate_id,
+         candidate_version, package_version, package_kind, is_export_ready,
+         package_digest, archive_object_key, archive_sha256, archive_byte_count,
+         disclosure_preview_digest, rendered_at, rendered_by, payload_json
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb)`,
+      [
+        record.id,
+        record.productId,
+        record.initiativeId,
+        record.candidateId,
+        record.candidateVersion,
+        record.packageVersion,
+        record.packageKind,
+        record.isExportReady,
+        record.packageDigest,
+        record.archiveObjectKey,
+        record.archiveSha256,
+        record.archiveByteCount,
+        record.disclosurePreviewDigest,
+        record.renderedAt,
+        record.renderedBy,
+        JSON.stringify(record)
+      ]
+    );
+    return record;
+  }
+
+  async getHandoffPackage(
+    packageId: EpicHandoffPackageId,
+    productId: ProductId
+  ): Promise<EpicHandoffPackageRecord | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_handoff_packages
+       WHERE id = $1 AND product_id = $2`,
+      [packageId, productId]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicHandoffPackageRecord>(res.rows[0].payload_json);
+  }
+
+  async getHandoffPackageByDigest(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId,
+    packageDigest: string
+  ): Promise<EpicHandoffPackageRecord | undefined> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_handoff_packages
+       WHERE candidate_id = $1 AND product_id = $2 AND package_digest = $3`,
+      [candidateId, productId, packageDigest]
+    );
+    if (res.rows.length === 0) return undefined;
+    return parsePayload<EpicHandoffPackageRecord>(res.rows[0].payload_json);
+  }
+
+  async listHandoffPackages(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<readonly EpicHandoffPackageRecord[]> {
+    const res = await this.db.query<PayloadRow>(
+      `SELECT payload_json FROM epic_handoff_packages
+       WHERE candidate_id = $1 AND product_id = $2
+       ORDER BY package_version DESC`,
+      [candidateId, productId]
+    );
+    return res.rows.map((r) => parsePayload<EpicHandoffPackageRecord>(r.payload_json));
+  }
+
+  async getNextHandoffPackageVersion(
+    candidateId: EpicCompilationCandidateId,
+    productId: ProductId
+  ): Promise<number> {
+    const res = await this.db.query<{ max_ver: number | null }>(
+      `SELECT MAX(package_version) AS max_ver FROM epic_handoff_packages
+       WHERE candidate_id = $1 AND product_id = $2`,
+      [candidateId, productId]
+    );
+    const maxVer = res.rows[0]?.max_ver ?? 0;
+    return Number(maxVer) + 1;
   }
 }

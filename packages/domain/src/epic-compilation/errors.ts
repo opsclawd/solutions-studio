@@ -398,3 +398,96 @@ export class EpicPlanningSpecBlockedError extends DomainError {
     );
   }
 }
+
+export class EpicHandoffPackageNotFoundError extends DomainError {
+  constructor(
+    public readonly identifier: string,
+    public readonly productId?: string
+  ) {
+    super(
+      `Epic handoff package '${identifier}' not found` +
+        (productId ? ` in product '${productId}'` : '')
+    );
+  }
+}
+
+export class EpicHandoffPackageBlockedError extends DomainError {
+  constructor(
+    public readonly candidateId: string,
+    public readonly blockerCodes: readonly string[],
+    public readonly reasons: readonly string[]
+  ) {
+    super(`Epic handoff package for candidate '${candidateId}' is blocked: ${reasons.join('; ')}`);
+  }
+}
+
+export class UnsafeHandoffPackagePathError extends DomainError {
+  constructor(
+    public readonly path: string,
+    public readonly reason: string
+  ) {
+    super(`Unsafe handoff package path '${path}': ${reason}`);
+  }
+}
+
+export class HandoffPackageSensitiveDataError extends DomainError {
+  constructor(
+    public readonly location: string,
+    public readonly reason: string
+  ) {
+    super(`Sensitive data detected in handoff package at '${location}': ${reason}`);
+  }
+}
+
+export class HandoffPackageMissingArtifactError extends DomainError {
+  constructor(
+    public readonly artifactRef: string,
+    public readonly reason: string
+  ) {
+    super(`Missing required artifact '${artifactRef}' for handoff package: ${reason}`);
+  }
+}
+
+export class HandoffPackageArtifactIntegrityError extends DomainError {
+  constructor(
+    public readonly artifactRef: string,
+    public readonly reason: string
+  ) {
+    super(`Artifact integrity check failed for '${artifactRef}': ${reason}`);
+  }
+}
+
+export class HandoffPackageMissingArchitectureContentError extends DomainError {
+  constructor(
+    public readonly candidateId: string,
+    public readonly reason: string
+  ) {
+    super(`Missing required architecture content for candidate '${candidateId}': ${reason}`);
+  }
+}
+
+export class ExternalDesignAssetLocatorValidationError extends DomainError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class ExternalDesignAssetVerificationError extends DomainError {
+  constructor(
+    public readonly locatorRef: string,
+    public readonly reason: string
+  ) {
+    super(`External design asset verification failed for '${locatorRef}': ${reason}`);
+  }
+}
+
+export class HandoffPackageDisclosureMismatchError extends DomainError {
+  constructor(
+    public readonly expectedDigest: string,
+    public readonly actualDigest: string
+  ) {
+    super(
+      `Handoff package disclosure preview digest mismatch: expected '${expectedDigest}', got '${actualDigest}'`
+    );
+  }
+}

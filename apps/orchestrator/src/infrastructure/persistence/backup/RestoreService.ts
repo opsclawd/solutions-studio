@@ -159,6 +159,9 @@ export class RestoreService {
         DELETE FROM architecture_policy_exceptions;
         DELETE FROM architecture_policy_revisions;
         DELETE FROM product_architecture_policies;
+        DELETE FROM epic_handoff_packages;
+        DELETE FROM epic_approved_source_excerpts;
+        DELETE FROM epic_external_design_asset_locators;
         DELETE FROM epic_candidate_approvals;
         DELETE FROM epic_acceptance_contracts;
         DELETE FROM epic_independent_reviews;
@@ -3020,6 +3023,80 @@ export class RestoreService {
             row.decided_at,
             row.status,
             row.supersedes_approval_id ?? null,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 58. epic_external_design_asset_locators
+      for (const row of await loadRows('epic_external_design_asset_locators')) {
+        await tx.query(
+          `INSERT INTO epic_external_design_asset_locators (
+             id, product_id, initiative_id, candidate_id,
+             design_artifact_id, design_revision_id, asset_relative_path,
+             expected_content_hash, pinned_at, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.design_artifact_id,
+            row.design_revision_id,
+            row.asset_relative_path,
+            row.expected_content_hash,
+            row.pinned_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 59. epic_approved_source_excerpts
+      for (const row of await loadRows('epic_approved_source_excerpts')) {
+        await tx.query(
+          `INSERT INTO epic_approved_source_excerpts (
+             id, product_id, initiative_id, candidate_id,
+             source_id, source_revision_id, excerpt_hash, approved_at, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.source_id,
+            row.source_revision_id,
+            row.excerpt_hash,
+            row.approved_at,
+            jsonCol(row.payload_json)
+          ]
+        );
+      }
+
+      // 60. epic_handoff_packages
+      for (const row of await loadRows('epic_handoff_packages')) {
+        await tx.query(
+          `INSERT INTO epic_handoff_packages (
+             id, product_id, initiative_id, candidate_id,
+             candidate_version, package_version, package_kind, is_export_ready,
+             package_digest, archive_object_key, archive_sha256, archive_byte_count,
+             disclosure_preview_digest, rendered_at, rendered_by, payload_json
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb);`,
+          [
+            row.id,
+            row.product_id,
+            row.initiative_id,
+            row.candidate_id,
+            row.candidate_version,
+            row.package_version,
+            row.package_kind,
+            row.is_export_ready,
+            row.package_digest,
+            row.archive_object_key,
+            row.archive_sha256,
+            row.archive_byte_count,
+            row.disclosure_preview_digest,
+            row.rendered_at,
+            row.rendered_by,
             jsonCol(row.payload_json)
           ]
         );

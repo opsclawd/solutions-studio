@@ -11,7 +11,9 @@ import type {
   IRepositoryReaderPort,
   ListTrackerMetadataParams,
   ListTreeAtCommitParams,
+  ReadBinaryFileAtCommitParams,
   ReadFilesAtCommitParams,
+  RepositoryBinaryFileResult,
   RepositoryFileContent,
   RepositoryFilesSnapshot,
   RepositoryIssueMetadata,
@@ -601,6 +603,81 @@ export class GitHubRepositoryReaderAdapter implements IRepositoryReaderPort {
       omitted,
       totalBytesRead,
       capturedAt: now()
+    };
+  }
+
+  async readBinaryFileAtCommit(
+    params: ReadBinaryFileAtCommitParams
+  ): Promise<RepositoryBinaryFileResult> {
+    const { owner, repo } = this.parseAndAuthorizeRepo(params.repositorySlug);
+    const commitSha = this.validateSha(params.commitSha);
+    const safePath = validateSafeRepoRelativePath(params.path);
+    if (isBlockedSecretPath(safePath)) {
+      return {
+        found: false,
+        path: safePath,
+        omittedReason: 'secret_path_blocked',
+        untrusted: true
+      };
+    }
+
+    const maxBytes = clampPositive(params.maxBytes, 5 * 1024 * 1024, 10 * 1024 * 1024);
+    const pathSegments = safePath.split('/');
+    const url = buildSameOriginRepoUrl(
+      this.baseUrl,
+      ['repos', owner, repo, 'contents', ...pathSegments],
+      { ref: commitSha }
+    );
+
+    let payload: GitHubContentApiResponse;
+    try {
+      const res = await this.getJson<GitHubContentApiResponse>(url);
+      payload = res.data;
+    } catch (err) {
+      if (err instanceof RepositoryNotFoundError) {
+        return {
+          found: false,
+          path: safePath,
+          omittedReason: 'not_found',
+          untrusted: true
+        };
+      }
+      throw err;
+    }
+
+    if (
+      payload.type !== 'file' ||
+      payload.encoding !== 'base64' ||
+      typeof payload.content !== 'string'
+    ) {
+      return {
+        found: false,
+        path: safePath,
+        omittedReason: 'not_found',
+        untrusted: true
+      };
+    }
+
+    const buffer = Buffer.from(payload.content.replace(/\s+/g, ''), 'base64');
+    if (buffer.byteLength > maxBytes) {
+      return {
+        found: false,
+        path: safePath,
+        omittedReason: 'too_large',
+        byteCount: buffer.byteLength,
+        untrusted: true
+      };
+    }
+
+    const contentHash = createHash('sha256').update(buffer).digest('hex');
+    return {
+      found: true,
+      path: safePath,
+      sha: payload.sha,
+      byteCount: buffer.byteLength,
+      contentHash,
+      content: buffer,
+      untrusted: true
     };
   }
 

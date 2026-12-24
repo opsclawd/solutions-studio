@@ -61,9 +61,20 @@ import type {
   ApproveEpicCandidateResponseDto,
   RevokeEpicCandidateApprovalRequestDto,
   RevokeEpicCandidateApprovalResponseDto,
-  ListEpicCandidateApprovalsResponseDto
+  ListEpicCandidateApprovalsResponseDto,
+  HandoffDisclosurePreviewResponseDto,
+  RenderEpicHandoffPackageRequestDto,
+  RenderEpicHandoffPackageResponseDto,
+  ListEpicHandoffPackagesResponseDto,
+  GetEpicHandoffPackageResponseDto,
+  PinExternalDesignAssetLocatorsRequestDto,
+  PinExternalDesignAssetLocatorsResponseDto,
+  ListExternalDesignAssetLocatorsResponseDto,
+  ApproveSourceDisclosureExcerptRequestDto,
+  ApproveSourceDisclosureExcerptResponseDto,
+  ListApprovedSourceDisclosureExcerptsResponseDto
 } from '@solutions-studio/contracts';
-import { apiClient, apiFetchText } from '../../review/api/client';
+import { apiClient, apiFetchBlob, apiFetchText } from '../../review/api/client';
 
 export async function startEpicCompilation(
   productId: string,
@@ -694,6 +705,154 @@ export async function listEpicCandidateApprovals(
 ): Promise<ListEpicCandidateApprovalsResponseDto> {
   return apiClient<ListEpicCandidateApprovalsResponseDto>(
     `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/approvals`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function previewEpicHandoffPackage(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<HandoffDisclosurePreviewResponseDto> {
+  return apiClient<HandoffDisclosurePreviewResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/preview`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function renderEpicHandoffPackage(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: RenderEpicHandoffPackageRequestDto = {}
+): Promise<RenderEpicHandoffPackageResponseDto> {
+  return apiClient<RenderEpicHandoffPackageResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/render`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function listEpicHandoffPackages(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<ListEpicHandoffPackagesResponseDto> {
+  return apiClient<ListEpicHandoffPackagesResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function getEpicHandoffPackage(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  packageId: string
+): Promise<GetEpicHandoffPackageResponseDto> {
+  return apiClient<GetEpicHandoffPackageResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/${encodeURIComponent(packageId)}`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function downloadEpicHandoffPackageArchive(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  packageId: string
+): Promise<Blob> {
+  return apiFetchBlob(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/${encodeURIComponent(packageId)}/download`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function downloadPlanningOnlyPackageArchive(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<Blob> {
+  return apiFetchBlob(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/planning-only/download`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function pinExternalDesignAssetLocators(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: PinExternalDesignAssetLocatorsRequestDto
+): Promise<PinExternalDesignAssetLocatorsResponseDto> {
+  return apiClient<PinExternalDesignAssetLocatorsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/external-design-locators`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function listExternalDesignAssetLocators(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<ListExternalDesignAssetLocatorsResponseDto> {
+  return apiClient<ListExternalDesignAssetLocatorsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/external-design-locators`,
+    {
+      method: 'GET',
+      scope: { productId }
+    }
+  );
+}
+
+export async function approveSourceDisclosureExcerpt(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: ApproveSourceDisclosureExcerptRequestDto
+): Promise<ApproveSourceDisclosureExcerptResponseDto> {
+  return apiClient<ApproveSourceDisclosureExcerptResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/source-excerpts`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function listApprovedSourceDisclosureExcerpts(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<ListApprovedSourceDisclosureExcerptsResponseDto> {
+  return apiClient<ListApprovedSourceDisclosureExcerptsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/source-excerpts`,
     {
       method: 'GET',
       scope: { productId }

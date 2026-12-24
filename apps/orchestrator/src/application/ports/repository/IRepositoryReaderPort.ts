@@ -129,12 +129,31 @@ export interface TrackerMetadataSnapshot<TItem> {
   readonly untrusted: true;
 }
 
+export interface ReadBinaryFileAtCommitParams {
+  readonly repositorySlug: string;
+  readonly commitSha: string;
+  readonly path: string;
+  readonly maxBytes?: number;
+}
+
+export interface RepositoryBinaryFileResult {
+  readonly found: boolean;
+  readonly path: string;
+  readonly sha?: string;
+  readonly byteCount?: number;
+  readonly contentHash?: string;
+  readonly content?: Buffer;
+  readonly omittedReason?: 'not_found' | 'too_large' | 'secret_path_blocked';
+  readonly untrusted: true;
+}
+
 export interface IRepositoryReaderPort {
   readonly provider: RepositoryProvider;
   verifyRepository(params: VerifyRepositoryParams): Promise<VerifiedRepositoryMetadata>;
   resolveCommitSha(params: ResolveCommitShaParams): Promise<ResolvedCommitRef>;
   listTreeAtCommit(params: ListTreeAtCommitParams): Promise<RepositoryTreeSnapshot>;
   readFilesAtCommit(params: ReadFilesAtCommitParams): Promise<RepositoryFilesSnapshot>;
+  readBinaryFileAtCommit(params: ReadBinaryFileAtCommitParams): Promise<RepositoryBinaryFileResult>;
   listIssuesMetadata(
     params: ListTrackerMetadataParams
   ): Promise<TrackerMetadataSnapshot<RepositoryIssueMetadata>>;
