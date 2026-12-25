@@ -120,7 +120,7 @@ describe('CI regression gates and candidate readiness evidence', () => {
     expect(runbook).toContain('phase-4-audit-closeout.json');
   });
 
-  it('documents Phase 1-4 exit gates, candidate-specific verification, and unclaimed E1 human sign-off in runbook', async () => {
+  it('documents Phase 1-4 exit gates, candidate-specific verification, and unclaimed Founder MVP human sign-off in runbook', async () => {
     const runbook = await fs.readFile(
       path.join(REPO_ROOT, 'docs/deployment-and-operations.md'),
       'utf8'
@@ -132,7 +132,7 @@ describe('CI regression gates and candidate readiness evidence', () => {
     expect(runbook).toContain('exit-gate:phase4');
     expect(runbook).toContain('smoke:generation');
     expect(runbook).toContain('./scripts/pilot-smoke.sh');
-    expect(runbook).toContain('Human-Only Operator Sign-Off (Founder MVP E1)');
+    expect(runbook).toContain('Human-Only Operator Sign-Off (Selected Founder MVP Candidate)');
     expect(runbook).toContain(
       '- [ ] **Operator Disposition (Human-Only):** `[ ] APPROVED` / `[ ] REJECTED`'
     );
