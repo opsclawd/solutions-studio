@@ -25,7 +25,8 @@ test.describe('Interactive Requirements Review & Reconciliation Workspace', () =
     await expect(req2Row).toBeVisible();
     await expect(req3Row).toBeVisible();
 
-    // Verify REQ-001 details are displayed by default
+    // Select REQ-001 explicitly so prior tests adding UUID requirements to INIT-FIXTURE cannot shift default selection
+    await req1Row.click();
     await expect(page.getByTestId('detail-requirement-id')).toHaveText('REQ-001');
     await expect(page.getByTestId('detail-revision-id')).toContainText('REQ-001-R1');
     await expect(page.getByTestId('detail-origin-badge')).toHaveText('EXPLICIT');
