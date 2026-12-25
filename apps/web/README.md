@@ -1,4 +1,23 @@
-# Web Application — Phase 0 Spike B Findings & Technical Specification
+# Web application — Solutions Studio founder workspace
+
+Next.js/React frontend for product management, knowledge, discovery and decisions, roadmap, epic compilation and delivery handoff. Communicates with the orchestrator through the scoped HTTP API and shared contracts; never imports backend implementation code. E1–E6 are promoted; fixture UI verification is not real founder acceptance.
+
+## Current development commands
+
+```bash
+pnpm dev:web
+pnpm --filter @solutions-studio/web test
+pnpm --filter @solutions-studio/web exec playwright install --with-deps chromium
+pnpm --filter @solutions-studio/web test:browser
+```
+
+Use [deployment and operations](../../docs/deployment-and-operations.md) for authenticated live deployment, and [founder quick-start](../../docs/founder-quickstart.md) for product navigation. Main routes include `/` (products), `/knowledge`, `/discovery`, `/roadmap`, `/epic`, `/review` and `/handoff`. Preserve selected product/initiative scope when navigating. Prototypes run in an isolated sandbox; imported design HTML/CSS is inert evidence, not trusted application code.
+
+---
+
+## Historical Phase 0 Spike B findings and technical specification
+
+The original spike material below is retained for security and design provenance. Its test counts, package versions and promotion language are historical, not claims about the current release.
 
 ## Objective & Executive Summary
 

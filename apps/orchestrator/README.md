@@ -1,4 +1,27 @@
-# Orchestrator — Phase 0 Spike A Findings & Technical Specification
+# Orchestrator — Solutions Studio backend
+
+The Fastify service and CLI implement scoped product knowledge, repository intelligence, discovery, roadmap planning, epic compilation, governance and verified GitHub handoff. E1–E6 have been promoted; actual live-provider and founder-pilot effectiveness remain subject to candidate-specific verification.
+
+## Current development commands
+
+From the repository root, install Node 22 and the pinned pnpm dependencies, then use:
+
+```bash
+pnpm -r --if-present build
+pnpm dev:orchestrator
+pnpm --filter @solutions-studio/orchestrator test
+pnpm --filter @solutions-studio/orchestrator test:integration
+pnpm --filter @solutions-studio/orchestrator test:integration:founder-mvp
+pnpm --filter @solutions-studio/orchestrator exit-gate:founder-mvp
+```
+
+For authenticated live operation, use the [deployment guide](../../docs/deployment-and-operations.md) instead of assuming the development server is a live deployment. See [architecture](../../docs/architecture.md), [founder quick-start](../../docs/founder-quickstart.md) and [pilot runbook](../../docs/founder-mvp-pilot-runbook.md). The application layer depends on ports; the HTTP composition root wires infrastructure. Live GitHub mutation remains separately authorized and disabled by default.
+
+---
+
+## Historical Phase 0 Spike A findings and technical specification
+
+The material below is retained as historical evidence, not a description of the complete current service, current test counts or operational instructions. For current commands, use the sections above and package scripts.
 
 ## Objective & Executive Summary
 

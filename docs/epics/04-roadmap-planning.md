@@ -1,6 +1,6 @@
 # E4 — Roadmap and initiative planning
 
-Status: planned. Tracking issue [#113](https://github.com/opsclawd/solutions-studio/issues/113) (not executable). Previous batch: [E3](./03-discovery-and-decisions.md); must be verified/promoted before this batch.
+Status: merged via [#188](https://github.com/opsclawd/solutions-studio/pull/188). Tracking issue [#113](https://github.com/opsclawd/solutions-studio/issues/113) is closed and was never executable. This specification preserves the original implementation contract; promotion is not evidence of human-pilot completion.
 
 ## Objective
 

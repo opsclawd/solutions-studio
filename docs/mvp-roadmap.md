@@ -1,6 +1,19 @@
 # Founder MVP release roadmap
 
-Approved direction: 2026-12-20. E1–E3 promoted; remaining work planned/in execution. 6 batches / 41 stories / 1 human pilot. [PRD](PRD.md), [scope](mvp-scope.md), [decisions](decision-register.md), [machine-readable batches](epics/batches.json).
+Approved direction: 2026-12-20. All six implementation batches promoted by 2026-12-24; founder pilot outstanding. 6 batches / 41 stories / 1 human pilot. [PRD](PRD.md), [scope](mvp-scope.md), [decisions](decision-register.md), [machine-readable batches](epics/batches.json).
+
+## Completion and verification
+
+As of 2026-12-24, all six founder MVP implementation batches (41 stories) are merged. The cumulative fixture integration and browser regression suite passed in [CI run 51607518657](https://github.com/opsclawd/solutions-studio/actions/runs/51607518657) for `6bd660f8eaf8c97f33941530cbd78070977318a2`. This is historical, commit-specific automated evidence, not approval of a later commit or proof of live-provider, deployment, or human-pilot success.
+
+- E1: [#159](https://github.com/opsclawd/solutions-studio/pull/159)
+- E2: [#171](https://github.com/opsclawd/solutions-studio/pull/171)
+- E3: [#179](https://github.com/opsclawd/solutions-studio/pull/179)
+- E4: [#188](https://github.com/opsclawd/solutions-studio/pull/188)
+- E5: [#200](https://github.com/opsclawd/solutions-studio/pull/200)
+- E6: [#207](https://github.com/opsclawd/solutions-studio/pull/207)
+
+The commands below are retained as historical execution records, not instructions to start another batch. Do not re-enqueue completed stories. For new remediation, create separately scoped issues and apply normal SDLC policy.
 
 ## Execution order and boundaries
 
@@ -13,7 +26,7 @@ Approved direction: 2026-12-20. E1–E3 promoted; remaining work planned/in exec
 | [E5 — Autonomous epic compiler](epics/05-epic-compiler.md)                             | [#114](https://github.com/opsclawd/solutions-studio/issues/114) | [#139](https://github.com/opsclawd/solutions-studio/issues/139), [#140](https://github.com/opsclawd/solutions-studio/issues/140), [#181](https://github.com/opsclawd/solutions-studio/issues/181), [#182](https://github.com/opsclawd/solutions-studio/issues/182), [#141](https://github.com/opsclawd/solutions-studio/issues/141), [#161](https://github.com/opsclawd/solutions-studio/issues/161), [#142](https://github.com/opsclawd/solutions-studio/issues/142), [#143](https://github.com/opsclawd/solutions-studio/issues/143), [#144](https://github.com/opsclawd/solutions-studio/issues/144), [#145](https://github.com/opsclawd/solutions-studio/issues/145), [#146](https://github.com/opsclawd/solutions-studio/issues/146) | [#146](https://github.com/opsclawd/solutions-studio/issues/146) |
 | [E6 — SDLC handoff and product integration](epics/06-sdlc-handoff.md)                  | [#115](https://github.com/opsclawd/solutions-studio/issues/115) | [#147](https://github.com/opsclawd/solutions-studio/issues/147), [#148](https://github.com/opsclawd/solutions-studio/issues/148), [#149](https://github.com/opsclawd/solutions-studio/issues/149), [#150](https://github.com/opsclawd/solutions-studio/issues/150), [#151](https://github.com/opsclawd/solutions-studio/issues/151), [#152](https://github.com/opsclawd/solutions-studio/issues/152)                                                                                                                                                                                                                                                                                                                                      | [#152](https://github.com/opsclawd/solutions-studio/issues/152) |
 
-The dependency graph is directed from earlier implementation prerequisites to later consumers. Every declared prerequisite is an existing implementation issue earlier in the listed execution order, not necessarily earlier numerically; parent trackers and human pilots are deliberately excluded. Start each batch only after preceding candidate was verified and promoted to main. Use current [automation release documentation](https://github.com/opsclawd/automation/blob/main/docs/quickstart.md#release-batch-orchestration); register the Solutions Studio checkout and confirm actual repository ID. Commands assume its ID is `opsclawd/solutions-studio` and source branch main. Run commands from the automation checkout, not Solutions Studio.
+The dependency graph is directed from earlier implementation prerequisites to later consumers. Every declared prerequisite is an existing implementation issue earlier in the listed execution order, not necessarily earlier numerically; parent trackers and human pilots are deliberately excluded. Original admission required each preceding candidate to be verified and promoted to main. Use current [automation release documentation](https://github.com/opsclawd/automation/blob/main/docs/quickstart.md#release-batch-orchestration); register the Solutions Studio checkout and confirm actual repository ID. Commands assume its ID is `opsclawd/solutions-studio` and source branch main. Run commands from the automation checkout, not Solutions Studio.
 
 ## E1 — Operational readiness
 
@@ -99,7 +112,7 @@ Additionally demonstrate exact architectural handoff, unseeded export rejection,
 
 See [epic spec](epics/06-sdlc-handoff.md) and [#115](https://github.com/opsclawd/solutions-studio/issues/115) for tracking.
 
-## Release verification
+## Release verification policy (retained)
 
 For each batch: allow sequential issue runs to complete, inspect actual release candidate SHA, run cumulative deterministic gates plus relevant browser/deployment and configured real-provider smoke where applicable, record actual evidence, approve and promote exact candidate using SDLC policy. On failure, resume run-owned blockers or batch-owned blockers using their appropriate commands. Do not fabricate approval or treat historical candidate reports as current. If source branch drifts, integrate and reverify. File evidence-backed remediation in the affected batch if necessary. Close parent tracker after actual verified promotion.
 
@@ -111,10 +124,10 @@ For each batch: allow sequential issue runs to complete, inspect actual release 
 
 Delivery feedback and continuous knowledge, customer/competitive intelligence, advanced ingestion/retrieval, direct SDLC integration and enterprise collaboration only after actual founder utility is demonstrated.
 
-## External design scope revision
+## Historical external design scope revision
 
 E1 merged via [PR #159](https://github.com/opsclawd/solutions-studio/pull/159); no E1 changes or rerun. Its PR reports CI and real-provider smoke success, but Docker deployment smoke not executed on the implementation host; this amendment does not establish that outstanding evidence. At that design amendment, E2–E6 contained 35 remaining implementation issues. #160 belongs before #126, #161 before #142. Do not sort the issue list numerically. Use [the external design contract](external-design-artifacts.md) and updated manifest. Human pilot #153 must verify actual UI design fidelity; a non-UI pilot leaves that portion outstanding.
 
-## Architecture policy scope revision
+## Historical architecture policy scope revision
 
-E1–E3 promoted through PRs #159, #171 and #179; E4 is unchanged. E5 gains [#181](https://github.com/opsclawd/solutions-studio/issues/181) and [#182](https://github.com/opsclawd/solutions-studio/issues/182) before [#141](https://github.com/opsclawd/solutions-studio/issues/141); E6 retains its six stories with amended architecture and greenfield readiness. Total 41 implementation stories. The [architecture policies specification](architecture-policies.md) distinguishes planning-only bootstrap outputs from execution-ready handoff. Operator seeds and verifies target outside Studio; no additional epic or automatic repository initialization. Merge planning update before E5; do not sort issue IDs numerically.
+At this amendment, E1–E3 had been promoted through PRs #159, #171 and #179; E4 was unchanged. E5 gains [#181](https://github.com/opsclawd/solutions-studio/issues/181) and [#182](https://github.com/opsclawd/solutions-studio/issues/182) before [#141](https://github.com/opsclawd/solutions-studio/issues/141); E6 retains its six stories with amended architecture and greenfield readiness. Total 41 implementation stories. The [architecture policies specification](architecture-policies.md) distinguishes planning-only bootstrap outputs from execution-ready handoff. Operator seeds and verifies target outside Studio; no additional epic or automatic repository initialization. The planning update was required before E5; preserve original issue order rather than sorting IDs numerically.

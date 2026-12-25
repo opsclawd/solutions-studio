@@ -1,6 +1,6 @@
 # E3 — Autonomous discovery and founder decisions
 
-Status: planned. Tracking issue [#112](https://github.com/opsclawd/solutions-studio/issues/112) (not executable). Previous batch: [E2](./02-product-knowledge.md); must be verified/promoted before this batch.
+Status: merged via [#179](https://github.com/opsclawd/solutions-studio/pull/179). Tracking issue [#112](https://github.com/opsclawd/solutions-studio/issues/112) is closed and was never executable. This specification preserves the original implementation contract; promotion is not evidence of human-pilot completion.
 
 ## Objective
 

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "repository": "opsclawd/solutions-studio",
   "sourceBranch": "main",
-  "status": "planned",
+  "status": "merged",
   "approvedDirectionDate": "2026-12-20",
   "batches": [
     {
@@ -69,7 +69,9 @@
         "137": [136],
         "138": [137]
       },
-      "exitIssue": 138
+      "exitIssue": 138,
+      "status": "merged",
+      "promotionPr": 188
     },
     {
       "id": "E5",
@@ -89,7 +91,9 @@
         "181": [140, 126],
         "182": [181, 140]
       },
-      "exitIssue": 146
+      "exitIssue": 146,
+      "status": "merged",
+      "promotionPr": 200
     },
     {
       "id": "E6",
@@ -104,10 +108,12 @@
         "151": [147, 150],
         "152": [151]
       },
-      "exitIssue": 152
+      "exitIssue": 152,
+      "status": "merged",
+      "promotionPr": 207
     }
   ],
   "humanOnlyIssues": [99, 153],
-  "admissionPolicy": "Merge current planning docs and verify/promote each predecessor batch before starting the next. E1–E3 promoted; E4 remains unchanged. E5 and E6 use this revision after E4 promotion. Only issues arrays are executable, in listed order (not numeric order).",
+  "admissionPolicy": "All six implementation batches are merged. Do not re-enqueue completed stories. The issues arrays preserve historical execution order and dependencies. Human-only issues remain excluded from autonomous batches; founder pilot #153 is outstanding and enterprise pilot #99 is deferred. New remediation requires separately scoped issues and normal SDLC verification.",
   "scopeRevision": "2026-12-21-product-architecture-policies"
 }

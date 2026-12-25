@@ -1,6 +1,6 @@
 # E6 — SDLC handoff and product integration
 
-Status: planned. Tracking issue [#115](https://github.com/opsclawd/solutions-studio/issues/115) (not executable). Previous batch: [E5](./05-epic-compiler.md); must be verified/promoted before this batch.
+Status: merged via [#207](https://github.com/opsclawd/solutions-studio/pull/207). Tracking issue [#115](https://github.com/opsclawd/solutions-studio/issues/115) is closed and was never executable. This specification preserves the original implementation contract; promotion is not evidence of human-pilot completion.
 
 ## Objective
 

@@ -1,6 +1,6 @@
 # E2 — Product knowledge and repository intelligence
 
-Status: planned. Tracking issue [#111](https://github.com/opsclawd/solutions-studio/issues/111) (not executable). Previous batch: [E1](./01-operational-readiness.md); must be verified/promoted before this batch.
+Status: merged via [#171](https://github.com/opsclawd/solutions-studio/pull/171). Tracking issue [#111](https://github.com/opsclawd/solutions-studio/issues/111) is closed and was never executable. This specification preserves the original implementation contract; promotion is not evidence of human-pilot completion.
 
 ## Objective
 
