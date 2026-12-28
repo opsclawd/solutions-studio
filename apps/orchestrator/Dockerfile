@@ -1,9 +1,10 @@
 # Multi-stage Dockerfile for Solutions Studio Orchestrator
-FROM node:22-alpine AS builder
+FROM node:22-bookworm-slim AS builder
 
 WORKDIR /app
 
 ARG PNPM_VERSION=9.12.3
+ENV COREPACK_HOME=/usr/local/share/corepack
 RUN corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
 
 # Copy monorepo configuration
@@ -26,13 +27,22 @@ RUN pnpm --filter @solutions-studio/domain build && \
     pnpm --filter @solutions-studio/contracts build && \
     pnpm --filter @solutions-studio/orchestrator build
 
-# Production runtime stage
-FROM node:22-alpine AS runner
+# Production runtime stage (glibc-based so mounted agy/opencode CLIs execute cleanly)
+FROM node:22-bookworm-slim AS runner
 
 WORKDIR /app
 
 ARG PNPM_VERSION=9.12.3
-RUN corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
+ENV COREPACK_HOME=/usr/local/share/corepack
+ENV PATH="/opt/pilot-bin:${PATH}"
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates busybox-static && \
+    ln -sf /bin/busybox /usr/local/bin/crond && \
+    ln -sf /bin/busybox /usr/local/bin/wget && \
+    mkdir -p /etc/crontabs /opt/pilot-bin /data/cli-home && \
+    rm -rf /var/lib/apt/lists/* && \
+    corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
 
 ENV NODE_ENV=production
 ENV PORT=4000

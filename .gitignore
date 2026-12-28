@@ -21,3 +21,5 @@ apps/orchestrator/reports/
 !.env.pilot.example
 infra/pilot/secrets/*
 !infra/pilot/secrets/.gitkeep
+infra/pilot/bin/*
+!infra/pilot/bin/.gitkeep
