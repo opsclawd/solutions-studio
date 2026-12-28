@@ -149,6 +149,9 @@ describe('Deployment Hardening & Secrets Hygiene', () => {
     expect(compose).toContain('POSTGRES_BIND_ADDRESS:-127.0.0.1');
     expect(compose).toContain('OIDC_ISSUER: ${OIDC_ISSUER:-${NEXT_PUBLIC_OIDC_ISSUER:-');
     expect(compose).toContain('OIDC_JWKS_URI: ${OIDC_JWKS_URI:-http://keycloak:8080');
+    expect(compose).toContain('GITHUB_ALLOWED_REPOS: ${GITHUB_ALLOWED_REPOS:-}');
+    expect(compose).toContain('solutions_studio_cli_home:/data/cli-home');
+    expect(compose).toContain('${CLI_BIN_HOST_DIR:-./bin}:/opt/pilot-bin:ro');
 
     const liveRealm = JSON.parse(
       fs.readFileSync(path.join(rootDir, 'infra/keycloak/realm-export.live.json'), 'utf8')

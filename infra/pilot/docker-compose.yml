@@ -64,6 +64,7 @@ services:
     environment:
       PORT: 4000
       HOST: 0.0.0.0
+      HOME: /data/cli-home
       NODE_ENV: production
       DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-live}
       ALLOW_DEMO_CREDENTIALS: ${ALLOW_DEMO_CREDENTIALS:-false}
@@ -94,6 +95,7 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENROUTER_API_KEY_FILE: ${OPENROUTER_API_KEY_FILE:-}
       GITHUB_API_BASE_URL: ${GITHUB_API_BASE_URL:-https://api.github.com}
+      GITHUB_ALLOWED_REPOS: ${GITHUB_ALLOWED_REPOS:-}
       GITHUB_TARGET_REPO: ${GITHUB_TARGET_REPO:-}
       GITHUB_READ_TOKEN: ${GITHUB_READ_TOKEN:-}
       GITHUB_READ_TOKEN_FILE: ${GITHUB_READ_TOKEN_FILE:-}
@@ -106,6 +108,8 @@ services:
       - '${ORCHESTRATOR_BIND_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${ORCHESTRATOR_PORT:-4000}:4000'
     volumes:
       - solutions_studio_blobs:/data/blobs
+      - solutions_studio_cli_home:/data/cli-home
+      - ${CLI_BIN_HOST_DIR:-./bin}:/opt/pilot-bin:ro
       - ./secrets:/run/secrets:ro
     depends_on:
       postgres:
@@ -182,6 +186,8 @@ volumes:
     name: solutions_studio_blobs
   solutions_studio_keycloak_data:
     name: solutions_studio_keycloak_data
+  solutions_studio_cli_home:
+    name: solutions_studio_cli_home
 
 networks:
   pilot-network:
