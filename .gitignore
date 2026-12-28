@@ -9,6 +9,8 @@ chrome-headless-shell/
 .ai-runs/
 .ai-worktrees/
 .ai-tmp/
+.ai-orchestrator.local.json
+**/.review-fixture-store/
 *.tsbuildinfo
 validate/
 apps/orchestrator/reports/
