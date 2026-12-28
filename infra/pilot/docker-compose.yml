@@ -24,10 +24,23 @@ services:
     networks:
       - pilot-network
 
+  keycloak-init:
+    image: postgres:16-alpine
+    container_name: solutions-studio-keycloak-init
+    restart: 'no'
+    command: ['sh', '-c', 'chown -R 1000:0 /h2 && chmod 775 /h2']
+    volumes:
+      - solutions_studio_keycloak_data:/h2
+    networks:
+      - pilot-network
+
   keycloak:
     image: quay.io/keycloak/keycloak:24.0
     container_name: solutions-studio-keycloak
     restart: unless-stopped
+    depends_on:
+      keycloak-init:
+        condition: service_completed_successfully
     command: start-dev --import-realm
     environment:
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}

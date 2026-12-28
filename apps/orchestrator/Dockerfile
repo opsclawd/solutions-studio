@@ -40,7 +40,8 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates busybox-static && \
     ln -sf /bin/busybox /usr/local/bin/crond && \
     ln -sf /bin/busybox /usr/local/bin/wget && \
-    mkdir -p /etc/crontabs /opt/pilot-bin /data/cli-home && \
+    mkdir -p /etc/crontabs /var/spool/cron /opt/pilot-bin /data/cli-home && \
+    ln -sfn /etc/crontabs /var/spool/cron/crontabs && \
     rm -rf /var/lib/apt/lists/* && \
     corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
 
