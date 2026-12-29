@@ -1063,6 +1063,17 @@ export class CompileEpicBehavioralSpecUseCase {
         }))
       )}`,
       `PinnedSources: ${JSON.stringify(input.live.activeSourceRevisions)}`,
+      `FounderDecisions: ${JSON.stringify(
+        input.live.founderDecisions.map((d) => ({
+          id: d.id,
+          proposalId: d.proposalId,
+          action: d.action,
+          decisionContent: d.decisionContent,
+          rationale: d.rationale,
+          recordedAssumptions: d.recordedAssumptions,
+          isAcceptedAssumption: d.isAcceptedAssumption
+        }))
+      )}`,
       `DesignReferences: ${JSON.stringify(input.designRefs)}`,
       `ConfirmedDesignObservations: ${JSON.stringify(input.confirmedObservations)}`,
       '',
@@ -1120,7 +1131,7 @@ export class CompileEpicBehavioralSpecUseCase {
       '    { "assumptionId": "asm-1", "statement": "required non-empty assumption statement" }',
       '  ]',
       '}',
-      'Rules: include all 10 sectionKeys; cite only pinned revision IDs from the inputs above; never include fenced code blocks inside string values.'
+      'Rules: include all 10 sectionKeys; cite only pinned revision IDs from the inputs above; never include fenced code blocks inside string values; treat FounderDecisions as authoritative human decisions already made for this initiative—incorporate them into sections and uiContext.knownInteractions, do NOT re-emit already-decided gaps in uiContext.unresolvedBehavioralGaps (return [] if no genuinely undecided UI gaps remain), and do NOT invent new unaccepted assumptions for matters already decided in FounderDecisions.'
     ].join('\n');
   }
 }
