@@ -586,4 +586,135 @@ describe('EpicBehavioralSpec adversarial fixtures (#140)', () => {
       await db.close();
     }
   });
+
+  it('defensively parses partial/string-array LLM payloads without crashing on undefined .trim() and includes explicit schema in prompt', async () => {
+    let observedPrompt = '';
+    const gateway: IGenerationGateway = {
+      async generate(req) {
+        observedPrompt = req.prompt;
+        return {
+          text: JSON.stringify({
+            sections: [
+              {
+                sectionKey: 'objective',
+                applicability: 'applicable',
+                summary: 'Objective summary',
+                clauses: [
+                  { clauseId: 'obj-1', description: 'Deliver order creation.' },
+                  { clauseId: 'obj-empty' }
+                ]
+              },
+              {
+                sectionKey: 'functional-requirements',
+                applicability: 'applicable',
+                clauses: [
+                  {
+                    clauseId: 'fr-1',
+                    statement: 'System must create and publish order.',
+                    behaviorChangeKind: 'invented-kind',
+                    requirementRevisionIds: ['reqrev-1']
+                  }
+                ]
+              }
+            ],
+            uiContext: {
+              uiApplicability: 'applicable',
+              knownInteractions: [
+                { interactionId: 'bad-int' },
+                {
+                  screenId: 'order-screen',
+                  action: 'Click submit',
+                  behavior: 'Creates order',
+                  stateRequirements: ['loading', 123]
+                }
+              ],
+              unresolvedBehavioralGaps: [
+                { kind: 'invented-kind', message: 'Clarify retry banner' },
+                { kind: 'missing-empty-state' }
+              ]
+            },
+            assumptions: ['Single-region deployment only', { description: 'USD default currency' }]
+          }),
+          provider: 'test',
+          model: 'test'
+        };
+      }
+    };
+
+    const { db, compileUseCase } = await setupHarness(gateway);
+    try {
+      const compiled = await compileUseCase.execute({
+        productId: 'prod-1',
+        initiativeId: 'init-1',
+        candidateId: 'cand-1',
+        actor: FOUNDER
+      });
+
+      expect(observedPrompt).toContain('"sectionKey":');
+      expect(observedPrompt).toContain('"knownInteractions":');
+      expect(compiled.specRevision.assumptions).toHaveLength(2);
+      expect(compiled.specRevision.assumptions[0]?.statement).toBe('Single-region deployment only');
+      expect(compiled.specRevision.assumptions[1]?.statement).toBe('USD default currency');
+      const frSection = compiled.specRevision.sections.find(
+        (s) => s.sectionKey === 'functional-requirements'
+      );
+      expect(frSection?.clauses[0]?.behaviorChangeKind).toBe('new-planned');
+    } finally {
+      await db.close();
+    }
+  });
+
+  it('retries once with a repair prompt when initial LLM output is malformed JSON', async () => {
+    let attempts = 0;
+    const gateway: IGenerationGateway = {
+      async generate(req) {
+        attempts += 1;
+        if (attempts === 1) {
+          return {
+            text: 'Not valid JSON at all',
+            provider: 'test',
+            model: 'test'
+          };
+        }
+        expect(req.prompt).toContain('--- REPAIR REQUIRED ---');
+        return {
+          text: JSON.stringify({
+            sections: BEHAVIORAL_SPEC_SECTION_KEYS.map((sectionKey) => ({
+              sectionKey,
+              applicability: 'applicable',
+              summary: `Repaired ${sectionKey}`,
+              clauses: [
+                {
+                  clauseId: `${sectionKey}-1`,
+                  statement: `Repaired normative clause for ${sectionKey}.`,
+                  behaviorChangeKind: 'new-planned',
+                  authorityStatus: 'canonical-approved',
+                  requirementRevisionIds: ['reqrev-1']
+                }
+              ]
+            })),
+            uiContext: { uiApplicability: 'not-applicable', notApplicableRationale: 'Backend' },
+            assumptions: []
+          }),
+          provider: 'test',
+          model: 'test'
+        };
+      }
+    };
+
+    const { db, compileUseCase } = await setupHarness(gateway);
+    try {
+      const compiled = await compileUseCase.execute({
+        productId: 'prod-1',
+        initiativeId: 'init-1',
+        candidateId: 'cand-1',
+        actor: FOUNDER
+      });
+
+      expect(attempts).toBe(2);
+      expect(compiled.specRevision.sections).toHaveLength(BEHAVIORAL_SPEC_SECTION_KEYS.length);
+    } finally {
+      await db.close();
+    }
+  });
 });

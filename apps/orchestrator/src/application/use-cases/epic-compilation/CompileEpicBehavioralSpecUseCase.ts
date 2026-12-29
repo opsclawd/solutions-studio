@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  BEHAVIOR_CHANGE_KINDS,
   BEHAVIORAL_SPEC_SECTION_KEYS,
   BEHAVIORAL_SPEC_SECTION_TITLES,
   computeBehavioralSpecInputDigest,
@@ -20,7 +21,9 @@ import {
   isBlockingCandidateFinding,
   isBlockingClarificationProposal,
   now as nowInstant,
+  UI_BEHAVIORAL_GAP_KINDS,
   type AuthenticatedActor,
+  type BehaviorChangeKind,
   type BehavioralSpecAssumption,
   type BehavioralSpecBaselineResolution,
   type BehavioralSpecPinnedInputs,
@@ -36,7 +39,8 @@ import {
   type NormativeSpecClause,
   type PolicyConstraintRevisionId,
   type RequirementRevisionId,
-  type SpecDesignEvidenceRef
+  type SpecDesignEvidenceRef,
+  type UiBehavioralGapKind
 } from '@solutions-studio/domain';
 import type { ConfirmedDesignObservationInputDto } from '@solutions-studio/contracts';
 import type { IGenerationGateway } from '../../ports/generation/IGenerationGateway.js';
@@ -72,70 +76,102 @@ export interface CompileEpicBehavioralSpecOutput {
 
 interface RawGeneratedSpecPayload {
   readonly sections?: readonly {
-    readonly sectionKey: BehavioralSpecSectionKey;
-    readonly applicability?: 'applicable' | 'not-applicable';
-    readonly notApplicableRationale?: string;
-    readonly summary?: string;
+    readonly sectionKey?: BehavioralSpecSectionKey | string;
+    readonly applicability?: 'applicable' | 'not-applicable' | string;
+    readonly notApplicableRationale?: unknown;
+    readonly summary?: unknown;
     readonly clauses?: readonly {
-      readonly clauseId?: string;
-      readonly statement: string;
-      readonly behaviorChangeKind?: NormativeSpecClause['behaviorChangeKind'];
-      readonly authorityStatus?: NormativeSpecClause['authorityStatus'];
-      readonly observedBehaviorSummary?: string;
-      readonly requirementRevisionIds?: readonly string[];
-      readonly policyConstraintRevisionIds?: readonly string[];
+      readonly clauseId?: unknown;
+      readonly statement?: unknown;
+      readonly description?: unknown;
+      readonly text?: unknown;
+      readonly behaviorChangeKind?: unknown;
+      readonly authorityStatus?: unknown;
+      readonly observedBehaviorSummary?: unknown;
+      readonly requirementRevisionIds?: unknown;
+      readonly policyConstraintRevisionIds?: unknown;
       readonly sourceRefs?: readonly {
-        readonly sourceRevisionId: string;
-        readonly locator: string;
+        readonly sourceRevisionId?: unknown;
+        readonly locator?: unknown;
       }[];
       readonly observedRepoRefs?: readonly {
-        readonly snapshotId: string;
-        readonly commitSha: string;
-        readonly filePath: string;
-        readonly contentHash?: string;
-        readonly locator?: string;
+        readonly snapshotId?: unknown;
+        readonly commitSha?: unknown;
+        readonly filePath?: unknown;
+        readonly contentHash?: unknown;
+        readonly locator?: unknown;
       }[];
       readonly designRefs?: readonly {
-        readonly designArtifactId: string;
-        readonly designRevisionId: string;
-        readonly screenId?: string;
-        readonly regionRef?: string;
-        readonly assetPath?: string;
+        readonly designArtifactId?: unknown;
+        readonly designRevisionId?: unknown;
+        readonly screenId?: unknown;
+        readonly regionRef?: unknown;
+        readonly assetPath?: unknown;
       }[];
-      readonly actors?: readonly string[];
-      readonly failureAndRecoveryPaths?: readonly string[];
-      readonly isExplicitExclusion?: boolean;
+      readonly actors?: unknown;
+      readonly failureAndRecoveryPaths?: unknown;
+      readonly isExplicitExclusion?: unknown;
     }[];
   }[];
   readonly uiContext?: {
-    readonly uiApplicability?: 'applicable' | 'not-applicable';
-    readonly notApplicableRationale?: string;
+    readonly uiApplicability?: 'applicable' | 'not-applicable' | string;
+    readonly notApplicableRationale?: unknown;
     readonly knownInteractions?: readonly {
-      readonly interactionId?: string;
-      readonly screenId: string;
-      readonly regionRef?: string;
-      readonly trigger: string;
-      readonly expectedBehavior: string;
-      readonly stateRequirements?: readonly string[];
-      readonly authorityStatus?: 'canonical-approved' | 'proposed-design-observation';
-      readonly confirmedObservationId?: string;
-      readonly requirementRevisionIds?: readonly string[];
+      readonly interactionId?: unknown;
+      readonly screenId?: unknown;
+      readonly regionRef?: unknown;
+      readonly trigger?: unknown;
+      readonly action?: unknown;
+      readonly expectedBehavior?: unknown;
+      readonly behavior?: unknown;
+      readonly description?: unknown;
+      readonly stateRequirements?: unknown;
+      readonly authorityStatus?: unknown;
+      readonly confirmedObservationId?: unknown;
+      readonly requirementRevisionIds?: unknown;
     }[];
     readonly unresolvedBehavioralGaps?: readonly {
-      readonly gapId?: string;
-      readonly kind: BehavioralSpecUiContext['unresolvedBehavioralGaps'][number]['kind'];
-      readonly screenId?: string;
-      readonly description: string;
+      readonly gapId?: unknown;
+      readonly kind?: unknown;
+      readonly screenId?: unknown;
+      readonly description?: unknown;
+      readonly statement?: unknown;
+      readonly message?: unknown;
     }[];
   };
-  readonly assumptions?: readonly {
-    readonly assumptionId?: string;
-    readonly statement: string;
-  }[];
+  readonly assumptions?: readonly (
+    | string
+    | {
+        readonly assumptionId?: unknown;
+        readonly statement?: unknown;
+        readonly description?: unknown;
+        readonly assumption?: unknown;
+        readonly text?: unknown;
+      }
+  )[];
+}
+
+const VALID_BEHAVIOR_CHANGE_KINDS = new Set<string>(BEHAVIOR_CHANGE_KINDS);
+const VALID_UI_GAP_KINDS = new Set<string>(UI_BEHAVIORAL_GAP_KINDS);
+
+function asTrimmedString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function extractJsonObject(raw: string): RawGeneratedSpecPayload {
-  const trimmed = raw.trim();
+  const trimmed = asTrimmedString(raw);
   let candidate = trimmed;
   if (trimmed.startsWith('```')) {
     const firstNewline = trimmed.indexOf('\n');
@@ -144,8 +180,19 @@ function extractJsonObject(raw: string): RawGeneratedSpecPayload {
       candidate = trimmed.slice(firstNewline + 1, lastFence).trim();
     }
   }
-  const parsed = JSON.parse(candidate) as unknown;
-  if (!parsed || typeof parsed !== 'object') {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch (err) {
+    const firstBrace = trimmed.indexOf('{');
+    const lastBrace = trimmed.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      parsed = JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
+    } else {
+      throw err;
+    }
+  }
+  if (!isRecord(parsed)) {
     throw new EpicBehavioralSpecValidationError(
       'Generated behavioral spec output must be a JSON object'
     );
@@ -450,228 +497,73 @@ export class CompileEpicBehavioralSpecUseCase {
     const genResult = await this.generationGateway.generate({
       prompt
     });
-    const rawPayload = extractJsonObject(genResult.text);
-
-    // Deterministically sanitize and ground sections
-    const pinnedReqIds = new Set<string>(live.acceptedRequirements.map((r) => r.id));
-    const pinnedPolIds = new Set<string>(live.acceptedPolicies.map((p) => p.id));
-    const pinnedSourceRevIds = new Set<string>(live.activeSourceRevisions.map((s) => s.revisionId));
-
-    const sections: BehavioralSpecSection[] = BEHAVIORAL_SPEC_SECTION_KEYS.map((sectionKey) => {
-      const rawSec = rawPayload.sections?.find((s) => s.sectionKey === sectionKey);
-      if (rawSec?.applicability === 'not-applicable') {
-        return {
-          sectionKey,
-          title: BEHAVIORAL_SPEC_SECTION_TITLES[sectionKey],
-          applicability: 'not-applicable',
-          notApplicableRationale:
-            rawSec.notApplicableRationale?.trim() ||
-            `Section '${sectionKey}' is not applicable to this epic.`,
-          summary: rawSec.summary?.trim() || 'Not applicable.',
-          clauses: []
-        };
-      }
-
-      const rawClauses = rawSec?.clauses ?? [];
-      const clauses: NormativeSpecClause[] = rawClauses.map((c, idx) => {
-        const reqIds = (c.requirementRevisionIds ?? []).filter((id): id is RequirementRevisionId =>
-          pinnedReqIds.has(id)
-        );
-        const polIds = (c.policyConstraintRevisionIds ?? []).filter(
-          (id): id is PolicyConstraintRevisionId => pinnedPolIds.has(id)
-        );
-        const sourceRefs = (c.sourceRefs ?? [])
-          .filter((sr) => pinnedSourceRevIds.has(sr.sourceRevisionId))
-          .map((sr) => createEvidenceReference(sr.sourceRevisionId as never, sr.locator as never));
-        const designRefs = (c.designRefs ?? [])
-          .map((dr) => {
-            const pinned = designRefMap.get(dr.designRevisionId);
-            if (!pinned) return undefined;
-            return {
-              ...pinned,
-              ...(dr.screenId ? { screenId: dr.screenId } : {}),
-              ...(dr.regionRef ? { regionRef: dr.regionRef } : {}),
-              ...(dr.assetPath ? { assetPath: dr.assetPath } : {})
-            };
-          })
-          .filter((d): d is SpecDesignEvidenceRef => d !== undefined);
-
-        const hasCanonicalBacking = reqIds.length > 0 || polIds.length > 0;
-        const authorityStatus: NormativeSpecClause['authorityStatus'] =
-          c.authorityStatus === 'unaccepted-assumption'
-            ? 'unaccepted-assumption'
-            : hasCanonicalBacking && c.authorityStatus !== 'proposed-derived'
-              ? 'canonical-approved'
-              : 'proposed-derived';
-
-        return {
-          clauseId: c.clauseId?.trim() || `${sectionKey}-clause-${idx + 1}`,
-          sectionKey,
-          statement: c.statement.trim(),
-          behaviorChangeKind:
-            c.behaviorChangeKind ??
-            (planningMode === 'greenfield-planning-only' ? 'new-planned' : 'changed-delta'),
-          authorityStatus,
-          ...(c.observedBehaviorSummary?.trim()
-            ? { observedBehaviorSummary: c.observedBehaviorSummary.trim() }
-            : {}),
-          requirementRevisionIds: reqIds,
-          policyConstraintRevisionIds: polIds,
-          sourceRefs,
-          observedRepoRefs: (c.observedRepoRefs ?? [])
-            .filter(
-              (rr) =>
-                targetContext.hasObservedImplementation &&
-                rr.snapshotId === targetContext.repositorySnapshotId &&
-                rr.commitSha === targetContext.commitSha
-            )
-            .map((rr) => ({
-              snapshotId: rr.snapshotId as never,
-              commitSha: rr.commitSha,
-              filePath: rr.filePath,
-              ...(rr.contentHash ? { contentHash: rr.contentHash } : {}),
-              ...(rr.locator ? { locator: rr.locator } : {})
-            })),
-          designRefs,
-          ...(c.actors ? { actors: c.actors } : {}),
-          ...(c.failureAndRecoveryPaths
-            ? { failureAndRecoveryPaths: c.failureAndRecoveryPaths }
-            : {}),
-          ...(c.isExplicitExclusion !== undefined
-            ? { isExplicitExclusion: c.isExplicitExclusion }
-            : {})
-        };
-      });
-
-      return {
-        sectionKey,
-        title: BEHAVIORAL_SPEC_SECTION_TITLES[sectionKey],
-        applicability: 'applicable',
-        summary:
-          rawSec?.summary?.trim() ||
-          `Grounded specification for ${BEHAVIORAL_SPEC_SECTION_TITLES[sectionKey]}.`,
-        clauses
-      };
-    });
-
-    // UI Context sanitization
-    const effectiveUiApplicability = rawPayload.uiContext?.uiApplicability ?? uiApplicability;
-    const uiContext: BehavioralSpecUiContext =
-      effectiveUiApplicability === 'not-applicable' && uiApplicability === 'not-applicable'
-        ? {
-            uiApplicability: 'not-applicable',
-            notApplicableRationale:
-              rawPayload.uiContext?.notApplicableRationale?.trim() ||
-              'No UI surfaces or design artifacts are required for this epic.',
-            designReferences: Array.from(designRefMap.values()),
-            knownInteractions: [],
-            unresolvedBehavioralGaps: []
-          }
-        : {
-            uiApplicability: 'applicable',
-            designReferences: Array.from(designRefMap.values()),
-            knownInteractions: (rawPayload.uiContext?.knownInteractions ?? []).map((ki, idx) => {
-              const reqIds = (ki.requirementRevisionIds ?? []).filter(
-                (id): id is RequirementRevisionId => pinnedReqIds.has(id)
-              );
-              return {
-                interactionId: ki.interactionId?.trim() || `ui-int-${idx + 1}`,
-                screenId: ki.screenId.trim(),
-                ...(ki.regionRef ? { regionRef: ki.regionRef.trim() } : {}),
-                trigger: ki.trigger.trim(),
-                expectedBehavior: ki.expectedBehavior.trim(),
-                stateRequirements: ki.stateRequirements ?? [],
-                authorityStatus:
-                  reqIds.length > 0 && ki.authorityStatus === 'canonical-approved'
-                    ? 'canonical-approved'
-                    : 'proposed-design-observation',
-                ...(ki.confirmedObservationId
-                  ? { confirmedObservationId: ki.confirmedObservationId }
-                  : {}),
-                requirementRevisionIds: reqIds
-              };
-            }),
-            unresolvedBehavioralGaps: (rawPayload.uiContext?.unresolvedBehavioralGaps ?? []).map(
-              (g, idx) => ({
-                gapId: g.gapId?.trim() || `ui-gap-${idx + 1}`,
-                kind: g.kind,
-                ...(g.screenId ? { screenId: g.screenId.trim() } : {}),
-                description: g.description.trim()
-              })
-            ),
-            visualInspectionDisclosure: DEFAULT_VISUAL_INSPECTION_DISCLOSURE
-          };
-
-    // Reconcile assumptions deterministically against FounderDecisionRecords
-    const assumptions: BehavioralSpecAssumption[] = (rawPayload.assumptions ?? []).map((a, idx) => {
-      const assumptionId = a.assumptionId?.trim() || `asm-${idx + 1}`;
-      const statement = a.statement.trim();
-      const escapedId = assumptionId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const idBoundaryRegex = new RegExp(`(?<![A-Za-z0-9_-])${escapedId}(?![A-Za-z0-9_-])`);
-      const matchingDecision = live.founderDecisions.find(
-        (d) =>
-          d.recordedAssumptions.some((ra) => ra.trim().toLowerCase() === statement.toLowerCase()) ||
-          idBoundaryRegex.test(d.decisionContent)
-      );
-
-      if (matchingDecision) {
-        if (matchingDecision.action === 'reject') {
-          return {
-            assumptionId,
-            statement,
-            status: 'rejected',
-            founderDecisionId: matchingDecision.id,
-            acceptedBy: matchingDecision.actorId,
-            acceptedAt: matchingDecision.decidedAt,
-            rationale: matchingDecision.rationale
-          };
-        }
-        if (matchingDecision.isAcceptedAssumption) {
-          return {
-            assumptionId,
-            statement,
-            status: 'accepted-by-founder',
-            founderDecisionId: matchingDecision.id,
-            acceptedBy: matchingDecision.actorId,
-            acceptedAt: matchingDecision.decidedAt,
-            rationale: matchingDecision.rationale
-          };
-        }
-      }
-
-      return {
-        assumptionId,
-        statement,
-        status: 'unaccepted'
-      };
-    });
 
     const specId = existingLatest?.specId ?? createEpicBehavioralSpecId(`ebspec-${candidateId}`);
     const revisionNumber = (existingLatest?.revisionNumber ?? 0) + 1;
     const revisionId = createEpicBehavioralSpecRevisionId(`ebsrev-${randomUUID()}`);
 
-    const draftSpec = createEpicBehavioralSpecRevision({
-      id: revisionId,
-      specId,
-      productId,
-      initiativeId,
-      candidateId,
-      revisionNumber,
-      ...(existingLatest ? { supersedesRevisionId: existingLatest.id } : {}),
-      status: 'DRAFT',
-      authorityClassification: 'proposed-specification',
-      planningMode,
-      targetContext,
-      sections,
-      uiContext,
-      assumptions,
-      linkedFindingIds: [],
-      linkedProposalIds: [],
-      baselineResolution,
-      pinnedInputs,
-      createdBy: input.actor.id,
-      createdAt: now
-    });
+    let built: {
+      readonly sections: BehavioralSpecSection[];
+      readonly uiContext: BehavioralSpecUiContext;
+      readonly assumptions: BehavioralSpecAssumption[];
+      readonly draftSpec: EpicBehavioralSpecRevision;
+    };
+
+    try {
+      built = this.parseAndBuildDraftSpec({
+        rawText: genResult.text,
+        specId,
+        revisionId,
+        revisionNumber,
+        existingLatest,
+        productId,
+        initiativeId,
+        candidateId,
+        planningMode,
+        targetContext,
+        uiApplicability,
+        baselineResolution,
+        pinnedInputs,
+        live,
+        designRefMap,
+        actorId: input.actor.id,
+        now
+      });
+    } catch (firstErr) {
+      const errorDetail = firstErr instanceof Error ? firstErr.message : String(firstErr);
+      const repairPrompt = [
+        prompt,
+        '',
+        '--- REPAIR REQUIRED ---',
+        `Your previous response failed validation with error: ${errorDetail}`,
+        'Return ONLY a single valid raw JSON object matching the exact schema above (no markdown fences, no commentary, no fenced code blocks inside string values, non-empty required strings, valid enum values).',
+        `Previous invalid response (truncated): ${genResult.text.slice(0, 2000)}`
+      ].join('\n');
+      const repairResult = await this.generationGateway.generate({
+        prompt: repairPrompt
+      });
+      built = this.parseAndBuildDraftSpec({
+        rawText: repairResult.text,
+        specId,
+        revisionId,
+        revisionNumber,
+        existingLatest,
+        productId,
+        initiativeId,
+        candidateId,
+        planningMode,
+        targetContext,
+        uiApplicability,
+        baselineResolution,
+        pinnedInputs,
+        live,
+        designRefMap,
+        actorId: input.actor.id,
+        now
+      });
+    }
+
+    const { sections, uiContext, assumptions, draftSpec } = built;
 
     // Run deterministic gap detectors and persist new findings
     const detectedGaps = detectDeterministicBehavioralSpecGaps(draftSpec);
@@ -787,6 +679,355 @@ export class CompileEpicBehavioralSpecUseCase {
     };
   }
 
+  private parseAndBuildDraftSpec(input: {
+    readonly rawText: string;
+    readonly specId: ReturnType<typeof createEpicBehavioralSpecId>;
+    readonly revisionId: ReturnType<typeof createEpicBehavioralSpecRevisionId>;
+    readonly revisionNumber: number;
+    readonly existingLatest?: EpicBehavioralSpecRevision;
+    readonly productId: ReturnType<typeof createProductId>;
+    readonly initiativeId: ReturnType<typeof createInitiativeId>;
+    readonly candidateId: ReturnType<typeof createEpicCompilationCandidateId>;
+    readonly planningMode: 'greenfield-planning-only' | 'brownfield-delta';
+    readonly targetContext: BehavioralSpecTargetContext;
+    readonly uiApplicability: 'applicable' | 'not-applicable';
+    readonly baselineResolution: BehavioralSpecBaselineResolution;
+    readonly pinnedInputs: BehavioralSpecPinnedInputs;
+    readonly live: Awaited<ReturnType<typeof loadBehavioralSpecLiveInputs>>;
+    readonly designRefMap: ReadonlyMap<string, SpecDesignEvidenceRef>;
+    readonly actorId: AuthenticatedActor['id'];
+    readonly now: ReturnType<typeof nowInstant>;
+  }): {
+    readonly sections: BehavioralSpecSection[];
+    readonly uiContext: BehavioralSpecUiContext;
+    readonly assumptions: BehavioralSpecAssumption[];
+    readonly draftSpec: EpicBehavioralSpecRevision;
+  } {
+    const rawPayload = extractJsonObject(input.rawText);
+
+    const pinnedReqIds = new Set<string>(input.live.acceptedRequirements.map((r) => r.id));
+    const pinnedPolIds = new Set<string>(input.live.acceptedPolicies.map((p) => p.id));
+    const pinnedSourceRevIds = new Set<string>(
+      input.live.activeSourceRevisions.map((s) => s.revisionId)
+    );
+    const defaultScreenId = Array.from(input.designRefMap.values()).find(
+      (d) => d.screenId
+    )?.screenId;
+
+    const rawSectionsList = Array.isArray(rawPayload.sections) ? rawPayload.sections : [];
+
+    const sections: BehavioralSpecSection[] = BEHAVIORAL_SPEC_SECTION_KEYS.map((sectionKey) => {
+      const rawSec = rawSectionsList.find((s) => isRecord(s) && s.sectionKey === sectionKey);
+      if (rawSec?.applicability === 'not-applicable') {
+        return {
+          sectionKey,
+          title: BEHAVIORAL_SPEC_SECTION_TITLES[sectionKey],
+          applicability: 'not-applicable',
+          notApplicableRationale:
+            asTrimmedString(rawSec.notApplicableRationale) ||
+            `Section '${sectionKey}' is not applicable to this epic.`,
+          summary: asTrimmedString(rawSec.summary) || 'Not applicable.',
+          clauses: []
+        };
+      }
+
+      const rawClauses = Array.isArray(rawSec?.clauses) ? rawSec.clauses : [];
+      const clauses: NormativeSpecClause[] = [];
+      for (let idx = 0; idx < rawClauses.length; idx++) {
+        const c = rawClauses[idx];
+        if (!isRecord(c)) continue;
+        const statement =
+          asTrimmedString(c.statement) || asTrimmedString(c.description) || asTrimmedString(c.text);
+        if (!statement) continue;
+
+        const reqIds = asStringArray(c.requirementRevisionIds).filter(
+          (id): id is RequirementRevisionId => pinnedReqIds.has(id)
+        );
+        const polIds = asStringArray(c.policyConstraintRevisionIds).filter(
+          (id): id is PolicyConstraintRevisionId => pinnedPolIds.has(id)
+        );
+
+        const sourceRefs = (Array.isArray(c.sourceRefs) ? c.sourceRefs : [])
+          .filter(
+            (sr): sr is { readonly sourceRevisionId: string; readonly locator: string } =>
+              isRecord(sr) &&
+              typeof sr.sourceRevisionId === 'string' &&
+              pinnedSourceRevIds.has(sr.sourceRevisionId) &&
+              asTrimmedString(sr.locator).length > 0
+          )
+          .flatMap((sr) => {
+            try {
+              return [
+                createEvidenceReference(sr.sourceRevisionId as never, sr.locator.trim() as never)
+              ];
+            } catch {
+              return [];
+            }
+          });
+
+        const designRefs = (Array.isArray(c.designRefs) ? c.designRefs : [])
+          .map((dr) => {
+            if (!isRecord(dr) || typeof dr.designRevisionId !== 'string') return undefined;
+            const pinned = input.designRefMap.get(dr.designRevisionId);
+            if (!pinned) return undefined;
+            const screenId = asTrimmedString(dr.screenId);
+            const regionRef = asTrimmedString(dr.regionRef);
+            const assetPath = asTrimmedString(dr.assetPath);
+            return {
+              ...pinned,
+              ...(screenId ? { screenId } : {}),
+              ...(regionRef ? { regionRef } : {}),
+              ...(assetPath ? { assetPath } : {})
+            };
+          })
+          .filter((d): d is SpecDesignEvidenceRef => d !== undefined);
+
+        const hasCanonicalBacking = reqIds.length > 0 || polIds.length > 0;
+        const rawAuthority = asTrimmedString(c.authorityStatus);
+        const authorityStatus: NormativeSpecClause['authorityStatus'] =
+          rawAuthority === 'unaccepted-assumption'
+            ? 'unaccepted-assumption'
+            : hasCanonicalBacking && rawAuthority !== 'proposed-derived'
+              ? 'canonical-approved'
+              : 'proposed-derived';
+
+        const observedRepoRefs = (Array.isArray(c.observedRepoRefs) ? c.observedRepoRefs : [])
+          .filter(
+            (rr): rr is Record<string, unknown> =>
+              isRecord(rr) &&
+              input.targetContext.hasObservedImplementation &&
+              rr.snapshotId === input.targetContext.repositorySnapshotId &&
+              rr.commitSha === input.targetContext.commitSha &&
+              asTrimmedString(rr.filePath).length > 0
+          )
+          .map((rr) => ({
+            snapshotId: rr.snapshotId as never,
+            commitSha: rr.commitSha as string,
+            filePath: asTrimmedString(rr.filePath),
+            ...(asTrimmedString(rr.contentHash)
+              ? { contentHash: asTrimmedString(rr.contentHash) }
+              : {}),
+            ...(asTrimmedString(rr.locator) ? { locator: asTrimmedString(rr.locator) } : {})
+          }));
+
+        const observedBehaviorSummary = asTrimmedString(c.observedBehaviorSummary);
+        const rawBehaviorKind = asTrimmedString(c.behaviorChangeKind);
+        const behaviorChangeKind: BehaviorChangeKind = VALID_BEHAVIOR_CHANGE_KINDS.has(
+          rawBehaviorKind
+        )
+          ? (rawBehaviorKind as BehaviorChangeKind)
+          : input.planningMode === 'greenfield-planning-only'
+            ? 'new-planned'
+            : 'changed-delta';
+
+        const actors = asStringArray(c.actors);
+        const failureAndRecoveryPaths = asStringArray(c.failureAndRecoveryPaths);
+
+        clauses.push({
+          clauseId: asTrimmedString(c.clauseId) || `${sectionKey}-clause-${idx + 1}`,
+          sectionKey,
+          statement,
+          behaviorChangeKind,
+          authorityStatus,
+          ...(observedBehaviorSummary ? { observedBehaviorSummary } : {}),
+          requirementRevisionIds: reqIds,
+          policyConstraintRevisionIds: polIds,
+          sourceRefs,
+          observedRepoRefs,
+          designRefs,
+          ...(actors.length > 0 ? { actors } : {}),
+          ...(failureAndRecoveryPaths.length > 0 ? { failureAndRecoveryPaths } : {}),
+          ...(typeof c.isExplicitExclusion === 'boolean'
+            ? { isExplicitExclusion: c.isExplicitExclusion }
+            : {})
+        });
+      }
+
+      return {
+        sectionKey,
+        title: BEHAVIORAL_SPEC_SECTION_TITLES[sectionKey],
+        applicability: 'applicable',
+        summary:
+          asTrimmedString(rawSec?.summary) ||
+          `Grounded specification for ${BEHAVIORAL_SPEC_SECTION_TITLES[sectionKey]}.`,
+        clauses
+      };
+    });
+
+    const rawUiContext = isRecord(rawPayload.uiContext) ? rawPayload.uiContext : undefined;
+    const effectiveUiApplicability =
+      rawUiContext?.uiApplicability === 'not-applicable' ||
+      rawUiContext?.uiApplicability === 'applicable'
+        ? rawUiContext.uiApplicability
+        : input.uiApplicability;
+
+    const rawKnownInteractions = Array.isArray(rawUiContext?.knownInteractions)
+      ? rawUiContext.knownInteractions
+      : [];
+    const knownInteractions: BehavioralSpecUiContext['knownInteractions'][number][] = [];
+    for (let idx = 0; idx < rawKnownInteractions.length; idx++) {
+      const ki = rawKnownInteractions[idx];
+      if (!isRecord(ki)) continue;
+      const screenId = asTrimmedString(ki.screenId) || defaultScreenId || '';
+      const trigger = asTrimmedString(ki.trigger) || asTrimmedString(ki.action);
+      const expectedBehavior =
+        asTrimmedString(ki.expectedBehavior) ||
+        asTrimmedString(ki.behavior) ||
+        asTrimmedString(ki.description);
+      if (!screenId || !trigger || !expectedBehavior) continue;
+
+      const reqIds = asStringArray(ki.requirementRevisionIds).filter(
+        (id): id is RequirementRevisionId => pinnedReqIds.has(id)
+      );
+      const regionRef = asTrimmedString(ki.regionRef);
+      const confirmedObservationId = asTrimmedString(ki.confirmedObservationId);
+      knownInteractions.push({
+        interactionId: asTrimmedString(ki.interactionId) || `ui-int-${idx + 1}`,
+        screenId,
+        ...(regionRef ? { regionRef } : {}),
+        trigger,
+        expectedBehavior,
+        stateRequirements: asStringArray(ki.stateRequirements),
+        authorityStatus:
+          reqIds.length > 0 && ki.authorityStatus === 'canonical-approved'
+            ? 'canonical-approved'
+            : 'proposed-design-observation',
+        ...(confirmedObservationId ? { confirmedObservationId } : {}),
+        requirementRevisionIds: reqIds
+      });
+    }
+
+    const rawGaps = Array.isArray(rawUiContext?.unresolvedBehavioralGaps)
+      ? rawUiContext.unresolvedBehavioralGaps
+      : [];
+    const unresolvedBehavioralGaps: BehavioralSpecUiContext['unresolvedBehavioralGaps'][number][] =
+      [];
+    for (let idx = 0; idx < rawGaps.length; idx++) {
+      const g = rawGaps[idx];
+      if (!isRecord(g)) continue;
+      const description =
+        asTrimmedString(g.description) ||
+        asTrimmedString(g.statement) ||
+        asTrimmedString(g.message);
+      if (!description) continue;
+      const rawKind = asTrimmedString(g.kind);
+      const kind: UiBehavioralGapKind = VALID_UI_GAP_KINDS.has(rawKind)
+        ? (rawKind as UiBehavioralGapKind)
+        : 'ungrounded-design-behavior';
+      const screenId = asTrimmedString(g.screenId);
+      unresolvedBehavioralGaps.push({
+        gapId: asTrimmedString(g.gapId) || `ui-gap-${idx + 1}`,
+        kind,
+        ...(screenId ? { screenId } : {}),
+        description
+      });
+    }
+
+    const uiContext: BehavioralSpecUiContext =
+      effectiveUiApplicability === 'not-applicable' && input.uiApplicability === 'not-applicable'
+        ? {
+            uiApplicability: 'not-applicable',
+            notApplicableRationale:
+              asTrimmedString(rawUiContext?.notApplicableRationale) ||
+              'No UI surfaces or design artifacts are required for this epic.',
+            designReferences: Array.from(input.designRefMap.values()),
+            knownInteractions: [],
+            unresolvedBehavioralGaps: []
+          }
+        : {
+            uiApplicability: 'applicable',
+            designReferences: Array.from(input.designRefMap.values()),
+            knownInteractions,
+            unresolvedBehavioralGaps,
+            visualInspectionDisclosure: DEFAULT_VISUAL_INSPECTION_DISCLOSURE
+          };
+
+    const rawAssumptions = Array.isArray(rawPayload.assumptions) ? rawPayload.assumptions : [];
+    const assumptions: BehavioralSpecAssumption[] = [];
+    for (let idx = 0; idx < rawAssumptions.length; idx++) {
+      const a = rawAssumptions[idx];
+      let assumptionId = `asm-${idx + 1}`;
+      let statement = '';
+      if (typeof a === 'string') {
+        statement = a.trim();
+      } else if (isRecord(a)) {
+        assumptionId = asTrimmedString(a.assumptionId) || `asm-${idx + 1}`;
+        statement =
+          asTrimmedString(a.statement) ||
+          asTrimmedString(a.description) ||
+          asTrimmedString(a.assumption) ||
+          asTrimmedString(a.text);
+      }
+      if (!statement) continue;
+
+      const escapedId = assumptionId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const idBoundaryRegex = new RegExp(`(?<![A-Za-z0-9_-])${escapedId}(?![A-Za-z0-9_-])`);
+      const matchingDecision = input.live.founderDecisions.find(
+        (d) =>
+          d.recordedAssumptions.some((ra) => ra.trim().toLowerCase() === statement.toLowerCase()) ||
+          idBoundaryRegex.test(d.decisionContent)
+      );
+
+      if (matchingDecision) {
+        if (matchingDecision.action === 'reject') {
+          assumptions.push({
+            assumptionId,
+            statement,
+            status: 'rejected',
+            founderDecisionId: matchingDecision.id,
+            acceptedBy: matchingDecision.actorId,
+            acceptedAt: matchingDecision.decidedAt,
+            rationale: matchingDecision.rationale
+          });
+          continue;
+        }
+        if (matchingDecision.isAcceptedAssumption) {
+          assumptions.push({
+            assumptionId,
+            statement,
+            status: 'accepted-by-founder',
+            founderDecisionId: matchingDecision.id,
+            acceptedBy: matchingDecision.actorId,
+            acceptedAt: matchingDecision.decidedAt,
+            rationale: matchingDecision.rationale
+          });
+          continue;
+        }
+      }
+
+      assumptions.push({
+        assumptionId,
+        statement,
+        status: 'unaccepted'
+      });
+    }
+
+    const draftSpec = createEpicBehavioralSpecRevision({
+      id: input.revisionId,
+      specId: input.specId,
+      productId: input.productId,
+      initiativeId: input.initiativeId,
+      candidateId: input.candidateId,
+      revisionNumber: input.revisionNumber,
+      ...(input.existingLatest ? { supersedesRevisionId: input.existingLatest.id } : {}),
+      status: 'DRAFT',
+      authorityClassification: 'proposed-specification',
+      planningMode: input.planningMode,
+      targetContext: input.targetContext,
+      sections,
+      uiContext,
+      assumptions,
+      linkedFindingIds: [],
+      linkedProposalIds: [],
+      baselineResolution: input.baselineResolution,
+      pinnedInputs: input.pinnedInputs,
+      createdBy: input.actorId,
+      createdAt: input.now
+    });
+
+    return { sections, uiContext, assumptions, draftSpec };
+  }
+
   private buildPrompt(input: {
     readonly candidateId: string;
     readonly planningMode: 'greenfield-planning-only' | 'brownfield-delta';
@@ -796,6 +1037,11 @@ export class CompileEpicBehavioralSpecUseCase {
     readonly designRefs: readonly SpecDesignEvidenceRef[];
     readonly confirmedObservations: readonly ConfirmedDesignObservation[];
   }): string {
+    const allowedBehaviorKinds =
+      input.planningMode === 'greenfield-planning-only'
+        ? '"new-planned" | "constraint"'
+        : '"existing-observed" | "new-planned" | "changed-delta" | "removed-delta" | "constraint"';
+
     return [
       'EPIC_BEHAVIORAL_SPEC_COMPILATION_V1',
       `Candidate: ${input.candidateId}`,
@@ -819,7 +1065,62 @@ export class CompileEpicBehavioralSpecUseCase {
       `PinnedSources: ${JSON.stringify(input.live.activeSourceRevisions)}`,
       `DesignReferences: ${JSON.stringify(input.designRefs)}`,
       `ConfirmedDesignObservations: ${JSON.stringify(input.confirmedObservations)}`,
-      'Return strict JSON with keys: sections, uiContext, assumptions. Do not include fenced code blocks or unpinned IDs.'
+      '',
+      'Return ONLY a single raw JSON object (no markdown fences, no commentary, no fenced code blocks inside any string) matching this exact schema:',
+      '{',
+      '  "sections": [',
+      '    {',
+      `      "sectionKey": ${BEHAVIORAL_SPEC_SECTION_KEYS.map((k) => `"${k}"`).join(' | ')},`,
+      '      "applicability": "applicable" | "not-applicable",',
+      '      "notApplicableRationale": "required non-empty string if applicability is not-applicable",',
+      '      "summary": "concise section summary string",',
+      '      "clauses": [',
+      '        {',
+      '          "clauseId": "short unique id e.g. obj-1",',
+      '          "statement": "required non-empty normative statement string",',
+      `          "behaviorChangeKind": ${allowedBehaviorKinds},`,
+      '          "authorityStatus": "canonical-approved" | "proposed-derived" | "unaccepted-assumption",',
+      '          "requirementRevisionIds": ["exact revisionId from AcceptedRequirements"],',
+      '          "policyConstraintRevisionIds": ["exact revisionId from AcceptedPolicies"],',
+      '          "sourceRefs": [{"sourceRevisionId": "exact revisionId from PinnedSources", "locator": "line:1"}],',
+      '          "observedRepoRefs": [],',
+      '          "designRefs": [{"designArtifactId": "...", "designRevisionId": "...", "screenId": "..."}],',
+      '          "actors": ["actor name"],',
+      '          "failureAndRecoveryPaths": ["failure/recovery rule"],',
+      '          "isExplicitExclusion": false',
+      '        }',
+      '      ]',
+      '    }',
+      '  ],',
+      '  "uiContext": {',
+      `    "uiApplicability": "${input.uiApplicability}",`,
+      '    "notApplicableRationale": "required non-empty string if uiApplicability is not-applicable",',
+      '    "knownInteractions": [',
+      '      {',
+      '        "interactionId": "ui-int-1",',
+      '        "screenId": "required non-empty screen id",',
+      '        "regionRef": "optional region ref",',
+      '        "trigger": "required non-empty trigger string",',
+      '        "expectedBehavior": "required non-empty expected behavior string",',
+      '        "stateRequirements": ["loading", "empty", "error"],',
+      '        "authorityStatus": "canonical-approved" | "proposed-design-observation",',
+      '        "requirementRevisionIds": ["exact revisionId from AcceptedRequirements"]',
+      '      }',
+      '    ],',
+      '    "unresolvedBehavioralGaps": [',
+      '      {',
+      '        "gapId": "ui-gap-1",',
+      `        "kind": ${UI_BEHAVIORAL_GAP_KINDS.map((k) => `"${k}"`).join(' | ')},`,
+      '        "screenId": "optional screen id",',
+      '        "description": "required non-empty gap description"',
+      '      }',
+      '    ]',
+      '  },',
+      '  "assumptions": [',
+      '    { "assumptionId": "asm-1", "statement": "required non-empty assumption statement" }',
+      '  ]',
+      '}',
+      'Rules: include all 10 sectionKeys; cite only pinned revision IDs from the inputs above; never include fenced code blocks inside string values.'
     ].join('\n');
   }
 }
