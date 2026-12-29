@@ -8,6 +8,12 @@ import {
   createBackgroundJob,
   createBackgroundJobId,
   createCandidateFinding,
+  createContextManifest,
+  createContextManifestId,
+  createDesignArtifact,
+  createDesignArtifactId,
+  createDesignArtifactRevision,
+  createDesignArtifactRevisionId,
   createDiscoverySession,
   createDiscoverySessionId,
   createEvidenceLocator,
@@ -25,6 +31,7 @@ import {
   createRequirementRevisionId,
   createSourceId,
   createSourceRevisionId,
+  DEFAULT_CONTEXT_ASSEMBLY_BOUNDS,
   HumanActorRequiredForApprovalError
 } from '@solutions-studio/domain';
 import { FilesystemRequirementsRepository } from '../../../src/infrastructure/persistence/filesystem/FilesystemRequirementsRepository.js';
@@ -352,5 +359,140 @@ describe('DiscoveryReadinessUseCases', () => {
         contextManifestId: 'cm-does-not-exist'
       })
     ).rejects.toThrow('cm-does-not-exist');
+  });
+
+  it('loads initiative-scoped design artifact revisions using da.scope so readiness does not falsely block', async () => {
+    const designArtifactId = createDesignArtifactId('des-init-1');
+    const designRevisionId = createDesignArtifactRevisionId('desrev-init-1');
+    const companionSourceId = createSourceId('src-des-1');
+    const companionSourceRevisionId = createSourceRevisionId('src-des-1-R1');
+
+    const artifact = createDesignArtifact({
+      id: designArtifactId,
+      scope: SCOPE,
+      artifactKind: 'initiative-design-package',
+      title: 'Initiative Design Package',
+      companionSourceId,
+      lifecycleState: 'ACTIVE',
+      activeRevisionId: designRevisionId,
+      latestRevisionNumber: 1,
+      createdAt: NOW,
+      createdBy: HUMAN_ACTOR.id,
+      updatedAt: NOW,
+      updatedBy: HUMAN_ACTOR.id
+    });
+    const designRev = createDesignArtifactRevision({
+      id: designRevisionId,
+      designArtifactId,
+      scope: SCOPE,
+      artifactKind: 'initiative-design-package',
+      revision: 1,
+      companionSourceRevisionId,
+      manifestDigest: DIGEST_A,
+      sourceAttribution: {
+        sourceTool: 'manual'
+      },
+      screens: [],
+      assets: [
+        {
+          assetId: 'asset-rules-1',
+          relativePath: 'rules.md',
+          mimeType: 'text/markdown',
+          assetRole: 'design-rules',
+          byteCount: 42,
+          contentHash: DIGEST_A,
+          objectKey: `design/${DIGEST_A}`
+        }
+      ],
+      evidenceLocators: [],
+      visualIntentStatus: 'PROPOSED_REFERENCE',
+      createdAt: NOW,
+      createdBy: HUMAN_ACTOR.id
+    });
+    await requirementsRepository.saveDesignArtifact(artifact);
+    await requirementsRepository.saveDesignArtifactRevision(designRev);
+
+    const manifest = createContextManifest({
+      id: createContextManifestId('cm-design-1'),
+      productId: PRODUCT_ID,
+      scope: SCOPE,
+      operationType: 'discovery',
+      contextHash: DIGEST_A,
+      bounds: DEFAULT_CONTEXT_ASSEMBLY_BOUNDS,
+      modelRuntime: {
+        requestedMode: 'deterministic',
+        effectiveMode: 'deterministic',
+        advisoryApplied: false,
+        recordedAt: NOW
+      },
+      sources: [],
+      designContext: {
+        hasDesignArtifacts: true,
+        requireDesignArtifacts: false,
+        pinnedArtifacts: [
+          {
+            designArtifactId,
+            revisionId: designRevisionId,
+            revisionNumber: 1,
+            artifactKind: 'initiative-design-package',
+            applicability: 'initiative-override',
+            title: 'Initiative Design Package',
+            manifestDigest: DIGEST_A,
+            companionSourceRevisionId,
+            required: false,
+            selectionRationale: 'Pinned initiative design package',
+            visualIntentStatus: 'PROPOSED_REFERENCE',
+            authorityClassification: 'proposed-visual-reference',
+            sourceAttribution: {
+              sourceTool: 'manual'
+            },
+            screens: [],
+            evidenceLocators: [],
+            includedTextAssets: [],
+            referencedBinaryAssets: []
+          }
+        ],
+        visualInspectionDisclosure: {
+          imageAnalysisSupported: false,
+          visualInspectionStatus: 'metadata-only-not-inspected',
+          requiresFounderStructuredObservationForVisualClaims: true,
+          notice: 'No visual inspection performed'
+        },
+        conflicts: []
+      },
+      exclusions: [],
+      truncations: [],
+      createdAt: NOW,
+      createdBy: HUMAN_ACTOR.id
+    });
+    await requirementsRepository.saveContextManifest(manifest);
+
+    // Simulate PostgresRequirementsRepository strict scope_kind filtering
+    const originalList =
+      requirementsRepository.listDesignArtifactRevisions.bind(requirementsRepository);
+    const observedScopes: string[] = [];
+    requirementsRepository.listDesignArtifactRevisions = async (id, queryScope) => {
+      observedScopes.push(queryScope?.kind ?? 'none');
+      const all = await originalList(id, queryScope);
+      return all.filter(
+        (r) =>
+          !queryScope ||
+          (r.scope.kind === queryScope.kind &&
+            r.scope.productId === queryScope.productId &&
+            (queryScope.kind !== 'initiative' ||
+              (r.scope.kind === 'initiative' && r.scope.initiativeId === queryScope.initiativeId)))
+      );
+    };
+
+    const report = await evaluateUseCase.execute({
+      productId: PRODUCT_ID,
+      sessionId: SESSION_ID,
+      actor: HUMAN_ACTOR,
+      contextManifestId: manifest.id
+    });
+
+    expect(observedScopes).toContain('initiative');
+    expect(report.blockers.filter((b) => b.code === 'DESIGN_EVIDENCE_BLOCKED')).toHaveLength(0);
+    expect(report.isReady).toBe(true);
   });
 });

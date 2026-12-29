@@ -191,7 +191,7 @@ export class EvaluateDiscoveryStalenessUseCase {
 
     const sourceRevisions: SourceRevision[] = [];
     for (const src of sources) {
-      const revs = await this.deps.requirementsRepository.listSourceRevisions(src.id, scope);
+      const revs = await this.deps.requirementsRepository.listSourceRevisions(src.id, src.scope);
       for (const r of revs) {
         sourceRevisions.push(r);
       }
@@ -201,7 +201,7 @@ export class EvaluateDiscoveryStalenessUseCase {
     for (const artifact of designArtifacts) {
       const revs = await this.deps.requirementsRepository.listDesignArtifactRevisions(
         artifact.id,
-        scope
+        artifact.scope
       );
       for (const r of revs) {
         designRevisions.push(r);
