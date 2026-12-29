@@ -30,7 +30,6 @@ import {
   getDiscoveryReadiness,
   getDiscoverySession,
   listDiscoverySessions,
-  reconcileDiscoverySession,
   resumeBackgroundJob,
   startDiscoverySession
 } from '../api/discoveryApi';
@@ -197,19 +196,23 @@ export function DiscoveryWorkspace({
     }
   }, [loadSessionDetail, productId, selectedSessionId]);
 
-  // Auto-poll while job is queued or running
+  // Auto-poll while job or reconciliation run is queued/running
+  const hasRunningReconciliation = reconciliationRuns[0]?.status === 'running';
+  const isJobActive = latestJob?.status === 'queued' || latestJob?.status === 'running';
+
   useEffect(() => {
     if (!productId || !selectedSessionId) return;
-    if (latestJob?.status !== 'queued' && latestJob?.status !== 'running') {
+    if (!isJobActive && !hasRunningReconciliation) {
       return;
     }
     const timer = setInterval(() => {
       void loadSessionDetail(selectedSessionId);
       void loadSessionsAndManifests();
-    }, 500);
+    }, 1000);
     return () => clearInterval(timer);
   }, [
-    latestJob?.status,
+    hasRunningReconciliation,
+    isJobActive,
     loadSessionDetail,
     loadSessionsAndManifests,
     productId,
@@ -305,11 +308,23 @@ export function DiscoveryWorkspace({
     if (!selectedSession) return;
     setReconciling(true);
     setError(undefined);
+    setBanner(undefined);
     try {
-      await reconcileDiscoverySession(productId, selectedSession.id, {}, initiativeId);
+      const res = await compileDiscoverySession(
+        productId,
+        selectedSession.id,
+        { reconciliationMode: 'iterative-reconciliation' },
+        initiativeId
+      );
+      setSelectedSession(res.session);
+      setLatestJob(res.job);
+      setBanner(
+        `Queued iterative reconciliation job ${res.job.id}. Progress updates live in the Job Progress panel above.`
+      );
       await loadSessionDetail(selectedSession.id);
+      await loadSessionsAndManifests();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reconcile founder decisions');
+      setError(err instanceof Error ? err.message : 'Failed to queue decision reconciliation');
     } finally {
       setReconciling(false);
     }
@@ -888,11 +903,13 @@ export function DiscoveryWorkspace({
                         <button
                           type="button"
                           data-testid="reconcile-decisions-btn"
-                          disabled={reconciling}
+                          disabled={reconciling || isJobActive || hasRunningReconciliation}
                           onClick={handleReconcileDecisions}
                           className="px-3 py-1.5 text-xs font-medium rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
                         >
-                          {reconciling ? 'Reconciling...' : 'Reconcile Decisions'}
+                          {reconciling || hasRunningReconciliation || isJobActive
+                            ? 'Reconciliation in progress...'
+                            : 'Reconcile Decisions'}
                         </button>
                       </div>
 

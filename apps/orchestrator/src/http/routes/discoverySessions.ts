@@ -225,6 +225,10 @@ export async function discoverySessionsRoutes(
         ...(body.pauseForDecisions !== undefined
           ? { pauseForDecisions: body.pauseForDecisions }
           : {}),
+        ...(body.reconciliationMode !== undefined
+          ? { reconciliationMode: body.reconciliationMode }
+          : {}),
+        ...(body.decisionIds !== undefined ? { decisionIds: body.decisionIds } : {}),
         ...(body.idempotencyKey !== undefined ? { idempotencyKey: body.idempotencyKey } : {}),
         actor: request.actor!
       });
