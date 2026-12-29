@@ -3,7 +3,6 @@ import {
   createContextManifestId,
   createDiscoverySessionId,
   createProductId,
-  createProductScope,
   createRequirementRevisionId,
   createPolicyConstraintRevisionId,
   createRequirementsBaselineId,
@@ -202,16 +201,15 @@ export class EvaluateDiscoveryReadinessUseCase {
 
     const sourceRevisions = [];
     for (const s of sources) {
-      const revs = await this.deps.requirementsRepository.listSourceRevisions(s.id, scope);
+      const revs = await this.deps.requirementsRepository.listSourceRevisions(s.id, s.scope);
       sourceRevisions.push(...revs);
     }
 
-    const productScope = createProductScope(scope.productId);
     const designRevisions: DesignArtifactRevision[] = [];
     for (const da of designArtifacts) {
       const revs = await this.deps.requirementsRepository.listDesignArtifactRevisions(
         da.id,
-        productScope
+        da.scope
       );
       designRevisions.push(...revs);
     }
