@@ -637,14 +637,14 @@ export class RecordFounderDecisionUseCase {
       findingTransitions
     });
 
-    const allProposals = await this.deps.requirementsRepository.listClarificationProposals(scope, {
-      sessionId: session.id,
-      includeHistory: true
-    });
-    const remediationPaths =
-      await this.deps.requirementsRepository.listClarificationRemediationPaths(scope, {
-        sessionId: session.id
-      });
+    const allProposals = (
+      await this.deps.requirementsRepository.listClarificationProposals(scope, {
+        includeHistory: true
+      })
+    ).filter((p) => p.sessionId === undefined || p.sessionId === session.id);
+    const remediationPaths = (
+      await this.deps.requirementsRepository.listClarificationRemediationPaths(scope)
+    ).filter((r) => r.sessionId === undefined || r.sessionId === session.id);
     const readiness = evaluateDecisionQueueReadiness(allProposals, remediationPaths);
 
     OperationalLogger.log('command.executed', {
@@ -695,10 +695,11 @@ export class PreviewBulkFounderDecisionsUseCase {
       );
     }
 
-    const allProposals = await this.deps.requirementsRepository.listClarificationProposals(scope, {
-      sessionId: session.id,
-      includeHistory: true
-    });
+    const allProposals = (
+      await this.deps.requirementsRepository.listClarificationProposals(scope, {
+        includeHistory: true
+      })
+    ).filter((p) => p.sessionId === undefined || p.sessionId === session.id);
     const proposalById = new Map(allProposals.map((p) => [p.id as string, p]));
 
     const previewItems = [];
@@ -782,10 +783,9 @@ export class PreviewBulkFounderDecisionsUseCase {
       });
     }
 
-    const remediationPaths =
-      await this.deps.requirementsRepository.listClarificationRemediationPaths(scope, {
-        sessionId: session.id
-      });
+    const remediationPaths = (
+      await this.deps.requirementsRepository.listClarificationRemediationPaths(scope)
+    ).filter((r) => r.sessionId === undefined || r.sessionId === session.id);
     const currentReadiness = evaluateDecisionQueueReadiness(allProposals, remediationPaths);
     const remainingBlocking = currentReadiness.blockingProposalIds.filter(
       (id) => !simulatedApprovedIds.has(id)
@@ -1027,14 +1027,14 @@ export class BulkApproveFounderDecisionsUseCase {
       deduplicatedFindingTransitions
     });
 
-    const allProposals = await this.deps.requirementsRepository.listClarificationProposals(scope, {
-      sessionId: session.id,
-      includeHistory: true
-    });
-    const remediationPaths =
-      await this.deps.requirementsRepository.listClarificationRemediationPaths(scope, {
-        sessionId: session.id
-      });
+    const allProposals = (
+      await this.deps.requirementsRepository.listClarificationProposals(scope, {
+        includeHistory: true
+      })
+    ).filter((p) => p.sessionId === undefined || p.sessionId === session.id);
+    const remediationPaths = (
+      await this.deps.requirementsRepository.listClarificationRemediationPaths(scope)
+    ).filter((r) => r.sessionId === undefined || r.sessionId === session.id);
     const readiness = evaluateDecisionQueueReadiness(allProposals, remediationPaths);
 
     OperationalLogger.log('command.executed', {
@@ -1313,14 +1313,14 @@ export class ReverseFounderDecisionUseCase {
       findingTransitions
     });
 
-    const allProposals = await this.deps.requirementsRepository.listClarificationProposals(scope, {
-      sessionId: session.id,
-      includeHistory: true
-    });
-    const remediationPaths =
-      await this.deps.requirementsRepository.listClarificationRemediationPaths(scope, {
-        sessionId: session.id
-      });
+    const allProposals = (
+      await this.deps.requirementsRepository.listClarificationProposals(scope, {
+        includeHistory: true
+      })
+    ).filter((p) => p.sessionId === undefined || p.sessionId === session.id);
+    const remediationPaths = (
+      await this.deps.requirementsRepository.listClarificationRemediationPaths(scope)
+    ).filter((r) => r.sessionId === undefined || r.sessionId === session.id);
     const readiness = evaluateDecisionQueueReadiness(allProposals, remediationPaths);
 
     OperationalLogger.log('command.executed', {

@@ -49,6 +49,10 @@ import {
   RecordFounderDecisionUseCase
 } from '../../../src/application/use-cases/discovery/FounderDecisionUseCases.js';
 import {
+  GetDiscoverySessionUseCase,
+  ListDiscoveryProposalsUseCase
+} from '../../../src/application/use-cases/discovery/DiscoverySessionUseCases.js';
+import {
   BlockedByUnresolvedDecisionsError,
   StaleClarificationProposalError
 } from '../../../src/application/use-cases/ClarificationProposalErrors.js';
@@ -688,5 +692,61 @@ describe('FounderDecisionUseCases', () => {
         actor: FOUNDER
       })
     ).rejects.toThrow(ArchivedScopeMutationError);
+  });
+
+  it('surfaces and decides initiative-scoped proposals without a sessionId (e.g. from epic behavioral spec) in the session decision queue', async () => {
+    const { proposal } = await seedFindingAndProposal('prop-epic-1', 'find-epic-1', {
+      sessionId: undefined
+    });
+
+    const detailUseCase = new GetDiscoverySessionUseCase({
+      requirementsRepository: reqRepo,
+      jobRepository: jobRepo
+    });
+    const listProposalsUseCase = new ListDiscoveryProposalsUseCase({
+      requirementsRepository: reqRepo,
+      jobRepository: jobRepo
+    });
+
+    const detail = await detailUseCase.execute({
+      productId: PRODUCT_ID,
+      sessionId: SESSION_ID
+    });
+    expect(detail.clarificationProposals?.map((p) => p.id)).toContain(proposal.id);
+    expect(detail.decisionReadiness?.isDecisionQueueClear).toBe(false);
+
+    const listed = await listProposalsUseCase.execute({
+      productId: PRODUCT_ID,
+      sessionId: SESSION_ID
+    });
+    expect(listed.proposals.map((p) => p.id)).toContain(proposal.id);
+
+    const preview = await previewBulkUseCase.execute({
+      productId: PRODUCT_ID,
+      sessionId: SESSION_ID,
+      items: [
+        {
+          proposalId: proposal.id,
+          expectedVersion: 1,
+          expectedInputDigest: proposal.inputDigest,
+          expectedRecommendedAlternativeId: proposal.recommendedAlternativeId
+        }
+      ],
+      actor: FOUNDER
+    });
+    expect(preview.eligible).toBe(true);
+
+    const decided = await recordUseCase.execute({
+      productId: PRODUCT_ID,
+      sessionId: SESSION_ID,
+      proposalId: proposal.id,
+      action: 'approve-recommended',
+      expectedVersion: 1,
+      expectedInputDigest: proposal.inputDigest,
+      rationale: 'Confirmed epic behavioral spec decision',
+      actor: FOUNDER
+    });
+    expect(decided.proposal.status).toBe('ANSWERED');
+    expect(decided.readiness.isDecisionQueueClear).toBe(true);
   });
 });
