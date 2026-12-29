@@ -488,37 +488,234 @@ export class GenerateClarificationProposalsUseCase {
         confirmedObservations
       });
 
-      const parseAndValidateResponse = (
-        rawText: string
-      ):
-        | {
-            readonly ok: true;
-            readonly data: ReturnType<
-              typeof ClarificationProposalGenerationResponseDtoSchema.parse
-            >;
-          }
-        | { readonly ok: false; readonly errorMessage: string } => {
+      const parseAndBuildProposals = (
+        rawText: string,
+        providerName: string | undefined,
+        modelName: string | undefined
+      ): ClarificationProposal[] => {
         let parsedJson: unknown;
         try {
           parsedJson = JSON.parse(stripJsonCodeFence(rawText));
         } catch (err) {
-          return {
-            ok: false,
-            errorMessage: `Clarification proposal generation returned invalid JSON: ${
+          throw new MalformedClarificationProposalError(
+            `Clarification proposal generation returned invalid JSON: ${
               err instanceof Error ? err.message : String(err)
             }`
-          };
+          );
         }
 
         const parsedDto = ClarificationProposalGenerationResponseDtoSchema.safeParse(parsedJson);
         if (!parsedDto.success) {
-          return {
-            ok: false,
-            errorMessage: `Clarification proposal generation failed schema validation: ${parsedDto.error.message}`
-          };
+          throw new MalformedClarificationProposalError(
+            `Clarification proposal generation failed schema validation: ${parsedDto.error.message}`
+          );
         }
 
-        return { ok: true, data: parsedDto.data };
+        const groupByKey = new Map(
+          proposalReconcile.groupsToGenerate.map((entry) => [entry.group.groupKey, entry])
+        );
+        const seenGeneratedGroupKeys = new Set<string>();
+        const built: ClarificationProposal[] = [];
+
+        for (const item of parsedDto.data.proposals) {
+          if (seenGeneratedGroupKeys.has(item.groupKey)) {
+            throw new DuplicateClarificationProposalError(
+              `Duplicate generated proposal for groupKey '${item.groupKey}'`
+            );
+          }
+          seenGeneratedGroupKeys.add(item.groupKey);
+
+          const targetEntry = groupByKey.get(item.groupKey);
+          if (!targetEntry) {
+            throw new InvalidProposalReferenceError(
+              `Generated proposal references unknown groupKey '${item.groupKey}'`
+            );
+          }
+
+          if (item.status !== undefined && item.status !== 'OPEN') {
+            throw new UnsupportedProposalChoiceError(
+              `Agent-generated proposal cannot have non-OPEN status '${item.status}'`
+            );
+          }
+
+          const groupFindingIdSet = new Set<string>(targetEntry.group.findings.map((f) => f.id));
+          const validatedFindingIds: FindingId[] = [];
+          for (const fid of item.findingIds) {
+            if (!groupFindingIdSet.has(fid)) {
+              throw new InvalidProposalReferenceError(
+                `Proposal for group '${item.groupKey}' references findingId '${fid}' outside its group`
+              );
+            }
+            validatedFindingIds.push(createFindingId(fid));
+          }
+
+          const validatedReqRevIds: RequirementRevisionId[] = [];
+          for (const revId of item.affectedRequirementRevisionIds) {
+            const typedRevId = createRequirementRevisionId(revId);
+            if (!reqByRevId.has(typedRevId)) {
+              throw new InvalidProposalReferenceError(
+                `Proposal references unknown requirementRevisionId '${revId}'`
+              );
+            }
+            validatedReqRevIds.push(typedRevId);
+          }
+
+          const validateEvidenceList = (
+            refs: readonly { sourceRevisionId: string; locator: string }[]
+          ): EvidenceReference[] => {
+            return refs.map((ref) => {
+              if (!allowedSourceRevisionIds.has(ref.sourceRevisionId)) {
+                throw new InvalidProposalReferenceError(
+                  `Proposal cites unknown sourceRevisionId '${ref.sourceRevisionId}'`
+                );
+              }
+              if (!imageAnalysisSupported) {
+                if (BINARY_ASSET_LOCATOR_REGEX.test(ref.locator)) {
+                  throw new FabricatedVisualObservationError(ref.sourceRevisionId, ref.locator);
+                }
+                if (ref.locator.includes('#observation:')) {
+                  const confirmed = confirmedObsLocatorsByRev.get(ref.sourceRevisionId);
+                  if (!confirmed || !confirmed.has(ref.locator)) {
+                    throw new FabricatedVisualObservationError(ref.sourceRevisionId, ref.locator);
+                  }
+                }
+              }
+              return createEvidenceReference(
+                createSourceRevisionId(ref.sourceRevisionId),
+                createEvidenceLocator(ref.locator)
+              );
+            });
+          };
+
+          const evidence = validateEvidenceList(item.evidence);
+          const establishedFacts = item.establishedFacts.map((fact) => ({
+            statement: fact.statement,
+            evidence: validateEvidenceList(fact.evidence)
+          }));
+          const alternatives: ProposalAlternative[] = item.alternatives.map((alt) => ({
+            id: alt.id,
+            label: alt.label,
+            description: alt.description,
+            tradeoffs: alt.tradeoffs,
+            ...(alt.isEngineeringDefault !== undefined
+              ? { isEngineeringDefault: alt.isEngineeringDefault }
+              : {}),
+            ...(alt.designAction !== undefined ? { designAction: alt.designAction } : {}),
+            ...(alt.supportingEvidence !== undefined
+              ? { supportingEvidence: validateEvidenceList(alt.supportingEvidence) }
+              : {})
+          }));
+
+          if (!alternatives.some((a) => a.id === item.recommendedAlternativeId)) {
+            throw new UnsupportedProposalChoiceError(
+              `recommendedAlternativeId '${item.recommendedAlternativeId}' does not match any alternative`
+            );
+          }
+
+          const validatedDesignReferences: DesignProposalReference[] = item.designReferences.map(
+            (dRef) => {
+              const pinned = designRevisionsById.get(dRef.designRevisionId);
+              if (!pinned || pinned.designArtifactId !== dRef.designArtifactId) {
+                throw new InvalidProposalReferenceError(
+                  `Proposal references unpinned or unknown design revision '${dRef.designArtifactId}@${dRef.designRevisionId}'`
+                );
+              }
+              if (pinned.revision !== dRef.revisionNumber) {
+                throw new InvalidProposalReferenceError(
+                  `Proposal references mismatched revisionNumber '${dRef.revisionNumber}' for pinned design revision '${dRef.designArtifactId}@${dRef.designRevisionId}' (expected ${pinned.revision})`
+                );
+              }
+              if (
+                dRef.screenId !== undefined &&
+                pinned.screens.length > 0 &&
+                !pinned.screens.some((s) => s.screenId === dRef.screenId)
+              ) {
+                throw new InvalidProposalReferenceError(
+                  `Proposal references unknown screenId '${dRef.screenId}' for pinned design revision '${dRef.designArtifactId}@${dRef.designRevisionId}'`
+                );
+              }
+              return {
+                designArtifactId: createDesignArtifactId(dRef.designArtifactId),
+                designRevisionId: createDesignArtifactRevisionId(dRef.designRevisionId),
+                revisionNumber: dRef.revisionNumber,
+                ...(dRef.screenId !== undefined ? { screenId: dRef.screenId } : {}),
+                ...(dRef.regionRef !== undefined ? { regionRef: dRef.regionRef } : {})
+              };
+            }
+          );
+
+          const hasMaterialBlocker = targetEntry.group.findings.some((f) =>
+            MATERIAL_PRODUCT_FINDING_TYPES.has(f.type)
+          );
+          const hasDesignBlocker = targetEntry.group.findings.some((f) =>
+            DESIGN_FINDING_TYPES.has(f.type)
+          );
+
+          const authorityClass: ProposalAuthorityClass = hasMaterialBlocker
+            ? 'material-product-decision'
+            : item.authorityClass;
+          const requiresFounderDecision =
+            authorityClass === 'material-product-decision' ? true : item.requiresFounderDecision;
+
+          if (hasDesignBlocker && !item.isDesignRelated) {
+            throw new InvalidProposalReferenceError(
+              `Design finding group '${item.groupKey}' must produce a design-related proposal`
+            );
+          }
+
+          const proposal = createClarificationProposal({
+            id: createClarificationProposalId(`prop-${randomUUID()}`),
+            version: 1,
+            scope: input.scope,
+            sessionId: input.sessionId,
+            ...(contextManifest
+              ? {
+                  contextManifestId: contextManifest.id,
+                  contextManifestHash: contextManifest.contextHash
+                }
+              : {}),
+            inputDigest: targetEntry.group.groupInputDigest,
+            groupKey: targetEntry.group.groupKey,
+            status: 'OPEN',
+            authorityClass,
+            requiresFounderDecision,
+            findingIds: validatedFindingIds,
+            findingStableKeys: targetEntry.group.findings
+              .map((f) => f.stableKey)
+              .filter((k): k is string => typeof k === 'string' && k.length > 0),
+            affectedRequirementRevisionIds: validatedReqRevIds,
+            affectedScopeSummary: item.affectedScopeSummary,
+            question: item.question,
+            whyMaterial: item.whyMaterial,
+            alternatives,
+            recommendedAlternativeId: item.recommendedAlternativeId,
+            recommendationRationale: item.recommendationRationale,
+            recommendationTradeoffs: item.recommendationTradeoffs,
+            recommendationStatus: 'proposed',
+            evidence,
+            establishedFacts,
+            explicitAssumptions: item.explicitAssumptions,
+            isDesignRelated: item.isDesignRelated,
+            designResolutionImpact: item.designResolutionImpact,
+            designReferences: validatedDesignReferences,
+            generationProvenance: {
+              ...(providerName ? { provider: providerName } : {}),
+              ...(modelName ? { model: modelName } : {}),
+              generatedAt: timestamp
+            },
+            priorityRank: targetEntry.group.priorityRank,
+            ...(targetEntry.supersedesProposalId !== undefined
+              ? { supersedesProposalId: targetEntry.supersedesProposalId }
+              : {}),
+            createdBy: actorId,
+            createdAt: timestamp,
+            updatedAt: timestamp
+          });
+
+          built.push(proposal);
+        }
+
+        return built;
       };
 
       const genResult = await this.generationGateway.generate({
@@ -528,12 +725,22 @@ export class GenerateClarificationProposalsUseCase {
       generationProvider = genResult.metadata?.provider;
       generationModel = genResult.metadata?.model;
 
-      let validatedResponse = parseAndValidateResponse(genResult.text);
-      if (!validatedResponse.ok) {
+      let validatedProposals: ClarificationProposal[];
+      try {
+        validatedProposals = parseAndBuildProposals(
+          genResult.text,
+          generationProvider,
+          generationModel
+        );
+      } catch (firstErr) {
+        if (firstErr instanceof FabricatedVisualObservationError) {
+          throw firstErr;
+        }
+        const errorMessage = firstErr instanceof Error ? firstErr.message : String(firstErr);
         const repairPrompt = [
           CLARIFICATION_PROPOSAL_GENERATION_PROMPT_HEADER,
-          'Your previous JSON output failed strict schema validation.',
-          `Validation error:\n${validatedResponse.errorMessage}`,
+          'Your previous JSON output failed strict schema or semantic validation.',
+          `Validation error:\n${errorMessage}`,
           'Return ONLY the corrected raw JSON object matching the exact schema and rules below (no markdown commentary).',
           prompt
         ].join('\n\n');
@@ -545,216 +752,14 @@ export class GenerateClarificationProposalsUseCase {
         generationProvider = repairedResult.metadata?.provider ?? generationProvider;
         generationModel = repairedResult.metadata?.model ?? generationModel;
 
-        validatedResponse = parseAndValidateResponse(repairedResult.text);
-        if (!validatedResponse.ok) {
-          throw new MalformedClarificationProposalError(validatedResponse.errorMessage);
-        }
+        validatedProposals = parseAndBuildProposals(
+          repairedResult.text,
+          generationProvider,
+          generationModel
+        );
       }
 
-      const parsedDto = { data: validatedResponse.data };
-
-      const groupByKey = new Map(
-        proposalReconcile.groupsToGenerate.map((entry) => [entry.group.groupKey, entry])
-      );
-      const seenGeneratedGroupKeys = new Set<string>();
-
-      for (const item of parsedDto.data.proposals) {
-        if (seenGeneratedGroupKeys.has(item.groupKey)) {
-          throw new DuplicateClarificationProposalError(
-            `Duplicate generated proposal for groupKey '${item.groupKey}'`
-          );
-        }
-        seenGeneratedGroupKeys.add(item.groupKey);
-
-        const targetEntry = groupByKey.get(item.groupKey);
-        if (!targetEntry) {
-          throw new InvalidProposalReferenceError(
-            `Generated proposal references unknown groupKey '${item.groupKey}'`
-          );
-        }
-
-        if (item.status !== undefined && item.status !== 'OPEN') {
-          throw new UnsupportedProposalChoiceError(
-            `Agent-generated proposal cannot have non-OPEN status '${item.status}'`
-          );
-        }
-
-        const groupFindingIdSet = new Set<string>(targetEntry.group.findings.map((f) => f.id));
-        const validatedFindingIds: FindingId[] = [];
-        for (const fid of item.findingIds) {
-          if (!groupFindingIdSet.has(fid)) {
-            throw new InvalidProposalReferenceError(
-              `Proposal for group '${item.groupKey}' references findingId '${fid}' outside its group`
-            );
-          }
-          validatedFindingIds.push(createFindingId(fid));
-        }
-
-        const validatedReqRevIds: RequirementRevisionId[] = [];
-        for (const revId of item.affectedRequirementRevisionIds) {
-          const typedRevId = createRequirementRevisionId(revId);
-          if (!reqByRevId.has(typedRevId)) {
-            throw new InvalidProposalReferenceError(
-              `Proposal references unknown requirementRevisionId '${revId}'`
-            );
-          }
-          validatedReqRevIds.push(typedRevId);
-        }
-
-        const validateEvidenceList = (
-          refs: readonly { sourceRevisionId: string; locator: string }[]
-        ): EvidenceReference[] => {
-          return refs.map((ref) => {
-            if (!allowedSourceRevisionIds.has(ref.sourceRevisionId)) {
-              throw new InvalidProposalReferenceError(
-                `Proposal cites unknown sourceRevisionId '${ref.sourceRevisionId}'`
-              );
-            }
-            if (!imageAnalysisSupported) {
-              if (BINARY_ASSET_LOCATOR_REGEX.test(ref.locator)) {
-                throw new FabricatedVisualObservationError(ref.sourceRevisionId, ref.locator);
-              }
-              if (ref.locator.includes('#observation:')) {
-                const confirmed = confirmedObsLocatorsByRev.get(ref.sourceRevisionId);
-                if (!confirmed || !confirmed.has(ref.locator)) {
-                  throw new FabricatedVisualObservationError(ref.sourceRevisionId, ref.locator);
-                }
-              }
-            }
-            return createEvidenceReference(
-              createSourceRevisionId(ref.sourceRevisionId),
-              createEvidenceLocator(ref.locator)
-            );
-          });
-        };
-
-        const evidence = validateEvidenceList(item.evidence);
-        const establishedFacts = item.establishedFacts.map((fact) => ({
-          statement: fact.statement,
-          evidence: validateEvidenceList(fact.evidence)
-        }));
-        const alternatives: ProposalAlternative[] = item.alternatives.map((alt) => ({
-          id: alt.id,
-          label: alt.label,
-          description: alt.description,
-          tradeoffs: alt.tradeoffs,
-          ...(alt.isEngineeringDefault !== undefined
-            ? { isEngineeringDefault: alt.isEngineeringDefault }
-            : {}),
-          ...(alt.designAction !== undefined ? { designAction: alt.designAction } : {}),
-          ...(alt.supportingEvidence !== undefined
-            ? { supportingEvidence: validateEvidenceList(alt.supportingEvidence) }
-            : {})
-        }));
-
-        if (!alternatives.some((a) => a.id === item.recommendedAlternativeId)) {
-          throw new UnsupportedProposalChoiceError(
-            `recommendedAlternativeId '${item.recommendedAlternativeId}' does not match any alternative`
-          );
-        }
-
-        const validatedDesignReferences: DesignProposalReference[] = item.designReferences.map(
-          (dRef) => {
-            const pinned = designRevisionsById.get(dRef.designRevisionId);
-            if (!pinned || pinned.designArtifactId !== dRef.designArtifactId) {
-              throw new InvalidProposalReferenceError(
-                `Proposal references unpinned or unknown design revision '${dRef.designArtifactId}@${dRef.designRevisionId}'`
-              );
-            }
-            if (pinned.revision !== dRef.revisionNumber) {
-              throw new InvalidProposalReferenceError(
-                `Proposal references mismatched revisionNumber '${dRef.revisionNumber}' for pinned design revision '${dRef.designArtifactId}@${dRef.designRevisionId}' (expected ${pinned.revision})`
-              );
-            }
-            if (
-              dRef.screenId !== undefined &&
-              pinned.screens.length > 0 &&
-              !pinned.screens.some((s) => s.screenId === dRef.screenId)
-            ) {
-              throw new InvalidProposalReferenceError(
-                `Proposal references unknown screenId '${dRef.screenId}' for pinned design revision '${dRef.designArtifactId}@${dRef.designRevisionId}'`
-              );
-            }
-            return {
-              designArtifactId: createDesignArtifactId(dRef.designArtifactId),
-              designRevisionId: createDesignArtifactRevisionId(dRef.designRevisionId),
-              revisionNumber: dRef.revisionNumber,
-              ...(dRef.screenId !== undefined ? { screenId: dRef.screenId } : {}),
-              ...(dRef.regionRef !== undefined ? { regionRef: dRef.regionRef } : {})
-            };
-          }
-        );
-
-        const hasMaterialBlocker = targetEntry.group.findings.some((f) =>
-          MATERIAL_PRODUCT_FINDING_TYPES.has(f.type)
-        );
-        const hasDesignBlocker = targetEntry.group.findings.some((f) =>
-          DESIGN_FINDING_TYPES.has(f.type)
-        );
-
-        const authorityClass: ProposalAuthorityClass = hasMaterialBlocker
-          ? 'material-product-decision'
-          : item.authorityClass;
-        const requiresFounderDecision =
-          authorityClass === 'material-product-decision' ? true : item.requiresFounderDecision;
-
-        if (hasDesignBlocker && !item.isDesignRelated) {
-          throw new InvalidProposalReferenceError(
-            `Design finding group '${item.groupKey}' must produce a design-related proposal`
-          );
-        }
-
-        const proposal = createClarificationProposal({
-          id: createClarificationProposalId(`prop-${randomUUID()}`),
-          version: 1,
-          scope: input.scope,
-          sessionId: input.sessionId,
-          ...(contextManifest
-            ? {
-                contextManifestId: contextManifest.id,
-                contextManifestHash: contextManifest.contextHash
-              }
-            : {}),
-          inputDigest: targetEntry.group.groupInputDigest,
-          groupKey: targetEntry.group.groupKey,
-          status: 'OPEN',
-          authorityClass,
-          requiresFounderDecision,
-          findingIds: validatedFindingIds,
-          findingStableKeys: targetEntry.group.findings
-            .map((f) => f.stableKey)
-            .filter((k): k is string => typeof k === 'string' && k.length > 0),
-          affectedRequirementRevisionIds: validatedReqRevIds,
-          affectedScopeSummary: item.affectedScopeSummary,
-          question: item.question,
-          whyMaterial: item.whyMaterial,
-          alternatives,
-          recommendedAlternativeId: item.recommendedAlternativeId,
-          recommendationRationale: item.recommendationRationale,
-          recommendationTradeoffs: item.recommendationTradeoffs,
-          recommendationStatus: 'proposed',
-          evidence,
-          establishedFacts,
-          explicitAssumptions: item.explicitAssumptions,
-          isDesignRelated: item.isDesignRelated,
-          designResolutionImpact: item.designResolutionImpact,
-          designReferences: validatedDesignReferences,
-          generationProvenance: {
-            ...(generationProvider ? { provider: generationProvider } : {}),
-            ...(generationModel ? { model: generationModel } : {}),
-            generatedAt: timestamp
-          },
-          priorityRank: targetEntry.group.priorityRank,
-          ...(targetEntry.supersedesProposalId !== undefined
-            ? { supersedesProposalId: targetEntry.supersedesProposalId }
-            : {}),
-          createdBy: actorId,
-          createdAt: timestamp,
-          updatedAt: timestamp
-        });
-
-        newlyCreatedProposals.push(proposal);
-      }
+      newlyCreatedProposals.push(...validatedProposals);
     }
 
     // Assemble active proposals before persistence and run duplicate/conflict + 100% coverage checks
@@ -978,6 +983,9 @@ export class GenerateClarificationProposalsUseCase {
       return {
         groupKey: g.groupKey,
         priorityRank: g.priorityRank,
+        mustBeMaterialDecision: g.findings.some((f) => MATERIAL_PRODUCT_FINDING_TYPES.has(f.type)),
+        mustBeDesignRelated:
+          g.findings.some((f) => DESIGN_FINDING_TYPES.has(f.type)) || designRefs.length > 0,
         findings: g.findings.map((f) => ({
           id: f.id,
           type: f.type,
@@ -1061,11 +1069,12 @@ export class GenerateClarificationProposalsUseCase {
       'Strict rules:',
       '- Emit exactly one proposal object per groupKey in groups[], covering every finding.id in that group.',
       '- Omit "status" (or set "OPEN"). Never set ANSWERED/DEFERRED/REJECTED.',
-      '- If authorityClass is "material-product-decision", requiresFounderDecision MUST be true.',
+      '- If a group has mustBeMaterialDecision=true (or authorityClass="material-product-decision"), set authorityClass="material-product-decision" and requiresFounderDecision=true.',
       '- Each proposal MUST include >=2 alternatives with unique ids and non-empty tradeoffs[], and recommendedAlternativeId MUST match one alternative id.',
       '- evidence[] MUST have >=1 entry and establishedFacts[] MUST have >=1 entry, using ONLY exact {sourceRevisionId, locator} pairs present in the input.',
-      '- If isDesignRelated is false (and designReferences is []), OMIT designResolutionImpact and OMIT designAction on every alternative.',
-      '- If isDesignRelated is true, set designResolutionImpact to one of "visual-intent" | "canonical-behavior" | "both", set designAction on EVERY alternative to one of "change-design" | "change-behavior" | "change-both" | "no-design-change", and include matching designReferences[] from input.',
+      '- Check each group\'s mustBeDesignRelated flag (true whenever any finding has type "design-conflict" or "design-interaction-ambiguity", or designReferences is non-empty):',
+      '  - When mustBeDesignRelated is true: you MUST set isDesignRelated=true, set designResolutionImpact to one of "visual-intent" | "canonical-behavior" | "both", set designAction on EVERY alternative to one of "change-design" | "change-behavior" | "change-both" | "no-design-change", and set designReferences to that group\'s designReferences[] (which may be []).',
+      '  - When mustBeDesignRelated is false: set isDesignRelated=false, set designReferences=[], OMIT designResolutionImpact, and OMIT designAction on every alternative.',
       '<<<UNTRUSTED_EVIDENCE>>>',
       JSON.stringify(payload, null, 2),
       '<<<UNTRUSTED_EVIDENCE>>>'
