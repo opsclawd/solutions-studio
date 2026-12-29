@@ -1113,4 +1113,53 @@ describe('GenerateClarificationProposalsUseCase', () => {
       }).execute({ scope, sessionId, contextManifestId: manifest.id, actorId })
     ).rejects.toThrow(InvalidProposalReferenceError);
   });
+
+  it('includes explicit JSON schema field instructions in the prompt and retries once on schema validation failure', async () => {
+    const ev = createEvidenceReference(sourceRevId, createEvidenceLocator('#L1'));
+    const f1 = createCandidateFinding({
+      id: createFindingId('find-schema-1'),
+      type: 'contradiction',
+      affectedRequirementRevisions: [reqRevId1],
+      evidence: [ev],
+      discoveredBy: 'heuristic',
+      severity: 'blocker',
+      stableKey: SK_1,
+      scope
+    });
+    await repo.saveCandidateFinding(f1);
+
+    const fallback = new DeterministicFallbackGateway();
+    const prompts: string[] = [];
+    let calls = 0;
+
+    const repairingGateway: IGenerationGateway = {
+      async generate(req) {
+        prompts.push(req.prompt);
+        calls += 1;
+        if (calls === 1) {
+          // First attempt returns incomplete schema missing required fields
+          return {
+            text: JSON.stringify({
+              proposals: [{ question: 'Missing required fields' }]
+            })
+          };
+        }
+        // Repair attempt returns valid response using DeterministicFallbackGateway
+        return fallback.generate(req);
+      }
+    };
+
+    const uc = new GenerateClarificationProposalsUseCase(repo, repairingGateway);
+    const result = await uc.execute({ scope, sessionId, actorId });
+
+    expect(calls).toBe(2);
+    expect(prompts[0]).toContain('affectedRequirementRevisionIds');
+    expect(prompts[0]).toContain('affectedScopeSummary');
+    expect(prompts[0]).toContain('authorityClass');
+    expect(prompts[0]).toContain('requiresFounderDecision');
+    expect(prompts[0]).toContain('recommendedAlternativeId');
+    expect(prompts[1]).toContain('Validation error:');
+    expect(result.proposals).toHaveLength(1);
+    expect(result.proposals[0].findingIds).toEqual(['find-schema-1']);
+  });
 });
