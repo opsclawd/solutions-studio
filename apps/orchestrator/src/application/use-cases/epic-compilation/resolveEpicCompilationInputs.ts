@@ -242,27 +242,68 @@ export async function resolveDesignBranchConfig(input: {
     initiativeId: input.initiativeId
   };
 
+  let productDesignSystemRevisionId = input.productDesignSystemRevisionId;
+  let initiativeDesignPackageRevisionId = input.initiativeDesignPackageRevisionId;
+
+  if (
+    input.mode === 'design-first' &&
+    (!productDesignSystemRevisionId || !initiativeDesignPackageRevisionId) &&
+    typeof input.requirementsRepo.listDesignArtifacts === 'function'
+  ) {
+    const allDesignArtifacts = await input.requirementsRepo.listDesignArtifacts(input.productId);
+    if (!productDesignSystemRevisionId) {
+      const activeProductSystems = allDesignArtifacts.filter(
+        (a) =>
+          a.lifecycleState === 'ACTIVE' &&
+          a.artifactKind === 'product-design-system' &&
+          a.scope.kind === 'product' &&
+          a.activeRevisionId !== undefined
+      );
+      if (activeProductSystems.length === 1) {
+        productDesignSystemRevisionId = activeProductSystems[0]!.activeRevisionId;
+      }
+    }
+    if (!initiativeDesignPackageRevisionId) {
+      const activeInitiativePackages = allDesignArtifacts.filter(
+        (a) =>
+          a.lifecycleState === 'ACTIVE' &&
+          a.artifactKind === 'initiative-design-package' &&
+          a.scope.kind === 'initiative' &&
+          a.scope.initiativeId === input.initiativeId &&
+          a.activeRevisionId !== undefined
+      );
+      if (activeInitiativePackages.length === 1) {
+        initiativeDesignPackageRevisionId = activeInitiativePackages[0]!.activeRevisionId;
+      } else if (activeInitiativePackages.length > 1) {
+        const sorted = [...activeInitiativePackages].sort((a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt)
+        );
+        initiativeDesignPackageRevisionId = sorted[0]!.activeRevisionId;
+      }
+    }
+  }
+
   let productDesignSystemDigest: string | undefined;
-  if (input.productDesignSystemRevisionId) {
+  if (productDesignSystemRevisionId) {
     const rev = await input.requirementsRepo.getDesignArtifactRevision(
-      input.productDesignSystemRevisionId,
+      productDesignSystemRevisionId,
       { kind: 'product', productId: input.productId }
     );
     if (!rev) {
-      throw new UnknownDesignArtifactRevisionError(input.productDesignSystemRevisionId);
+      throw new UnknownDesignArtifactRevisionError(productDesignSystemRevisionId);
     }
     productDesignSystemDigest = rev.manifestDigest;
   }
 
   let initiativeDesignPackageDigest: string | undefined;
   let visualIntentStatus: EpicDesignBranchConfig['visualIntentStatus'];
-  if (input.initiativeDesignPackageRevisionId) {
+  if (initiativeDesignPackageRevisionId) {
     const rev = await input.requirementsRepo.getDesignArtifactRevision(
-      input.initiativeDesignPackageRevisionId,
+      initiativeDesignPackageRevisionId,
       scope
     );
     if (!rev) {
-      throw new UnknownDesignArtifactRevisionError(input.initiativeDesignPackageRevisionId);
+      throw new UnknownDesignArtifactRevisionError(initiativeDesignPackageRevisionId);
     }
     initiativeDesignPackageDigest = rev.manifestDigest;
     visualIntentStatus = rev.visualIntentStatus;
@@ -298,12 +339,12 @@ export async function resolveDesignBranchConfig(input: {
     ...(input.applicabilityRationale?.trim()
       ? { applicabilityRationale: input.applicabilityRationale.trim() }
       : {}),
-    ...(input.productDesignSystemRevisionId
-      ? { productDesignSystemRevisionId: input.productDesignSystemRevisionId as never }
+    ...(productDesignSystemRevisionId
+      ? { productDesignSystemRevisionId: productDesignSystemRevisionId as never }
       : {}),
     ...(productDesignSystemDigest ? { productDesignSystemDigest } : {}),
-    ...(input.initiativeDesignPackageRevisionId
-      ? { initiativeDesignPackageRevisionId: input.initiativeDesignPackageRevisionId as never }
+    ...(initiativeDesignPackageRevisionId
+      ? { initiativeDesignPackageRevisionId: initiativeDesignPackageRevisionId as never }
       : {}),
     ...(initiativeDesignPackageDigest ? { initiativeDesignPackageDigest } : {}),
     ...(visualIntentStatus ? { visualIntentStatus } : {}),
@@ -313,7 +354,7 @@ export async function resolveDesignBranchConfig(input: {
       : {}),
     ...(designBriefDigest ? { designBriefDigest } : {}),
     confirmedDesignObservationsDigest,
-    ...(input.mode === 'design-brief-return' && !input.initiativeDesignPackageRevisionId
+    ...(input.mode === 'design-brief-return' && !initiativeDesignPackageRevisionId
       ? { waitingSince: input.now }
       : {})
   };
