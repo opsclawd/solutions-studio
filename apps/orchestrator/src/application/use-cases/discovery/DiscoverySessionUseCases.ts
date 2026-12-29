@@ -946,9 +946,12 @@ export class GetDiscoverySessionUseCase {
     );
     const supersededFindings = allScopeFindings.filter((f) => f.disposition === 'SUPERSEDED');
 
-    const allProposals = await this.deps.requirementsRepository.listClarificationProposals(
+    const allScopeProposals = await this.deps.requirementsRepository.listClarificationProposals(
       session.scope,
-      { sessionId: session.id, includeHistory: true }
+      { includeHistory: true }
+    );
+    const allProposals = allScopeProposals.filter(
+      (p) => p.sessionId === undefined || p.sessionId === session.id
     );
     const clarificationProposals = rankClarificationProposals(
       allProposals.filter((p) => p.status !== 'SUPERSEDED' && p.status !== 'STALE')
@@ -956,10 +959,11 @@ export class GetDiscoverySessionUseCase {
     const historicalProposals = rankClarificationProposals(
       allProposals.filter((p) => p.status === 'SUPERSEDED' || p.status === 'STALE')
     );
-    const remediationPaths =
-      await this.deps.requirementsRepository.listClarificationRemediationPaths(session.scope, {
-        sessionId: session.id
-      });
+    const allScopeRemediationPaths =
+      await this.deps.requirementsRepository.listClarificationRemediationPaths(session.scope);
+    const remediationPaths = allScopeRemediationPaths.filter(
+      (r) => r.sessionId === undefined || r.sessionId === session.id
+    );
     const founderDecisions = await this.deps.requirementsRepository.listFounderDecisionRecords(
       session.scope,
       { sessionId: session.id }
@@ -1142,14 +1146,18 @@ export class ListDiscoveryProposalsUseCase {
       );
     }
 
-    const allProposals = await this.deps.requirementsRepository.listClarificationProposals(
+    const allScopeProposals = await this.deps.requirementsRepository.listClarificationProposals(
       session.scope,
-      { sessionId: session.id, includeHistory: true }
+      { includeHistory: true }
     );
-    const remediationPaths =
-      await this.deps.requirementsRepository.listClarificationRemediationPaths(session.scope, {
-        sessionId: session.id
-      });
+    const allProposals = allScopeProposals.filter(
+      (p) => p.sessionId === undefined || p.sessionId === session.id
+    );
+    const allScopeRemediationPaths =
+      await this.deps.requirementsRepository.listClarificationRemediationPaths(session.scope);
+    const remediationPaths = allScopeRemediationPaths.filter(
+      (r) => r.sessionId === undefined || r.sessionId === session.id
+    );
     const founderDecisions = await this.deps.requirementsRepository.listFounderDecisionRecords(
       session.scope,
       { sessionId: session.id }

@@ -129,6 +129,7 @@ export async function resolveBaselineAndPinnedRefs(input: {
 }): Promise<{
   readonly approvedBaselineId?: RequirementsBaselineId;
   readonly approvedBaselineDigest?: string;
+  readonly baselineSessionId?: string;
   readonly pinnedSourceRevisions: readonly PinnedSourceRevisionRef[];
   readonly pinnedDecisionRevisions: readonly PinnedDecisionRevisionRef[];
 }> {
@@ -215,6 +216,7 @@ export async function resolveBaselineAndPinnedRefs(input: {
   return {
     approvedBaselineId: baseline.id,
     approvedBaselineDigest: baselineDigest,
+    ...(baseline.sessionId ? { baselineSessionId: baseline.sessionId } : {}),
     pinnedSourceRevisions: pinnedSources,
     pinnedDecisionRevisions: pinnedDecisions
   };

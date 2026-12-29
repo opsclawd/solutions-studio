@@ -208,7 +208,9 @@ export class StartEpicCompilationUseCase {
       ...(selection?.roadmapId ? { roadmapId: selection.roadmapId } : {}),
       ...(selection?.roadmapRevisionId ? { roadmapRevisionId: selection.roadmapRevisionId } : {}),
       ...(selection?.roadmapEpicId ? { roadmapEpicId: selection.roadmapEpicId } : {}),
-      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+      ...((input.sessionId ?? baselineData.baselineSessionId)
+        ? { sessionId: input.sessionId ?? baselineData.baselineSessionId }
+        : {}),
       target,
       ...(baselineData.approvedBaselineId
         ? { approvedBaselineId: baselineData.approvedBaselineId }
