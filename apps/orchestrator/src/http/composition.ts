@@ -358,6 +358,7 @@ export interface ComposeHttpServerOptions {
   readonly autoMigrate?: boolean;
   readonly provider?: ProviderType;
   readonly timeoutMs?: number;
+  readonly jobStageTimeoutMs?: number;
   readonly agyBinPath?: string;
   readonly opencodeBinPath?: string;
   readonly modelName?: string;
@@ -593,6 +594,8 @@ export function composeOrchestratorHttpServer(
   let model: string | undefined;
   let generationGateway: IGenerationGateway;
 
+  let resolvedGenerationTimeoutMs = options.timeoutMs ?? 90_000;
+
   if (options.generationGateway) {
     provider = options.provider ?? (process.env.GENERATION_PROVIDER as ProviderType) ?? 'fake';
     model = options.modelName ?? process.env.GENERATION_MODEL?.trim();
@@ -609,6 +612,7 @@ export function composeOrchestratorHttpServer(
     });
     provider = runtimeConfig.provider;
     model = runtimeConfig.model;
+    resolvedGenerationTimeoutMs = runtimeConfig.timeoutMs;
 
     const gatewayConfig: GatewayConfig = {
       provider: runtimeConfig.provider,
@@ -1443,6 +1447,23 @@ export function composeOrchestratorHttpServer(
     getStoriesUseCase,
     projectBaselineUseCase
   });
+  const rawJobStageTimeout = options.jobStageTimeoutMs ?? process.env.JOB_STAGE_TIMEOUT_MS?.trim();
+  let jobStageTimeoutMs = Math.max(300_000, resolvedGenerationTimeoutMs * 2);
+  if (rawJobStageTimeout !== undefined && rawJobStageTimeout !== '') {
+    const parsedStageTimeout =
+      typeof rawJobStageTimeout === 'number' ? rawJobStageTimeout : Number(rawJobStageTimeout);
+    if (
+      !Number.isInteger(parsedStageTimeout) ||
+      parsedStageTimeout < 1_000 ||
+      parsedStageTimeout > 1_800_000
+    ) {
+      throw new Error(
+        `Invalid JOB_STAGE_TIMEOUT_MS '${rawJobStageTimeout}'. Expected an integer between 1000 and 1800000.`
+      );
+    }
+    jobStageTimeoutMs = parsedStageTimeout;
+  }
+
   const backgroundJobWorker = new BackgroundJobWorker({
     jobRepository,
     pipelines: new Map<JobKind, IJobStagePipeline>([
@@ -1451,6 +1472,7 @@ export function composeOrchestratorHttpServer(
       ['roadmap-planning', roadmapPlanningPipeline],
       ['epic-compilation', epicCompilationPipeline]
     ]),
+    stageTimeoutMs: jobStageTimeoutMs,
     operationalLogger,
     telemetryRegistry
   });
