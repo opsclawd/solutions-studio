@@ -652,6 +652,8 @@ describe('EpicBehavioralSpec adversarial fixtures (#140)', () => {
 
       expect(observedPrompt).toContain('"sectionKey":');
       expect(observedPrompt).toContain('"knownInteractions":');
+      expect(observedPrompt).toContain('FounderDecisions:');
+      expect(observedPrompt).toContain('do NOT re-emit already-decided gaps');
       expect(compiled.specRevision.assumptions).toHaveLength(2);
       expect(compiled.specRevision.assumptions[0]?.statement).toBe('Single-region deployment only');
       expect(compiled.specRevision.assumptions[1]?.statement).toBe('USD default currency');
