@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { BackgroundJobAttemptDto, BackgroundJobDto } from '@solutions-studio/contracts';
 
 export interface JobProgressPanelProps {
@@ -9,6 +9,20 @@ export interface JobProgressPanelProps {
   readonly busyAction?: boolean;
   readonly onCancel?: (jobId: string, reason?: string) => Promise<void>;
   readonly onResume?: (jobId: string, rationale: string) => Promise<void>;
+}
+
+export function formatElapsedDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours}h ${minutes}m ${seconds}s`;
+  }
+  if (minutes > 0) {
+    return `${minutes}m ${seconds}s`;
+  }
+  return `${seconds}s`;
 }
 
 const STATUS_BADGE_CLASS: Record<BackgroundJobDto['status'], string> = {
@@ -31,6 +45,32 @@ export function JobProgressPanel({
 }: JobProgressPanelProps) {
   const [resumeRationale, setResumeRationale] = useState('');
   const [cancelReason, setCancelReason] = useState('');
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const isActive = job.status === 'queued' || job.status === 'running';
+
+  useEffect(() => {
+    if (!isActive) return;
+    setNowMs(Date.now());
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [isActive]);
+
+  const startIso = job.startedAt ?? job.createdAt;
+  const startMs = Date.parse(startIso);
+  const endMs = !isActive && job.completedAt ? Date.parse(job.completedAt) : nowMs;
+  const elapsedLabel =
+    Number.isFinite(startMs) && Number.isFinite(endMs)
+      ? formatElapsedDuration(Math.max(0, endMs - startMs))
+      : undefined;
+
+  const updatedMs = Date.parse(job.updatedAt);
+  const heartbeatAgeLabel =
+    isActive && Number.isFinite(updatedMs)
+      ? formatElapsedDuration(Math.max(0, nowMs - updatedMs))
+      : undefined;
 
   const canCancel =
     job.status === 'queued' || job.status === 'running' || job.status === 'waiting-for-decision';
@@ -49,10 +89,24 @@ export function JobProgressPanel({
             </span>
             <span
               data-testid="job-status-badge"
-              className={`px-2 py-0.5 text-xs font-semibold rounded border ${STATUS_BADGE_CLASS[job.status]}`}
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-semibold rounded border ${STATUS_BADGE_CLASS[job.status]}`}
             >
+              {isActive && (
+                <span
+                  aria-hidden="true"
+                  className="inline-block w-2 h-2 rounded-full bg-blue-600 animate-pulse"
+                />
+              )}
               {job.status}
             </span>
+            {elapsedLabel && (
+              <span
+                data-testid="job-elapsed-timer"
+                className="text-xs font-mono text-gray-600 bg-gray-100 px-2 py-0.5 rounded"
+              >
+                {isActive ? `Elapsed: ${elapsedLabel}` : `Duration: ${elapsedLabel}`}
+              </span>
+            )}
           </div>
           <p className="text-sm font-semibold text-gray-900 mt-1">
             {job.progress.currentStageLabel}
@@ -67,6 +121,11 @@ export function JobProgressPanel({
           </div>
           {job.currentAttemptId && (
             <div className="font-mono text-[11px]">Attempt: {job.currentAttemptId}</div>
+          )}
+          {heartbeatAgeLabel !== undefined && (
+            <div data-testid="job-heartbeat-age" className="text-[11px] text-blue-700">
+              Heartbeat: {heartbeatAgeLabel} ago
+            </div>
           )}
         </div>
       </div>

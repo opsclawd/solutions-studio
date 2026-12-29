@@ -153,6 +153,8 @@ export const CompileDiscoverySessionRequestDtoSchema = z.object({
   requireRepositorySnapshot: z.boolean().optional(),
   confirmedDesignObservations: z.array(ConfirmedDesignObservationInputDtoSchema).optional(),
   pauseForDecisions: z.boolean().optional(),
+  reconciliationMode: z.enum(['standard', 'iterative-reconciliation']).optional(),
+  decisionIds: z.array(NonEmptyIdSchema).optional(),
   idempotencyKey: IdempotencyKeyDtoSchema.optional()
 });
 
