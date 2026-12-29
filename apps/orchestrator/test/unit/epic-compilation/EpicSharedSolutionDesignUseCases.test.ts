@@ -8,6 +8,7 @@ import {
   createAuthenticatedActor,
   createBackgroundJob,
   createEpicCompilationCandidate,
+  createEpicCompilationCandidateId,
   createEpicCompilationInputManifest,
   createEpicCompilationTarget,
   createInitiative,
@@ -18,6 +19,7 @@ import {
   createProductId,
   createProductArchitecturePolicy,
   createRegisteredRepository,
+  createRegisteredRepositoryId,
   createRepositoryContextSnapshot,
   createRequirementRevision,
   createRequirementsBaseline,
@@ -40,6 +42,7 @@ import { CompileEpicSharedSolutionDesignUseCase } from '../../../src/application
 import { GetEpicSharedSolutionDesignUseCase } from '../../../src/application/use-cases/epic-compilation/GetEpicSharedSolutionDesignUseCase.js';
 import { AcceptSharedSolutionDesignDecisionUseCase } from '../../../src/application/use-cases/epic-compilation/AcceptSharedSolutionDesignDecisionUseCase.js';
 import { ApproveEpicSharedSolutionDesignUseCase } from '../../../src/application/use-cases/epic-compilation/ApproveEpicSharedSolutionDesignUseCase.js';
+import { loadSharedSolutionDesignLiveInputs } from '../../../src/application/use-cases/epic-compilation/resolveSharedSolutionDesignLiveState.js';
 import { DefaultAuthorizationPolicy } from '../../../src/infrastructure/identity/DefaultAuthorizationPolicy.js';
 import { DeterministicFallbackGateway } from '../../../src/infrastructure/generation/DeterministicFallbackGateway.js';
 import { InMemoryObjectStore } from '../../../src/infrastructure/persistence/object-store/InMemoryObjectStore.js';
@@ -680,5 +683,45 @@ describe('EpicSharedSolutionDesign use cases', () => {
       actor: FOUNDER
     });
     expect(fetched.latestRevision?.status).toBe('APPROVED');
+  });
+
+  it('omits repositorySnapshot for registered-unseeded greenfield targets so shared solution design stays declared-unseeded-empty', async () => {
+    const h = await setupHarness();
+    const unseededCandidate = createEpicCompilationCandidate({
+      id: createEpicCompilationCandidateId('cand-unseeded'),
+      productId: 'prod-1',
+      initiativeId: 'init-1',
+      candidateVersion: 1,
+      jobId: 'job-unseeded',
+      inputManifest: createEpicCompilationInputManifest({
+        productId: 'prod-1',
+        initiativeId: 'init-1',
+        originKind: 'direct-epic',
+        target: createEpicCompilationTarget({
+          mode: 'greenfield-planning-only',
+          targetStatus: 'registered-unseeded',
+          prospectiveRepositorySlug: 'orders-repo',
+          repositoryId: createRegisteredRepositoryId('repo-1')
+        }),
+        approvedBaselineId: h.baseline.id,
+        approvedBaselineDigest: h.candidate.inputManifest.approvedBaselineDigest,
+        pinnedSourceRevisions: h.candidate.inputManifest.pinnedSourceRevisions,
+        pinnedDecisionRevisions: h.candidate.inputManifest.pinnedDecisionRevisions,
+        designBranch: h.candidate.inputManifest.designBranch,
+        architecturePolicyRef: h.candidate.inputManifest.architecturePolicyRef
+      }),
+      readiness: h.candidate.readiness,
+      createdBy: FOUNDER.id,
+      createdAt: NOW
+    });
+
+    const live = await loadSharedSolutionDesignLiveInputs({
+      candidate: unseededCandidate,
+      requirementsRepo: h.reqRepo,
+      epicCompilationRepo: h.epicRepo,
+      architecturePolicyRepo: h.policyRepo,
+      now: NOW
+    });
+    expect(live.repositorySnapshot).toBeUndefined();
   });
 });

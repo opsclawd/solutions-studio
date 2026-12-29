@@ -99,6 +99,7 @@ export function EpicCompilationWorkspace({
   const [prospectiveSlug, setProspectiveSlug] = useState('');
   const [pauseForBootstrap, setPauseForBootstrap] = useState(false);
   const [designBranchMode, setDesignBranchMode] = useState<EpicDesignBranchModeDto>('no-design');
+  const [designBranchModeDirty, setDesignBranchModeDirty] = useState(false);
   const [rationale, setRationale] = useState('Operator refresh and resume');
 
   useEffect(() => {
@@ -179,6 +180,14 @@ export function EpicCompilationWorkspace({
     void refreshList();
   }, [refreshList]);
 
+  useEffect(() => {
+    const mode = detail?.candidate.inputManifest.designBranch.mode;
+    if (mode) {
+      setDesignBranchMode(mode);
+      setDesignBranchModeDirty(false);
+    }
+  }, [detail?.candidate.id, detail?.candidate.inputManifest.designBranch.mode]);
+
   const isInFlight =
     detail?.candidate.lifecycleStatus === 'queued' ||
     detail?.candidate.lifecycleStatus === 'running' ||
@@ -227,10 +236,11 @@ export function EpicCompilationWorkspace({
         detail.candidate.id,
         {
           rationale: rationale.trim() || 'Operator refresh',
-          ...(designBranchMode ? { designBranchMode } : {}),
+          ...(designBranchModeDirty ? { designBranchMode } : {}),
           ...(repositoryId.trim() ? { repositoryId: repositoryId.trim() } : {})
         }
       );
+      setDesignBranchModeDirty(false);
       setSelectedId(res.candidate.id);
       syncEpicUrl(res.candidate.id, res.candidate.jobId);
       await refreshList(res.candidate.id);
@@ -381,7 +391,10 @@ export function EpicCompilationWorkspace({
                 <select
                   aria-label="Design Branch Mode"
                   value={designBranchMode}
-                  onChange={(e) => setDesignBranchMode(e.target.value as EpicDesignBranchModeDto)}
+                  onChange={(e) => {
+                    setDesignBranchMode(e.target.value as EpicDesignBranchModeDto);
+                    setDesignBranchModeDirty(true);
+                  }}
                   className="rounded border border-slate-300 px-2.5 py-1.5 bg-white"
                 >
                   <option value="no-design">No Design</option>

@@ -140,8 +140,12 @@ export async function loadSharedSolutionDesignLiveInputs(input: {
       epicCompilationRepo.getLatestVisualIntentContractRevision(candidate.id, candidate.productId)
     ]);
 
+  const isUnseededGreenfield =
+    candidate.inputManifest.target.mode === 'greenfield-planning-only' &&
+    candidate.inputManifest.target.targetStatus !== 'seeded-pending-revalidation';
+
   let repositorySnapshot: RepositoryContextSnapshot | undefined;
-  if (repositoryId) {
+  if (repositoryId && !isUnseededGreenfield) {
     repositorySnapshot = await requirementsRepo.getLatestRepositoryContextSnapshot(
       candidate.productId,
       repositoryId
