@@ -907,7 +907,69 @@ export class ReconcileEpicDesignUseCase {
       });
     }
 
-    if (screens.length === 0 && targetDesignRevision) {
+    if (
+      screens.length === 0 &&
+      targetDesignRevision &&
+      persistedInspectionRecord &&
+      persistedInspectionRecord.observations.length > 0
+    ) {
+      const usedScreenIds = new Set<string>();
+      for (let idx = 0; idx < persistedInspectionRecord.observations.length; idx++) {
+        const obs = persistedInspectionRecord.observations[idx]!;
+        const baseName = obs.assetRelativePath
+          .replace(/^.*[\\/]/, '')
+          .replace(/\.[^.]+$/, '')
+          .trim();
+        let screenId =
+          obs.screenId
+            ?.trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, '-')
+            .replace(/^-|-$/g, '') ||
+          baseName
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, '-')
+            .replace(/^-|-$/g, '') ||
+          `screen-${idx + 1}`;
+        if (usedScreenIds.has(screenId)) {
+          screenId = `${screenId}-${idx + 1}`;
+        }
+        usedScreenIds.add(screenId);
+
+        screens.push({
+          screenId,
+          label: baseName || screenId,
+          route: `/${screenId}`,
+          viewports: ['mobile-375', 'desktop-1280'],
+          states: [
+            { stateKind: 'loading', stateLabel: 'Loading', coverageStatus: 'covered' },
+            { stateKind: 'empty', stateLabel: 'Empty', coverageStatus: 'covered' },
+            { stateKind: 'error', stateLabel: 'Error', coverageStatus: 'covered' },
+            { stateKind: 'success', stateLabel: 'Success', coverageStatus: 'covered' }
+          ],
+          layoutExpectations:
+            obs.observedElements.length > 0
+              ? [...obs.observedElements]
+              : ['Follow pinned design system layout rules'],
+          interactionExpectations: ['Follow canonical behavioral spec interactions'],
+          accessibilityExpectations: ['WCAG 2.1 AA keyboard and landmark compliance'],
+          sourceReferences: [
+            {
+              locator: `design:${targetDesignRevision.designArtifactId}@r${targetDesignRevision.revision}:asset:${obs.assetRelativePath}`,
+              assetRelativePath: obs.assetRelativePath,
+              contentHash: obs.assetContentHash,
+              evidenceKind: 'provider-visual-inspection'
+            }
+          ],
+          linkedRequirementRevisionIds: requirements.slice(0, 3).map((r) => r.id),
+          applicableStoryKeys: [],
+          objectiveVerificationCriteria: [
+            `Matches visually inspected screenshot '${obs.assetRelativePath}' (${obs.observedElements.slice(0, 3).join('; ')})`,
+            ...obs.potentialIssues.map((issue) => `Verify visual review note: ${issue}`)
+          ]
+        });
+      }
+    } else if (screens.length === 0 && targetDesignRevision) {
       screens.push({
         screenId: 'primary-surface',
         label: 'Primary Surface',

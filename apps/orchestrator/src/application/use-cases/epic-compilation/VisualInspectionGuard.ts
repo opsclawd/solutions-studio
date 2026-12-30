@@ -53,6 +53,7 @@ export class VisualInspectionGuard {
   }): Promise<GuardedVisualInspectionOutcome> {
     const providerName =
       params.providerNameHint?.trim() ||
+      this.gateway.capabilities?.providerName?.trim() ||
       (this.gateway.capabilities?.mode === 'fixture'
         ? 'fixture-visual-gateway'
         : 'generation-gateway');
