@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  approveEpicBehavioralSpecRevision,
   BEHAVIORAL_SPEC_SECTION_KEYS,
   BEHAVIORAL_SPEC_SECTION_TITLES,
+  computeBehavioralSpecContentDigest,
   createCandidateFinding,
   createConfirmedDesignObservation,
   createEpicBehavioralSpecRevision,
@@ -609,5 +611,77 @@ describe('EpicBehavioralSpec domain entity and validator', () => {
       })
     );
     expect(approvedSpec.specContentDigest).toBe(pendingSpec.specContentDigest);
+  });
+
+  it('keeps specContentDigest invariant under Postgres jsonb object key reordering and preserves legacy digests on approval', () => {
+    function reorderKeysLikePostgresJsonb(value: unknown): unknown {
+      if (Array.isArray(value)) {
+        return value.map(reorderKeysLikePostgresJsonb);
+      }
+      if (value && typeof value === 'object') {
+        const record = value as Record<string, unknown>;
+        const sortedKeys = Object.keys(record).sort(
+          (a, b) => a.length - b.length || a.localeCompare(b)
+        );
+        const out: Record<string, unknown> = {};
+        for (const k of sortedKeys) {
+          out[k] = reorderKeysLikePostgresJsonb(record[k]);
+        }
+        return out;
+      }
+      return value;
+    }
+
+    const originalSpec = createEpicBehavioralSpecRevision(
+      makeBaseSpecInput({
+        status: 'READY_FOR_APPROVAL',
+        baselineResolution: {
+          mode: 'reused-existing',
+          pinnedBaselineId: 'base-1' as never,
+          pinnedBaselineDigest: SHA256_A,
+          rationale: 'Reusing existing baseline'
+        }
+      })
+    );
+
+    const jsonbRoundTripped = reorderKeysLikePostgresJsonb(originalSpec) as typeof originalSpec;
+
+    const recomputedAfterJsonb = computeBehavioralSpecContentDigest({
+      specId: jsonbRoundTripped.specId,
+      productId: jsonbRoundTripped.productId,
+      initiativeId: jsonbRoundTripped.initiativeId,
+      candidateId: jsonbRoundTripped.candidateId,
+      revisionNumber: jsonbRoundTripped.revisionNumber,
+      planningMode: jsonbRoundTripped.planningMode,
+      targetContext: jsonbRoundTripped.targetContext,
+      sections: jsonbRoundTripped.sections,
+      uiContext: jsonbRoundTripped.uiContext,
+      assumptions: jsonbRoundTripped.assumptions,
+      baselineResolution: jsonbRoundTripped.baselineResolution,
+      specInputDigest: jsonbRoundTripped.specInputDigest
+    });
+    expect(recomputedAfterJsonb).toBe(originalSpec.specContentDigest);
+
+    // Also verify approveEpicBehavioralSpecRevision preserves a pre-existing legacy digest verbatim
+    const legacyDigest = '6507bada7738b593d599fb33c2bf34558cf6609227a230a5dc711ba1052d9656';
+    const legacyRevision = {
+      ...jsonbRoundTripped,
+      specContentDigest: legacyDigest
+    };
+    const approved = approveEpicBehavioralSpecRevision({
+      revision: legacyRevision,
+      actor: { id: 'actor-1', name: 'Founder', actorType: 'human' },
+      rationale: 'Approved after jsonb round-trip',
+      baselineResolution: legacyRevision.baselineResolution,
+      exactBaselineId: 'base-1',
+      exactBaselineDigest: SHA256_A,
+      approvedAt: NOW
+    });
+
+    expect(approved.status).toBe('APPROVED');
+    expect(approved.authorityClassification).toBe('founder-approved-specification');
+    expect(approved.specContentDigest).toBe(legacyDigest);
+    expect(approved.specInputDigest).toBe(originalSpec.specInputDigest);
+    expect(approved.approvalRecord?.exactSpecContentDigest).toBe(legacyDigest);
   });
 });

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  createEpicBehavioralSpecRevision,
+  approveEpicBehavioralSpecRevision,
   createEpicBehavioralSpecRevisionId,
   createEpicCompilationCandidateId,
   createInitiativeId,
@@ -174,41 +174,18 @@ export class ApproveEpicBehavioralSpecUseCase {
       };
     }
 
-    const approvedRevision = createEpicBehavioralSpecRevision({
-      id: revision.id,
-      specId: revision.specId,
-      productId: revision.productId,
-      initiativeId: revision.initiativeId,
-      candidateId: revision.candidateId,
-      revisionNumber: revision.revisionNumber,
-      ...(revision.supersedesRevisionId
-        ? { supersedesRevisionId: revision.supersedesRevisionId }
-        : {}),
-      status: 'APPROVED',
-      authorityClassification: 'founder-approved-specification',
-      planningMode: revision.planningMode,
-      targetContext: revision.targetContext,
-      sections: revision.sections,
-      uiContext: revision.uiContext,
-      assumptions: revision.assumptions,
-      linkedFindingIds: revision.linkedFindingIds,
-      linkedProposalIds: revision.linkedProposalIds,
-      baselineResolution: nextBaselineResolution,
-      pinnedInputs: revision.pinnedInputs,
-      approvalRecord: {
-        approvedBy: input.actor.id,
-        approvedByName: input.actor.name,
-        actorType: input.actor.actorType,
-        approvedAt: now,
-        rationale,
-        exactSpecRevisionId: revision.id,
-        exactSpecContentDigest: revision.specContentDigest,
-        exactBaselineId: frozenBaselineId,
-        exactBaselineDigest: frozenBaselineDigest
+    const approvedRevision = approveEpicBehavioralSpecRevision({
+      revision,
+      actor: {
+        id: input.actor.id,
+        name: input.actor.name,
+        actorType: input.actor.actorType
       },
-      createdBy: revision.createdBy,
-      createdAt: revision.createdAt,
-      updatedAt: now
+      rationale,
+      baselineResolution: nextBaselineResolution,
+      exactBaselineId: frozenBaselineId,
+      exactBaselineDigest: frozenBaselineDigest,
+      approvedAt: now
     });
 
     await this.epicCompilationRepo.approveBehavioralSpecRevision({

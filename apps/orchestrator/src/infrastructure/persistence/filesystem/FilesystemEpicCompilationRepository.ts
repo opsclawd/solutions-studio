@@ -796,6 +796,11 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
           `Specification revision in status '${current.status}' cannot be approved`
         ]);
       }
+      if (input.updatedRevision.specContentDigest !== current.specContentDigest) {
+        throw new EpicBehavioralSpecApprovalBlockedError(input.revisionId, [
+          `Approving behavioral specification revision cannot alter specContentDigest (${current.specContentDigest} -> ${input.updatedRevision.specContentDigest})`
+        ]);
+      }
       const next = [...existing];
       next[idx] = input.updatedRevision;
       await writeJsonAtomic(filePath, next);
@@ -919,6 +924,11 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
           `Foundation revision in status '${current.status}' cannot be approved`
         ]);
       }
+      if (input.updatedRevision.foundationContentDigest !== current.foundationContentDigest) {
+        throw new EpicArchitectureFoundationApprovalBlockedError(input.revisionId, [
+          `Approving architecture foundation revision cannot alter foundationContentDigest (${current.foundationContentDigest} -> ${input.updatedRevision.foundationContentDigest})`
+        ]);
+      }
       const next = [...existing];
       next[idx] = input.updatedRevision;
       await writeJsonAtomic(filePath, next);
@@ -1035,6 +1045,11 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       if (current.status === 'APPROVED' || current.status === 'SUPERSEDED') {
         throw new EpicSharedSolutionDesignApprovalBlockedError(input.revisionId, [
           `Shared solution design revision in status '${current.status}' cannot be approved`
+        ]);
+      }
+      if (input.updatedRevision.contentDigest !== current.contentDigest) {
+        throw new EpicSharedSolutionDesignApprovalBlockedError(input.revisionId, [
+          `Approving shared solution design revision cannot alter contentDigest (${current.contentDigest} -> ${input.updatedRevision.contentDigest})`
         ]);
       }
       const next = [...existing];

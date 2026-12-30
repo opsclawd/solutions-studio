@@ -743,4 +743,67 @@ describe('Epic behavioral specification integration (#140)', () => {
     });
     expect(crossRes.statusCode).toBe(404);
   });
+
+  it('preserves exact specContentDigest upon approval in Postgres jsonb so downstream architecture foundation does not become stale', async () => {
+    const { app, productId, initiativeId } = await setupServer();
+
+    const startRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/start`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        targetMode: 'greenfield-planning-only',
+        prospectiveRepositorySlug: 'cockpit-v1',
+        approvedBaselineId: 'base-1',
+        designBranchMode: 'no-design'
+      }
+    });
+    expect(startRes.statusCode).toBe(201);
+    const started = startRes.json<StartEpicCompilationResponseDto>();
+
+    const compileRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${started.candidate.id}/behavioral-spec/compile`,
+      headers: FOUNDER_HEADERS,
+      payload: {}
+    });
+    expect(compileRes.statusCode).toBe(201);
+    const compiled = compileRes.json<CompileEpicBehavioralSpecResponseDto>();
+    const originalDigest = compiled.specRevision.specContentDigest;
+
+    // Compile architecture foundation BEFORE approving behavioral spec (pinning originalDigest)
+    const foundationCompileRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${started.candidate.id}/architecture-foundation/compile`,
+      headers: FOUNDER_HEADERS,
+      payload: {}
+    });
+    expect(foundationCompileRes.statusCode).toBe(201);
+
+    // Approve behavioral spec after Postgres jsonb round-trip
+    const approveRes = await app.inject({
+      method: 'POST',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${started.candidate.id}/behavioral-spec/revisions/${compiled.specRevision.id}/approve`,
+      headers: FOUNDER_HEADERS,
+      payload: { rationale: 'Verified spec alignment' }
+    });
+    expect(approveRes.statusCode).toBe(200);
+    const approved = approveRes.json<ApproveEpicBehavioralSpecResponseDto>();
+    expect(approved.specRevision.status).toBe('APPROVED');
+    expect(approved.specRevision.specContentDigest).toBe(originalDigest);
+    expect(approved.specRevision.approvalRecord?.exactSpecContentDigest).toBe(originalDigest);
+
+    // Architecture foundation must remain fresh (not stale from jsonb key-reordered digest drift)
+    const foundationGetRes = await app.inject({
+      method: 'GET',
+      url: `/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${started.candidate.id}/architecture-foundation`,
+      headers: FOUNDER_HEADERS
+    });
+    expect(foundationGetRes.statusCode).toBe(200);
+    const foundationGet = foundationGetRes.json<{
+      staleness: { isStale: boolean; reasons: Array<{ code: string; message: string }> };
+    }>();
+    expect(foundationGet.staleness.isStale).toBe(false);
+    expect(foundationGet.staleness.reasons).toEqual([]);
+  });
 });
