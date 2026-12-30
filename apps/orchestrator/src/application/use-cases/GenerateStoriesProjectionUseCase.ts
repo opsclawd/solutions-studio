@@ -818,8 +818,8 @@ export class GenerateStoriesProjectionUseCase {
       '9. If a technical/architectural implementation choice is required, emit a proposed decision comment:',
       '   # @decision: <Statement> | <Rationale>',
       '10. STRICT GHERKIN SYNTAX RULES (parser will reject violations):',
-      '    - Use ONLY `Feature:`, `Scenario:`, and single-line `Given`/`When`/`Then`/`And`/`But` steps.',
-      '    - NEVER use `Scenario Outline:`, `Examples:`, `Background:`, `Rule:`, docstrings (`"""`), data tables (`| col |`), or `#` comments inside a Scenario block.',
+      '    - Use ONLY a single Feature header, plain Scenario blocks, and single-line Given/When/Then/And/But steps.',
+      '    - NEVER use Scenario Outline, Examples, Background, Rule, docstrings ("""), data tables (| col |), or # comments inside a Scenario block.',
       ...(maxScenarios !== undefined
         ? [
             `    - STRICT SCENARIO COUNT LIMIT: Produce between 2 and ${Math.min(maxScenarios, 10)} focused Scenarios (HARD MAXIMUM: ${maxScenarios} scenarios). Consolidate edge cases rather than exceeding ${maxScenarios} scenarios.`
