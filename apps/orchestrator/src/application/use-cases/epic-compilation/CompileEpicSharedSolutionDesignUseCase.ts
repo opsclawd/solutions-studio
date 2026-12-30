@@ -97,7 +97,9 @@ interface ProposedDesignPayload {
   readonly migrationConstraints?: readonly Partial<MigrationCompatibilityConstraint>[];
   readonly securityConstraints?: readonly Partial<SecurityAuthorityConstraint>[];
   readonly designDecisions?: readonly Partial<SolutionDesignDecisionItem>[];
-  readonly assumptions?: readonly Partial<SolutionDesignAssumption>[];
+  readonly assumptions?: readonly (
+    string | (Partial<SolutionDesignAssumption> & Record<string, unknown>)
+  )[];
   readonly architectureConflicts?: readonly Partial<SolutionDesignArchitectureConflict>[];
   readonly uiDivergences?: readonly Partial<UiDesignDivergence>[];
   readonly deferredToSdlc?: readonly string[];
@@ -568,7 +570,16 @@ export class CompileEpicSharedSolutionDesignUseCase {
       '      "requiresFounderDecision": false',
       '    }',
       '  ],',
-      '  "assumptions": [],',
+      '  "assumptions": [',
+      '    {',
+      '      "assumptionKey": "kebab-case-id",',
+      '      "statement": "Specific non-blocking runtime or environment assumption (return [] if none)",',
+      '      "groundedInEvidence": false,',
+      '      "materiality": "advisory",',
+      '      "status": "unverified",',
+      '      "rationale": "Why this assumption is noted"',
+      '    }',
+      '  ],',
       '  "architectureConflicts": [],',
       '  "deferredToSdlc": ["Exact file layout and internal module decomposition"]',
       '}',
@@ -581,7 +592,7 @@ export class CompileEpicSharedSolutionDesignUseCase {
         : '3. For brownfield targets, only cite observedRepoRefs present in the repository snapshot.',
       '4. Do NOT emit breaking-change-requires-migration or incompatible-with-existing-contract unless an existing contract is genuinely broken; prefer "compatible" for greenfield.',
       '5. Use decisionClass "engineering-default" with requiresFounderDecision: false for normal engineering choices already consistent with the approved requirements baseline. Only use "business-material" or "engineering-material-irreversible" (with requiresFounderDecision: true) if a truly unresolved material decision remains.',
-      '6. Only include genuinely unverified assumptions in "assumptions"; do NOT mark already-accepted baseline requirements as unverified assumptions.',
+      '6. Leave "assumptions" as [] when the approved requirements baseline, founder decisions, and repository snapshot cover the design. If you emit an assumption, use the object schema above with materiality "advisory" for non-blocking runtime/environment notes and ONLY use materiality "material" when an unresolved product or architecture blocker truly remains; do NOT mark already-accepted baseline requirements as unverified assumptions.',
       '7. Produce 2 to 6 cohesive sharedBoundaries and 2 to 6 integrationContracts specifically named for this product domain (do not use generic placeholders).'
     ].join('\n');
 
@@ -1015,28 +1026,61 @@ export class CompileEpicSharedSolutionDesignUseCase {
       }
     );
 
-    const assumptions: SolutionDesignAssumption[] = (proposed?.assumptions ?? []).map((a, idx) => ({
-      assumptionKey:
-        typeof a.assumptionKey === 'string' && a.assumptionKey.trim().length > 0
-          ? a.assumptionKey.trim()
-          : `assumption-${idx + 1}`,
-      statement:
-        typeof a.statement === 'string' && a.statement.trim().length > 0
-          ? a.statement.trim()
-          : 'Assumed compatibility with existing runtime',
-      groundedInEvidence: Boolean(a.groundedInEvidence),
-      materiality: a.materiality === 'advisory' ? 'advisory' : 'material',
-      status: coerceEnum<SolutionDesignAssumptionStatus>(
-        a.status,
-        SOLUTION_DESIGN_ASSUMPTION_STATUSES,
-        'unverified'
-      ),
-      ...(a.resolvedByRef ? { resolvedByRef: a.resolvedByRef } : {}),
-      rationale:
-        typeof a.rationale === 'string' && a.rationale.trim().length > 0
-          ? a.rationale.trim()
-          : 'Requires verification'
-    }));
+    const assumptions: SolutionDesignAssumption[] = (proposed?.assumptions ?? []).flatMap(
+      (rawItem, idx): SolutionDesignAssumption[] => {
+        if (typeof rawItem === 'string') {
+          const statement = rawItem.trim();
+          if (statement.length === 0) {
+            return [];
+          }
+          return [
+            {
+              assumptionKey: `assumption-${idx + 1}`,
+              statement,
+              groundedInEvidence: false,
+              materiality: 'advisory',
+              status: 'unverified',
+              rationale: 'Recorded during shared solution design synthesis'
+            }
+          ];
+        }
+        if (typeof rawItem !== 'object' || rawItem === null) {
+          return [];
+        }
+        const rawStatement = [
+          rawItem.statement,
+          rawItem['assumption'],
+          rawItem['description'],
+          rawItem['text']
+        ].find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+        if (!rawStatement) {
+          return [];
+        }
+        const rawRationale = [rawItem.rationale, rawItem['reason'], rawItem['note']].find(
+          (v): v is string => typeof v === 'string' && v.trim().length > 0
+        );
+        return [
+          {
+            assumptionKey:
+              typeof rawItem.assumptionKey === 'string' && rawItem.assumptionKey.trim().length > 0
+                ? rawItem.assumptionKey.trim()
+                : `assumption-${idx + 1}`,
+            statement: rawStatement.trim(),
+            groundedInEvidence: Boolean(rawItem.groundedInEvidence),
+            materiality: rawItem.materiality === 'material' ? 'material' : 'advisory',
+            status: coerceEnum<SolutionDesignAssumptionStatus>(
+              rawItem.status,
+              SOLUTION_DESIGN_ASSUMPTION_STATUSES,
+              'unverified'
+            ),
+            ...(rawItem.resolvedByRef ? { resolvedByRef: rawItem.resolvedByRef } : {}),
+            rationale: rawRationale
+              ? rawRationale.trim()
+              : 'Recorded during shared solution design synthesis'
+          }
+        ];
+      }
+    );
 
     const architectureConflicts: SolutionDesignArchitectureConflict[] = (
       proposed?.architectureConflicts ?? []
