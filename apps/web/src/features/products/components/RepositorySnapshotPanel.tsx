@@ -14,6 +14,8 @@ import {
   listRepositorySnapshots,
   refreshRepositorySnapshot
 } from '../api/repositorySnapshotsApi';
+import { useAsyncOperationState } from '../../shared/asyncOperations';
+import { AsyncOperationProgressBanner } from '../../shared/AsyncOperationProgressBanner';
 
 export interface RepositorySnapshotPanelProps {
   readonly productId: string;
@@ -46,6 +48,7 @@ export function RepositorySnapshotPanel({
   const [refreshing, setRefreshing] = useState(false);
   const [checkingStale, setCheckingStale] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const asyncOp = useAsyncOperationState();
 
   useEffect(() => {
     const active = repositories.find((r) => r.status === 'ACTIVE') ?? repositories[0];
@@ -107,10 +110,15 @@ export function RepositorySnapshotPanel({
     setRefreshing(true);
     setError(null);
     try {
-      const res = await refreshRepositorySnapshot(productId, selectedRepoId);
+      const res = await asyncOp.execute(
+        'Capturing repository snapshot and running capability analysis...',
+        ({ onTick, signal }) =>
+          refreshRepositorySnapshot(productId, selectedRepoId, {}, undefined, { onTick, signal })
+      );
       await loadSnapshots(selectedRepoId, res.snapshot.id);
       onRepositoryUpdated?.();
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'Failed to capture repository snapshot');
     } finally {
       setRefreshing(false);
@@ -199,6 +207,11 @@ export function RepositorySnapshotPanel({
           )}
         </div>
       </div>
+
+      <AsyncOperationProgressBanner
+        statusMessage={asyncOp.statusMessage}
+        elapsedSeconds={asyncOp.elapsedSeconds}
+      />
 
       {error && (
         <div

@@ -226,4 +226,49 @@ describe('HTTP API: Repository Context Snapshots', () => {
     expect(getAfterStale.json().staleness.isStale).toBe(true);
     expect(getAfterStale.json().staleness.reasons).toContain('COMMIT_SHA_CHANGED');
   });
+
+  it('supports opt-in async operation mode (202 Accepted + polling) when X-Async-Operation header is set', async () => {
+    const prodRes = await server.inject({
+      method: 'POST',
+      url: '/api/products',
+      headers: founderHeaders,
+      payload: { name: 'Gamma', slug: 'gamma' }
+    });
+    expect(prodRes.statusCode).toBe(201);
+    const product = prodRes.json();
+
+    const regRes = await server.inject({
+      method: 'POST',
+      url: `/api/products/${product.id}/repositories`,
+      headers: founderHeaders,
+      payload: { provider: 'github', repositorySlug: 'acme/alpha' }
+    });
+    expect(regRes.statusCode).toBe(201);
+    const repository = regRes.json().repository;
+
+    const asyncStart = await server.inject({
+      method: 'POST',
+      url: `/api/products/${product.id}/repositories/${repository.id}/snapshots`,
+      headers: { ...founderHeaders, 'x-async-operation': 'true' },
+      payload: { disableGeneration: true }
+    });
+    expect(asyncStart.statusCode).toBe(202);
+    const op = asyncStart.json();
+    expect(op.kind).toBe('repository.snapshot.capture');
+    expect(typeof op.operationId).toBe('string');
+
+    let polled = op;
+    for (let i = 0; i < 20 && polled.status === 'running'; i += 1) {
+      await new Promise((r) => setTimeout(r, 25));
+      const pollRes = await server.inject({
+        method: 'GET',
+        url: `/api/products/${product.id}/async-operations/${op.operationId}`,
+        headers: { ...founderHeaders, 'x-product-id': product.id }
+      });
+      expect(pollRes.statusCode).toBe(200);
+      polled = pollRes.json();
+    }
+    expect(polled.status).toBe('succeeded');
+    expect(polled.result?.snapshot?.commitSha).toBe(SHA_1);
+  });
 });

@@ -24,6 +24,7 @@ export async function runAsyncOperationRequest<T>(params: {
   readonly path: string;
   readonly body?: unknown;
   readonly productId?: string;
+  readonly baseUrl?: string;
   readonly scope?: RequestScopeHeaders;
   readonly onTick?: (elapsedSeconds: number) => void;
   readonly signal?: AbortSignal;
@@ -33,6 +34,7 @@ export async function runAsyncOperationRequest<T>(params: {
     method: 'POST',
     headers: { 'X-Async-Operation': 'true' },
     body: JSON.stringify(params.body ?? {}),
+    ...(params.baseUrl !== undefined ? { baseUrl: params.baseUrl } : {}),
     ...(params.scope
       ? { scope: params.scope }
       : params.productId
@@ -98,6 +100,7 @@ export async function runAsyncOperationRequest<T>(params: {
       try {
         const op = await apiClient<AsyncOperationDto>(pollPath, {
           method: 'GET',
+          ...(params.baseUrl !== undefined ? { baseUrl: params.baseUrl } : {}),
           ...(params.scope
             ? { scope: params.scope }
             : params.productId

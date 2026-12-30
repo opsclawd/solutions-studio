@@ -11,6 +11,10 @@ import type {
   ListRepositorySnapshotsUseCase,
   RefreshRepositorySnapshotUseCase
 } from '../../application/use-cases/product/RepositorySnapshotUseCases.js';
+import {
+  isAsyncOperationRequested,
+  type AsyncOperationRegistry
+} from '../asyncOperationRegistry.js';
 
 export interface RepositorySnapshotsRoutesOptions {
   readonly refreshRepositorySnapshotUseCase: RefreshRepositorySnapshotUseCase;
@@ -18,6 +22,7 @@ export interface RepositorySnapshotsRoutesOptions {
   readonly getRepositorySnapshotUseCase: GetRepositorySnapshotUseCase;
   readonly checkRepositorySnapshotStalenessUseCase: CheckRepositorySnapshotStalenessUseCase;
   readonly authorizer?: IAuthorizationPolicy;
+  readonly asyncOperationRegistry?: AsyncOperationRegistry;
 }
 
 const RepositoryParamsSchema = z.object({
@@ -43,16 +48,28 @@ export async function repositorySnapshotsRoutes(
       }
       const params = RepositoryParamsSchema.parse(request.params);
       const body = RefreshRepositorySnapshotRequestDtoSchema.parse(request.body ?? {});
-      const result = await options.refreshRepositorySnapshotUseCase.execute({
-        productId: params.productId,
-        repositoryId: params.repositoryId,
-        capturedBy: request.actor?.id ?? 'operator',
-        ...(body.branch !== undefined ? { branch: body.branch } : {}),
-        ...(body.disableGeneration !== undefined
-          ? { disableGeneration: body.disableGeneration }
-          : {}),
-        ...(body.bounds !== undefined ? { bounds: body.bounds } : {})
-      });
+      const runCapture = () =>
+        options.refreshRepositorySnapshotUseCase.execute({
+          productId: params.productId,
+          repositoryId: params.repositoryId,
+          capturedBy: request.actor?.id ?? 'operator',
+          ...(body.branch !== undefined ? { branch: body.branch } : {}),
+          ...(body.disableGeneration !== undefined
+            ? { disableGeneration: body.disableGeneration }
+            : {}),
+          ...(body.bounds !== undefined ? { bounds: body.bounds } : {})
+        });
+
+      if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
+        const op = options.asyncOperationRegistry.start({
+          productId: params.productId,
+          kind: 'repository.snapshot.capture',
+          run: runCapture
+        });
+        return reply.status(202).send(op);
+      }
+
+      const result = await runCapture();
       return reply.status(201).send(result);
     }
   );
