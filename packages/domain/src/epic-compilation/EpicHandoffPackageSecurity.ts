@@ -2,7 +2,9 @@ import { UnsafeHandoffPackagePathError } from './errors.js';
 
 const MAX_PACKAGE_PATH_LENGTH = 240;
 const MAX_PACKAGE_SEGMENT_LENGTH = 100;
-const SAFE_SEGMENT_REGEX = /^[a-zA-Z0-9._-]+$/;
+// Allow internal ASCII spaces in real uploaded filenames (e.g. "Sync failed.png")
+// while disallowing leading/trailing whitespace, control characters, traversal, and metacharacters.
+const SAFE_SEGMENT_REGEX = /^[a-zA-Z0-9._-](?:[a-zA-Z0-9 ._-]*[a-zA-Z0-9._-])?$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
 const WINDOWS_DRIVE_REGEX = /^[a-zA-Z]:/;

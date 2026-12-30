@@ -26,6 +26,12 @@ const HUMAN_ACTOR = {
 describe('EpicHandoffPackageSecurity & Disclosure (Domain)', () => {
   it('validates safe archive paths and rejects traversal, absolute, drive, control chars, and case collisions', () => {
     expect(validateSafePackagePath('stories/001-STORY-1.md')).toBe('stories/001-STORY-1.md');
+    expect(validateSafePackagePath('design/initiative/Sync failed.png')).toBe(
+      'design/initiative/Sync failed.png'
+    );
+    expect(validateSafePackagePath('design/initiative/All tasks.png')).toBe(
+      'design/initiative/All tasks.png'
+    );
 
     const unsafePaths = [
       '',
@@ -36,7 +42,10 @@ describe('EpicHandoffPackageSecurity & Disclosure (Domain)', () => {
       'stories\\001.md',
       'C:\\temp\\file.txt',
       'stories/bad\u0000name.md',
-      'stories/001.md/'
+      'stories/001.md/',
+      'design/initiative/ leading-space.png',
+      'design/initiative /trailing-segment-space.png',
+      'design/initiative/bad;cmd.png'
     ];
     for (const bad of unsafePaths) {
       expect(() => validateSafePackagePath(bad)).toThrow(UnsafeHandoffPackagePathError);
