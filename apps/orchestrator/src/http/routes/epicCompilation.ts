@@ -1423,6 +1423,22 @@ export async function epicCompilationRoutes(
         });
       }
     );
+
+    app.post(
+      '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/handoff-package/external-design-locators/auto-pin',
+      async (request) => {
+        const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
+          request.params
+        );
+        assertHeaderProductMatchesPath(request, productId);
+        return pinLocators.autoPinFromTargetRepository({
+          productId: createProductId(productId),
+          initiativeId: createInitiativeId(initiativeId),
+          candidateId: createEpicCompilationCandidateId(candidateId),
+          actor: request.actor!
+        });
+      }
+    );
   }
 
   if (options.approveSourceDisclosureExcerptUseCase) {

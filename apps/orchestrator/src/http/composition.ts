@@ -1322,7 +1322,8 @@ export function composeOrchestratorHttpServer(
   const pinExternalDesignAssetLocatorsUseCase = new PinExternalDesignAssetLocatorsUseCase(
     epicCompilationRepository,
     repository,
-    authorizer
+    authorizer,
+    repositoryReaderFactory.getReader('github')
   );
   const approveSourceDisclosureExcerptUseCase = new ApproveSourceDisclosureExcerptUseCase(
     epicCompilationRepository,
