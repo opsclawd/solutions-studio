@@ -7,6 +7,8 @@ import type {
   EpicBehavioralSpecStalenessReportDto
 } from '@solutions-studio/contracts';
 import { approveEpicBehavioralSpec, compileEpicBehavioralSpec } from '../api/epicCompilationApi';
+import { useAsyncOperationState } from '../../shared/asyncOperations';
+import { AsyncOperationProgressBanner } from '../../shared/AsyncOperationProgressBanner';
 
 export interface BehavioralSpecPanelProps {
   readonly productId: string;
@@ -32,16 +34,24 @@ export function BehavioralSpecPanel({
   const [approvalRationale, setApprovalRationale] = useState(
     'Verified behavioral specification and baseline alignment'
   );
+  const asyncOp = useAsyncOperationState();
 
   async function handleCompile(forceRecompile = false) {
     setBusy(true);
     setError(undefined);
     try {
-      await compileEpicBehavioralSpec(productId, initiativeId, candidateId, {
-        forceRecompile
-      });
+      await asyncOp.execute('Compiling epic behavioral specification...', ({ onTick, signal }) =>
+        compileEpicBehavioralSpec(
+          productId,
+          initiativeId,
+          candidateId,
+          { forceRecompile },
+          { onTick, signal }
+        )
+      );
       await onUpdated();
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'Failed to compile behavioral specification');
     } finally {
       setBusy(false);
@@ -144,6 +154,11 @@ export function BehavioralSpecPanel({
           )}
         </div>
       </div>
+
+      <AsyncOperationProgressBanner
+        statusMessage={asyncOp.statusMessage}
+        elapsedSeconds={asyncOp.elapsedSeconds}
+      />
 
       {error && (
         <div

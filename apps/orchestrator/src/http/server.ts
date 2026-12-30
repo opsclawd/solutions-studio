@@ -59,6 +59,8 @@ import { roadmapGenerationRoutes } from './routes/roadmapGeneration.js';
 import { roadmapReviewRoutes } from './routes/roadmapReview.js';
 import { epicCompilationRoutes } from './routes/epicCompilation.js';
 import { architecturePoliciesRoutes } from './routes/architecturePolicies.js';
+import { AsyncOperationRegistry } from './asyncOperationRegistry.js';
+import { asyncOperationsRoutes } from './routes/asyncOperations.js';
 import type {
   ApproveArchitecturePolicyExceptionUseCase,
   ApproveArchitecturePolicyRevisionUseCase,
@@ -948,6 +950,14 @@ export function buildServer(
     repository: deps.repository
   });
 
+  const asyncOperationRegistry = new AsyncOperationRegistry();
+  if (deps.repository) {
+    app.register(asyncOperationsRoutes, {
+      asyncOperationRegistry,
+      repository: deps.repository
+    });
+  }
+
   app.register(baselinesRoutes, {
     baselineUseCase: deps.baselineUseCase,
     projectBaselineUseCase: deps.projectBaselineUseCase,
@@ -958,7 +968,8 @@ export function buildServer(
     computeRequirementCoverageUseCase: deps.computeRequirementCoverageUseCase,
     evaluateBaselineSourceStalenessUseCase: deps.evaluateBaselineSourceStalenessUseCase,
     authorizer: deps.authorizer,
-    repository: deps.repository
+    repository: deps.repository,
+    asyncOperationRegistry
   });
 
   if (deps.recordDiscoveryUseCase) {
@@ -1173,7 +1184,8 @@ export function buildServer(
       evaluateDiscoveryReadinessUseCase: deps.evaluateDiscoveryReadinessUseCase,
       freezeDiscoveryBaselineUseCase: deps.freezeDiscoveryBaselineUseCase,
       reopenDiscoveryScopeUseCase: deps.reopenDiscoveryScopeUseCase,
-      authorizer: deps.authorizer
+      authorizer: deps.authorizer,
+      asyncOperationRegistry
     });
   }
 
@@ -1519,7 +1531,8 @@ export function buildServer(
       ...(deps.epicCompilationRepository
         ? { epicCompilationRepo: deps.epicCompilationRepository }
         : {}),
-      ...(deps.authorizer ? { authorizer: deps.authorizer } : {})
+      ...(deps.authorizer ? { authorizer: deps.authorizer } : {}),
+      asyncOperationRegistry
     });
   }
 

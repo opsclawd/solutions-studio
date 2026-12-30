@@ -2197,6 +2197,17 @@ export const ReconcileEpicDesignRequestDtoSchema = z.object({
   visualTransmissionConsent: VisualTransmissionConsentInputDtoSchema.optional()
 });
 
+export const AsyncOperationDtoSchema = z.object({
+  operationId: z.string().min(1),
+  productId: z.string().min(1),
+  kind: z.string().min(1),
+  status: z.enum(['running', 'succeeded', 'failed']),
+  startedAt: z.string().min(1),
+  finishedAt: z.string().min(1).optional(),
+  error: z.string().optional(),
+  result: z.unknown().optional()
+});
+
 export const AsyncDesignReconciliationJobDtoSchema = z.object({
   jobId: z.string().min(1),
   candidateId: z.string().min(1),

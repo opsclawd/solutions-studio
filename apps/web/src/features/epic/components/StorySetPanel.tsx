@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import type { EpicStorySetRevisionDto, StorySetLiveReportDto } from '@solutions-studio/contracts';
 import { approveEpicStorySet, compileEpicStorySet } from '../api/epicCompilationApi';
+import { useAsyncOperationState } from '../../shared/asyncOperations';
+import { AsyncOperationProgressBanner } from '../../shared/AsyncOperationProgressBanner';
 
 export interface StorySetPanelProps {
   readonly productId: string;
@@ -21,14 +23,26 @@ export function StorySetPanel({
 }: StorySetPanelProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const asyncOp = useAsyncOperationState();
 
   const handleCompile = async (forceRecompile = false) => {
     setBusy(true);
     setError(null);
     try {
-      await compileEpicStorySet(productId, initiativeId, candidateId, { forceRecompile });
+      await asyncOp.execute(
+        'Decomposing and compiling whole-epic story set...',
+        ({ onTick, signal }) =>
+          compileEpicStorySet(
+            productId,
+            initiativeId,
+            candidateId,
+            { forceRecompile },
+            { onTick, signal }
+          )
+      );
       await onUpdated?.();
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'Failed to compile story set');
     } finally {
       setBusy(false);
@@ -120,6 +134,11 @@ export function StorySetPanel({
           )}
         </div>
       </div>
+
+      <AsyncOperationProgressBanner
+        statusMessage={asyncOp.statusMessage}
+        elapsedSeconds={asyncOp.elapsedSeconds}
+      />
 
       {error && (
         <div className="p-2 rounded bg-rose-50 border border-rose-200 text-xs text-rose-700">

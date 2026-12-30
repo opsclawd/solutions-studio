@@ -32,6 +32,10 @@ import {
   mapBaselineRequirementCoverageToDto
 } from '../dto-mappers.js';
 import { resolveInitiativeRequestScope } from '../scopeResolver.js';
+import {
+  isAsyncOperationRequested,
+  type AsyncOperationRegistry
+} from '../asyncOperationRegistry.js';
 
 export interface BaselinesRoutesOptions {
   readonly baselineUseCase: CreateRequirementsBaselineUseCase;
@@ -44,6 +48,7 @@ export interface BaselinesRoutesOptions {
   readonly evaluateBaselineSourceStalenessUseCase?: EvaluateBaselineSourceStalenessUseCase;
   readonly authorizer?: IAuthorizationPolicy;
   readonly repository?: IRequirementsRepository;
+  readonly asyncOperationRegistry?: AsyncOperationRegistry;
 }
 
 const baselineParamsSchema = z.object({
@@ -172,24 +177,38 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
       }
 
       const scope = await resolveInitiativeRequestScope(request, options.repository, 'mutate');
-      const result = await options.projectBaselineUseCase.project({
-        baselineId: request.params.baselineId,
-        artifactType: request.body.artifactType,
-        prompt: request.body.prompt,
-        scope
-      });
+      const runProjection = async () => {
+        const result = await options.projectBaselineUseCase.project({
+          baselineId: request.params.baselineId,
+          artifactType: request.body.artifactType,
+          prompt: request.body.prompt,
+          scope
+        });
 
-      return reply.status(200).send({
-        id: result.projectionId,
-        baselineId: result.metadata.baselineId,
-        requirementRevisionIds: result.metadata.requirementRevisionIds,
-        policyConstraintRevisionIds: result.metadata.policyConstraintRevisionIds,
-        engineeringDecisionIds: result.metadata.engineeringDecisionIds,
-        artifactType: result.metadata.artifactType,
-        content: result.content,
-        metadata: result.metadata,
-        createdAt: result.metadata.measuredVerification.verifiedAt
-      });
+        return {
+          id: result.projectionId,
+          baselineId: result.metadata.baselineId,
+          requirementRevisionIds: result.metadata.requirementRevisionIds,
+          policyConstraintRevisionIds: result.metadata.policyConstraintRevisionIds,
+          engineeringDecisionIds: result.metadata.engineeringDecisionIds,
+          artifactType: result.metadata.artifactType,
+          content: result.content,
+          metadata: result.metadata,
+          createdAt: result.metadata.measuredVerification.verifiedAt
+        };
+      };
+
+      if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
+        const op = options.asyncOperationRegistry.start({
+          productId: scope.productId,
+          kind: `baseline.projection.${request.body.artifactType}`,
+          run: runProjection
+        });
+        return reply.status(202).send(op);
+      }
+
+      const payload = await runProjection();
+      return reply.status(200).send(payload);
     }
   );
 

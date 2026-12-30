@@ -9,6 +9,8 @@ import {
   compileEpicSharedSolutionDesign,
   transitionSharedSolutionDesignDecision
 } from '../api/epicCompilationApi';
+import { useAsyncOperationState } from '../../shared/asyncOperations';
+import { AsyncOperationProgressBanner } from '../../shared/AsyncOperationProgressBanner';
 
 export interface SharedSolutionDesignPanelProps {
   readonly productId: string;
@@ -32,16 +34,24 @@ export function SharedSolutionDesignPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [approvalRationale, setApprovalRationale] = useState('');
+  const asyncOp = useAsyncOperationState();
 
   async function handleCompile(forceRecompile = false) {
     setBusy(true);
     setError(null);
     try {
-      await compileEpicSharedSolutionDesign(productId, initiativeId, candidateId, {
-        forceRecompile
-      });
+      await asyncOp.execute('Compiling shared solution design...', ({ onTick, signal }) =>
+        compileEpicSharedSolutionDesign(
+          productId,
+          initiativeId,
+          candidateId,
+          { forceRecompile },
+          { onTick, signal }
+        )
+      );
       await onUpdated();
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'Failed to compile shared solution design');
     } finally {
       setBusy(false);
@@ -118,6 +128,11 @@ export function SharedSolutionDesignPanel({
           </button>
         </div>
       </div>
+
+      <AsyncOperationProgressBanner
+        statusMessage={asyncOp.statusMessage}
+        elapsedSeconds={asyncOp.elapsedSeconds}
+      />
 
       {error && (
         <div className="p-2.5 rounded bg-red-50 border border-red-200 text-xs text-red-700">

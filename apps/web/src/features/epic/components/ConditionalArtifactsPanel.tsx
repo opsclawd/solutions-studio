@@ -15,6 +15,8 @@ import {
   compileEpicConditionalArtifacts,
   getEpicConditionalArtifactPlan
 } from '../api/epicCompilationApi';
+import { useAsyncOperationState } from '../../shared/asyncOperations';
+import { AsyncOperationProgressBanner } from '../../shared/AsyncOperationProgressBanner';
 
 export interface ConditionalArtifactsPanelProps {
   readonly productId: string;
@@ -67,6 +69,7 @@ export function ConditionalArtifactsPanel({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expandedKind, setExpandedKind] = useState<ConditionalArtifactKindDto | null>(null);
+  const asyncOp = useAsyncOperationState();
 
   // Founder override state
   const [overrideKind, setOverrideKind] = useState<ConditionalArtifactKindDto>('sql-schema');
@@ -109,14 +112,23 @@ export function ConditionalArtifactsPanel({
     setBusyAction('compile');
     setError(null);
     try {
-      const res = await compileEpicConditionalArtifacts(productId, initiativeId, candidateId, {
-        forceRecompile
-      });
+      const res = await asyncOp.execute(
+        'Compiling conditional validated artifacts...',
+        ({ onTick, signal }) =>
+          compileEpicConditionalArtifacts(
+            productId,
+            initiativeId,
+            candidateId,
+            { forceRecompile },
+            { onTick, signal }
+          )
+      );
       setPlan(res.planRevision);
       setLiveReport(res.liveReport);
       setHydratedArtifacts(res.hydratedArtifacts ?? []);
       onUpdated?.();
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'Failed to compile conditional artifacts');
     } finally {
       setBusyAction(null);
@@ -283,6 +295,13 @@ export function ConditionalArtifactsPanel({
             </button>
           )}
         </div>
+      </div>
+
+      <div className="mt-3">
+        <AsyncOperationProgressBanner
+          statusMessage={asyncOp.statusMessage}
+          elapsedSeconds={asyncOp.elapsedSeconds}
+        />
       </div>
 
       {error && (
