@@ -1087,7 +1087,8 @@ export function buildServer(
       listRepositorySnapshotsUseCase: deps.listRepositorySnapshotsUseCase,
       getRepositorySnapshotUseCase: deps.getRepositorySnapshotUseCase,
       checkRepositorySnapshotStalenessUseCase: deps.checkRepositorySnapshotStalenessUseCase,
-      authorizer: deps.authorizer
+      authorizer: deps.authorizer,
+      asyncOperationRegistry
     });
   }
 

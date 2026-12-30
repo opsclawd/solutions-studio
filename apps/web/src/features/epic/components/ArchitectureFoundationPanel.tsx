@@ -10,6 +10,8 @@ import type {
   RegisteredRepositoryDto
 } from '@solutions-studio/contracts';
 import { refreshRepositorySnapshot } from '../../products/api/repositorySnapshotsApi';
+import { useAsyncOperationState } from '../../shared/asyncOperations';
+import { AsyncOperationProgressBanner } from '../../shared/AsyncOperationProgressBanner';
 import {
   approveEpicArchitectureFoundation,
   compileEpicArchitectureFoundation,
@@ -49,6 +51,7 @@ export function ArchitectureFoundationPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const asyncOp = useAsyncOperationState();
   const [rationale, setRationale] = useState('');
   const [exportBundle, setExportBundle] = useState<ArchitectureFoundationExportBundleDto | null>(
     null
@@ -178,12 +181,20 @@ export function ArchitectureFoundationPanel({
     setError(null);
     setNotice(null);
     try {
-      const res = await refreshRepositorySnapshot(productId, resolvedSeedRepoId);
+      const res = await asyncOp.execute(
+        'Capturing repository snapshot and running capability analysis...',
+        ({ onTick, signal }) =>
+          refreshRepositorySnapshot(productId, resolvedSeedRepoId, {}, undefined, {
+            onTick,
+            signal
+          })
+      );
       setNotice(
         `Refreshed snapshot '${res.snapshot.id}' (${res.snapshot.commitSha.slice(0, 12)}). You can now record operator seed evidence pinned to this snapshot.`
       );
       onUpdated();
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'Failed to refresh target snapshot');
     } finally {
       setBusy(false);
@@ -334,6 +345,11 @@ export function ArchitectureFoundationPanel({
           )}
         </div>
       </div>
+
+      <AsyncOperationProgressBanner
+        statusMessage={asyncOp.statusMessage}
+        elapsedSeconds={asyncOp.elapsedSeconds}
+      />
 
       {(candidateReadiness.isPlanningOnly ||
         isGreenfieldPlanningOnly ||
@@ -492,6 +508,11 @@ export function ArchitectureFoundationPanel({
           {latestSeedEvidence.gateRunEvidence.test.executedTestCount} tests passed)
         </div>
       )}
+
+      <AsyncOperationProgressBanner
+        statusMessage={asyncOp.statusMessage}
+        elapsedSeconds={asyncOp.elapsedSeconds}
+      />
 
       {(candidateReadiness.isPlanningOnly ||
         isGreenfieldPlanningOnly ||

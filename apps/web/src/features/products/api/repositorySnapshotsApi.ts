@@ -6,21 +6,28 @@ import type {
   RefreshRepositorySnapshotResponseDto
 } from '@solutions-studio/contracts';
 import { apiClient } from '../../review/api/client';
+import { runAsyncOperationRequest } from '../../shared/asyncOperations';
+
+export interface AsyncRefreshOptions {
+  readonly onTick?: (elapsedSeconds: number) => void;
+  readonly signal?: AbortSignal;
+}
 
 export async function refreshRepositorySnapshot(
   productId: string,
   repositoryId: string,
   body: RefreshRepositorySnapshotRequestDto = {},
-  baseUrl?: string
+  baseUrl?: string,
+  asyncOpts?: AsyncRefreshOptions
 ): Promise<RefreshRepositorySnapshotResponseDto> {
-  return apiClient<RefreshRepositorySnapshotResponseDto>(
-    `/api/products/${encodeURIComponent(productId)}/repositories/${encodeURIComponent(repositoryId)}/snapshots`,
-    {
-      method: 'POST',
-      body: JSON.stringify(body),
-      baseUrl
-    }
-  );
+  return runAsyncOperationRequest<RefreshRepositorySnapshotResponseDto>({
+    path: `/api/products/${encodeURIComponent(productId)}/repositories/${encodeURIComponent(repositoryId)}/snapshots`,
+    body,
+    productId,
+    baseUrl,
+    onTick: asyncOpts?.onTick,
+    signal: asyncOpts?.signal
+  });
 }
 
 export async function listRepositorySnapshots(
