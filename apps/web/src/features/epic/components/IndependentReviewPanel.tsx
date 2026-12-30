@@ -8,6 +8,8 @@ import {
   resolveIndependentReviewEscalation,
   runIndependentEpicReview
 } from '../api/epicCompilationApi';
+import { useAsyncOperationState } from '../../shared/asyncOperations';
+import { AsyncOperationProgressBanner } from '../../shared/AsyncOperationProgressBanner';
 
 export interface IndependentReviewPanelProps {
   readonly productId: string;
@@ -36,14 +38,24 @@ export function IndependentReviewPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rationales, setRationales] = useState<Record<string, string>>({});
+  const asyncOp = useAsyncOperationState();
 
   const handleRunReview = async (forceRerun = false) => {
     setBusy(true);
     setError(null);
     try {
-      await runIndependentEpicReview(productId, initiativeId, candidateId, { forceRerun });
+      await asyncOp.execute('Running independent whole-epic review...', ({ onTick, signal }) =>
+        runIndependentEpicReview(
+          productId,
+          initiativeId,
+          candidateId,
+          { forceRerun },
+          { onTick, signal }
+        )
+      );
       await onUpdated?.();
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'Failed to run independent epic review');
     } finally {
       setBusy(false);
@@ -131,6 +143,11 @@ export function IndependentReviewPanel({
           )}
         </div>
       </div>
+
+      <AsyncOperationProgressBanner
+        statusMessage={asyncOp.statusMessage}
+        elapsedSeconds={asyncOp.elapsedSeconds}
+      />
 
       {error && (
         <div className="p-2 rounded bg-rose-50 border border-rose-200 text-xs text-rose-700">

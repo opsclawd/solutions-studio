@@ -93,6 +93,7 @@ import type {
   EpicVisualIntentContractRevisionDtoSchema,
   VisualIntentContractLiveReportDtoSchema,
   ReconcileEpicDesignRequestDtoSchema,
+  AsyncOperationDtoSchema,
   AsyncDesignReconciliationJobDtoSchema,
   ReconcileEpicDesignResponseDtoSchema,
   GetEpicVisualIntentContractResponseDtoSchema,
@@ -425,6 +426,7 @@ export type VisualIntentContractLiveReportDto = z.infer<
   typeof VisualIntentContractLiveReportDtoSchema
 >;
 export type ReconcileEpicDesignRequestDto = z.infer<typeof ReconcileEpicDesignRequestDtoSchema>;
+export type AsyncOperationDto = z.infer<typeof AsyncOperationDtoSchema>;
 export type AsyncDesignReconciliationJobDto = z.infer<typeof AsyncDesignReconciliationJobDtoSchema>;
 export type ReconcileEpicDesignResponseDto = z.infer<typeof ReconcileEpicDesignResponseDtoSchema>;
 export type GetEpicVisualIntentContractResponseDto = z.infer<

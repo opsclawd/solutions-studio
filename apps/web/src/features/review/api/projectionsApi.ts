@@ -4,18 +4,16 @@ import type {
 } from '@solutions-studio/contracts';
 import { ProjectionRecordDtoSchema } from '@solutions-studio/contracts';
 import { apiClient } from './client';
+import { runAsyncOperationRequest } from '../../shared/asyncOperations';
 
 export async function generateProjection(
   baselineId: string,
   body: GenerateProjectionRequestDto
 ): Promise<ProjectionRecordDto> {
-  const data = await apiClient<ProjectionRecordDto>(
-    `/api/baselines/${encodeURIComponent(baselineId)}/projections`,
-    {
-      method: 'POST',
-      body: JSON.stringify(body)
-    }
-  );
+  const data = await runAsyncOperationRequest<ProjectionRecordDto>({
+    path: `/api/baselines/${encodeURIComponent(baselineId)}/projections`,
+    body
+  });
   return ProjectionRecordDtoSchema.parse(data);
 }
 

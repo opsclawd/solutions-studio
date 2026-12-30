@@ -44,6 +44,10 @@ import type {
   ReopenDiscoveryScopeUseCase
 } from '../../application/use-cases/discovery/DiscoveryReadinessUseCases.js';
 import { mapCandidateFindingToDto, mapRequirementsBaselineToDto } from '../dto-mappers.js';
+import {
+  isAsyncOperationRequested,
+  type AsyncOperationRegistry
+} from '../asyncOperationRegistry.js';
 
 export interface DiscoverySessionsRoutesOptions {
   readonly startDiscoverySessionUseCase: StartDiscoverySessionUseCase;
@@ -66,6 +70,7 @@ export interface DiscoverySessionsRoutesOptions {
   readonly freezeDiscoveryBaselineUseCase?: FreezeDiscoveryBaselineUseCase;
   readonly reopenDiscoveryScopeUseCase?: ReopenDiscoveryScopeUseCase;
   readonly authorizer?: IAuthorizationPolicy;
+  readonly asyncOperationRegistry?: AsyncOperationRegistry;
 }
 
 const ProductParamsSchema = z.object({
@@ -313,11 +318,20 @@ export async function discoverySessionsRoutes(
         }
         const params = SessionParamsSchema.parse(request.params);
         assertHeaderProductMatchesPath(request, params.productId);
-        const result = await generateProposalsUseCase.execute({
+        const execInput = {
           productId: params.productId,
           sessionId: params.sessionId,
           actor: request.actor!
-        });
+        };
+        if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
+          const op = options.asyncOperationRegistry.start({
+            productId: params.productId,
+            kind: 'discovery.proposals.generate',
+            run: () => generateProposalsUseCase.execute(execInput)
+          });
+          return reply.status(202).send(op);
+        }
+        const result = await generateProposalsUseCase.execute(execInput);
         return reply.status(200).send(result);
       }
     );

@@ -114,6 +114,10 @@ import {
   AuthenticationError,
   type IAuthorizationPolicy
 } from '../../application/ports/identity/index.js';
+import {
+  isAsyncOperationRequested,
+  type AsyncOperationRegistry
+} from '../asyncOperationRegistry.js';
 
 export interface EpicCompilationRoutesOptions {
   readonly startEpicCompilationUseCase: StartEpicCompilationUseCase;
@@ -169,6 +173,7 @@ export interface EpicCompilationRoutesOptions {
   readonly evaluateExportStalenessUseCase?: EvaluateExportStalenessUseCase;
   readonly epicCompilationRepo?: IEpicCompilationRepository;
   readonly authorizer?: IAuthorizationPolicy;
+  readonly asyncOperationRegistry?: AsyncOperationRegistry;
 }
 
 const InitiativeParamsSchema = z.object({
@@ -405,7 +410,7 @@ export async function epicCompilationRoutes(
         );
         assertHeaderProductMatchesPath(request, productId);
         const body = CompileEpicBehavioralSpecRequestDtoSchema.parse(request.body ?? {});
-        const result = await compileUseCase.execute({
+        const execInput = {
           productId,
           initiativeId,
           candidateId,
@@ -414,7 +419,16 @@ export async function epicCompilationRoutes(
           ...(body.confirmedDesignObservations
             ? { confirmedDesignObservations: body.confirmedDesignObservations }
             : {})
-        });
+        };
+        if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
+          const op = options.asyncOperationRegistry.start({
+            productId,
+            kind: 'epic.behavioral-spec.compile',
+            run: () => compileUseCase.execute(execInput)
+          });
+          return reply.code(202).send(op);
+        }
+        const result = await compileUseCase.execute(execInput);
         return reply.code(result.reusedExisting ? 200 : 201).send(result);
       }
     );
@@ -595,19 +609,28 @@ export async function epicCompilationRoutes(
 
     app.post(
       '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/shared-solution-design/compile',
-      async (request) => {
+      async (request, reply) => {
         const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
           request.params
         );
         assertHeaderProductMatchesPath(request, productId);
         const body = CompileEpicSharedSolutionDesignRequestDtoSchema.parse(request.body ?? {});
-        return compileDesign.execute({
+        const execInput = {
           productId,
           initiativeId,
           candidateId,
           ...(body.forceRecompile !== undefined ? { forceRecompile: body.forceRecompile } : {}),
           actor: request.actor!
-        });
+        };
+        if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
+          const op = options.asyncOperationRegistry.start({
+            productId,
+            kind: 'epic.shared-solution-design.compile',
+            run: () => compileDesign.execute(execInput)
+          });
+          return reply.status(202).send(op);
+        }
+        return compileDesign.execute(execInput);
       }
     );
 
@@ -796,7 +819,19 @@ export async function epicCompilationRoutes(
             : {})
         };
 
-        if (body.async === true) {
+        if (isAsyncOperationRequested(request)) {
+          if (options.asyncOperationRegistry) {
+            const op = options.asyncOperationRegistry.start({
+              productId,
+              kind: 'epic.design-reconciliation.reconcile',
+              run: () => reconcileDesign.execute(execInput)
+            });
+            return reply.status(202).send({
+              ...op,
+              jobId: op.operationId,
+              candidateId
+            });
+          }
           const jobId = `drecjob-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
           const jobState: AsyncDesignReconcileJobState = {
             jobId,
@@ -847,6 +882,17 @@ export async function epicCompilationRoutes(
         const { productId, candidateId } = CandidateParamsSchema.parse(params);
         assertHeaderProductMatchesPath(request, productId);
         const jobId = typeof params.jobId === 'string' ? params.jobId.trim() : '';
+        const sharedOp = options.asyncOperationRegistry?.get(jobId, productId);
+        if (sharedOp) {
+          return {
+            jobId: sharedOp.operationId,
+            candidateId,
+            status: sharedOp.status,
+            startedAt: sharedOp.startedAt,
+            ...(sharedOp.finishedAt ? { finishedAt: sharedOp.finishedAt } : {}),
+            ...(sharedOp.error ? { error: sharedOp.error } : {})
+          };
+        }
         const jobState = asyncDesignJobs.get(jobId);
         if (!jobState || jobState.productId !== productId || jobState.candidateId !== candidateId) {
           return reply
@@ -903,19 +949,28 @@ export async function epicCompilationRoutes(
     const compileArtifacts = options.compileEpicConditionalArtifactsUseCase;
     app.post(
       '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/conditional-artifacts/compile',
-      async (request) => {
+      async (request, reply) => {
         const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
           request.params
         );
         assertHeaderProductMatchesPath(request, productId);
         const body = CompileEpicConditionalArtifactsRequestDtoSchema.parse(request.body ?? {});
-        return compileArtifacts.execute({
+        const execInput = {
           productId: createProductId(productId),
           initiativeId: createInitiativeId(initiativeId),
           candidateId: createEpicCompilationCandidateId(candidateId),
           actor: request.actor!,
           ...(body.forceRecompile !== undefined ? { forceRecompile: body.forceRecompile } : {})
-        });
+        };
+        if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
+          const op = options.asyncOperationRegistry.start({
+            productId,
+            kind: 'epic.conditional-artifacts.compile',
+            run: () => compileArtifacts.execute(execInput)
+          });
+          return reply.status(202).send(op);
+        }
+        return compileArtifacts.execute(execInput);
       }
     );
   }
@@ -1010,19 +1065,28 @@ export async function epicCompilationRoutes(
     const compileStorySet = options.compileEpicStorySetUseCase;
     app.post(
       '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/story-set/compile',
-      async (request) => {
+      async (request, reply) => {
         const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
           request.params
         );
         assertHeaderProductMatchesPath(request, productId);
         const body = CompileEpicStorySetRequestDtoSchema.parse(request.body ?? {});
-        return compileStorySet.execute({
+        const execInput = {
           productId: createProductId(productId),
           initiativeId: createInitiativeId(initiativeId),
           candidateId: createEpicCompilationCandidateId(candidateId),
           actor: request.actor!,
           ...(body.forceRecompile !== undefined ? { forceRecompile: body.forceRecompile } : {})
-        });
+        };
+        if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
+          const op = options.asyncOperationRegistry.start({
+            productId,
+            kind: 'epic.story-set.compile',
+            run: () => compileStorySet.execute(execInput)
+          });
+          return reply.status(202).send(op);
+        }
+        return compileStorySet.execute(execInput);
       }
     );
   }
@@ -1086,13 +1150,13 @@ export async function epicCompilationRoutes(
     const runReview = options.runIndependentEpicReviewUseCase;
     app.post(
       '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/independent-review/run',
-      async (request) => {
+      async (request, reply) => {
         const { productId, initiativeId, candidateId } = CandidateParamsSchema.parse(
           request.params
         );
         assertHeaderProductMatchesPath(request, productId);
         const body = RunIndependentEpicReviewRequestDtoSchema.parse(request.body ?? {});
-        return runReview.execute({
+        const execInput = {
           productId: createProductId(productId),
           initiativeId: createInitiativeId(initiativeId),
           candidateId: createEpicCompilationCandidateId(candidateId),
@@ -1102,7 +1166,16 @@ export async function epicCompilationRoutes(
             ? { maxRemediationAttempts: body.maxRemediationAttempts }
             : {}),
           ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {})
-        });
+        };
+        if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
+          const op = options.asyncOperationRegistry.start({
+            productId,
+            kind: 'epic.independent-review.run',
+            run: () => runReview.execute(execInput)
+          });
+          return reply.status(202).send(op);
+        }
+        return runReview.execute(execInput);
       }
     );
   }

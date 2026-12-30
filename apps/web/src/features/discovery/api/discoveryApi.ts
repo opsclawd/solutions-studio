@@ -41,6 +41,7 @@ import type {
   StartDiscoverySessionResponseDto
 } from '@solutions-studio/contracts';
 import { apiClient } from '../../review/api/client';
+import { runAsyncOperationRequest } from '../../shared/asyncOperations';
 
 export interface ListDiscoverySessionsFilter {
   readonly initiativeId?: string;
@@ -133,14 +134,12 @@ export async function generateDiscoveryProposals(
   sessionId: string,
   initiativeId?: string
 ): Promise<GenerateClarificationProposalsResponseDto> {
-  return apiClient<GenerateClarificationProposalsResponseDto>(
-    `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/proposals/generate`,
-    {
-      method: 'POST',
-      body: JSON.stringify({}),
-      scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
-    }
-  );
+  return runAsyncOperationRequest<GenerateClarificationProposalsResponseDto>({
+    path: `/api/products/${encodeURIComponent(productId)}/discovery-sessions/${encodeURIComponent(sessionId)}/proposals/generate`,
+    body: {},
+    productId,
+    scope: { productId, ...(initiativeId ? { initiativeId } : {}) }
+  });
 }
 
 export async function listDiscoveryProposals(

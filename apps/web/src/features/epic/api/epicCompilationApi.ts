@@ -90,6 +90,12 @@ import type {
   GetSdlcBatchManifestResponseDto
 } from '@solutions-studio/contracts';
 import { apiClient, apiFetchBlob, apiFetchText } from '../../review/api/client';
+import { runAsyncOperationRequest } from '../../shared/asyncOperations';
+
+export interface AsyncRequestOptions {
+  readonly onTick?: (elapsedSeconds: number) => void;
+  readonly signal?: AbortSignal;
+}
 
 export async function startEpicCompilation(
   productId: string,
@@ -199,16 +205,16 @@ export async function compileEpicBehavioralSpec(
   productId: string,
   initiativeId: string,
   candidateId: string,
-  input: CompileEpicBehavioralSpecRequestDto = {}
+  input: CompileEpicBehavioralSpecRequestDto = {},
+  asyncOptions?: AsyncRequestOptions
 ): Promise<CompileEpicBehavioralSpecResponseDto> {
-  return apiClient<CompileEpicBehavioralSpecResponseDto>(
-    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/behavioral-spec/compile`,
-    {
-      method: 'POST',
-      body: JSON.stringify(input),
-      scope: { productId }
-    }
-  );
+  return runAsyncOperationRequest<CompileEpicBehavioralSpecResponseDto>({
+    path: `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/behavioral-spec/compile`,
+    body: input,
+    productId,
+    ...(asyncOptions?.onTick ? { onTick: asyncOptions.onTick } : {}),
+    ...(asyncOptions?.signal ? { signal: asyncOptions.signal } : {})
+  });
 }
 
 export async function approveEpicBehavioralSpec(
@@ -324,16 +330,16 @@ export async function compileEpicSharedSolutionDesign(
   productId: string,
   initiativeId: string,
   candidateId: string,
-  input: CompileEpicSharedSolutionDesignRequestDto = {}
+  input: CompileEpicSharedSolutionDesignRequestDto = {},
+  asyncOptions?: AsyncRequestOptions
 ): Promise<CompileEpicSharedSolutionDesignResponseDto> {
-  return apiClient<CompileEpicSharedSolutionDesignResponseDto>(
-    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/shared-solution-design/compile`,
-    {
-      method: 'POST',
-      body: JSON.stringify(input),
-      scope: { productId }
-    }
-  );
+  return runAsyncOperationRequest<CompileEpicSharedSolutionDesignResponseDto>({
+    path: `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/shared-solution-design/compile`,
+    body: input,
+    productId,
+    ...(asyncOptions?.onTick ? { onTick: asyncOptions.onTick } : {}),
+    ...(asyncOptions?.signal ? { signal: asyncOptions.signal } : {})
+  });
 }
 
 export async function approveEpicSharedSolutionDesign(
@@ -528,16 +534,16 @@ export async function compileEpicConditionalArtifacts(
   productId: string,
   initiativeId: string,
   candidateId: string,
-  input: CompileEpicConditionalArtifactsRequestDto = {}
+  input: CompileEpicConditionalArtifactsRequestDto = {},
+  asyncOptions?: AsyncRequestOptions
 ): Promise<CompileEpicConditionalArtifactsResponseDto> {
-  return apiClient<CompileEpicConditionalArtifactsResponseDto>(
-    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/conditional-artifacts/compile`,
-    {
-      method: 'POST',
-      body: JSON.stringify(input),
-      scope: { productId }
-    }
-  );
+  return runAsyncOperationRequest<CompileEpicConditionalArtifactsResponseDto>({
+    path: `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/conditional-artifacts/compile`,
+    body: input,
+    productId,
+    ...(asyncOptions?.onTick ? { onTick: asyncOptions.onTick } : {}),
+    ...(asyncOptions?.signal ? { signal: asyncOptions.signal } : {})
+  });
 }
 
 export async function applyArtifactApplicabilityOverride(
@@ -591,16 +597,16 @@ export async function compileEpicStorySet(
   productId: string,
   initiativeId: string,
   candidateId: string,
-  input: CompileEpicStorySetRequestDto = {}
+  input: CompileEpicStorySetRequestDto = {},
+  asyncOptions?: AsyncRequestOptions
 ): Promise<CompileEpicStorySetResponseDto> {
-  return apiClient<CompileEpicStorySetResponseDto>(
-    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/story-set/compile`,
-    {
-      method: 'POST',
-      body: JSON.stringify(input),
-      scope: { productId }
-    }
-  );
+  return runAsyncOperationRequest<CompileEpicStorySetResponseDto>({
+    path: `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/story-set/compile`,
+    body: input,
+    productId,
+    ...(asyncOptions?.onTick ? { onTick: asyncOptions.onTick } : {}),
+    ...(asyncOptions?.signal ? { signal: asyncOptions.signal } : {})
+  });
 }
 
 export async function approveEpicStorySet(
@@ -638,16 +644,16 @@ export async function runIndependentEpicReview(
   productId: string,
   initiativeId: string,
   candidateId: string,
-  input: RunIndependentEpicReviewRequestDto = {}
+  input: RunIndependentEpicReviewRequestDto = {},
+  asyncOptions?: AsyncRequestOptions
 ): Promise<RunIndependentEpicReviewResponseDto> {
-  return apiClient<RunIndependentEpicReviewResponseDto>(
-    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/independent-review/run`,
-    {
-      method: 'POST',
-      body: JSON.stringify(input),
-      scope: { productId }
-    }
-  );
+  return runAsyncOperationRequest<RunIndependentEpicReviewResponseDto>({
+    path: `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/independent-review/run`,
+    body: input,
+    productId,
+    ...(asyncOptions?.onTick ? { onTick: asyncOptions.onTick } : {}),
+    ...(asyncOptions?.signal ? { signal: asyncOptions.signal } : {})
+  });
 }
 
 export async function resolveIndependentReviewEscalation(
