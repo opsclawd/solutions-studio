@@ -296,7 +296,7 @@ describe('EpicSharedSolutionDesign (#141)', () => {
       manifest: {
         commitSha: SHA1,
         selectionPolicyVersion: '1',
-        treeEntryCount: 2,
+        treeEntryCount: 3,
         treeTruncated: false,
         omittedSecretPathCount: 0,
         collectedFiles: [
@@ -664,5 +664,209 @@ describe('EpicSharedSolutionDesign (#141)', () => {
       )
     ).toBe(true);
     expect(readiness.blockers.some((b) => b.includes('awaiting founder resolution'))).toBe(true);
+  });
+
+  it('does not emit UI_MISSING_OBSERVED_EVIDENCE when snapshot designEvidence has only designDocs (seeded greenfield) and still requires it when code UI signals exist', () => {
+    const baseSnapshotParams = {
+      id: 'snap-seeded' as never,
+      productId: 'prod-1' as never,
+      repositoryId: 'repo-1' as never,
+      provider: 'github' as const,
+      repositorySlug: 'acme/seeded-greenfield',
+      branch: 'main',
+      commitSha: SHA1,
+      sequenceNumber: 1,
+      capturedAt: NOW,
+      capturedBy: 'user-1',
+      manifestDigest: SHA256_A,
+      manifest: {
+        commitSha: SHA1,
+        selectionPolicyVersion: '1',
+        treeEntryCount: 3,
+        treeTruncated: false,
+        omittedSecretPathCount: 0,
+        collectedFiles: [
+          {
+            path: 'docs/design/initiative/screen-manifest.json',
+            blobSha: SHA1,
+            contentHash: SHA256_A,
+            byteCount: 100,
+            lineCount: 10,
+            category: 'design_doc' as const,
+            untrusted: true as const
+          },
+          {
+            path: 'packages/domain/src/index.ts',
+            blobSha: SHA1,
+            contentHash: SHA256_B,
+            byteCount: 100,
+            lineCount: 10,
+            category: 'other' as const,
+            untrusted: true as const
+          },
+          {
+            path: 'src/theme.css',
+            blobSha: SHA1,
+            contentHash: SHA256_A,
+            byteCount: 100,
+            lineCount: 10,
+            category: 'design_tokens' as const,
+            untrusted: true as const
+          }
+        ],
+        omissions: [
+          {
+            scope: 'issues' as const,
+            reason: 'tracker_unavailable' as const,
+            detail: 'Not fetched in test'
+          },
+          {
+            scope: 'pull_requests' as const,
+            reason: 'tracker_unavailable' as const,
+            detail: 'Not fetched in test'
+          }
+        ],
+        totalBytesRead: 300,
+        bounds: {
+          maxFiles: 100,
+          maxFileBytes: 10000,
+          maxTotalBytes: 100000,
+          maxTreeEntries: 1000,
+          maxTrackerItems: 50
+        },
+        completeness: 'partial' as const,
+        mutableMetadata: {
+          capturedAt: NOW,
+          issues: {
+            available: false,
+            itemCount: 0,
+            truncated: false,
+            capturedAt: NOW,
+            unavailableReason: 'Not fetched in test',
+            items: []
+          },
+          pullRequests: {
+            available: false,
+            itemCount: 0,
+            truncated: false,
+            capturedAt: NOW,
+            unavailableReason: 'Not fetched in test',
+            items: []
+          }
+        },
+        modelMetadata: { analysisMode: 'deterministic_fallback' as const }
+      },
+      capabilityMap: { entries: [], contradictions: [], evidenceGaps: [] }
+    };
+
+    const docsOnlySnapshot = createRepositoryContextSnapshot({
+      ...baseSnapshotParams,
+      designEvidence: {
+        status: 'partial',
+        authorityDistinction: 'observed_repository_convention',
+        designDocs: [
+          {
+            path: 'docs/design/initiative/screen-manifest.json',
+            contentHash: SHA256_A,
+            locator: 'L1-L10',
+            fileCategory: 'design_doc'
+          }
+        ],
+        tokensAndThemes: [],
+        componentLibraries: [],
+        uiRoutes: [],
+        visualAndInteractionTests: [],
+        contradictions: [],
+        missingSignals: [
+          'tokens_and_themes',
+          'component_libraries',
+          'ui_routes',
+          'visual_and_interaction_tests'
+        ]
+      }
+    });
+
+    const rev = createEpicSharedSolutionDesignRevision(
+      makeBaseParams({
+        pinnedInputs: makePinnedInputs({
+          targetContext: {
+            kind: 'repository-snapshot',
+            repositoryId: 'repo-1' as never,
+            snapshotId: 'snap-seeded' as never,
+            commitSha: SHA1,
+            manifestDigest: SHA256_A
+          }
+        }),
+        sharedBoundaries: [
+          {
+            boundaryKey: 'domain-core',
+            name: 'Domain Core',
+            responsibility: 'Owns domain invariants',
+            dependencyDirectionRules: [],
+            allowedCrossContextContracts: [],
+            portsAndCompositionRoots: [],
+            applicableInvariants: [],
+            policyRuleKeys: [],
+            observedRepoRefs: [
+              {
+                path: 'packages/domain/src/index.ts',
+                contentHash: SHA256_B,
+                locator: 'L1-L10',
+                fileCategory: 'other',
+                authorityClassification: 'observed-repository-convention'
+              }
+            ],
+            rationale: 'Matches seeded domain package'
+          }
+        ],
+        uiDesignConstraints: {
+          applicable: true,
+          implementationOwner: 'target-repository',
+          observedTokensAndThemes: [],
+          observedComponentLibraries: [],
+          observedRoutes: [],
+          observedAccessibilityAndTestSignals: [],
+          surfacedDesignContradictions: [],
+          externalReferenceArtifacts: [],
+          divergences: []
+        }
+      })
+    );
+
+    const docsOnlyValidation = validateEpicSharedSolutionDesign(rev, {
+      repositorySnapshot: docsOnlySnapshot
+    });
+    expect(docsOnlyValidation.issues.some((i) => i.code === 'UI_MISSING_OBSERVED_EVIDENCE')).toBe(
+      false
+    );
+
+    const withUiTokensSnapshot = createRepositoryContextSnapshot({
+      ...baseSnapshotParams,
+      designEvidence: {
+        status: 'present',
+        authorityDistinction: 'observed_repository_convention',
+        designDocs: [],
+        tokensAndThemes: [
+          {
+            path: 'src/theme.css',
+            contentHash: SHA256_A,
+            locator: 'L1-L10',
+            fileCategory: 'design_tokens'
+          }
+        ],
+        componentLibraries: [],
+        uiRoutes: [],
+        visualAndInteractionTests: [],
+        contradictions: [],
+        missingSignals: []
+      }
+    });
+
+    const withUiTokensValidation = validateEpicSharedSolutionDesign(rev, {
+      repositorySnapshot: withUiTokensSnapshot
+    });
+    expect(
+      withUiTokensValidation.issues.some((i) => i.code === 'UI_MISSING_OBSERVED_EVIDENCE')
+    ).toBe(true);
   });
 });
