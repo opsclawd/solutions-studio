@@ -12,6 +12,7 @@ import { VisualInspectionGuard } from '../../src/application/use-cases/epic-comp
 import type { IRequirementsRepository } from '../../src/application/ports/persistence/IRequirementsRepository.js';
 import { AntigravityCliAdapter } from '../../src/infrastructure/generation/AntigravityCliAdapter.js';
 import { FixtureVisualInspectionGateway } from '../../src/infrastructure/generation/FixtureVisualInspectionGateway.js';
+import { OpenCodeCliAdapter } from '../../src/infrastructure/generation/OpenCodeCliAdapter.js';
 
 describe('VisualInspectionGuard (#161)', () => {
   const scope = createInitiativeScope('prod-1', 'init-1');
@@ -45,8 +46,8 @@ describe('VisualInspectionGuard (#161)', () => {
     } as unknown as IRequirementsRepository;
   }
 
-  it('discloses provider-unsupported for text-only AntigravityCliAdapter without fabricating inspection', async () => {
-    const guard = new VisualInspectionGuard(new AntigravityCliAdapter(), makeRepoMock(pngBytes));
+  it('discloses provider-unsupported for text-only OpenCodeCliAdapter without fabricating inspection', async () => {
+    const guard = new VisualInspectionGuard(new OpenCodeCliAdapter(), makeRepoMock(pngBytes));
     const outcome = await guard.inspectDesignImages({
       scope,
       assets: [sampleAsset],
@@ -57,6 +58,27 @@ describe('VisualInspectionGuard (#161)', () => {
     expect(outcome.inspectedAssets).toHaveLength(0);
     expect(outcome.omittedAssets).toEqual([
       { assetId: 'asset-1', relativePath: 'screens/home.png', reason: 'provider-unsupported' }
+    ]);
+  });
+
+  it('exposes live visual inspection capability on AntigravityCliAdapter and requires explicit human consent', async () => {
+    const adapter = new AntigravityCliAdapter();
+    expect(adapter.capabilities.supportsImageInput).toBe(true);
+    expect(adapter.capabilities.providerName).toBe('antigravity-cli');
+    expect(adapter.capabilities.mode).toBe('live');
+
+    const guard = new VisualInspectionGuard(adapter, makeRepoMock(pngBytes));
+    const outcome = await guard.inspectDesignImages({
+      scope,
+      assets: [sampleAsset],
+      prompt: 'Inspect'
+    });
+
+    expect(outcome.providerSupportsImageInput).toBe(true);
+    expect(outcome.providerName).toBe('antigravity-cli');
+    expect(outcome.inspectedAssets).toHaveLength(0);
+    expect(outcome.omittedAssets).toEqual([
+      { assetId: 'asset-1', relativePath: 'screens/home.png', reason: 'consent-not-granted' }
     ]);
   });
 

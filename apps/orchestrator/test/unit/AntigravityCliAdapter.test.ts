@@ -300,4 +300,72 @@ exit 1
       await fs.unlink(tempScript).catch(() => {});
     }
   });
+
+  it('inspectVisuals stages images into a temp dir passed via --add-dir, parses JSON observations, preserves hashes, and cleans up temp dir', async () => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const tempScript = path.join(os.tmpdir(), `mock-agy-vision-${id}.sh`);
+    const captureFile = path.join(os.tmpdir(), `mock-agy-vision-args-${id}.txt`);
+    const scriptContent = `#!/bin/sh
+for arg in "$@"; do
+  printf '%s\\n' "$arg" >> "${captureFile}"
+done
+cat << 'EOF'
+{"conversation_id":"vis-1","status":"SUCCESS","response":"{\\"summary\\":\\"Inspected Morning dashboard screenshot.\\",\\"observations\\":[{\\"observationKey\\":\\"obs-morning\\",\\"screenId\\":\\"morning\\",\\"assetRelativePath\\":\\"Morning.png\\",\\"assetContentHash\\":\\"mutated-by-llm\\",\\"observedElements\\":[\\"Header sync status badge\\",\\"Do these first top-5 task list\\"],\\"potentialIssues\\":[\\"Check empty state copy\\"]}]}","duration_seconds":1.5}
+EOF
+exit 0
+`;
+    await fs.writeFile(tempScript, scriptContent, { mode: 0o755 });
+
+    try {
+      const adapter = new AntigravityCliAdapter({
+        executablePath: tempScript,
+        model: 'gemini-4-neon-high'
+      });
+
+      const expectedHash = 'a'.repeat(64);
+      const pngBytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64'
+      );
+
+      const res = await adapter.inspectVisuals({
+        prompt: 'Inspect screenshot',
+        consentId: 'visconsent-1',
+        images: [
+          {
+            assetId: 'asset-morning',
+            relativePath: 'Morning.png',
+            mimeType: 'image/png',
+            contentHash: expectedHash,
+            byteCount: pngBytes.byteLength,
+            bytes: pngBytes
+          }
+        ]
+      });
+
+      expect(res.providerName).toBe('antigravity-cli');
+      expect(res.providerMode).toBe('live');
+      expect(res.summary).toBe('Inspected Morning dashboard screenshot.');
+      expect(res.observations).toHaveLength(1);
+      expect(res.observations[0]?.screenId).toBe('morning');
+      expect(res.observations[0]?.assetRelativePath).toBe('Morning.png');
+      // Always preserves authoritative input contentHash, never LLM-mutated hash
+      expect(res.observations[0]?.assetContentHash).toBe(expectedHash);
+      expect(res.observations[0]?.observedElements).toEqual([
+        'Header sync status badge',
+        'Do these first top-5 task list'
+      ]);
+
+      const capturedArgs = (await fs.readFile(captureFile, 'utf-8')).trim().split('\n');
+      const addDirIdx = capturedArgs.indexOf('--add-dir');
+      expect(addDirIdx).toBeGreaterThanOrEqual(0);
+      const stagedDir = capturedArgs[addDirIdx + 1]!;
+      expect(stagedDir).toContain('solutions-studio-visual-');
+      // Verify temp directory was cleaned up in finally
+      await expect(fs.access(stagedDir)).rejects.toThrow();
+    } finally {
+      await fs.unlink(tempScript).catch(() => {});
+      await fs.unlink(captureFile).catch(() => {});
+    }
+  });
 });

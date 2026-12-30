@@ -1,22 +1,31 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type {
   DesignArtifactSummaryDto,
+  DesignPackageAssetEntryDto,
   EpicDesignBranchConfigDto,
   EpicDesignBriefRevisionDto,
   EpicVisualIntentContractRevisionDto,
   VisualIntentContractLiveReportDto
 } from '@solutions-studio/contracts';
-import { listDesignArtifacts } from '../../knowledge/api/designArtifactsApi';
+import { getDesignArtifact, listDesignArtifacts } from '../../knowledge/api/designArtifactsApi';
+import { apiClient } from '../../review/api/client';
 import { buildScopedWorkflowUrl } from '../../workflow/routes';
 import {
   approveEpicVisualIntentContract,
   exportEpicDesignBriefMarkdown,
   generateEpicDesignBrief,
-  reconcileEpicDesign,
+  getAsyncDesignReconciliationJob,
   refreshAndResumeEpicCompilation,
+  startAsyncReconcileEpicDesign,
   upsertCandidateDesignObservations
 } from '../api/epicCompilationApi';
+
+function formatElapsedDuration(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return mins > 0 ? `${mins}m ${String(secs).padStart(2, '0')}s` : `${secs}s`;
+}
 
 interface DesignReconciliationPanelProps {
   readonly productId: string;
@@ -51,12 +60,107 @@ export function DesignReconciliationPanel({
   const [obsNote, setObsNote] = useState('');
   const [approvalRationale, setApprovalRationale] = useState('');
   const [availableDesigns, setAvailableDesigns] = useState<readonly DesignArtifactSummaryDto[]>([]);
+  const [screenshotAssets, setScreenshotAssets] = useState<readonly DesignPackageAssetEntryDto[]>(
+    []
+  );
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [visualProviderName, setVisualProviderName] = useState<string>('antigravity-cli');
+  const [reconcileStatusMsg, setReconcileStatusMsg] = useState<string | null>(null);
+  const [reconcileElapsedSec, setReconcileElapsedSec] = useState<number>(0);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const elapsedTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const unmountedRef = useRef(false);
+
+  const clearReconcileTimers = () => {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (elapsedTimerRef.current) {
+      clearInterval(elapsedTimerRef.current);
+      elapsedTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      clearReconcileTimers();
+    };
+  }, []);
 
   useEffect(() => {
     listDesignArtifacts(productId)
       .then((res) => setAvailableDesigns(res.artifacts))
       .catch(() => setAvailableDesigns([]));
   }, [productId]);
+
+  useEffect(() => {
+    apiClient<{
+      dependencies?: {
+        generation?: {
+          provider?: string;
+          mode?: string;
+        };
+      };
+    }>('/api/health/ready')
+      .then((health) => {
+        const gen = health.dependencies?.generation;
+        if (gen?.mode === 'fixture') {
+          setVisualProviderName('fixture-visual-gateway');
+        } else if (gen?.provider === 'agy') {
+          setVisualProviderName('antigravity-cli');
+        }
+      })
+      .catch(() => {
+        // Default to antigravity-cli
+      });
+  }, []);
+
+  useEffect(() => {
+    const pinnedRevId =
+      designBranch.initiativeDesignPackageRevisionId ??
+      designBranch.productDesignSystemRevisionId ??
+      latestVisualIntentContract?.pinnedInputs.initiativeDesignPackage?.revisionId ??
+      latestVisualIntentContract?.pinnedInputs.productDesignSystem?.revisionId;
+    const pinnedArtifactId =
+      latestVisualIntentContract?.pinnedInputs.initiativeDesignPackage?.artifactId ??
+      latestVisualIntentContract?.pinnedInputs.productDesignSystem?.artifactId ??
+      availableDesigns.find(
+        (d) =>
+          (pinnedRevId && d.activeRevisionId === pinnedRevId) ||
+          (pinnedRevId && d.approvedRevisionId === pinnedRevId)
+      )?.id;
+
+    if (!pinnedArtifactId) {
+      setScreenshotAssets([]);
+      return;
+    }
+
+    getDesignArtifact(productId, pinnedArtifactId, initiativeId)
+      .then((res) => {
+        const targetRev =
+          res.revisions.find((r) => r.id === pinnedRevId) ??
+          res.revisions[res.revisions.length - 1];
+        const images = (targetRev?.assets ?? []).filter(
+          (a) =>
+            a.mimeType === 'image/png' || a.mimeType === 'image/jpeg' || a.mimeType === 'image/webp'
+        );
+        setScreenshotAssets(images);
+      })
+      .catch(() => setScreenshotAssets([]));
+  }, [
+    availableDesigns,
+    designBranch.initiativeDesignPackageRevisionId,
+    designBranch.productDesignSystemRevisionId,
+    initiativeId,
+    latestVisualIntentContract?.pinnedInputs.initiativeDesignPackage?.artifactId,
+    latestVisualIntentContract?.pinnedInputs.initiativeDesignPackage?.revisionId,
+    latestVisualIntentContract?.pinnedInputs.productDesignSystem?.artifactId,
+    latestVisualIntentContract?.pinnedInputs.productDesignSystem?.revisionId,
+    productId
+  ]);
 
   const handleGenerateBrief = async () => {
     setBusy(true);
@@ -169,15 +273,99 @@ export function DesignReconciliationPanel({
   };
 
   const handleReconcile = async () => {
+    clearReconcileTimers();
     setBusy(true);
     setError(null);
+    setReconcileElapsedSec(0);
+    const startedMs = Date.now();
+    const useConsent = consentChecked && screenshotAssets.length > 0;
+    setReconcileStatusMsg(
+      useConsent
+        ? `Inspecting ${screenshotAssets.length} screenshot(s) with ${visualProviderName} multimodal vision...`
+        : 'Reconciling design metadata and observations...'
+    );
+
     try {
-      await reconcileEpicDesign(productId, initiativeId, candidateId, { forceReconcile: true });
-      await onUpdated();
+      const startedJob = await startAsyncReconcileEpicDesign(productId, initiativeId, candidateId, {
+        forceReconcile: true,
+        ...(useConsent
+          ? {
+              visualTransmissionConsent: {
+                consentedAssetHashes: screenshotAssets.map((a) => a.contentHash),
+                providerName: visualProviderName,
+                disclosureSummary: `Founder authorized transmitting ${screenshotAssets.length} screenshot(s) (${screenshotAssets.map((a) => a.relativePath).join(', ')}) to ${visualProviderName} for multimodal visual inspection.`
+              }
+            }
+          : {})
+      });
+
+      elapsedTimerRef.current = setInterval(() => {
+        if (!unmountedRef.current) {
+          setReconcileElapsedSec(Math.floor((Date.now() - startedMs) / 1000));
+        }
+      }, 1000);
+
+      let consecutivePollErrors = 0;
+      const pollJob = async () => {
+        if (unmountedRef.current) return;
+        try {
+          const job = await getAsyncDesignReconciliationJob(
+            productId,
+            initiativeId,
+            candidateId,
+            startedJob.jobId
+          );
+          consecutivePollErrors = 0;
+          if (unmountedRef.current) return;
+
+          if (job.status === 'succeeded') {
+            clearReconcileTimers();
+            await onUpdated();
+            if (!unmountedRef.current) {
+              setBusy(false);
+              setReconcileStatusMsg(null);
+            }
+            return;
+          }
+
+          if (job.status === 'failed') {
+            clearReconcileTimers();
+            setError(job.error ?? 'Failed to reconcile design');
+            setBusy(false);
+            setReconcileStatusMsg(null);
+            return;
+          }
+
+          pollTimerRef.current = setTimeout(() => {
+            void pollJob();
+          }, 2000);
+        } catch (pollErr) {
+          consecutivePollErrors += 1;
+          if (consecutivePollErrors >= 3) {
+            clearReconcileTimers();
+            if (!unmountedRef.current) {
+              setError(
+                pollErr instanceof Error ? pollErr.message : 'Lost connection while polling job'
+              );
+              setBusy(false);
+              setReconcileStatusMsg(null);
+            }
+            return;
+          }
+          pollTimerRef.current = setTimeout(() => {
+            void pollJob();
+          }, 2500);
+        }
+      };
+
+      pollTimerRef.current = setTimeout(() => {
+        void pollJob();
+      }, 400);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reconcile design');
-    } finally {
+      clearReconcileTimers();
+      setError(err instanceof Error ? err.message : 'Failed to start design reconciliation');
       setBusy(false);
+      setReconcileStatusMsg(null);
     }
   };
 
@@ -331,20 +519,90 @@ export function DesignReconciliationPanel({
       )}
 
       {designBranch.mode !== 'no-design' && (
-        <div className="space-y-2 pt-2 border-t border-slate-100">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-700">
-              Founder-Confirmed Screen Observations (Text-Only / Hybrid Evidence)
-            </span>
+        <div className="space-y-3 pt-2 border-t border-slate-100">
+          {screenshotAssets.length > 0 && (
+            <div
+              data-testid="visual-transmission-consent-panel"
+              className="p-3 rounded-lg bg-indigo-50/70 border border-indigo-200 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-indigo-950">
+                  AI Multimodal Visual Inspection ({screenshotAssets.length} screenshot
+                  {screenshotAssets.length === 1 ? '' : 's'})
+                </span>
+                <span className="text-[11px] font-mono text-indigo-700">
+                  Provider: {visualProviderName}
+                </span>
+              </div>
+              <p className="text-xs text-indigo-900">
+                Grant explicit consent below to send these uploaded design screenshots to{' '}
+                <span className="font-mono">{visualProviderName}</span> so the AI inspects the
+                actual image pixels and extracts per-screen visual requirements automatically.
+              </p>
+              <ul className="text-[11px] font-mono text-indigo-900 bg-white/80 rounded border border-indigo-100 p-2 space-y-0.5">
+                {screenshotAssets.map((asset) => (
+                  <li key={asset.assetId} className="flex items-center justify-between gap-2">
+                    <span>{asset.relativePath}</span>
+                    <span className="text-slate-500">
+                      {Math.max(1, Math.round(asset.byteCount / 1024))} KB ·{' '}
+                      {asset.contentHash.slice(0, 10)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <label className="flex items-start gap-2 text-xs text-indigo-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="visual-transmission-consent-checkbox"
+                  checked={consentChecked}
+                  onChange={(e) => setConsentChecked(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  I consent to transmitting these {screenshotAssets.length} screenshot(s) to{' '}
+                  <span className="font-mono">{visualProviderName}</span> for visual inspection.
+                </span>
+              </label>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-medium text-slate-700 block">
+                Founder-Confirmed Screen Observations (Optional Supplement / Text-Only Fallback)
+              </span>
+              <span className="text-[11px] text-slate-500">
+                Use AI Visual Inspection above, or manually note key visual elements for specific
+                screens below.
+              </span>
+            </div>
             <button
               type="button"
               disabled={busy}
               onClick={handleReconcile}
-              className="px-2.5 py-1 text-xs rounded bg-indigo-600 text-white disabled:opacity-50"
+              className="shrink-0 px-2.5 py-1 text-xs rounded bg-indigo-600 text-white disabled:opacity-50"
             >
-              Reconcile Design
+              {busy
+                ? 'Reconciling...'
+                : consentChecked && screenshotAssets.length > 0
+                  ? 'Inspect Images & Reconcile'
+                  : 'Reconcile Design'}
             </button>
           </div>
+          {reconcileStatusMsg && (
+            <div
+              data-testid="design-reconciliation-progress"
+              className="p-2.5 text-xs rounded bg-blue-50 text-blue-900 border border-blue-200 flex items-center justify-between gap-2"
+            >
+              <span className="flex items-center gap-2">
+                <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-pulse" />
+                <span>{reconcileStatusMsg}</span>
+              </span>
+              <span className="font-mono text-[11px] text-blue-700 shrink-0">
+                Elapsed: {formatElapsedDuration(reconcileElapsedSec)}
+              </span>
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
             <input
               type="text"
@@ -399,6 +657,33 @@ export function DesignReconciliationPanel({
           <p className="text-xs text-slate-600 bg-slate-50 p-2 rounded border border-slate-200">
             {latestVisualIntentContract.visualAnalysisDisclosure.limitationsNotice}
           </p>
+          {latestVisualIntentContract.screens.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-slate-800">
+                Reconciled Screens ({latestVisualIntentContract.screens.length})
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {latestVisualIntentContract.screens.map((scr) => (
+                  <div
+                    key={scr.screenId}
+                    className="p-2 rounded border border-slate-200 bg-slate-50/70 text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-900">{scr.label}</span>
+                      <span className="font-mono text-[11px] text-slate-500">{scr.route}</span>
+                    </div>
+                    {scr.layoutExpectations.length > 0 && (
+                      <ul className="list-disc pl-4 text-[11px] text-slate-700 space-y-0.5">
+                        {scr.layoutExpectations.slice(0, 5).map((item, idx) => (
+                          <li key={idx}>{item}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           {latestVisualIntentContract.status === 'READY_FOR_APPROVAL' && (
             <div className="flex gap-2">
               <input

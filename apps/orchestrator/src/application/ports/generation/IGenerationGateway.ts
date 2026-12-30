@@ -41,6 +41,7 @@ export type VisualImageMimeType = 'image/png' | 'image/jpeg' | 'image/webp';
 
 export interface GenerationGatewayCapabilities {
   readonly supportsImageInput: boolean;
+  readonly providerName?: string;
   readonly maxImagesPerRequest?: number;
   readonly maxImageBytes?: number;
   readonly maxTotalImageBytes?: number;

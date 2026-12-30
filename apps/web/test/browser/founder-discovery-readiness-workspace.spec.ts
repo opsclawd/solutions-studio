@@ -69,14 +69,15 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
 
     // 2. Open integrated /review workspace on Discovery tab and submit feature intent
     await page.goto(`/review?productId=${productId}&initiativeId=${initiativeId}&tab=discovery`);
-    await expect(page.getByTestId('review-workspace')).toBeVisible();
-    await expect(page.getByTestId('discovery-context-panel')).toBeVisible();
+    const discoveryPanel = page.getByRole('main').getByTestId('discovery-context-panel');
+    await expect(page.getByRole('main').getByTestId('review-workspace')).toBeVisible();
+    await expect(discoveryPanel).toBeVisible();
 
-    await page.getByTestId('discovery-title-input').fill(`Checkout Discovery ${suffix}`);
-    await page
+    await discoveryPanel.getByTestId('discovery-title-input').fill(`Checkout Discovery ${suffix}`);
+    await discoveryPanel
       .getByTestId('discovery-intent-input')
       .fill('Implement checkout approval workflow with audit trail.');
-    await page.getByTestId('start-discovery-submit').click();
+    await discoveryPanel.getByTestId('start-discovery-submit').click();
 
     await expect(page.getByTestId('job-status-badge')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId('job-status-badge')).toHaveText(
@@ -92,8 +93,8 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
 
     // 3. Reload browser mid-flow and confirm session resumes without duplicate jobs
     await page.reload();
-    await expect(page.getByTestId('review-workspace')).toBeVisible();
-    await expect(page.getByTestId('discovery-context-panel')).toBeVisible();
+    await expect(page.getByRole('main').getByTestId('review-workspace')).toBeVisible();
+    await expect(page.getByRole('main').getByTestId('discovery-context-panel')).toBeVisible();
     await expect(page.getByTestId('active-session-status')).toBeVisible();
 
     // 4. Inspect Readiness tab while blocked and verify fail-closed API freeze
@@ -263,10 +264,13 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
     );
 
     await page.goto(`/review?productId=${productId}&initiativeId=${initiativeId}&tab=discovery`);
-    await expect(page.getByTestId('discovery-context-panel')).toBeVisible();
-    await page.getByTestId('discovery-title-input').fill(`No-Design Session ${suffix}`);
-    await page.getByTestId('discovery-intent-input').fill('Standard API rate limiting rules.');
-    await page.getByTestId('start-discovery-submit').click();
+    const discoveryPanel = page.getByRole('main').getByTestId('discovery-context-panel');
+    await expect(discoveryPanel).toBeVisible();
+    await discoveryPanel.getByTestId('discovery-title-input').fill(`No-Design Session ${suffix}`);
+    await discoveryPanel
+      .getByTestId('discovery-intent-input')
+      .fill('Standard API rate limiting rules.');
+    await discoveryPanel.getByTestId('start-discovery-submit').click();
 
     await expect(page.getByTestId('job-status-badge')).toHaveText(
       /succeeded|waiting-for-decision/,
