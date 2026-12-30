@@ -198,7 +198,12 @@ export function validateEpicSharedSolutionDesign(
   if (context?.repositorySnapshot?.designEvidence) {
     const de = context.repositorySnapshot.designEvidence;
     if (de.status !== 'missing') {
-      if (ui.applicable) {
+      const snapshotCodeUiSignalCount =
+        de.tokensAndThemes.length +
+        de.componentLibraries.length +
+        de.uiRoutes.length +
+        de.visualAndInteractionTests.length;
+      if (ui.applicable && snapshotCodeUiSignalCount > 0) {
         const observedUiSignalCount =
           ui.observedTokensAndThemes.length +
           ui.observedComponentLibraries.length +
