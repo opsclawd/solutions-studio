@@ -235,7 +235,15 @@ describe('EpicStorySet UseCases & Staging/Atomic Promotion (#143)', () => {
                 ],
                 uncoveredRequirements: [],
                 excludedOperatorSeedTaskIds: [],
-                splitDecisions: []
+                splitDecisions: [
+                  'malformed-string-entry',
+                  { originalSliceKey: '', resultingSliceKeys: ['s1'], rationale: '' },
+                  {
+                    originalSliceKey: 's-orig',
+                    resultingSliceKeys: ['s1', 's2'],
+                    rationale: ''
+                  }
+                ]
               }),
               metadata: { model: 'fake-model' }
             };
@@ -458,7 +466,15 @@ describe('EpicStorySet UseCases & Staging/Atomic Promotion (#143)', () => {
                 ],
                 uncoveredRequirements: [],
                 excludedOperatorSeedTaskIds: [],
-                splitDecisions: []
+                splitDecisions: [
+                  'malformed-string-entry',
+                  { originalSliceKey: '', resultingSliceKeys: ['s1'], rationale: '' },
+                  {
+                    originalSliceKey: 's-orig',
+                    resultingSliceKeys: ['s1', 's2'],
+                    rationale: ''
+                  }
+                ]
               }),
               metadata: { model: 'fake-model' }
             };
@@ -666,7 +682,15 @@ describe('EpicStorySet UseCases & Staging/Atomic Promotion (#143)', () => {
                 ],
                 uncoveredRequirements: [],
                 excludedOperatorSeedTaskIds: [],
-                splitDecisions: []
+                splitDecisions: [
+                  'malformed-string-entry',
+                  { originalSliceKey: '', resultingSliceKeys: ['s1'], rationale: '' },
+                  {
+                    originalSliceKey: 's-orig',
+                    resultingSliceKeys: ['s1', 's2'],
+                    rationale: ''
+                  }
+                ]
               }),
               metadata: {}
             };
