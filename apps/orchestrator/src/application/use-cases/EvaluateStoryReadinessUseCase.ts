@@ -5,14 +5,22 @@ import {
   createPolicyConstraintRevisionId,
   evaluateStoryReadiness,
   type InitiativeScope,
+  type RequirementsBaseline,
+  type RequirementsBaselineId,
   type Story,
+  type StoryId,
   type StoryReadinessPolicy,
   type StoryReadinessReport,
   type StoryReadinessEvaluationContext,
   type RequirementRevision,
-  type PolicyConstraintRevision
+  type PolicyConstraintRevision,
+  type CandidateFinding,
+  type EngineeringDecision
 } from '@solutions-studio/domain';
-import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
+import type {
+  IRequirementsRepository,
+  StoryRecord
+} from '../ports/persistence/IRequirementsRepository.js';
 import type { IEpicCompilationRepository } from '../ports/persistence/IEpicCompilationRepository.js';
 import type { IArchitecturePolicyRepository } from '../ports/persistence/IArchitecturePolicyRepository.js';
 import type { ISqlValidatorGateway } from '../ports/validation/ISqlValidatorGateway.js';
@@ -27,6 +35,19 @@ export interface EvaluateStoryReadinessInput {
   readonly scope?: InitiativeScope;
 }
 
+interface SharedBaselineReadinessContext {
+  readonly baseline: RequirementsBaseline | undefined;
+  readonly candidateFindings: readonly CandidateFinding[];
+  readonly engineeringDecisions: readonly EngineeringDecision[];
+  readonly sqlProjectionValidation: StoryReadinessEvaluationContext['sqlProjectionValidation'];
+  readonly openApiProjectionValidation: StoryReadinessEvaluationContext['openApiProjectionValidation'];
+  readonly baselineStoryIds: readonly StoryId[];
+  readonly baselineDomainStories: readonly Story[];
+  readonly scopeContext: Awaited<ReturnType<typeof resolveStoryScopeValidationContext>>;
+  readonly requirementRevCache: Map<string, RequirementRevision | undefined>;
+  readonly policyRevCache: Map<string, PolicyConstraintRevision | undefined>;
+}
+
 export class EvaluateStoryReadinessUseCase {
   constructor(
     private readonly repository: IRequirementsRepository,
@@ -36,78 +57,37 @@ export class EvaluateStoryReadinessUseCase {
     private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
   ) {}
 
-  async execute(input: EvaluateStoryReadinessInput): Promise<StoryReadinessReport> {
-    const storyId = createStoryId(input.storyId);
-    const storyRecord = await this.repository.getStory(storyId, input.scope);
-    if (!storyRecord) {
-      throw new UnknownStoryError(input.storyId);
-    }
-
-    const effectiveScope = input.scope ?? storyRecord.scope;
-    const baseline = await this.repository.getRequirementsBaseline(
-      storyRecord.baselineId,
-      effectiveScope
-    );
-
-    // Reconstruct domain Story entity (conserving richSpecification & normativeContentHash)
-    const story: Story = mapStoryRecordToDomainStory(storyRecord);
-
-    // Gather all requirement revisions referenced by story and baseline
-    const reqRevIdsToLoad = new Set<string>([
-      ...story.requirementRevisionIds,
-      ...(baseline?.requirementRevisions ?? [])
+  private async loadSharedBaselineContext(
+    baselineId: RequirementsBaselineId,
+    effectiveScope: InitiativeScope | undefined,
+    policy?: StoryReadinessPolicy,
+    preloadedStories?: readonly StoryRecord[]
+  ): Promise<SharedBaselineReadinessContext> {
+    const [
+      baseline,
+      candidateFindings,
+      engineeringDecisions,
+      projections,
+      baselineStories,
+      scopeContext
+    ] = await Promise.all([
+      this.repository.getRequirementsBaseline(baselineId, effectiveScope),
+      this.repository.listCandidateFindings(effectiveScope),
+      this.repository.listEngineeringDecisions({
+        baselineId,
+        scope: effectiveScope
+      }),
+      this.repository.listProjectionRecords(baselineId, effectiveScope),
+      preloadedStories
+        ? Promise.resolve(preloadedStories)
+        : this.repository.listStories(baselineId, effectiveScope),
+      resolveStoryScopeValidationContext({
+        baselineId,
+        scope: effectiveScope,
+        epicCompilationRepo: this.epicCompilationRepo,
+        architecturePolicyRepo: this.architecturePolicyRepo
+      })
     ]);
-    for (const sc of story.scenarios) {
-      for (const r of sc.requirementRevisionIds) {
-        reqRevIdsToLoad.add(r);
-      }
-    }
-
-    const requirementRevisions: RequirementRevision[] = [];
-    for (const rId of reqRevIdsToLoad) {
-      const rev = await this.repository.getRequirementRevision(
-        createRequirementRevisionId(rId),
-        effectiveScope
-      );
-      if (rev) {
-        requirementRevisions.push(rev);
-      }
-    }
-
-    // Gather all policy constraint revisions referenced by story and baseline
-    const polRevIdsToLoad = new Set<string>([
-      ...(story.policyConstraintRevisionIds ?? []),
-      ...(baseline?.policyConstraintRevisions ?? [])
-    ]);
-    for (const sc of story.scenarios) {
-      for (const p of sc.policyConstraintRevisionIds ?? []) {
-        polRevIdsToLoad.add(p);
-      }
-    }
-
-    const policyConstraintRevisions: PolicyConstraintRevision[] = [];
-    for (const pId of polRevIdsToLoad) {
-      const pol = await this.repository.getPolicyConstraintRevision(
-        createPolicyConstraintRevisionId(pId),
-        effectiveScope
-      );
-      if (pol) {
-        policyConstraintRevisions.push(pol);
-      }
-    }
-
-    // Load candidate findings and engineering decisions
-    const candidateFindings = await this.repository.listCandidateFindings(effectiveScope);
-    const engineeringDecisions = await this.repository.listEngineeringDecisions({
-      baselineId: story.baselineId,
-      scope: effectiveScope
-    });
-
-    // Resolve projections for the story's baseline
-    const projections = await this.repository.listProjectionRecords(
-      story.baselineId,
-      effectiveScope
-    );
 
     // Resolve latest SQL projection deterministically
     const sqlProjections = [...projections.filter((p) => p.artifactType === 'sql-schema')];
@@ -136,7 +116,7 @@ export class EvaluateStoryReadinessUseCase {
     } else {
       sqlProjectionValidation = {
         exists: false,
-        isValid: input.policy?.requireSqlProjection !== true
+        isValid: policy?.requireSqlProjection !== true
       };
     }
 
@@ -167,42 +147,121 @@ export class EvaluateStoryReadinessUseCase {
     } else {
       openApiProjectionValidation = {
         exists: false,
-        isValid: input.policy?.requireOpenApiProjection !== true
+        isValid: policy?.requireOpenApiProjection !== true
       };
     }
 
-    // Fetch baseline story IDs and domain stories for cycle checking
-    const baselineStories = await this.repository.listStories(story.baselineId, effectiveScope);
-    const baselineStoryIds = baselineStories.map((s) => s.id);
-    const baselineDomainStories: Story[] = baselineStories.map(mapStoryRecordToDomainStory);
-
-    const scopeContext = await resolveStoryScopeValidationContext({
-      baselineId: story.baselineId,
-      scope: effectiveScope,
-      epicCompilationRepo: this.epicCompilationRepo,
-      architecturePolicyRepo: this.architecturePolicyRepo
-    });
-
-    const context: StoryReadinessEvaluationContext = {
-      story,
+    return {
       baseline,
-      requirementRevisions,
-      policyConstraintRevisions,
       candidateFindings,
       engineeringDecisions,
       sqlProjectionValidation,
       openApiProjectionValidation,
-      baselineStoryIds,
-      baselineStories: baselineDomainStories,
-      architecturePolicy: scopeContext.architecturePolicy,
-      activePolicyExceptions: scopeContext.appliedPolicyExceptions,
-      architectureFoundation: scopeContext.architectureFoundation,
-      visualIntentContract: scopeContext.visualIntentContract,
-      excludedOperatorSeedTaskIds: scopeContext.excludedOperatorSeedTaskIds,
-      nonExecutableDependencyIds: scopeContext.nonExecutableDependencyIds
+      baselineStoryIds: baselineStories.map((s) => s.id),
+      baselineDomainStories: baselineStories.map(mapStoryRecordToDomainStory),
+      scopeContext,
+      requirementRevCache: new Map(),
+      policyRevCache: new Map()
+    };
+  }
+
+  private async evaluateStoryWithSharedContext(
+    storyRecord: StoryRecord,
+    shared: SharedBaselineReadinessContext,
+    effectiveScope: InitiativeScope | undefined,
+    policy?: StoryReadinessPolicy
+  ): Promise<StoryReadinessReport> {
+    // Reconstruct domain Story entity (conserving richSpecification & normativeContentHash)
+    const story: Story = mapStoryRecordToDomainStory(storyRecord);
+
+    // Gather all requirement revisions referenced by story and baseline
+    const reqRevIdsToLoad = new Set<string>([
+      ...story.requirementRevisionIds,
+      ...(shared.baseline?.requirementRevisions ?? [])
+    ]);
+    for (const sc of story.scenarios) {
+      for (const r of sc.requirementRevisionIds) {
+        reqRevIdsToLoad.add(r);
+      }
+    }
+
+    const requirementRevisions: RequirementRevision[] = [];
+    for (const rId of reqRevIdsToLoad) {
+      if (!shared.requirementRevCache.has(rId)) {
+        const rev = await this.repository.getRequirementRevision(
+          createRequirementRevisionId(rId),
+          effectiveScope
+        );
+        shared.requirementRevCache.set(rId, rev);
+      }
+      const cachedRev = shared.requirementRevCache.get(rId);
+      if (cachedRev) {
+        requirementRevisions.push(cachedRev);
+      }
+    }
+
+    // Gather all policy constraint revisions referenced by story and baseline
+    const polRevIdsToLoad = new Set<string>([
+      ...(story.policyConstraintRevisionIds ?? []),
+      ...(shared.baseline?.policyConstraintRevisions ?? [])
+    ]);
+    for (const sc of story.scenarios) {
+      for (const p of sc.policyConstraintRevisionIds ?? []) {
+        polRevIdsToLoad.add(p);
+      }
+    }
+
+    const policyConstraintRevisions: PolicyConstraintRevision[] = [];
+    for (const pId of polRevIdsToLoad) {
+      if (!shared.policyRevCache.has(pId)) {
+        const pol = await this.repository.getPolicyConstraintRevision(
+          createPolicyConstraintRevisionId(pId),
+          effectiveScope
+        );
+        shared.policyRevCache.set(pId, pol);
+      }
+      const cachedPol = shared.policyRevCache.get(pId);
+      if (cachedPol) {
+        policyConstraintRevisions.push(cachedPol);
+      }
+    }
+
+    const context: StoryReadinessEvaluationContext = {
+      story,
+      baseline: shared.baseline,
+      requirementRevisions,
+      policyConstraintRevisions,
+      candidateFindings: shared.candidateFindings,
+      engineeringDecisions: shared.engineeringDecisions,
+      sqlProjectionValidation: shared.sqlProjectionValidation,
+      openApiProjectionValidation: shared.openApiProjectionValidation,
+      baselineStoryIds: shared.baselineStoryIds,
+      baselineStories: shared.baselineDomainStories,
+      architecturePolicy: shared.scopeContext.architecturePolicy,
+      activePolicyExceptions: shared.scopeContext.appliedPolicyExceptions,
+      architectureFoundation: shared.scopeContext.architectureFoundation,
+      visualIntentContract: shared.scopeContext.visualIntentContract,
+      excludedOperatorSeedTaskIds: shared.scopeContext.excludedOperatorSeedTaskIds,
+      nonExecutableDependencyIds: shared.scopeContext.nonExecutableDependencyIds
     };
 
-    return evaluateStoryReadiness(context, input.policy);
+    return evaluateStoryReadiness(context, policy);
+  }
+
+  async execute(input: EvaluateStoryReadinessInput): Promise<StoryReadinessReport> {
+    const storyId = createStoryId(input.storyId);
+    const storyRecord = await this.repository.getStory(storyId, input.scope);
+    if (!storyRecord) {
+      throw new UnknownStoryError(input.storyId);
+    }
+
+    const effectiveScope = input.scope ?? storyRecord.scope;
+    const shared = await this.loadSharedBaselineContext(
+      storyRecord.baselineId,
+      effectiveScope,
+      input.policy
+    );
+    return this.evaluateStoryWithSharedContext(storyRecord, shared, effectiveScope, input.policy);
   }
 
   async executeForBaseline(
@@ -212,9 +271,24 @@ export class EvaluateStoryReadinessUseCase {
   ): Promise<readonly StoryReadinessReport[]> {
     const baselineId = createRequirementsBaselineId(baselineIdStr);
     const stories = await this.repository.listStories(baselineId, scope);
+    if (stories.length === 0) {
+      return Object.freeze([]);
+    }
+
+    // Group by effective scope (in practice all baseline stories share one scope)
+    const sharedByScopeKey = new Map<string, SharedBaselineReadinessContext>();
     const reports: StoryReadinessReport[] = [];
     for (const s of stories) {
-      const report = await this.execute({ storyId: s.id, policy, scope });
+      const effectiveScope = scope ?? s.scope;
+      const scopeKey = effectiveScope
+        ? `${effectiveScope.productId}:${effectiveScope.initiativeId}`
+        : '__legacy__';
+      let shared = sharedByScopeKey.get(scopeKey);
+      if (!shared) {
+        shared = await this.loadSharedBaselineContext(baselineId, effectiveScope, policy, stories);
+        sharedByScopeKey.set(scopeKey, shared);
+      }
+      const report = await this.evaluateStoryWithSharedContext(s, shared, effectiveScope, policy);
       reports.push(report);
     }
     return Object.freeze(reports);
