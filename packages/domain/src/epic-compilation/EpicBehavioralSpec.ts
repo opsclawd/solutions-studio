@@ -37,6 +37,7 @@ import { DEFAULT_VISUAL_INSPECTION_DISCLOSURE } from '../product/DesignArtifact.
 import type { ConfirmedDesignObservation } from '../discovery/ConfirmedDesignObservation.js';
 import type { ClarificationProposalId, FounderDecisionId } from '../discovery/ids.js';
 import type { ActorType } from '../identity/AuthenticatedActor.js';
+import { canonicalJsonStringify } from '../architecture-policy/ArchitecturePolicy.js';
 import { sha256Hex } from '../roadmap/sha256.js';
 import type {
   EpicBehavioralSpecId,
@@ -53,6 +54,7 @@ import type {
   PinnedSourceRevisionRef
 } from './EpicCompilationManifest.js';
 import {
+  EpicBehavioralSpecApprovalBlockedError,
   EpicBehavioralSpecAuthorityViolationError,
   EpicBehavioralSpecValidationError
 } from './errors.js';
@@ -416,8 +418,9 @@ export function computeBehavioralSpecContentDigest(input: {
 }): string {
   // Exclude baselineResolution so specContentDigest remains invariant when
   // pending-successor transitions to successor-frozen upon human approval.
+  // Use canonicalJsonStringify so Postgres jsonb key reordering cannot alter the digest.
   return sha256Hex(
-    JSON.stringify({
+    canonicalJsonStringify({
       specId: input.specId,
       productId: input.productId,
       initiativeId: input.initiativeId,
@@ -998,5 +1001,80 @@ export function createEpicBehavioralSpecRevision(
     createdBy,
     createdAt: input.createdAt,
     updatedAt
+  });
+}
+
+export interface ApproveEpicBehavioralSpecRevisionInput {
+  readonly revision: EpicBehavioralSpecRevision;
+  readonly actor: {
+    readonly id: ActorId | string;
+    readonly name: string;
+    readonly actorType: ActorType;
+  };
+  readonly rationale: string;
+  readonly baselineResolution: BehavioralSpecBaselineResolution;
+  readonly exactBaselineId: RequirementsBaselineId | string;
+  readonly exactBaselineDigest: string;
+  readonly approvedAt: Instant;
+}
+
+/**
+ * Transitions an existing behavioral specification revision to APPROVED without
+ * recomputing or mutating specInputDigest / specContentDigest (preserving digest
+ * invariance across Postgres jsonb round-trips and legacy revisions).
+ */
+export function approveEpicBehavioralSpecRevision(
+  input: ApproveEpicBehavioralSpecRevisionInput
+): EpicBehavioralSpecRevision {
+  const { revision } = input;
+  if (revision.status === 'APPROVED' || revision.status === 'SUPERSEDED') {
+    throw new EpicBehavioralSpecApprovalBlockedError(revision.id, [
+      `Specification revision in status '${revision.status}' cannot be approved`
+    ]);
+  }
+  if (input.actor.actorType !== 'human') {
+    throw new EpicBehavioralSpecAuthorityViolationError(
+      'Only an authenticated human actor can approve an epic behavioral specification'
+    );
+  }
+  const rationale = input.rationale.trim();
+  if (!rationale) {
+    throw new EpicBehavioralSpecAuthorityViolationError(
+      'approvalRecord must include a non-empty rationale'
+    );
+  }
+  if (!isValidInstant(input.approvedAt)) {
+    throw new EpicBehavioralSpecAuthorityViolationError(
+      'approvalRecord must include a valid approvedAt instant'
+    );
+  }
+
+  const nextBaselineResolution: BehavioralSpecBaselineResolution = Object.freeze({
+    ...input.baselineResolution,
+    rationale: input.baselineResolution.rationale.trim()
+  });
+
+  const approvalRecord: BehavioralSpecApprovalRecord = Object.freeze({
+    approvedBy: createActorId(input.actor.id),
+    approvedByName: input.actor.name.trim(),
+    actorType: 'human' as const,
+    approvedAt: input.approvedAt,
+    rationale,
+    exactSpecRevisionId: revision.id,
+    exactSpecContentDigest: revision.specContentDigest,
+    exactBaselineId: createRequirementsBaselineId(input.exactBaselineId),
+    exactBaselineDigest: assertSha256(
+      input.exactBaselineDigest,
+      'approvalRecord.exactBaselineDigest'
+    )
+  });
+
+  return Object.freeze({
+    ...revision,
+    status: 'APPROVED' as const,
+    authorityClassification: 'founder-approved-specification' as const,
+    baselineResolution: nextBaselineResolution,
+    approvalRecord,
+    updatedAt: input.approvedAt
   });
 }

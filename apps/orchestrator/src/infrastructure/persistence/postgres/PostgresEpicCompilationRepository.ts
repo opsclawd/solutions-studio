@@ -1008,18 +1008,21 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
           `Specification revision in status '${current.status}' cannot be approved`
         ]);
       }
+      if (input.updatedRevision.specContentDigest !== current.specContentDigest) {
+        throw new EpicBehavioralSpecApprovalBlockedError(input.revisionId, [
+          `Approving behavioral specification revision cannot alter specContentDigest (${current.specContentDigest} -> ${input.updatedRevision.specContentDigest})`
+        ]);
+      }
       await client.query(
         `UPDATE epic_behavioral_spec_revisions
          SET status = $1,
              authority_classification = $2,
-             spec_content_digest = $3,
-             updated_at = $4,
-             payload_json = $5::jsonb
-         WHERE id = $6 AND product_id = $7`,
+             updated_at = $3,
+             payload_json = $4::jsonb
+         WHERE id = $5 AND product_id = $6`,
         [
           input.updatedRevision.status,
           input.updatedRevision.authorityClassification,
-          input.updatedRevision.specContentDigest,
           input.updatedRevision.updatedAt,
           JSON.stringify(input.updatedRevision),
           input.revisionId,
@@ -1211,17 +1214,20 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
           `Foundation revision in status '${current.status}' cannot be approved`
         ]);
       }
+      if (input.updatedRevision.foundationContentDigest !== current.foundationContentDigest) {
+        throw new EpicArchitectureFoundationApprovalBlockedError(input.revisionId, [
+          `Approving architecture foundation revision cannot alter foundationContentDigest (${current.foundationContentDigest} -> ${input.updatedRevision.foundationContentDigest})`
+        ]);
+      }
       await client.query(
         `UPDATE epic_architecture_foundation_revisions
          SET status = $1,
              authority_classification = $2,
-             foundation_content_digest = $3,
-             payload_json = $4::jsonb
-         WHERE id = $5 AND product_id = $6`,
+             payload_json = $3::jsonb
+         WHERE id = $4 AND product_id = $5`,
         [
           input.updatedRevision.status,
           input.updatedRevision.authorityClassification,
-          input.updatedRevision.foundationContentDigest,
           JSON.stringify(input.updatedRevision),
           input.revisionId,
           input.productId
@@ -1433,17 +1439,20 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
           `Shared solution design revision in status '${current.status}' cannot be approved`
         ]);
       }
+      if (input.updatedRevision.contentDigest !== current.contentDigest) {
+        throw new EpicSharedSolutionDesignApprovalBlockedError(input.revisionId, [
+          `Approving shared solution design revision cannot alter contentDigest (${current.contentDigest} -> ${input.updatedRevision.contentDigest})`
+        ]);
+      }
       await client.query(
         `UPDATE epic_shared_solution_design_revisions
          SET status = $1,
              authority_classification = $2,
-             design_content_digest = $3,
-             payload_json = $4::jsonb
-         WHERE id = $5 AND product_id = $6`,
+             payload_json = $3::jsonb
+         WHERE id = $4 AND product_id = $5`,
         [
           input.updatedRevision.status,
           input.updatedRevision.authorityClassification,
-          input.updatedRevision.contentDigest,
           JSON.stringify(input.updatedRevision),
           input.revisionId,
           input.productId

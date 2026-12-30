@@ -241,6 +241,10 @@ export class RunIndependentEpicReviewUseCase {
       pinnedConfirmedObservationIds
     });
 
+    const visualIntentContractStale = storySetLive.staleness.staleReasons.some((r) =>
+      r.toLowerCase().includes('visual')
+    );
+
     if (!input.forceRerun) {
       const existingByDigest = await this.epicCompilationRepo.findIndependentReviewByInputDigest(
         candidate.id,
@@ -248,7 +252,15 @@ export class RunIndependentEpicReviewUseCase {
         latestStorySet.id,
         reviewInputDigest
       );
-      if (existingByDigest) {
+      const blockedOnlyByNowApprovedDesignArtifact =
+        Boolean(existingByDigest) &&
+        existingByDigest!.status !== 'PASSED' &&
+        existingByDigest!.findings.some(
+          (f) => f.status === 'open' && f.ruleCode === 'DET_INVALID_REQUIRED_DESIGN_ARTIFACT'
+        ) &&
+        latestVisualContract?.status === 'APPROVED' &&
+        !visualIntentContractStale;
+      if (existingByDigest && !blockedOnlyByNowApprovedDesignArtifact) {
         const liveState = await resolveIndependentReviewLiveState({
           candidate,
           review: existingByDigest,
@@ -282,9 +294,7 @@ export class RunIndependentEpicReviewUseCase {
       architectureFoundation: latestFoundation,
       sharedSolutionDesign: latestSharedDesign,
       visualIntentContract: latestVisualContract,
-      visualIntentContractStale: storySetLive.staleness.staleReasons.some((r) =>
-        r.toLowerCase().includes('visual')
-      ),
+      visualIntentContractStale,
       behavioralSpecSummary: latestBehavioralSpec?.id,
       attemptNumber: 1,
       evaluatedAt: now
