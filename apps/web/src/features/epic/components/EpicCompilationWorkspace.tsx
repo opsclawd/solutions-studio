@@ -196,10 +196,29 @@ export function EpicCompilationWorkspace({
 
   useEffect(() => {
     if (!isInFlight) return;
-    const timer = setInterval(() => {
-      void refreshList(selectedId, { silent: true });
-    }, 400);
-    return () => clearInterval(timer);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const poll = async () => {
+      try {
+        await refreshList(selectedId, { silent: true });
+      } finally {
+        if (!cancelled) {
+          timer = setTimeout(() => {
+            void poll();
+          }, 2000);
+        }
+      }
+    };
+
+    timer = setTimeout(() => {
+      void poll();
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [isInFlight, refreshList, selectedId]);
 
   async function handleStart(e: React.FormEvent) {

@@ -123,6 +123,8 @@ export interface EpicCompilationCandidateDetail {
 }
 
 export class GetEpicCompilationCandidateUseCase {
+  private readonly inFlightDetails = new Map<string, Promise<EpicCompilationCandidateDetail>>();
+
   constructor(
     private readonly epicCompilationRepo: IEpicCompilationRepository,
     private readonly jobRepo: IBackgroundJobRepository,
@@ -154,6 +156,28 @@ export class GetEpicCompilationCandidateUseCase {
     const candidateId = createEpicCompilationCandidateId(input.candidateId);
     this.authz.authorize(input.actor, 'product:manage');
 
+    const coalescingKey = `${productId}:${initiativeId}:${candidateId}`;
+    const existingInFlight = this.inFlightDetails.get(coalescingKey);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+
+    const promise = this.computeCandidateDetail(productId, initiativeId, candidateId).finally(
+      () => {
+        if (this.inFlightDetails.get(coalescingKey) === promise) {
+          this.inFlightDetails.delete(coalescingKey);
+        }
+      }
+    );
+    this.inFlightDetails.set(coalescingKey, promise);
+    return promise;
+  }
+
+  private async computeCandidateDetail(
+    productId: ReturnType<typeof createProductId>,
+    initiativeId: ReturnType<typeof createInitiativeId>,
+    candidateId: ReturnType<typeof createEpicCompilationCandidateId>
+  ): Promise<EpicCompilationCandidateDetail> {
     const candidate = await this.epicCompilationRepo.getCandidate(candidateId, productId);
     if (!candidate || candidate.initiativeId !== initiativeId) {
       throw new EpicCompilationCandidateNotFoundError(candidateId, productId);

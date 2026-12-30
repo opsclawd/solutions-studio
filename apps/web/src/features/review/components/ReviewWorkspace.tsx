@@ -252,11 +252,29 @@ export function ReviewWorkspace({
     ) {
       return;
     }
-    const timer = window.setInterval(() => {
-      void loadDiscoveryState(activeSessionId);
-      void refresh();
-    }, 1500);
-    return () => window.clearInterval(timer);
+    let cancelled = false;
+    let timer: number | null = null;
+
+    const poll = async () => {
+      try {
+        await Promise.all([loadDiscoveryState(activeSessionId), refresh()]);
+      } finally {
+        if (!cancelled) {
+          timer = window.setTimeout(() => {
+            void poll();
+          }, 2000);
+        }
+      }
+    };
+
+    timer = window.setTimeout(() => {
+      void poll();
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
   }, [
     isIntegratedMode,
     activeSessionId,
