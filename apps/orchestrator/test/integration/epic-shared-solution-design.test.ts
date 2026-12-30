@@ -52,7 +52,12 @@ describe('Epic shared solution design & contracts integration (#141)', () => {
     }
   });
 
-  async function setupServer(gateway?: IGenerationGateway) {
+  async function setupServer(
+    gateway?: IGenerationGateway,
+    profileKind:
+      | 'preserve-existing'
+      | 'clean-architecture-pragmatic-ddd-modular-monolith' = 'preserve-existing'
+  ) {
     const db = new PGliteDatabaseClient();
     await new SchemaMigrationRunner({ db }).migrate();
 
@@ -189,9 +194,12 @@ describe('Epic shared solution design & contracts integration (#141)', () => {
       url: `/api/products/${productId}/architecture-policies`,
       headers: FOUNDER_HEADERS,
       payload: {
-        slug: 'brownfield-policy',
-        name: 'Brownfield Policy',
-        profileKind: 'preserve-existing'
+        slug:
+          profileKind === 'preserve-existing'
+            ? 'brownfield-policy'
+            : 'greenfield-clean-arch-policy',
+        name: profileKind === 'preserve-existing' ? 'Brownfield Policy' : 'Greenfield Clean Policy',
+        profileKind
       }
     });
     expect(policyCreateRes.statusCode).toBe(201);
@@ -213,7 +221,8 @@ describe('Epic shared solution design & contracts integration (#141)', () => {
       initiativeId,
       scope,
       policyId: createdPolicy.policy.id as string,
-      policyRevisionId: createdPolicy.revision.id as string
+      policyRevisionId: createdPolicy.revision.id as string,
+      baselineId: baseline.id
     };
   }
 
@@ -538,5 +547,125 @@ describe('Epic shared solution design & contracts integration (#141)', () => {
     expect(humanApproveRes.statusCode).toBe(200);
     const approved = humanApproveRes.json() as ApproveEpicSharedSolutionDesignResponseDto;
     expect(approved.designRevision.status).toBe('APPROVED');
+  });
+
+  it('includes requirement statements and JSON schema in Stage 4 prompt, repairs malformed output, and auto-resolves stale validation findings', async () => {
+    const prompts: string[] = [];
+    let callCount = 0;
+    const repairGateway: IGenerationGateway = {
+      capabilities: { supportsImageInput: false },
+      async generate(req) {
+        prompts.push(req.prompt);
+        callCount++;
+        if (callCount === 1) {
+          // Simulate malformed / non-matching first LLM response -> triggers 1-attempt repair
+          return { text: '{"summary": "missing boundaries"}', metadata: { model: 'test-model' } };
+        }
+        return {
+          text: JSON.stringify({
+            rationaleSummary: 'Tailored invoicing domain architecture',
+            sharedBoundaries: [
+              {
+                boundaryKey: 'invoicing-core',
+                name: 'Invoicing Core Domain',
+                responsibility: 'Manages invoice lifecycle and atomic state transitions',
+                boundedContextName: 'invoicing',
+                dependencyDirectionRules: ['Domain logic does not depend on HTTP or DB drivers'],
+                allowedCrossContextContracts: ['invoice-api'],
+                portsAndCompositionRoots: ['invoice-repository-port'],
+                applicableInvariants: ['Invoice transitions are atomic'],
+                policyRuleKeys: ['dependency-direction'],
+                rationale: 'Isolates core invoice rules'
+              }
+            ],
+            integrationContracts: [
+              {
+                contractKey: 'invoice-api',
+                kind: 'REST-unknown-enum', // should coerce safely to 'api'
+                producerBoundary: 'invoicing-core',
+                consumerBoundaries: ['web-client'],
+                contractSummary: 'Create and query invoices',
+                versioningAndCompatibilityRule: 'Additive fields only',
+                compatibilityStatus: 'compatible',
+                alternativesConsidered: ['GraphQL alternative'],
+                rationale: 'Stable HTTP JSON contract',
+                requirementRevisionIds: ['reqrev-1', 'nonexistent-req']
+              }
+            ]
+          }),
+          metadata: { model: 'test-model' }
+        };
+      }
+    };
+
+    const ctx = await setupServer(
+      repairGateway,
+      'clean-architecture-pragmatic-ddd-modular-monolith'
+    );
+    const startRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/products/${ctx.productId}/initiatives/${ctx.initiativeId}/epic-compilation/start`,
+      headers: FOUNDER_HEADERS,
+      payload: {
+        targetMode: 'greenfield-planning-only',
+        prospectiveRepositorySlug: 'invoice-app',
+        designBranchMode: 'no-design'
+      }
+    });
+    expect(startRes.statusCode).toBe(201);
+    const started = startRes.json() as StartEpicCompilationResponseDto;
+
+    await ctx.app.inject({
+      method: 'POST',
+      url: `/api/products/${ctx.productId}/initiatives/${ctx.initiativeId}/epic-compilation/candidates/${started.candidate.id}/architecture-foundation/compile`,
+      headers: FOUNDER_HEADERS,
+      payload: {}
+    });
+
+    // Seed a stale validation finding from an earlier revision to verify auto-resolution
+    const { createCandidateFinding, createFindingId } = await import('@solutions-studio/domain');
+    await ctx.repository.saveCandidateFinding(
+      createCandidateFinding({
+        id: createFindingId(`finding-ssd-validation-${started.candidate.id}-1`),
+        scope: { kind: 'initiative', productId: ctx.productId, initiativeId: ctx.initiativeId },
+        type: 'contradiction',
+        severity: 'blocker',
+        impact: 'Stale pre-fix brownfield validation failure',
+        affectedRequirementRevisions: [],
+        evidence: [],
+        discoveredBy: 'heuristic',
+        disposition: 'OPEN',
+        missingEvidence: ['Founder decision'],
+        analysisSource: 'deterministic',
+        baselineId: ctx.baselineId
+      })
+    );
+
+    const compileRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/products/${ctx.productId}/initiatives/${ctx.initiativeId}/epic-compilation/candidates/${started.candidate.id}/shared-solution-design/compile`,
+      headers: FOUNDER_HEADERS,
+      payload: {}
+    });
+    expect(compileRes.statusCode).toBe(200);
+    const compiled = compileRes.json() as CompileEpicSharedSolutionDesignResponseDto;
+
+    // Prompt included actual requirement statement and JSON schema
+    expect(prompts[0]).toContain(
+      'Authorized founder creates invoice with atomic state transitions.'
+    );
+    expect(prompts[0]).toContain('"sharedBoundaries"');
+    expect(callCount).toBe(2);
+
+    // Repaired boundaries and coerced contract enum were preserved
+    expect(compiled.designRevision.sharedBoundaries[0]?.boundaryKey).toBe('invoicing-core');
+    expect(compiled.designRevision.integrationContracts[0]?.kind).toBe('api');
+    expect(compiled.designRevision.integrationContracts[0]?.requirementRevisionIds).toEqual([
+      'reqrev-1'
+    ]);
+
+    // Stale validation finding was auto-resolved so revision is READY_FOR_APPROVAL
+    expect(compiled.designRevision.status).toBe('READY_FOR_APPROVAL');
+    expect(compiled.readiness.isReadyForApproval).toBe(true);
   });
 });

@@ -624,6 +624,80 @@ describe('EpicStorySet UseCases & Staging/Atomic Promotion (#143)', () => {
           actor: HUMAN_ACTOR
         })
       ).rejects.toThrow('Invalid decomposition strategy');
+
+      // Verify 1-attempt schema repair recovers from an invalid first response and parses sharedDesignRefs
+      let repairAttempt = 0;
+      const seenPrompts: string[] = [];
+      const selfHealingGateway: IGenerationGateway = {
+        generate: async (req) => {
+          seenPrompts.push(req.prompt);
+          if (req.prompt.includes('EPIC_STORY_SET_DECOMPOSITION_V1')) {
+            repairAttempt++;
+            if (repairAttempt === 1) {
+              return { text: '{"strategy":"bad-enum","slices":[]}', metadata: {} };
+            }
+            return {
+              text: JSON.stringify({
+                strategy: 'brownfield-capability-slices',
+                slicingRationale: 'Recovered valid decomposition',
+                slices: [
+                  {
+                    sliceKey: 's1',
+                    title: 'Slice 1',
+                    sliceKind: 'domain-capability',
+                    objective: 'Deliver REQ 1',
+                    requirementRevisionIds: [REQ_1],
+                    prerequisiteSliceKeys: [],
+                    independentVerificationSummary: 'Verify REQ 1',
+                    sharedDesignRefs: {
+                      contractKeys: ['api-contract-1'],
+                      integrationBoundaryKeys: ['core-boundary']
+                    }
+                  },
+                  {
+                    sliceKey: 's2',
+                    title: 'Slice 2',
+                    sliceKind: 'domain-capability',
+                    objective: 'Deliver REQ 2',
+                    requirementRevisionIds: [REQ_2],
+                    prerequisiteSliceKeys: ['s1'],
+                    independentVerificationSummary: 'Verify REQ 2'
+                  }
+                ],
+                uncoveredRequirements: [],
+                excludedOperatorSeedTaskIds: [],
+                splitDecisions: []
+              }),
+              metadata: {}
+            };
+          }
+          return {
+            text: `# @baseline ${BASELINE_ID}\n# @requirements ${req.prompt.includes(REQ_1) ? REQ_1 : REQ_2}\nFeature: Story\n  Scenario: Works\n    Given ready\n    When invoked\n    Then done`,
+            metadata: {}
+          };
+        }
+      };
+
+      const compileHealed = new CompileEpicStorySetUseCase(
+        epicRepo,
+        reqRepo,
+        genStories,
+        selfHealingGateway,
+        ALLOW_AUTHZ
+      );
+      const healed = await compileHealed.execute({
+        productId: PRODUCT_ID,
+        initiativeId: INITIATIVE_ID,
+        candidateId: CANDIDATE_ID,
+        actor: HUMAN_ACTOR,
+        forceRecompile: true
+      });
+      expect(repairAttempt).toBe(2);
+      expect(seenPrompts[0]).toContain('Allowed strategy values:');
+      expect(seenPrompts[0]).toContain('Allowed sliceKind values:');
+      expect(
+        healed.storySetRevision.decompositionPlan.slices[0]?.sharedDesignRefs?.contractKeys
+      ).toEqual(['api-contract-1']);
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }

@@ -557,16 +557,33 @@ export class RunIndependentEpicReviewUseCase {
       `visualIntentContractRevisionId: ${params.visualIntentContract?.id ?? 'none'}`,
       `pinnedVisualInspectionRecordIds: ${[...params.pinnedVisualInspectionRecordIds].join(', ')}`,
       `pinnedConfirmedObservationIds: ${[...params.pinnedConfirmedObservationIds].join(', ')}`,
+      `sharedSolutionDesignBoundaries: ${
+        params.sharedSolutionDesign
+          ? params.sharedSolutionDesign.sharedBoundaries
+              .map((b) => `${b.boundaryKey} (${b.name})`)
+              .join(', ')
+          : 'none'
+      }`,
       `slices: ${JSON.stringify(
         params.storySet.decompositionPlan.slices.map((s) => ({
           sliceKey: s.sliceKey,
           storyId: s.storyId,
           title: s.title,
           sliceKind: s.sliceKind,
+          objective: s.objective,
           requirementRevisionIds: s.requirementRevisionIds,
           prerequisiteSliceKeys: s.prerequisiteSliceKeys
         }))
-      )}`
+      )}`,
+      '',
+      'Return ONLY a valid JSON object: {"findings": [...]}. Return {"findings": []} if no genuine semantic defects exist.',
+      'Each finding object must use exact allowed enum values:',
+      `  category: ${EPIC_REVIEW_FINDING_CATEGORIES.join(' | ')}`,
+      `  severity: ${EPIC_REVIEW_FINDING_SEVERITIES.join(' | ')}`,
+      `  materiality: ${EPIC_REVIEW_FINDING_MATERIALITIES.join(' | ')}`,
+      `  remediationEligibility: ${EPIC_REMEDIATION_ELIGIBILITIES.join(' | ')}`,
+      '  visualEvidenceMode: visual-observation | visual-inference | not-applicable',
+      '  title, description, affectedSliceKeys[], affectedStoryIds[], evidence: [{artifactKind, artifactId, excerpt, visualInspectionRecordId?, confirmedObservationId?}]'
     ].join('\n');
 
     const genResult = await this.generationGateway.generate({

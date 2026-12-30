@@ -43,6 +43,7 @@ import {
   type StoryRichSpecification,
   type StorySetPinnedInputs,
   type StorySetSlicingStrategy,
+  type StorySharedDesignRefs,
   type StorySliceKind,
   type StoryUiDesignRefs,
   type StoryVisualAcceptanceCriteria
@@ -133,6 +134,7 @@ function parseDecompositionPlanJson(params: {
   readonly candidateId: EpicCompilationCandidateId;
   readonly pinnedInputs: StorySetPinnedInputs;
   readonly architectureFoundation?: EpicArchitectureFoundationRevision;
+  readonly sharedSolutionDesign?: EpicSharedSolutionDesignRevision;
   readonly visualIntentContract?: EpicVisualIntentContractRevision;
 }): EpicDecompositionPlan {
   const obj = extractJsonObject(params.rawText);
@@ -213,15 +215,13 @@ function parseDecompositionPlanJson(params: {
     if (r.architectureTraceability && typeof r.architectureTraceability === 'object') {
       const at = r.architectureTraceability as Record<string, unknown>;
       const policyRevisionId =
-        typeof at.policyRevisionId === 'string'
-          ? at.policyRevisionId
-          : params.pinnedInputs.architecturePolicyRevisionId;
+        params.pinnedInputs.architecturePolicyRevisionId ??
+        (typeof at.policyRevisionId === 'string' ? at.policyRevisionId : undefined);
       const policyDigest =
-        typeof at.policyDigest === 'string'
-          ? at.policyDigest
-          : params.pinnedInputs.architecturePolicyDigest;
+        params.pinnedInputs.architecturePolicyDigest ??
+        (typeof at.policyDigest === 'string' ? at.policyDigest : undefined);
       if (policyRevisionId && policyDigest) {
-        const rawLayerScope = coerceStringArray(at.layerScope);
+        const rawLayerScope = coerceStringArray(at.layerScope).map((l) => l.toLowerCase());
         for (const layer of rawLayerScope) {
           if (!(FOUNDATION_LAYER_KINDS as readonly string[]).includes(layer)) {
             throw new EpicStorySetValidationError(
@@ -239,11 +239,12 @@ function parseDecompositionPlanJson(params: {
                   params.architectureFoundation.foundationContentDigest
               }
             : {}),
-          ...(typeof at.executableFoundationStoryKey === 'string'
-            ? { executableFoundationStoryKey: at.executableFoundationStoryKey }
+          ...(typeof at.executableFoundationStoryKey === 'string' &&
+          at.executableFoundationStoryKey.trim().length > 0
+            ? { executableFoundationStoryKey: at.executableFoundationStoryKey.trim() }
             : {}),
-          ...(typeof at.boundedContextKey === 'string'
-            ? { boundedContextKey: at.boundedContextKey }
+          ...(typeof at.boundedContextKey === 'string' && at.boundedContextKey.trim().length > 0
+            ? { boundedContextKey: at.boundedContextKey.trim() }
             : {}),
           layerScope: rawLayerScope as StoryArchitectureTraceability['layerScope'],
           requiredPolicyRuleKeys: coerceStringArray(at.requiredPolicyRuleKeys),
@@ -251,6 +252,55 @@ function parseDecompositionPlanJson(params: {
           allowedInteractionContractKeys: coerceStringArray(at.allowedInteractionContractKeys),
           adrKeys: coerceStringArray(at.adrKeys),
           appliedExceptionRefs: params.pinnedInputs.approvedExceptionRefs
+        };
+      }
+    } else if (
+      params.pinnedInputs.architecturePolicyRevisionId &&
+      params.pinnedInputs.architecturePolicyDigest
+    ) {
+      architectureTraceability = {
+        policyRevisionId: params.pinnedInputs.architecturePolicyRevisionId,
+        policyDigest: params.pinnedInputs.architecturePolicyDigest,
+        ...(params.architectureFoundation
+          ? {
+              architectureFoundationRevisionId: params.architectureFoundation.id,
+              architectureFoundationContentDigest:
+                params.architectureFoundation.foundationContentDigest
+            }
+          : {}),
+        layerScope: ['domain', 'application'],
+        requiredPolicyRuleKeys: ['clean-architecture-boundaries'],
+        requiredInvariantIds: [],
+        allowedInteractionContractKeys: [],
+        adrKeys: [],
+        appliedExceptionRefs: params.pinnedInputs.approvedExceptionRefs
+      };
+    }
+
+    let sharedDesignRefs: StorySharedDesignRefs | undefined;
+    if (r.sharedDesignRefs && typeof r.sharedDesignRefs === 'object') {
+      const sd = r.sharedDesignRefs as Record<string, unknown>;
+      const contractKeys = coerceStringArray(sd.contractKeys);
+      const dataModelKeys = coerceStringArray(sd.dataModelKeys);
+      const integrationBoundaryKeys = coerceStringArray(sd.integrationBoundaryKeys);
+      const adrKeys = coerceStringArray(sd.adrKeys);
+      if (
+        contractKeys.length > 0 ||
+        dataModelKeys.length > 0 ||
+        integrationBoundaryKeys.length > 0 ||
+        adrKeys.length > 0
+      ) {
+        sharedDesignRefs = {
+          ...(params.sharedSolutionDesign
+            ? {
+                sharedSolutionDesignRevisionId: params.sharedSolutionDesign.id,
+                sharedSolutionDesignDigest: params.sharedSolutionDesign.contentDigest
+              }
+            : {}),
+          contractKeys,
+          dataModelKeys,
+          integrationBoundaryKeys,
+          adrKeys
         };
       }
     }
@@ -331,6 +381,7 @@ function parseDecompositionPlanJson(params: {
       prerequisiteStoryIds,
       independentVerificationSummary,
       ...(architectureTraceability ? { architectureTraceability } : {}),
+      ...(sharedDesignRefs ? { sharedDesignRefs } : {}),
       ...(uiDesignRefs ? { uiDesignRefs } : {}),
       ...(typeof r.postSeedOnly === 'boolean' ? { postSeedOnly: r.postSeedOnly } : {})
     };
@@ -865,13 +916,43 @@ export class CompileEpicStorySetUseCase {
   }): Promise<EpicDecompositionPlan> {
     const prompt = this.buildDecompositionPrompt(params);
     const initial = await this.generationGateway.generate({ prompt });
-    let plan = parseDecompositionPlanJson({
-      rawText: initial.text,
-      candidateId: params.candidate.id,
-      pinnedInputs: params.pinnedInputs,
-      architectureFoundation: params.architectureFoundation,
-      visualIntentContract: params.visualIntentContract
-    });
+    let plan: EpicDecompositionPlan;
+    try {
+      plan = parseDecompositionPlanJson({
+        rawText: initial.text,
+        candidateId: params.candidate.id,
+        pinnedInputs: params.pinnedInputs,
+        architectureFoundation: params.architectureFoundation,
+        sharedSolutionDesign: params.sharedSolutionDesign,
+        visualIntentContract: params.visualIntentContract
+      });
+    } catch (parseErr) {
+      if (!(parseErr instanceof EpicStorySetValidationError)) {
+        throw parseErr;
+      }
+      const syntaxRepairPrompt = [
+        prompt,
+        '',
+        `Previous response failed JSON/schema parsing: ${parseErr.message}`,
+        '',
+        'Previous output (truncated):',
+        initial.text.slice(0, 2000),
+        '',
+        `Allowed strategy values: ${STORY_SET_SLICING_STRATEGIES.join(', ')}`,
+        `Allowed sliceKind values: ${STORY_SLICE_KINDS.join(', ')}`,
+        `Allowed layerScope values: ${FOUNDATION_LAYER_KINDS.join(', ')}`,
+        'Return ONLY a single valid JSON object matching the exact schema.'
+      ].join('\n');
+      const repairedInitial = await this.generationGateway.generate({ prompt: syntaxRepairPrompt });
+      plan = parseDecompositionPlanJson({
+        rawText: repairedInitial.text,
+        candidateId: params.candidate.id,
+        pinnedInputs: params.pinnedInputs,
+        architectureFoundation: params.architectureFoundation,
+        sharedSolutionDesign: params.sharedSolutionDesign,
+        visualIntentContract: params.visualIntentContract
+      });
+    }
 
     const maxRefinements = 2;
     for (let attempt = 0; attempt < maxRefinements; attempt++) {
@@ -904,13 +985,18 @@ export class CompileEpicStorySetUseCase {
         'Refine or split slices to resolve all errors. Return ONLY valid JSON.'
       ].join('\n');
       const refined = await this.generationGateway.generate({ prompt: repairPrompt });
-      plan = parseDecompositionPlanJson({
-        rawText: refined.text,
-        candidateId: params.candidate.id,
-        pinnedInputs: params.pinnedInputs,
-        architectureFoundation: params.architectureFoundation,
-        visualIntentContract: params.visualIntentContract
-      });
+      try {
+        plan = parseDecompositionPlanJson({
+          rawText: refined.text,
+          candidateId: params.candidate.id,
+          pinnedInputs: params.pinnedInputs,
+          architectureFoundation: params.architectureFoundation,
+          sharedSolutionDesign: params.sharedSolutionDesign,
+          visualIntentContract: params.visualIntentContract
+        });
+      } catch {
+        // Keep last parseable plan if refinement returned unparseable output
+      }
     }
 
     return plan;
@@ -921,7 +1007,9 @@ export class CompileEpicStorySetUseCase {
     readonly pinnedInputs: StorySetPinnedInputs;
     readonly revisions: readonly RequirementRevision[];
     readonly behavioralSpec?: EpicBehavioralSpecRevision;
+    readonly architecturePolicy?: ReturnType<typeof Object>;
     readonly architectureFoundation?: EpicArchitectureFoundationRevision;
+    readonly sharedSolutionDesign?: EpicSharedSolutionDesignRevision;
     readonly visualIntentContract?: EpicVisualIntentContractRevision;
   }): string {
     const lines = [
@@ -943,8 +1031,89 @@ export class CompileEpicStorySetUseCase {
         `Visual Intent Screens: ${params.visualIntentContract.screens.map((s) => `${s.screenId} [${s.states.map((st) => st.stateLabel).join(', ')}]`).join('; ')}`
       );
     }
+    if (params.sharedSolutionDesign) {
+      lines.push(
+        '',
+        `Shared Solution Design (${params.sharedSolutionDesign.id}, rev ${params.sharedSolutionDesign.revisionNumber}):`,
+        `Boundaries: ${params.sharedSolutionDesign.sharedBoundaries.map((b) => `${b.boundaryKey} (${b.name}${b.boundedContextName ? `, context=${b.boundedContextName}` : ''}): ${b.responsibility}`).join(' | ')}`,
+        `Integration Contracts: ${params.sharedSolutionDesign.integrationContracts.map((c) => `${c.contractKey} [${c.kind}] ${c.producerBoundary} -> ${c.consumerBoundaries.join(',')}: ${c.contractSummary}`).join(' | ')}`
+      );
+    }
+    if (params.behavioralSpec) {
+      const applicableSections = params.behavioralSpec.sections.filter(
+        (s) => s.applicability === 'applicable'
+      );
+      if (applicableSections.length > 0) {
+        lines.push(
+          '',
+          `Behavioral Spec Sections (${params.behavioralSpec.id}):`,
+          ...applicableSections.map(
+            (s) => `* [${s.sectionKey}] ${s.title}: ${s.summary.slice(0, 220)}`
+          )
+        );
+      }
+    }
+
+    const policyObj = params.architecturePolicy as
+      | {
+          readonly id?: string;
+          readonly profileKind?: string;
+          readonly specification?: {
+            readonly decisions?: { readonly deploymentTopology?: string };
+          };
+        }
+      | undefined;
+    if (policyObj?.id) {
+      lines.push(
+        '',
+        `Architecture Policy: id=${policyObj.id}, profile=${policyObj.profileKind ?? 'unknown'}, topology=${policyObj.specification?.decisions?.deploymentTopology ?? 'unknown'}`
+      );
+    }
+
     lines.push(
-      'Return ONLY a JSON object with: strategy, slicingRationale, slices[], uncoveredRequirements[], excludedOperatorSeedTaskIds[], splitDecisions[].'
+      '',
+      'Return ONLY a single valid JSON object (no markdown fences, no commentary) with: strategy, slicingRationale, slices[], uncoveredRequirements[], excludedOperatorSeedTaskIds[], splitDecisions[].',
+      `Allowed strategy values: ${STORY_SET_SLICING_STRATEGIES.join(' | ')}`,
+      `Allowed sliceKind values: ${STORY_SLICE_KINDS.join(' | ')}`,
+      `Allowed architectureTraceability.layerScope values: ${FOUNDATION_LAYER_KINDS.join(' | ')}`,
+      '',
+      'Exact slice object shape:',
+      '{',
+      '  "sliceKey": "unique-kebab-case-key",',
+      '  "title": "Clear story title",',
+      '  "sliceKind": "foundation | domain-capability | ui-capability | integration-boundary | crud-capability",',
+      '  "postSeedOnly": true, // REQUIRED true on greenfield foundation slices',
+      '  "objective": "Unique single-sentence verifiable objective",',
+      '  "inScope": ["Bullet 1"],',
+      '  "outOfScope": ["Explicit exclusion"],',
+      '  "requirementRevisionIds": ["1 to 8 exact requirement IDs from In-Scope Requirements above"],',
+      '  "prerequisiteSliceKeys": ["earlier sliceKey values forming a DAG"],',
+      '  "independentVerificationSummary": "How this slice is independently verified",',
+      '  "architectureTraceability": {',
+      '    "executableFoundationStoryKey": "exact storyKey from Executable Foundation Stories (for foundation slices)",',
+      '    "boundedContextKey": "bounded-context-key",',
+      '    "layerScope": ["domain", "application"],',
+      '    "requiredPolicyRuleKeys": ["clean-architecture-boundaries"]',
+      '  },',
+      '  "sharedDesignRefs": {',
+      '    "contractKeys": ["matching Shared Solution Design contractKey"],',
+      '    "dataModelKeys": [],',
+      '    "integrationBoundaryKeys": ["matching boundaryKey"],',
+      '    "adrKeys": []',
+      '  },',
+      '  "uiDesignRefs": {',
+      '    "screenRefs": [{"screenId": "exact screenId from Visual Intent Screens", "coveredStates": ["state1"]}],',
+      '    "sharedComponentTokenRuleKeys": []',
+      '  }',
+      '}',
+      '',
+      'STRICT VALIDATION RULES:',
+      '1. Every single in-scope requirementRevisionId MUST be assigned to at least one slice, with ZERO out-of-scope IDs and ZERO overlap between non-foundation slices (max 8 requirements per slice).',
+      '2. Every Executable Foundation Story MUST have a corresponding "foundation" slice (with postSeedOnly: true and matching executableFoundationStoryKey) ordered BEFORE consumer slices, with NO non-foundation prerequisites.',
+      '3. excludedOperatorSeedTaskIds MUST include EVERY stepId from Excluded Operator Seed Tasks, and NO slice may include operator bootstrap tasks (creating GitHub repo, branch protection, CI checks).',
+      '4. If Visual Intent Screens are listed, assign ALL screens and ALL their states across "ui-capability" slices (max 5 screens per slice, no duplicate screen+state across slices).',
+      '5. NEVER include fenced code blocks (```), source file paths (apps/...ts, src/...ts, packages/...ts), or microservice/separate-service proposals under modular-monolith topology.',
+      '6. Every slice must have a unique sliceKey and unique objective.'
     );
     return lines.join('\n');
   }
@@ -966,6 +1135,11 @@ export class CompileEpicStorySetUseCase {
     if (slice.architectureTraceability) {
       lines.push(
         `Architecture Constraints: policy=${slice.architectureTraceability.policyRevisionId}, rules=[${slice.architectureTraceability.requiredPolicyRuleKeys.join(', ')}]`
+      );
+    }
+    if (slice.sharedDesignRefs) {
+      lines.push(
+        `Shared Solution Design Refs: boundaries=[${slice.sharedDesignRefs.integrationBoundaryKeys.join(', ')}], contracts=[${slice.sharedDesignRefs.contractKeys.join(', ')}]`
       );
     }
     if (slice.uiDesignRefs) {
