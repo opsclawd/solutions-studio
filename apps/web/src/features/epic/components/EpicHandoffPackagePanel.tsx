@@ -50,14 +50,27 @@ export function EpicHandoffPackagePanel({
   const [expandedIssueId, setExpandedIssueId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // External locator quick-pin state
+  // External locator quick-pin state (pre-filled from candidate target & design branch when available)
+  const initialTarget = candidate.inputManifest.target;
   const [designArtifactId, setDesignArtifactId] = useState('');
-  const [designRevisionId, setDesignRevisionId] = useState('');
+  const [designRevisionId, setDesignRevisionId] = useState(
+    () => candidate.inputManifest.designBranch.initiativeDesignPackageRevisionId ?? ''
+  );
   const [assetRelativePath, setAssetRelativePath] = useState('');
   const [expectedContentHash, setExpectedContentHash] = useState('');
-  const [repoSlug, setRepoSlug] = useState('');
-  const [commitSha, setCommitSha] = useState('');
+  const [repoSlug, setRepoSlug] = useState(() =>
+    initialTarget.mode === 'registered-execution' ? initialTarget.repositorySlug : ''
+  );
+  const [commitSha, setCommitSha] = useState(() =>
+    initialTarget.mode === 'registered-execution' ? (initialTarget.commitSha ?? '') : ''
+  );
   const [repoPath, setRepoPath] = useState('');
+
+  const showExternalDesignLocatorForm =
+    candidate.inputManifest.designBranch.required ||
+    candidate.inputManifest.designBranch.mode !== 'no-design' ||
+    Boolean(candidate.inputManifest.designBranch.initiativeDesignPackageRevisionId) ||
+    Boolean(candidate.inputManifest.designBranch.productDesignSystemRevisionId);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -351,7 +364,7 @@ export function EpicHandoffPackagePanel({
         </div>
       )}
 
-      {candidate.inputManifest.designBranch.required && (
+      {showExternalDesignLocatorForm && (
         <form
           onSubmit={(e) => void handlePinLocator(e)}
           className="p-3 rounded bg-slate-50 border border-slate-200 space-y-2"
