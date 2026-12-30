@@ -29,9 +29,9 @@ test.describe('Founder MVP 6.6 — Cumulative Browser Exit Gate (#152)', () => {
 
     // Product B starts with missing policy even if Product A is later approved; switch back to Product A
     await expect(page.getByTestId('workflow-policy-badge')).toContainText('missing');
-    await page
-      .getByRole('combobox', { name: 'Active Product' })
-      .selectOption({ label: productAName });
+    const productSwitcher = page.getByRole('combobox', { name: 'Active Product' });
+    await expect(productSwitcher.locator('option:checked')).toHaveText(productBName);
+    await productSwitcher.selectOption({ label: productAName });
     await expect(page.getByTestId('selected-product-name')).toHaveText(productAName);
 
     // 2. Approve architecture policy for Product A

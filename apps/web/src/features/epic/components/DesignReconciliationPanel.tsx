@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type {
   DesignArtifactSummaryDto,
@@ -15,10 +15,17 @@ import {
   approveEpicVisualIntentContract,
   exportEpicDesignBriefMarkdown,
   generateEpicDesignBrief,
-  reconcileEpicDesign,
+  getAsyncDesignReconciliationJob,
   refreshAndResumeEpicCompilation,
+  startAsyncReconcileEpicDesign,
   upsertCandidateDesignObservations
 } from '../api/epicCompilationApi';
+
+function formatElapsedDuration(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return mins > 0 ? `${mins}m ${String(secs).padStart(2, '0')}s` : `${secs}s`;
+}
 
 interface DesignReconciliationPanelProps {
   readonly productId: string;
@@ -59,6 +66,29 @@ export function DesignReconciliationPanel({
   const [consentChecked, setConsentChecked] = useState(false);
   const [visualProviderName, setVisualProviderName] = useState<string>('antigravity-cli');
   const [reconcileStatusMsg, setReconcileStatusMsg] = useState<string | null>(null);
+  const [reconcileElapsedSec, setReconcileElapsedSec] = useState<number>(0);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const elapsedTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const unmountedRef = useRef(false);
+
+  const clearReconcileTimers = () => {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (elapsedTimerRef.current) {
+      clearInterval(elapsedTimerRef.current);
+      elapsedTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      clearReconcileTimers();
+    };
+  }, []);
 
   useEffect(() => {
     listDesignArtifacts(productId)
@@ -243,16 +273,20 @@ export function DesignReconciliationPanel({
   };
 
   const handleReconcile = async () => {
+    clearReconcileTimers();
     setBusy(true);
     setError(null);
+    setReconcileElapsedSec(0);
+    const startedMs = Date.now();
     const useConsent = consentChecked && screenshotAssets.length > 0;
     setReconcileStatusMsg(
       useConsent
         ? `Inspecting ${screenshotAssets.length} screenshot(s) with ${visualProviderName} multimodal vision...`
         : 'Reconciling design metadata and observations...'
     );
+
     try {
-      await reconcileEpicDesign(productId, initiativeId, candidateId, {
+      const startedJob = await startAsyncReconcileEpicDesign(productId, initiativeId, candidateId, {
         forceReconcile: true,
         ...(useConsent
           ? {
@@ -264,10 +298,72 @@ export function DesignReconciliationPanel({
             }
           : {})
       });
-      await onUpdated();
+
+      elapsedTimerRef.current = setInterval(() => {
+        if (!unmountedRef.current) {
+          setReconcileElapsedSec(Math.floor((Date.now() - startedMs) / 1000));
+        }
+      }, 1000);
+
+      let consecutivePollErrors = 0;
+      const pollJob = async () => {
+        if (unmountedRef.current) return;
+        try {
+          const job = await getAsyncDesignReconciliationJob(
+            productId,
+            initiativeId,
+            candidateId,
+            startedJob.jobId
+          );
+          consecutivePollErrors = 0;
+          if (unmountedRef.current) return;
+
+          if (job.status === 'succeeded') {
+            clearReconcileTimers();
+            await onUpdated();
+            if (!unmountedRef.current) {
+              setBusy(false);
+              setReconcileStatusMsg(null);
+            }
+            return;
+          }
+
+          if (job.status === 'failed') {
+            clearReconcileTimers();
+            setError(job.error ?? 'Failed to reconcile design');
+            setBusy(false);
+            setReconcileStatusMsg(null);
+            return;
+          }
+
+          pollTimerRef.current = setTimeout(() => {
+            void pollJob();
+          }, 2000);
+        } catch (pollErr) {
+          consecutivePollErrors += 1;
+          if (consecutivePollErrors >= 3) {
+            clearReconcileTimers();
+            if (!unmountedRef.current) {
+              setError(
+                pollErr instanceof Error ? pollErr.message : 'Lost connection while polling job'
+              );
+              setBusy(false);
+              setReconcileStatusMsg(null);
+            }
+            return;
+          }
+          pollTimerRef.current = setTimeout(() => {
+            void pollJob();
+          }, 2500);
+        }
+      };
+
+      pollTimerRef.current = setTimeout(() => {
+        void pollJob();
+      }, 400);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reconcile design');
-    } finally {
+      clearReconcileTimers();
+      setError(err instanceof Error ? err.message : 'Failed to start design reconciliation');
       setBusy(false);
       setReconcileStatusMsg(null);
     }
@@ -494,8 +590,17 @@ export function DesignReconciliationPanel({
             </button>
           </div>
           {reconcileStatusMsg && (
-            <div className="p-2 text-xs rounded bg-blue-50 text-blue-800 border border-blue-200">
-              {reconcileStatusMsg}
+            <div
+              data-testid="design-reconciliation-progress"
+              className="p-2.5 text-xs rounded bg-blue-50 text-blue-900 border border-blue-200 flex items-center justify-between gap-2"
+            >
+              <span className="flex items-center gap-2">
+                <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-pulse" />
+                <span>{reconcileStatusMsg}</span>
+              </span>
+              <span className="font-mono text-[11px] text-blue-700 shrink-0">
+                Elapsed: {formatElapsedDuration(reconcileElapsedSec)}
+              </span>
             </div>
           )}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">

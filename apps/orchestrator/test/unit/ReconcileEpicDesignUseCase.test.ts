@@ -9,8 +9,10 @@ import {
   now,
   type CandidateFinding,
   type DesignArtifactRevision,
-  type EpicVisualIntentContractRevision
+  type EpicVisualIntentContractRevision,
+  type VisualInspectionRecord
 } from '@solutions-studio/domain';
+import type { IGenerationGateway } from '../../src/application/ports/generation/IGenerationGateway.js';
 import { ReconcileEpicDesignUseCase } from '../../src/application/use-cases/epic-compilation/ReconcileEpicDesignUseCase.js';
 import type { IEpicCompilationRepository } from '../../src/application/ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../../src/application/ports/persistence/IRequirementsRepository.js';
@@ -327,5 +329,136 @@ describe('ReconcileEpicDesignUseCase (#161)', () => {
     });
     expect(reused.reusedExisting).toBe(true);
     expect(reused.contractRevision.status).toBe('APPROVED');
+  });
+
+  it('reuses persisted VisualInspectionRecord when reconciling again without visualTransmissionConsent', async () => {
+    const candidate = makeCandidate('design-first');
+    const savedInspections: VisualInspectionRecord[] = [];
+    const designRev: DesignArtifactRevision = {
+      id: 'desrev-1' as never,
+      designArtifactId: 'desart-1' as never,
+      scope,
+      revision: 1,
+      assets: [
+        {
+          assetId: 'asset-morning',
+          relativePath: 'screens/morning.png',
+          assetRole: 'screenshot',
+          mimeType: 'image/png',
+          byteCount: pngBytes.byteLength,
+          contentHash: pngHash,
+          objectKey: 'design/prod-1/morning.png'
+        }
+      ],
+      screens: [],
+      manifestDigest: shaB,
+      visualIntentStatus: 'APPROVED_VISUAL_INTENT',
+      authorityClassification: 'approved-visual-intent',
+      createdAt: now(),
+      createdBy: 'founder-1' as never
+    } as unknown as DesignArtifactRevision;
+
+    const epicRepo = {
+      getCandidate: vi.fn().mockResolvedValue(candidate),
+      getLatestBehavioralSpecRevision: vi.fn().mockResolvedValue(undefined),
+      getLatestArchitectureFoundationRevision: vi.fn().mockResolvedValue(undefined),
+      getLatestSharedSolutionDesignRevision: vi.fn().mockResolvedValue(undefined),
+      getLatestDesignBriefRevision: vi.fn().mockResolvedValue(undefined),
+      listCandidateConfirmedDesignObservations: vi.fn().mockResolvedValue([]),
+      listVisualIntentContractRevisions: vi.fn().mockResolvedValue([]),
+      listVisualInspectionRecords: vi.fn().mockImplementation(async () => savedInspections),
+      recordVisualInspection: vi.fn().mockImplementation(async (rec: VisualInspectionRecord) => {
+        savedInspections.push(rec);
+        return rec;
+      }),
+      createVisualIntentContractRevision: vi.fn().mockImplementation(async (c) => c)
+    } as unknown as IEpicCompilationRepository;
+
+    const reqRepo = {
+      getRequirementsBaseline: vi.fn().mockResolvedValue({
+        id: 'base-1',
+        requirementRevisions: [],
+        policyConstraintRevisions: [],
+        createdAt: now(),
+        createdBy: 'founder-1'
+      }),
+      listRequirementsBaselines: vi.fn().mockResolvedValue([]),
+      listCandidateFindings: vi.fn().mockResolvedValue([]),
+      saveCandidateFinding: vi.fn().mockResolvedValue(undefined),
+      listClarificationProposals: vi.fn().mockResolvedValue([]),
+      saveClarificationProposal: vi.fn().mockResolvedValue(undefined),
+      listDesignArtifacts: vi.fn().mockResolvedValue([]),
+      getDesignArtifact: vi.fn().mockResolvedValue({ id: 'desart-1', lifecycleState: 'ACTIVE' }),
+      getDesignArtifactRevision: vi.fn().mockResolvedValue(designRev),
+      findScopedBinaryObjectByKey: vi.fn().mockResolvedValue({ id: 'bin-morning' }),
+      getScopedBinaryObjectContent: vi.fn().mockResolvedValue({
+        record: { id: 'bin-morning' },
+        content: pngBytes
+      })
+    } as unknown as IRequirementsRepository;
+
+    const inspectVisualsSpy = vi.fn().mockResolvedValue({
+      providerName: 'antigravity-cli',
+      providerMode: 'live',
+      summary: 'Inspected Morning dashboard screenshot.',
+      observations: [
+        {
+          assetRelativePath: 'screens/morning.png',
+          contentHash: pngHash,
+          observedElements: ['Top nav bar with Morning, All tasks, Reference, Handled tabs'],
+          potentialIssues: [],
+          notes: 'Clean card layout with action rows'
+        }
+      ]
+    });
+
+    const liveGateway: IGenerationGateway = {
+      capabilities: {
+        supportsImageInput: true,
+        mode: 'live',
+        providerName: 'antigravity-cli'
+      },
+      generate: vi.fn(),
+      inspectVisuals: inspectVisualsSpy
+    };
+
+    const uc = new ReconcileEpicDesignUseCase(epicRepo, reqRepo, liveGateway);
+
+    // First call: with explicit consent -> invokes inspectVisuals and persists VisualInspectionRecord
+    const first = await uc.execute({
+      productId: 'prod-1' as never,
+      candidateId: 'cand-1' as never,
+      actor: human,
+      visualTransmissionConsent: {
+        consentedAssetHashes: [pngHash],
+        providerName: 'antigravity-cli',
+        disclosureSummary: 'Founder authorized multimodal inspection'
+      }
+    });
+
+    expect(inspectVisualsSpy).toHaveBeenCalledTimes(1);
+    expect(savedInspections).toHaveLength(1);
+    expect(first.contractRevision.status).toBe('READY_FOR_APPROVAL');
+    expect(first.liveReport.unverifiedVisualClaimsCount).toBe(0);
+    expect(first.contractRevision.visualAnalysisDisclosure.omittedAssets).toHaveLength(0);
+    expect(first.contractRevision.screens).toHaveLength(1);
+
+    // Second call (e.g. pipeline Refresh & Resume): no consent supplied -> reuses persisted record
+    const second = await uc.execute({
+      productId: 'prod-1' as never,
+      candidateId: 'cand-1' as never,
+      actor: human,
+      forceReconcile: true
+    });
+
+    expect(inspectVisualsSpy).toHaveBeenCalledTimes(1);
+    expect(second.visualInspectionRecord?.id).toBe(first.visualInspectionRecord?.id);
+    expect(second.contractRevision.status).toBe('READY_FOR_APPROVAL');
+    expect(second.liveReport.unverifiedVisualClaimsCount).toBe(0);
+    expect(second.contractRevision.visualAnalysisDisclosure.omittedAssets).toHaveLength(0);
+    expect(second.contractRevision.screens).toHaveLength(1);
+    expect(second.contractRevision.visualAnalysisDisclosure.visualEvidenceMode).toBe(
+      'provider-visual-inspection'
+    );
   });
 });

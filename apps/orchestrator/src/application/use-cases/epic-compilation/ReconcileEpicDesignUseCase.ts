@@ -368,36 +368,83 @@ export class ReconcileEpicDesignUseCase {
     }
 
     const guard = new VisualInspectionGuard(this.generationGateway, this.requirementsRepo);
-    const inspectionOutcome = await guard.inspectDesignImages({
-      scope: targetDesignRevision?.scope ?? scope,
-      assets: packageAssets,
-      prompt: `Inspect attached UI design screenshots for screens, states (loading/empty/error/success), destructive actions, and accessibility.`,
-      ...(consent ? { consent } : {})
-    });
 
+    // When reconciling without fresh consent (e.g. pipeline Refresh & Resume), reuse an
+    // existing persisted VisualInspectionRecord for the exact same designRevisionId whose
+    // inspected asset SHA-256 hashes still match the current package assets.
     let persistedInspectionRecord: VisualInspectionRecord | undefined;
+    let inspectionOutcome: Awaited<ReturnType<VisualInspectionGuard['inspectDesignImages']>>;
+
+    let reusableRecord: VisualInspectionRecord | undefined;
     if (
-      inspectionOutcome.inspectionResult &&
-      inspectionOutcome.consentUsed &&
-      targetDesignRevision
+      !consent &&
+      targetDesignRevision &&
+      typeof this.epicCompilationRepo.listVisualInspectionRecords === 'function'
     ) {
-      persistedInspectionRecord = createVisualInspectionRecord({
-        id: `visinsp-${randomUUID()}`,
-        productId: candidate.productId,
-        initiativeId: candidate.initiativeId,
-        candidateId: candidate.id,
-        designRevisionId: targetDesignRevision.id,
-        providerName: inspectionOutcome.providerName,
-        providerMode: inspectionOutcome.providerMode ?? 'fixture',
-        consent: inspectionOutcome.consentUsed,
-        inspectedAssets: inspectionOutcome.inspectedAssets,
-        omittedAssets: inspectionOutcome.omittedAssets,
-        observations: inspectionOutcome.inspectionResult.observations,
-        summary: inspectionOutcome.inspectionResult.summary,
-        createdAt: now,
-        createdBy: input.actor.id
+      const existingRecords = await this.epicCompilationRepo.listVisualInspectionRecords(
+        candidate.id,
+        candidate.productId
+      );
+      const assetHashByPath = new Map(packageAssets.map((a) => [a.relativePath, a.contentHash]));
+      reusableRecord = [...existingRecords]
+        .reverse()
+        .find(
+          (rec) =>
+            rec.designRevisionId === targetDesignRevision.id &&
+            rec.inspectedAssets.length > 0 &&
+            rec.inspectedAssets.every(
+              (ia) => assetHashByPath.get(ia.relativePath) === ia.contentHash
+            )
+        );
+    }
+
+    if (reusableRecord) {
+      persistedInspectionRecord = reusableRecord;
+      inspectionOutcome = {
+        providerName: reusableRecord.providerName,
+        providerSupportsImageInput: true,
+        providerMode: reusableRecord.providerMode,
+        inspectedAssets: reusableRecord.inspectedAssets,
+        omittedAssets: reusableRecord.omittedAssets,
+        consentUsed: reusableRecord.consent,
+        inspectionResult: {
+          providerName: reusableRecord.providerName,
+          providerMode: reusableRecord.providerMode,
+          summary: reusableRecord.summary,
+          observations: reusableRecord.observations
+        }
+      };
+    } else {
+      inspectionOutcome = await guard.inspectDesignImages({
+        scope: targetDesignRevision?.scope ?? scope,
+        assets: packageAssets,
+        prompt: `Inspect attached UI design screenshots for screens, states (loading/empty/error/success), destructive actions, and accessibility.`,
+        ...(consent ? { consent } : {})
       });
-      await this.epicCompilationRepo.recordVisualInspection(persistedInspectionRecord);
+
+      if (
+        inspectionOutcome.inspectionResult &&
+        inspectionOutcome.consentUsed &&
+        targetDesignRevision
+      ) {
+        persistedInspectionRecord = createVisualInspectionRecord({
+          id: `visinsp-${randomUUID()}`,
+          productId: candidate.productId,
+          initiativeId: candidate.initiativeId,
+          candidateId: candidate.id,
+          designRevisionId: targetDesignRevision.id,
+          providerName: inspectionOutcome.providerName,
+          providerMode: inspectionOutcome.providerMode ?? 'fixture',
+          consent: inspectionOutcome.consentUsed,
+          inspectedAssets: inspectionOutcome.inspectedAssets,
+          omittedAssets: inspectionOutcome.omittedAssets,
+          observations: inspectionOutcome.inspectionResult.observations,
+          summary: inspectionOutcome.inspectionResult.summary,
+          createdAt: now,
+          createdBy: input.actor.id
+        });
+        await this.epicCompilationRepo.recordVisualInspection(persistedInspectionRecord);
+      }
     }
 
     const confirmedObsIds = observations.map((o) => o.observationId);

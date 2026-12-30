@@ -82,6 +82,7 @@ export function ProductsWorkspace({
   const [includeArchivedRepos, setIncludeArchivedRepos] = useState(false);
   const includeArchivedReposRef = useRef(includeArchivedRepos);
   includeArchivedReposRef.current = includeArchivedRepos;
+  const loadProductsSeqRef = useRef(0);
   const [newRepoSlug, setNewRepoSlug] = useState('');
   const [newRepoBranch, setNewRepoBranch] = useState('');
   const [registeringRepo, setRegisteringRepo] = useState(false);
@@ -107,10 +108,12 @@ export function ProductsWorkspace({
 
   const loadProducts = useCallback(
     async (selectProductId?: string) => {
+      const seq = ++loadProductsSeqRef.current;
       setLoading(true);
       setError(undefined);
       try {
         const res = await listProducts({ includeArchived: true, includeLegacy: true });
+        if (seq !== loadProductsSeqRef.current) return;
         setProducts(res.products);
 
         const targetId =
@@ -122,6 +125,7 @@ export function ProductsWorkspace({
 
         if (targetId && res.products.some((p) => p.id === targetId)) {
           const detail = await getProductDetail(targetId);
+          if (seq !== loadProductsSeqRef.current) return;
           setSelectedDetail(detail);
           setRenameValue(detail.product.name);
           savePersistedFounderScope({
@@ -134,9 +138,12 @@ export function ProductsWorkspace({
           setRepositories([]);
         }
       } catch (err) {
+        if (seq !== loadProductsSeqRef.current) return;
         setError(err instanceof Error ? err.message : 'Failed to load products');
       } finally {
-        setLoading(false);
+        if (seq === loadProductsSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [initialInitiativeId, initialProductId, loadRepositoriesForProduct]

@@ -2193,7 +2193,17 @@ export const VisualIntentContractLiveReportDtoSchema = z.object({
 
 export const ReconcileEpicDesignRequestDtoSchema = z.object({
   forceReconcile: z.boolean().optional(),
+  async: z.boolean().optional(),
   visualTransmissionConsent: VisualTransmissionConsentInputDtoSchema.optional()
+});
+
+export const AsyncDesignReconciliationJobDtoSchema = z.object({
+  jobId: z.string().min(1),
+  candidateId: z.string().min(1),
+  status: z.enum(['running', 'succeeded', 'failed']),
+  startedAt: z.string().min(1),
+  finishedAt: z.string().min(1).optional(),
+  error: z.string().optional()
 });
 
 export const ReconcileEpicDesignResponseDtoSchema = z.object({

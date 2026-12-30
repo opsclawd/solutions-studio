@@ -31,6 +31,7 @@ import type {
   GetEpicDesignBriefResponseDto,
   DesignBriefMarkdownResponseDto,
   ReconcileEpicDesignRequestDto,
+  AsyncDesignReconciliationJobDto,
   ReconcileEpicDesignResponseDto,
   GetEpicVisualIntentContractResponseDto,
   ApproveEpicVisualIntentContractRequestDto,
@@ -442,6 +443,37 @@ export async function reconcileEpicDesign(
     {
       method: 'POST',
       body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function startAsyncReconcileEpicDesign(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  input: Omit<ReconcileEpicDesignRequestDto, 'async'> = {}
+): Promise<AsyncDesignReconciliationJobDto> {
+  return apiClient<AsyncDesignReconciliationJobDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/design-reconciliation/reconcile`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ ...input, async: true }),
+      scope: { productId }
+    }
+  );
+}
+
+export async function getAsyncDesignReconciliationJob(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  jobId: string
+): Promise<AsyncDesignReconciliationJobDto> {
+  return apiClient<AsyncDesignReconciliationJobDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/design-reconciliation/jobs/${encodeURIComponent(jobId)}`,
+    {
+      method: 'GET',
       scope: { productId }
     }
   );
