@@ -74,6 +74,17 @@ export class AsyncOperationRegistry {
         record.status = 'failed';
         record.finishedAt = new Date().toISOString();
         record.error = err instanceof Error ? err.message : String(err);
+        console.error(
+          JSON.stringify({
+            timestamp: record.finishedAt,
+            level: 'error',
+            event: 'async_operation.failed',
+            operationId: record.operationId,
+            productId: record.productId,
+            kind: record.kind,
+            error: record.error
+          })
+        );
       });
 
     return this.toDto(record);

@@ -8,6 +8,7 @@ import {
   createInitiativeScope,
   createRequirementRevisionId,
   createStory,
+  DEFAULT_STORY_SET_SIZING_THRESHOLDS,
   deriveEpicStorySetId,
   deriveEpicStorySetProjectionId,
   deriveEpicStorySetStoryId,
@@ -389,29 +390,47 @@ function parseDecompositionPlanJson(params: {
 
   const uncoveredRequirements = (
     Array.isArray(obj.uncoveredRequirements) ? obj.uncoveredRequirements : []
-  ).map((u) => {
-    const item = (u && typeof u === 'object' ? u : {}) as Record<string, unknown>;
-    return {
-      requirementRevisionId: createRequirementRevisionId(
-        typeof item.requirementRevisionId === 'string' ? item.requirementRevisionId : 'UNKNOWN'
-      ),
-      reason:
-        typeof item.reason === 'string' && item.reason.trim().length > 0
-          ? item.reason.trim()
-          : 'Reported uncovered by decomposition plan',
-      blocking: item.blocking !== false
-    };
-  });
+  )
+    .map((u) => {
+      const item = (u && typeof u === 'object' ? u : {}) as Record<string, unknown>;
+      const reqId =
+        typeof item.requirementRevisionId === 'string' ? item.requirementRevisionId.trim() : '';
+      if (!reqId) return null;
+      return {
+        requirementRevisionId: createRequirementRevisionId(reqId),
+        reason:
+          typeof item.reason === 'string' && item.reason.trim().length > 0
+            ? item.reason.trim()
+            : 'Reported uncovered by decomposition plan',
+        blocking: item.blocking !== false
+      };
+    })
+    .filter((u): u is NonNullable<typeof u> => u !== null);
 
   const excludedOperatorSeedTaskIds = coerceStringArray(obj.excludedOperatorSeedTaskIds);
-  const splitDecisions = (Array.isArray(obj.splitDecisions) ? obj.splitDecisions : []).map((d) => {
-    const item = (d && typeof d === 'object' ? d : {}) as Record<string, unknown>;
-    return {
-      originalSliceKey: typeof item.originalSliceKey === 'string' ? item.originalSliceKey : '',
-      resultingSliceKeys: coerceStringArray(item.resultingSliceKeys),
-      rationale: typeof item.rationale === 'string' ? item.rationale : ''
-    };
-  });
+  const splitDecisions = (Array.isArray(obj.splitDecisions) ? obj.splitDecisions : [])
+    .map((d) => {
+      if (!d || typeof d !== 'object') return null;
+      const item = d as Record<string, unknown>;
+      const rawOrig =
+        item.originalSliceKey ?? item.originalSlice ?? item.sourceSliceKey ?? item.sliceKey;
+      const originalSliceKey = typeof rawOrig === 'string' ? rawOrig.trim() : '';
+      if (!originalSliceKey) return null;
+      const resultingSliceKeys = coerceStringArray(
+        item.resultingSliceKeys ?? item.resultingSlices ?? item.slices
+      );
+      const rawRationale = item.rationale ?? item.reason;
+      const rationale =
+        typeof rawRationale === 'string' && rawRationale.trim().length > 0
+          ? rawRationale.trim()
+          : 'Split slice to satisfy decomposition sizing thresholds';
+      return {
+        originalSliceKey,
+        resultingSliceKeys,
+        rationale
+      };
+    })
+    .filter((d): d is NonNullable<typeof d> => d !== null);
 
   return {
     strategy,
@@ -764,6 +783,7 @@ export class CompileEpicStorySetUseCase {
           additionalExistingStories,
           persist: false,
           autoRecordDiscoveries: false,
+          maxScenarios: DEFAULT_STORY_SET_SIZING_THRESHOLDS.maxScenariosPerStory,
           scope
         });
         const baseDomainStory = mapStoryRecordToDomainStory(result.story);
@@ -777,6 +797,10 @@ export class CompileEpicStorySetUseCase {
           sharedSolutionDesign: latestSharedDesign,
           visualIntentContract: latestVisualContract
         });
+        const authoritativeDependencies =
+          richSpecification.prerequisiteLinks.length > 0
+            ? richSpecification.prerequisiteLinks.map((link) => link.storyId)
+            : baseDomainStory.dependencies;
         const enrichedStory = createStory({
           id: baseDomainStory.id,
           baselineId: baseDomainStory.baselineId,
@@ -787,7 +811,7 @@ export class CompileEpicStorySetUseCase {
           scenarios: baseDomainStory.scenarios,
           acceptanceCriteria: baseDomainStory.acceptanceCriteria,
           gherkinText: baseDomainStory.gherkinText,
-          dependencies: baseDomainStory.dependencies,
+          dependencies: authoritativeDependencies,
           richSpecification,
           version: baseDomainStory.version,
           createdAt: baseDomainStory.createdAt
@@ -1072,7 +1096,7 @@ export class CompileEpicStorySetUseCase {
 
     lines.push(
       '',
-      'Return ONLY a single valid JSON object (no markdown fences, no commentary) with: strategy, slicingRationale, slices[], uncoveredRequirements[], excludedOperatorSeedTaskIds[], splitDecisions[].',
+      'Return ONLY a single valid JSON object (no markdown fences, no commentary) with: strategy, slicingRationale, slices[], uncoveredRequirements[], excludedOperatorSeedTaskIds[], splitDecisions[] (each splitDecision: {"originalSliceKey": "...", "resultingSliceKeys": ["..."], "rationale": "..."}).',
       `Allowed strategy values: ${STORY_SET_SLICING_STRATEGIES.join(' | ')}`,
       `Allowed sliceKind values: ${STORY_SLICE_KINDS.join(' | ')}`,
       `Allowed architectureTraceability.layerScope values: ${FOUNDATION_LAYER_KINDS.join(' | ')}`,

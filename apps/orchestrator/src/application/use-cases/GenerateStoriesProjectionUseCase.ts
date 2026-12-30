@@ -70,6 +70,7 @@ export interface GenerateStoriesProjectionInput {
   readonly persist?: boolean;
   readonly additionalExistingStories?: readonly StoryRecord[];
   readonly targetRequirementRevisionIds?: readonly (RequirementRevisionId | string)[];
+  readonly maxScenarios?: number;
 }
 
 export interface DeclaredStoryProvenance {
@@ -209,7 +210,8 @@ export class GenerateStoriesProjectionUseCase {
       acceptedDecisions,
       input.prompt,
       existingStories,
-      input.targetRequirementRevisionIds ? scopedRequirementIds : undefined
+      input.targetRequirementRevisionIds ? scopedRequirementIds : undefined,
+      input.maxScenarios
     );
     const initialGeneration = await this.generationGateway.generate({ prompt });
     const initialCandidate = this.extractGherkinContent(initialGeneration.text);
@@ -222,7 +224,8 @@ export class GenerateStoriesProjectionUseCase {
       input.options,
       existingStories,
       storyId,
-      input.targetRequirementRevisionIds ? scopedRequirementIds : undefined
+      input.targetRequirementRevisionIds ? scopedRequirementIds : undefined,
+      input.maxScenarios
     );
 
     // 6. Discovery Extraction & Lineage Population
@@ -352,7 +355,8 @@ export class GenerateStoriesProjectionUseCase {
     options?: GenerateArtifactOptions,
     existingStories?: readonly StoryRecord[],
     targetStoryId?: string,
-    targetRequirementRevisionIds?: readonly RequirementRevisionId[]
+    targetRequirementRevisionIds?: readonly RequirementRevisionId[],
+    maxScenarios?: number
   ): Promise<{
     content: string;
     parsedDocument: ParsedGherkinDocument;
@@ -371,7 +375,8 @@ export class GenerateStoriesProjectionUseCase {
       acceptedDecisions,
       existingStories,
       targetStoryId,
-      targetRequirementRevisionIds
+      targetRequirementRevisionIds,
+      maxScenarios
     );
     if (
       initialValidation.isValid &&
@@ -403,7 +408,8 @@ export class GenerateStoriesProjectionUseCase {
         baseline,
         acceptedDecisions,
         existingStories,
-        targetRequirementRevisionIds
+        targetRequirementRevisionIds,
+        maxScenarios
       );
 
       const repairGeneration = await this.generationGateway.generate({ prompt: repairPrompt });
@@ -415,7 +421,8 @@ export class GenerateStoriesProjectionUseCase {
         acceptedDecisions,
         existingStories,
         targetStoryId,
-        targetRequirementRevisionIds
+        targetRequirementRevisionIds,
+        maxScenarios
       );
       if (validation.isValid && validation.parsedDocument && validation.declaredProvenance) {
         return {
@@ -449,7 +456,8 @@ export class GenerateStoriesProjectionUseCase {
     acceptedDecisions: readonly EngineeringDecision[],
     existingStories?: readonly StoryRecord[],
     targetStoryId?: string,
-    targetRequirementRevisionIds?: readonly RequirementRevisionId[]
+    targetRequirementRevisionIds?: readonly RequirementRevisionId[],
+    maxScenarios?: number
   ): Promise<StoryValidationCandidateResult> {
     const validationResult = await this.validatorGateway.validate(gherkinText);
     if (!validationResult.isValid || !validationResult.parsedDocument) {
@@ -460,6 +468,13 @@ export class GenerateStoriesProjectionUseCase {
     }
 
     const parsedDoc = validationResult.parsedDocument;
+
+    if (maxScenarios !== undefined && parsedDoc.scenarios.length > maxScenarios) {
+      return {
+        isValid: false,
+        errorMessage: `Generated story has ${parsedDoc.scenarios.length} scenarios, exceeding the strict maximum of ${maxScenarios} scenarios. Consolidate overlapping cases into at most ${maxScenarios} focused Scenarios while covering every required @requirements:<revId>.`
+      };
+    }
 
     // Verify baseline ID
     if (!parsedDoc.declaredBaselineId) {
@@ -728,7 +743,8 @@ export class GenerateStoriesProjectionUseCase {
     acceptedDecisions: readonly EngineeringDecision[],
     customPrompt?: string,
     existingStories?: readonly StoryRecord[],
-    targetRequirementRevisionIds?: readonly RequirementRevisionId[]
+    targetRequirementRevisionIds?: readonly RequirementRevisionId[],
+    maxScenarios?: number
   ): string {
     const scopedReqs = targetRequirementRevisionIds ?? baseline.requirementRevisions;
     const lines: string[] = [
@@ -801,6 +817,14 @@ export class GenerateStoriesProjectionUseCase {
       '   Valid finding types: undefined-cardinality, missing-field-boundary, state-transition-gap, orphaned-dependency, authorization-gap, data-type-mismatch, ambiguous-acceptance-criteria, temporal-ambiguity, missing-recovery-path, circular-dependency, missing-evidence, policy-conflict',
       '9. If a technical/architectural implementation choice is required, emit a proposed decision comment:',
       '   # @decision: <Statement> | <Rationale>',
+      '10. STRICT GHERKIN SYNTAX RULES (parser will reject violations):',
+      '    - Use ONLY a single Feature header, plain Scenario blocks, and single-line Given/When/Then/And/But steps.',
+      '    - NEVER use Scenario Outline, Examples, Background, Rule, docstrings ("""), data tables (| col |), or # comments inside a Scenario block.',
+      ...(maxScenarios !== undefined
+        ? [
+            `    - STRICT SCENARIO COUNT LIMIT: Produce between 2 and ${Math.min(maxScenarios, 10)} focused Scenarios (HARD MAXIMUM: ${maxScenarios} scenarios). Consolidate edge cases rather than exceeding ${maxScenarios} scenarios.`
+          ]
+        : []),
       '',
       'Output ONLY the Gherkin feature specification.'
     );
@@ -814,7 +838,8 @@ export class GenerateStoriesProjectionUseCase {
     baseline: RequirementsBaseline,
     acceptedDecisions: readonly EngineeringDecision[],
     existingStories?: readonly StoryRecord[],
-    targetRequirementRevisionIds?: readonly RequirementRevisionId[]
+    targetRequirementRevisionIds?: readonly RequirementRevisionId[],
+    maxScenarios?: number
   ): string {
     const scopedReqs = targetRequirementRevisionIds ?? baseline.requirementRevisions;
     const existingStoryLines =
@@ -847,7 +872,11 @@ export class GenerateStoriesProjectionUseCase {
       '3. Ensure all declared references match the baseline.',
       '4. If declaring dependencies, only reference existing story IDs and do NOT introduce circular dependencies.',
       '5. If required business behavior is missing, do NOT invent criteria; output # @finding: <FindingType> | <Rationale>.',
-      '6. Output ONLY the corrected Gherkin document.'
+      '6. Use ONLY plain `Scenario:` blocks with single-line `Given`/`When`/`Then`/`And`/`But` steps (no Scenario Outline, Examples, Background, docstrings, data tables, or in-scenario comments).',
+      ...(maxScenarios !== undefined
+        ? [`7. Keep total Scenario count strictly <= ${maxScenarios}.`]
+        : []),
+      '8. Output ONLY the corrected Gherkin document.'
     ]
 
       .filter((l) => Boolean(l) || l === '')

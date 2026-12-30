@@ -235,7 +235,15 @@ describe('EpicStorySet UseCases & Staging/Atomic Promotion (#143)', () => {
                 ],
                 uncoveredRequirements: [],
                 excludedOperatorSeedTaskIds: [],
-                splitDecisions: []
+                splitDecisions: [
+                  'malformed-string-entry',
+                  { originalSliceKey: '', resultingSliceKeys: ['s1'], rationale: '' },
+                  {
+                    originalSliceKey: 's-orig',
+                    resultingSliceKeys: ['s1', 's2'],
+                    rationale: ''
+                  }
+                ]
               }),
               metadata: { model: 'fake-model' }
             };
@@ -458,7 +466,15 @@ describe('EpicStorySet UseCases & Staging/Atomic Promotion (#143)', () => {
                 ],
                 uncoveredRequirements: [],
                 excludedOperatorSeedTaskIds: [],
-                splitDecisions: []
+                splitDecisions: [
+                  'malformed-string-entry',
+                  { originalSliceKey: '', resultingSliceKeys: ['s1'], rationale: '' },
+                  {
+                    originalSliceKey: 's-orig',
+                    resultingSliceKeys: ['s1', 's2'],
+                    rationale: ''
+                  }
+                ]
               }),
               metadata: { model: 'fake-model' }
             };
@@ -666,22 +682,37 @@ describe('EpicStorySet UseCases & Staging/Atomic Promotion (#143)', () => {
                 ],
                 uncoveredRequirements: [],
                 excludedOperatorSeedTaskIds: [],
-                splitDecisions: []
+                splitDecisions: [
+                  'malformed-string-entry',
+                  { originalSliceKey: '', resultingSliceKeys: ['s1'], rationale: '' },
+                  {
+                    originalSliceKey: 's-orig',
+                    resultingSliceKeys: ['s1', 's2'],
+                    rationale: ''
+                  }
+                ]
               }),
               metadata: {}
             };
           }
+          const reqTag = req.prompt.includes(REQ_1) ? REQ_1 : REQ_2;
           return {
-            text: `# @baseline ${BASELINE_ID}\n# @requirements ${req.prompt.includes(REQ_1) ? REQ_1 : REQ_2}\nFeature: Story\n  Scenario: Works\n    Given ready\n    When invoked\n    Then done`,
+            text: `# @baseline ${BASELINE_ID}\n# @requirements ${reqTag}\nFeature: Story\n  As a founder\n  I want to verify slice\n  So that requirements pass\n\n  @requirements:${reqTag}\n  Scenario: Works\n    Given ready\n    When invoked\n    Then done`,
             metadata: {}
           };
         }
       };
 
+      const healedGenStories = new GenerateStoriesProjectionUseCase(
+        selfHealingGateway,
+        new GherkinValidatorAdapter(),
+        reqRepo,
+        'fake'
+      );
       const compileHealed = new CompileEpicStorySetUseCase(
         epicRepo,
         reqRepo,
-        genStories,
+        healedGenStories,
         selfHealingGateway,
         ALLOW_AUTHZ
       );
@@ -698,6 +729,12 @@ describe('EpicStorySet UseCases & Staging/Atomic Promotion (#143)', () => {
       expect(
         healed.storySetRevision.decompositionPlan.slices[0]?.sharedDesignRefs?.contractKeys
       ).toEqual(['api-contract-1']);
+      // Slice 2 omitted # @depends-on in its Gherkin text, yet still synced authoritative DAG dependencies
+      const stagedSlice2 = healed.storySetRevision.stagedStories.find((s) => s.sliceKey === 's2');
+      expect(stagedSlice2?.status).toBe('generated');
+      expect(stagedSlice2?.story?.dependencies).toEqual([
+        healed.storySetRevision.decompositionPlan.slices[0]!.storyId
+      ]);
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }

@@ -188,6 +188,30 @@ describe('StoryAcceptanceCriteriaValidator & Normative Story Hash', () => {
     expect(codes.has('FORBIDDEN_PLANNING_ARTIFACT')).toBe(true);
     expect(codes.has('PLACEHOLDER_ACCEPTANCE_CRITERIA')).toBe(true);
     expect(codes.has('BARE_REFERENCE_WITHOUT_NORMATIVE_TEXT')).toBe(true);
+
+    // Product business durations (snooze windows, SLAs, retention) must NOT trigger estimate leakage
+    const businessDurationSpec = makeValidRichSpec({
+      businessRules: [
+        {
+          ruleId: 'BR-DUR-1',
+          normativeText:
+            'Snoozed tasks automatically resurface after 3 days and sync staleness alerts fire after 24 hours.',
+          sourceRefIds: [req1],
+          authorityKind: 'requirement-revision'
+        }
+      ],
+      behavioralAc: [
+        {
+          acId: 'AC-DUR-1',
+          statement:
+            'Handled tasks are retained in the ledger for 30 days and scheduled sync runs every 6 hours.',
+          verificationMethod: 'Integration test advancing clock by 24 hours and 30 days',
+          requirementRevisionIds: [req1]
+        }
+      ]
+    });
+    const durationResult = validateStoryRichSpecification(makeRichStory(businessDurationSpec));
+    expect(durationResult.isValid).toBe(true);
   });
 
   it('rejects pixel-identity visual checks while allowing meaningful Playwright screenshot inspection', () => {
