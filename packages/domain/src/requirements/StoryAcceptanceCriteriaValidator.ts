@@ -61,7 +61,7 @@ const PLACEHOLDER_SUBSTRING_REGEX =
   /\b(?:todo|tbd|placeholder|works as expected|handles errors? appropriately|meets all requirements)\b/i;
 
 const HOUR_OR_ESTIMATE_REGEX =
-  /\b\d+(?:\.\d+)?\s*(?:hours?|hrs?|days?|weeks?|story\s*points?|pts?)\b/i;
+  /(?:\b\d+(?:\.\d+)?\s*(?:story\s*points?|pts?|man[- ]?(?:hours?|days?)|person[- ]?(?:hours?|days?)|dev[- ]?(?:hours?|days?)|engineer(?:ing)?[- ]?(?:hours?|days?))\b|\b(?:estimate(?:d|s)?|effort|sizing|loe|level\s+of\s+effort|takes?|taking|spend|budget(?:ed)?|complete(?:\s+in)?|implement(?:ed)?(?:\s+[^.;,\n]{0,40})?\s+in|deliver(?:ed)?(?:\s+[^.;,\n]{0,40})?\s+in|build(?:\s+[^.;,\n]{0,40})?\s+in)\s+(?:~|about|approx\.?|roughly)?\s*\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?\s*(?:hours?|hrs?|days?|weeks?)\b|\b\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?\s*(?:hours?|hrs?|days?|weeks?)\s+(?:of\s+)?(?:effort|work|dev(?:elopment)?|engineering|estimate)\b)/i;
 
 const FILE_PATH_REGEX =
   /(?:^|\s)(?:apps|packages|src)\/[A-Za-z0-9_./-]+\.(?:ts|tsx|js|jsx|sql|py|go)\b/i;

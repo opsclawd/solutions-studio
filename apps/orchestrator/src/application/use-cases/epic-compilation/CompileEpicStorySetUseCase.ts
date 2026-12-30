@@ -8,6 +8,7 @@ import {
   createInitiativeScope,
   createRequirementRevisionId,
   createStory,
+  DEFAULT_STORY_SET_SIZING_THRESHOLDS,
   deriveEpicStorySetId,
   deriveEpicStorySetProjectionId,
   deriveEpicStorySetStoryId,
@@ -764,6 +765,7 @@ export class CompileEpicStorySetUseCase {
           additionalExistingStories,
           persist: false,
           autoRecordDiscoveries: false,
+          maxScenarios: DEFAULT_STORY_SET_SIZING_THRESHOLDS.maxScenariosPerStory,
           scope
         });
         const baseDomainStory = mapStoryRecordToDomainStory(result.story);
@@ -777,6 +779,10 @@ export class CompileEpicStorySetUseCase {
           sharedSolutionDesign: latestSharedDesign,
           visualIntentContract: latestVisualContract
         });
+        const authoritativeDependencies =
+          richSpecification.prerequisiteLinks.length > 0
+            ? richSpecification.prerequisiteLinks.map((link) => link.storyId)
+            : baseDomainStory.dependencies;
         const enrichedStory = createStory({
           id: baseDomainStory.id,
           baselineId: baseDomainStory.baselineId,
@@ -787,7 +793,7 @@ export class CompileEpicStorySetUseCase {
           scenarios: baseDomainStory.scenarios,
           acceptanceCriteria: baseDomainStory.acceptanceCriteria,
           gherkinText: baseDomainStory.gherkinText,
-          dependencies: baseDomainStory.dependencies,
+          dependencies: authoritativeDependencies,
           richSpecification,
           version: baseDomainStory.version,
           createdAt: baseDomainStory.createdAt
