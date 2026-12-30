@@ -205,11 +205,29 @@ export function DiscoveryWorkspace({
     if (!isJobActive && !hasRunningReconciliation) {
       return;
     }
-    const timer = setInterval(() => {
-      void loadSessionDetail(selectedSessionId);
-      void loadSessionsAndManifests();
-    }, 1000);
-    return () => clearInterval(timer);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const poll = async () => {
+      try {
+        await Promise.all([loadSessionDetail(selectedSessionId), loadSessionsAndManifests()]);
+      } finally {
+        if (!cancelled) {
+          timer = setTimeout(() => {
+            void poll();
+          }, 2000);
+        }
+      }
+    };
+
+    timer = setTimeout(() => {
+      void poll();
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [
     hasRunningReconciliation,
     isJobActive,
