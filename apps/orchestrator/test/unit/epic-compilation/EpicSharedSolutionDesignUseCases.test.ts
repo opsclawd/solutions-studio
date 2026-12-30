@@ -724,4 +724,83 @@ describe('EpicSharedSolutionDesign use cases', () => {
     });
     expect(live.repositorySnapshot).toBeUndefined();
   });
+
+  it('normalizes string and alternate-key assumptions as advisory without fabricating deadlocking placeholders', async () => {
+    const gateway: IGenerationGateway = {
+      generate: async () => ({
+        text: JSON.stringify({
+          rationaleSummary: 'Design with informal assumptions',
+          assumptions: [
+            'Target operator machine runs Node 22 and PostgreSQL 16 locally.',
+            {
+              assumption: 'Tailscale Serve proxies HTTPS to localhost web port.',
+              reason: 'Declared in deployment note'
+            },
+            {
+              statement: '   '
+            }
+          ]
+        }),
+        model: 'test-model'
+      })
+    };
+
+    const h = await setupHarness(gateway);
+    const compiled = await h.compileDesign.execute({
+      productId: 'prod-1',
+      initiativeId: 'init-1',
+      candidateId: h.candidate.id,
+      actor: FOUNDER
+    });
+
+    expect(compiled.designRevision.assumptions).toHaveLength(2);
+    expect(compiled.designRevision.assumptions[0]).toMatchObject({
+      assumptionKey: 'assumption-1',
+      statement: 'Target operator machine runs Node 22 and PostgreSQL 16 locally.',
+      materiality: 'advisory',
+      status: 'unverified'
+    });
+    expect(compiled.designRevision.assumptions[1]).toMatchObject({
+      assumptionKey: 'assumption-2',
+      statement: 'Tailscale Serve proxies HTTPS to localhost web port.',
+      materiality: 'advisory',
+      status: 'unverified',
+      rationale: 'Declared in deployment note'
+    });
+    expect(compiled.readiness.isReadyForApproval).toBe(true);
+    expect(compiled.readiness.unverifiedAssumptionCount).toBe(0);
+  });
+
+  it('still blocks readiness when an assumption is explicitly marked material and unverified', async () => {
+    const gateway: IGenerationGateway = {
+      generate: async () => ({
+        text: JSON.stringify({
+          rationaleSummary: 'Design with genuine material assumption',
+          assumptions: [
+            {
+              assumptionKey: 'auth-provider-sla',
+              statement: 'External SSO provider supports OIDC PKCE without client secret.',
+              materiality: 'material',
+              status: 'unverified',
+              rationale: 'Blocks auth architecture selection until confirmed'
+            }
+          ]
+        }),
+        model: 'test-model'
+      })
+    };
+
+    const h = await setupHarness(gateway);
+    const compiled = await h.compileDesign.execute({
+      productId: 'prod-1',
+      initiativeId: 'init-1',
+      candidateId: h.candidate.id,
+      actor: FOUNDER
+    });
+
+    expect(compiled.designRevision.assumptions).toHaveLength(1);
+    expect(compiled.designRevision.assumptions[0]?.materiality).toBe('material');
+    expect(compiled.readiness.isReadyForApproval).toBe(false);
+    expect(compiled.readiness.unverifiedAssumptionCount).toBe(1);
+  });
 });

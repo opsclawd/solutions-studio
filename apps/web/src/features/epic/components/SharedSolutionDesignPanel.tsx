@@ -322,6 +322,38 @@ export function SharedSolutionDesignPanel({
             </div>
           )}
 
+          {latestDesign.assumptions.length > 0 && (
+            <div>
+              <h4 className="font-semibold text-slate-800 mb-1">Assumptions</h4>
+              <div className="space-y-1.5">
+                {latestDesign.assumptions.map((a) => (
+                  <div
+                    key={a.assumptionKey}
+                    className={`p-2 rounded border ${
+                      a.materiality === 'material' && a.status === 'unverified'
+                        ? 'border-rose-200 bg-rose-50/40'
+                        : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-slate-900">{a.statement}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[11px] ${
+                          a.materiality === 'material'
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        {a.materiality} · {a.status}
+                      </span>
+                    </div>
+                    {a.rationale && <div className="text-slate-600 mt-0.5">{a.rationale}</div>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {latestDesign.status !== 'APPROVED' && (
             <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center gap-2">
               <input
