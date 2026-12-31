@@ -189,6 +189,7 @@ import type {
   ExternalDesignAssetLocatorDtoSchema,
   PinExternalDesignAssetLocatorsRequestDtoSchema,
   PinExternalDesignAssetLocatorsResponseDtoSchema,
+  AutoPinExternalDesignAssetLocatorsResponseDtoSchema,
   ListExternalDesignAssetLocatorsResponseDtoSchema,
   ApprovedSourceDisclosureExcerptDtoSchema,
   ApproveSourceDisclosureExcerptRequestDtoSchema,
@@ -593,6 +594,9 @@ export type PinExternalDesignAssetLocatorsRequestDto = z.infer<
 >;
 export type PinExternalDesignAssetLocatorsResponseDto = z.infer<
   typeof PinExternalDesignAssetLocatorsResponseDtoSchema
+>;
+export type AutoPinExternalDesignAssetLocatorsResponseDto = z.infer<
+  typeof AutoPinExternalDesignAssetLocatorsResponseDtoSchema
 >;
 export type ListExternalDesignAssetLocatorsResponseDto = z.infer<
   typeof ListExternalDesignAssetLocatorsResponseDtoSchema

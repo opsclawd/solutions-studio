@@ -1130,7 +1130,8 @@ export function composeOrchestratorHttpServer(
     repository,
     jobRepository,
     baselineUseCase,
-    authorizer
+    authorizer,
+    architecturePolicyRepository
   );
   const compileEpicArchitectureFoundationUseCase = new CompileEpicArchitectureFoundationUseCase(
     repository,
@@ -1212,7 +1213,8 @@ export function composeOrchestratorHttpServer(
   const approveEpicVisualIntentContractUseCase = new ApproveEpicVisualIntentContractUseCase(
     epicCompilationRepository,
     repository,
-    architecturePolicyRepository
+    architecturePolicyRepository,
+    jobRepository
   );
   const upsertCandidateDesignObservationsUseCase = new UpsertCandidateDesignObservationsUseCase(
     epicCompilationRepository
@@ -1237,7 +1239,9 @@ export function composeOrchestratorHttpServer(
   const approveEpicConditionalArtifactPlanUseCase = new ApproveEpicConditionalArtifactPlanUseCase(
     epicCompilationRepository,
     repository,
-    authorizer
+    authorizer,
+    architecturePolicyRepository,
+    jobRepository
   );
   const compileEpicStorySetUseCase = new CompileEpicStorySetUseCase(
     epicCompilationRepository,
@@ -1256,7 +1260,8 @@ export function composeOrchestratorHttpServer(
     epicCompilationRepository,
     repository,
     authorizer,
-    architecturePolicyRepository
+    architecturePolicyRepository,
+    jobRepository
   );
   const runIndependentEpicReviewUseCase = new RunIndependentEpicReviewUseCase(
     epicCompilationRepository,
@@ -1506,7 +1511,8 @@ export function composeOrchestratorHttpServer(
     epicCompilationRepository,
     authorizer,
     backgroundJobWorker,
-    architecturePolicyRepository
+    architecturePolicyRepository,
+    jobRepository
   );
   const cancelEpicCompilationUseCase = new CancelEpicCompilationUseCase(
     epicCompilationRepository,

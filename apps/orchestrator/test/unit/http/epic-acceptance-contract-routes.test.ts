@@ -449,7 +449,7 @@ describe('HTTP Routes: Epic Acceptance Contract & Candidate Approval (#146)', ()
     if (app) {
       await app.close();
     }
-    await fs.rm(tempDir, { recursive: true, force: true });
+    await fs.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   const base = `/api/products/${PRODUCT_ID}/initiatives/${INITIATIVE_ID}/epic-compilation/candidates/${CANDIDATE_ID}`;

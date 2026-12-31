@@ -26,6 +26,7 @@ import {
   EpicCandidateApprovalNotFoundError,
   IdempotencyConflictError,
   isActiveEpicCompilationLifecycleStatus,
+  resolveCompiledLifecycleStatus,
   StaleJobAttemptError,
   type BackgroundJobId,
   type ConfirmedDesignObservation,
@@ -650,7 +651,12 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       const finalCandidate = Object.freeze({
         ...updated,
         ...(currentJob.status === 'succeeded' && input.invalidatedStages.length === 0
-          ? { lifecycleStatus: candidate.lifecycleStatus }
+          ? {
+              lifecycleStatus: resolveCompiledLifecycleStatus(
+                candidate.lifecycleStatus,
+                updated.readiness
+              )
+            }
           : {}),
         candidateDigest
       });
@@ -1690,6 +1696,10 @@ export class FilesystemEpicCompilationRepository implements IEpicCompilationRepo
       Reflect.deleteProperty(restCandidate, 'approvalStaleReason');
       const updatedCandidate: EpicCompilationCandidate = Object.freeze({
         ...restCandidate,
+        lifecycleStatus: resolveCompiledLifecycleStatus(
+          candidate.lifecycleStatus,
+          input.updatedReadiness
+        ),
         readiness: input.updatedReadiness,
         approvalStatus: 'approved',
         approvalRef: input.approvalRecord.id,

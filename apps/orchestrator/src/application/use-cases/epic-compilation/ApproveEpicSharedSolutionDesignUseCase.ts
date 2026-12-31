@@ -9,6 +9,7 @@ import {
   EpicSharedSolutionDesignNotFoundError,
   HumanActorRequiredForApprovalError,
   now as nowInstant,
+  resolveCompiledLifecycleStatus,
   type AuthenticatedActor,
   type EpicCompilationCandidate,
   type EpicSharedSolutionDesignRevision,
@@ -159,16 +160,7 @@ export class ApproveEpicSharedSolutionDesignUseCase {
       now
     });
 
-    const nextLifecycle =
-      candidate.lifecycleStatus === 'compiled-ready' ||
-      candidate.lifecycleStatus === 'compiled-planning-only' ||
-      candidate.lifecycleStatus === 'compiled-blocked'
-        ? liveReadiness.status === 'execution-ready'
-          ? ('compiled-ready' as const)
-          : liveReadiness.status === 'planning-only'
-            ? ('compiled-planning-only' as const)
-            : ('compiled-blocked' as const)
-        : candidate.lifecycleStatus;
+    const nextLifecycle = resolveCompiledLifecycleStatus(candidate.lifecycleStatus, liveReadiness);
 
     const updatedCandidate = await this.epicCompilationRepo.syncCandidateLifecycleStatus({
       candidateId: candidate.id,

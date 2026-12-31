@@ -29,10 +29,12 @@ import {
 import type { BackgroundJobWorker } from '../../jobs/BackgroundJobWorker.js';
 import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
 import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
+import type { IBackgroundJobRepository } from '../../ports/persistence/IBackgroundJobRepository.js';
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
 import { UnknownRepositoryError } from '../product/RepositoryErrors.js';
 import {
+  evaluateLiveCandidateReadiness,
   resolveArchitecturePolicyRefForCompilation,
   resolveBaselineAndPinnedRefs,
   resolveDesignBranchConfig,
@@ -75,7 +77,8 @@ export class RefreshAndResumeEpicCompilationUseCase {
     private readonly epicCompilationRepo: IEpicCompilationRepository,
     private readonly authz: IAuthorizationPolicy,
     private readonly worker?: BackgroundJobWorker,
-    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository,
+    private readonly jobRepo?: IBackgroundJobRepository
   ) {}
 
   async execute(
@@ -444,10 +447,25 @@ export class RefreshAndResumeEpicCompilationUseCase {
       .filter((s) => invalidatedSet.has(s.stageKey))
       .map((s) => s.stageKey);
 
-    const nextReadiness = evaluateEpicCompilationReadiness({
-      inputManifest: nextManifest,
-      evaluatedAt: now
-    });
+    const nextReadiness =
+      invalidatedStages.length === 0
+        ? await evaluateLiveCandidateReadiness({
+            candidate: Object.freeze({
+              ...candidate,
+              inputManifest: nextManifest
+            }),
+            requirementsRepo: this.requirementsRepo,
+            epicCompilationRepo: this.epicCompilationRepo,
+            ...(this.jobRepo ? { jobRepo: this.jobRepo } : {}),
+            ...(this.architecturePolicyRepo
+              ? { architecturePolicyRepo: this.architecturePolicyRepo }
+              : {}),
+            now
+          })
+        : evaluateEpicCompilationReadiness({
+            inputManifest: nextManifest,
+            evaluatedAt: now
+          });
 
     const updatedJobManifest = createJobInputManifest({
       operationType: 'epic-compilation',

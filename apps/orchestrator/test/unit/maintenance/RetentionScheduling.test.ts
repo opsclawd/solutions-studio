@@ -122,6 +122,11 @@ describe('Retention Scheduling & Maintenance Route API', () => {
     const composeContent = fs.readFileSync(composePath, 'utf8');
     expect(composeContent).toContain('maintenance-scheduler:');
     expect(composeContent).toContain('crontab:/etc/crontabs/root:ro');
+
+    const schedulerSection = composeContent.split('maintenance-scheduler:')[1] ?? '';
+    expect(schedulerSection).toContain('healthcheck:');
+    expect(schedulerSection).toContain('/bin/busybox pidof crond');
+    expect(schedulerSection).not.toContain('/api/health/live');
   });
 
   it('preserves Tier 1 Class A baselines and revisions during live retention pruning', async () => {
