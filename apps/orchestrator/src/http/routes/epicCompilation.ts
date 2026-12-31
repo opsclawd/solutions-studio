@@ -36,6 +36,7 @@ import {
   CompileEpicAcceptanceContractRequestDtoSchema,
   ApproveEpicCandidateRequestDtoSchema,
   ApproveSourceDisclosureExcerptRequestDtoSchema,
+  AutoPinExternalDesignAssetLocatorsResponseDtoSchema,
   PinExternalDesignAssetLocatorsRequestDtoSchema,
   PreviewSdlcGitHubIssuesRequestDtoSchema,
   PreviewEpicExportRequestDtoSchema,
@@ -1431,12 +1432,13 @@ export async function epicCompilationRoutes(
           request.params
         );
         assertHeaderProductMatchesPath(request, productId);
-        return pinLocators.autoPinFromTargetRepository({
+        const result = await pinLocators.autoPinFromTargetRepository({
           productId: createProductId(productId),
           initiativeId: createInitiativeId(initiativeId),
           candidateId: createEpicCompilationCandidateId(candidateId),
           actor: request.actor!
         });
+        return AutoPinExternalDesignAssetLocatorsResponseDtoSchema.parse(result);
       }
     );
   }

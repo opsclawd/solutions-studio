@@ -60,6 +60,7 @@ import type {
   GetEpicAcceptanceContractResponseDto,
   ApproveEpicCandidateRequestDto,
   ApproveEpicCandidateResponseDto,
+  AutoPinExternalDesignAssetLocatorsResponseDto,
   RevokeEpicCandidateApprovalRequestDto,
   RevokeEpicCandidateApprovalResponseDto,
   ListEpicCandidateApprovalsResponseDto,
@@ -868,13 +869,7 @@ export async function pinExternalDesignAssetLocators(
   );
 }
 
-export interface AutoPinExternalDesignAssetLocatorsResponseDto {
-  readonly locators: PinExternalDesignAssetLocatorsResponseDto['locators'];
-  readonly matchedCount: number;
-  readonly unmatchedAssets: readonly string[];
-  readonly repositorySlug: string;
-  readonly commitSha: string;
-}
+export type { AutoPinExternalDesignAssetLocatorsResponseDto };
 
 export async function autoPinExternalDesignAssetLocators(
   productId: string,

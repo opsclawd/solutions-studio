@@ -190,6 +190,12 @@ services:
         condition: service_healthy
       orchestrator:
         condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', '/bin/busybox pidof crond >/dev/null && test -r /etc/crontabs/root']
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     networks:
       - pilot-network
 

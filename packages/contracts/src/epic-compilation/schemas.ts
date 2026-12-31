@@ -3500,6 +3500,14 @@ export const PinExternalDesignAssetLocatorsResponseDtoSchema = z.object({
   locators: z.array(ExternalDesignAssetLocatorDtoSchema)
 });
 
+export const AutoPinExternalDesignAssetLocatorsResponseDtoSchema = z.object({
+  locators: z.array(ExternalDesignAssetLocatorDtoSchema),
+  matchedCount: z.number().int().nonnegative(),
+  unmatchedAssets: z.array(z.string().trim().min(1)),
+  repositorySlug: z.string().trim().min(1).max(200),
+  commitSha: Sha1DtoSchema
+});
+
 export const ListExternalDesignAssetLocatorsResponseDtoSchema = z.object({
   locators: z.array(ExternalDesignAssetLocatorDtoSchema)
 });

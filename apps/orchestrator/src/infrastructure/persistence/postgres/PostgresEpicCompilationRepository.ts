@@ -27,6 +27,7 @@ import {
   isActiveEpicCompilationLifecycleStatus,
   JobRetryBudgetExhaustedError,
   MAX_JOB_ATTEMPTS_HARD_CAP,
+  resolveCompiledLifecycleStatus,
   StaleJobAttemptError,
   type BackgroundJob,
   type BackgroundJobId,
@@ -790,7 +791,12 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
       const finalCandidate = Object.freeze({
         ...updated,
         ...(currentJob.status === 'succeeded' && invalidateSet.size === 0
-          ? { lifecycleStatus: candidate.lifecycleStatus }
+          ? {
+              lifecycleStatus: resolveCompiledLifecycleStatus(
+                candidate.lifecycleStatus,
+                updated.readiness
+              )
+            }
           : {}),
         candidateDigest
       });
@@ -2571,6 +2577,10 @@ export class PostgresEpicCompilationRepository implements IEpicCompilationReposi
       Reflect.deleteProperty(restCandidate, 'approvalStaleReason');
       const updatedCandidate: EpicCompilationCandidate = Object.freeze({
         ...restCandidate,
+        lifecycleStatus: resolveCompiledLifecycleStatus(
+          candidate.lifecycleStatus,
+          input.updatedReadiness
+        ),
         readiness: input.updatedReadiness,
         approvalStatus: 'approved',
         approvalRef: input.approvalRecord.id,

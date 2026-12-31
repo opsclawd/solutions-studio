@@ -161,8 +161,14 @@ function createHarness(options: {
       id === CANDIDATE_ID && prodId === PRODUCT_ID ? candidate : undefined
     ),
     getLatestBehavioralSpecRevision: vi.fn(async () => undefined),
+    getLatestArchitectureFoundationRevision: vi.fn(async () => undefined),
     getLatestSharedSolutionDesignRevision: vi.fn(async () => undefined),
     getLatestVisualIntentContractRevision: vi.fn(async () => visualContract),
+    listCandidateConfirmedDesignObservations: vi.fn(async () => []),
+    getLatestStorySetRevision: vi.fn(async () => undefined),
+    getLatestIndependentReview: vi.fn(async () => undefined),
+    getLatestAcceptanceContractRevision: vi.fn(async () => undefined),
+    syncCandidateLifecycleStatus: vi.fn(async () => candidate),
     listConditionalArtifactPlanRevisions: vi.fn(async () =>
       [...plans].sort((a, b) => b.revisionNumber - a.revisionNumber)
     ),
@@ -200,10 +206,12 @@ function createHarness(options: {
     listProjectionRecords: vi.fn(async () => projections),
     listCandidateFindings: vi.fn(async () => findings),
     listClarificationProposals: vi.fn(async () => proposals),
+    listStories: vi.fn(async () => []),
     saveClarificationProposal: vi.fn(async (p: ClarificationProposal) => {
       proposals.push(p);
     }),
-    getDesignArtifactRevision: vi.fn(async () => options.designArtifactRevision)
+    getDesignArtifactRevision: vi.fn(async () => options.designArtifactRevision),
+    getDesignArtifact: vi.fn(async () => undefined)
   } as unknown as IRequirementsRepository;
 
   const projectSpy = vi.fn(
@@ -348,6 +356,7 @@ describe('CompileEpicConditionalArtifactsUseCase & Fixtures (#142)', () => {
       pinnedInputs: {
         approvedBaselineId: BASELINE_ID,
         approvedBaselineDigest: 'a'.repeat(64),
+        visualInspectionRecordIds: [],
         initiativeDesignPackage: {
           artifactId: createDesignArtifactId('des-1'),
           revisionId: designRevId,
@@ -356,6 +365,12 @@ describe('CompileEpicConditionalArtifactsUseCase & Fixtures (#142)', () => {
       } as unknown as EpicVisualIntentContractRevision['pinnedInputs'],
       visualAnalysisDisclosure: {
         mode: 'metadata-only',
+        visualEvidenceMode: 'metadata-and-text-only',
+        providerSupportsImageInput: false,
+        providerName: 'deterministic',
+        limitationsNotice: 'metadata-only',
+        inspectedAssets: [],
+        confirmedObservationIds: [],
         providerModel: 'deterministic',
         consentRecorded: false,
         transmittedAssetHashes: []
@@ -365,10 +380,17 @@ describe('CompileEpicConditionalArtifactsUseCase & Fixtures (#142)', () => {
           screenId: 'screen-dashboard',
           title: 'Dashboard',
           intentSummary: 'Main dashboard view',
-          sourceReferences: [{ contentHash: assetHash, assetPath: 'dashboard.png' }],
+          sourceReferences: [
+            {
+              locator: 'design:des-1@r1:screen:dashboard',
+              contentHash: assetHash,
+              assetPath: 'dashboard.png'
+            }
+          ],
           states: [{ stateLabel: 'default', coverageStatus: 'covered' }],
           componentRefs: [],
-          designTokenRefs: []
+          designTokenRefs: [],
+          objectiveVerificationCriteria: ['Renders dashboard']
         } as unknown as EpicVisualIntentContractRevision['screens'][number]
       ],
       componentAndTokenRules: {} as EpicVisualIntentContractRevision['componentAndTokenRules'],

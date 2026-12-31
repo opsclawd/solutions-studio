@@ -10,18 +10,22 @@ import {
   EpicCompilationCandidateNotFoundError,
   EpicVisualIntentContractApprovalBlockedError,
   EpicVisualIntentContractNotFoundError,
-  now as nowInstant
+  now as nowInstant,
+  resolveCompiledLifecycleStatus
 } from '@solutions-studio/domain';
 import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
+import type { IBackgroundJobRepository } from '../../ports/persistence/IBackgroundJobRepository.js';
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
+import { evaluateLiveCandidateReadiness } from './resolveEpicCompilationInputs.js';
 import { resolveVisualIntentContractLiveState } from './resolveVisualIntentContractLiveState.js';
 
 export class ApproveEpicVisualIntentContractUseCase {
   constructor(
     private readonly epicCompilationRepo: IEpicCompilationRepository,
     private readonly requirementsRepo: IRequirementsRepository,
-    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository,
+    private readonly jobRepo?: IBackgroundJobRepository
   ) {}
 
   async execute(input: {
@@ -105,6 +109,26 @@ export class ApproveEpicVisualIntentContractUseCase {
         : {})
     });
 
+    const syncNow = nowInstant();
+    const liveReadiness = await evaluateLiveCandidateReadiness({
+      candidate,
+      requirementsRepo: this.requirementsRepo,
+      epicCompilationRepo: this.epicCompilationRepo,
+      ...(this.jobRepo ? { jobRepo: this.jobRepo } : {}),
+      ...(this.architecturePolicyRepo
+        ? { architecturePolicyRepo: this.architecturePolicyRepo }
+        : {}),
+      now: syncNow
+    });
+
+    const updatedCandidate = await this.epicCompilationRepo.syncCandidateLifecycleStatus({
+      candidateId: candidate.id,
+      productId: input.productId,
+      lifecycleStatus: resolveCompiledLifecycleStatus(candidate.lifecycleStatus, liveReadiness),
+      readiness: liveReadiness,
+      now: syncNow
+    });
+
     return {
       contractRevision: saved,
       liveReport: {
@@ -116,7 +140,7 @@ export class ApproveEpicVisualIntentContractUseCase {
         unverifiedVisualClaimsCount: saved.reconciliationSummary.unverifiedVisualClaims.length,
         readinessBlockerMessages: postState.readiness.blockerMessages
       },
-      candidate
+      candidate: updatedCandidate
     };
   }
 }

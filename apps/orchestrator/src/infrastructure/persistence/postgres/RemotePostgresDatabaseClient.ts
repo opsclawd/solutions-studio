@@ -89,35 +89,48 @@ export class RemotePostgresDatabaseClient implements ISqlDatabaseClient {
   async withSession<T>(action: (sessionClient: ISqlDatabaseClient) => Promise<T>): Promise<T> {
     const pool = await this.getPool();
     const client = await pool.connect();
+    let queueTail: Promise<void> = Promise.resolve();
+    const enqueueQuery = <R>(fn: () => Promise<R>): Promise<R> => {
+      const next = queueTail.then(fn);
+      queueTail = next.then(
+        () => undefined,
+        () => undefined
+      );
+      return next;
+    };
     try {
       const sessionClient: ISqlDatabaseClient = {
         query: async <R = QueryResultRow>(
           sql: string,
           params?: readonly unknown[]
         ): Promise<QueryResult<R>> => {
-          const res = await client.query(sql, params as unknown[]);
-          return {
-            rows: (res.rows ?? []) as readonly R[],
-            rowCount: res.rowCount ?? res.rows?.length ?? 0
-          };
+          return enqueueQuery(async () => {
+            const res = await client.query(sql, params as unknown[]);
+            return {
+              rows: (res.rows ?? []) as readonly R[],
+              rowCount: res.rowCount ?? res.rows?.length ?? 0
+            };
+          });
         },
         exec: async (sql: string): Promise<void> => {
-          if (typeof client.exec === 'function') {
-            await client.exec(sql);
-          } else {
-            await client.query(sql);
-          }
+          return enqueueQuery(async () => {
+            if (typeof client.exec === 'function') {
+              await client.exec(sql);
+            } else {
+              await client.query(sql);
+            }
+          });
         },
         transaction: async <R>(
           txAction: (txClient: ISqlDatabaseClient) => Promise<R>
         ): Promise<R> => {
-          await client.query('BEGIN;');
+          await enqueueQuery(() => client.query('BEGIN;'));
           try {
             const result = await txAction(sessionClient);
-            await client.query('COMMIT;');
+            await enqueueQuery(() => client.query('COMMIT;'));
             return result;
           } catch (err) {
-            await client.query('ROLLBACK;').catch(() => {});
+            await enqueueQuery(() => client.query('ROLLBACK;')).catch(() => {});
             throw err;
           }
         },
@@ -132,6 +145,7 @@ export class RemotePostgresDatabaseClient implements ISqlDatabaseClient {
       };
       return await action(sessionClient);
     } finally {
+      await queueTail;
       if (typeof client.release === 'function') {
         client.release();
       }
