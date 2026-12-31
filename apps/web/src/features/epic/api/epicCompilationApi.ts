@@ -868,6 +868,29 @@ export async function pinExternalDesignAssetLocators(
   );
 }
 
+export interface AutoPinExternalDesignAssetLocatorsResponseDto {
+  readonly locators: PinExternalDesignAssetLocatorsResponseDto['locators'];
+  readonly matchedCount: number;
+  readonly unmatchedAssets: readonly string[];
+  readonly repositorySlug: string;
+  readonly commitSha: string;
+}
+
+export async function autoPinExternalDesignAssetLocators(
+  productId: string,
+  initiativeId: string,
+  candidateId: string
+): Promise<AutoPinExternalDesignAssetLocatorsResponseDto> {
+  return apiClient<AutoPinExternalDesignAssetLocatorsResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/handoff-package/external-design-locators/auto-pin`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+      scope: { productId }
+    }
+  );
+}
+
 export async function listExternalDesignAssetLocators(
   productId: string,
   initiativeId: string,

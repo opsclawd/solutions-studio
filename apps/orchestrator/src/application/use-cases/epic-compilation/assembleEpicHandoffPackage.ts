@@ -441,7 +441,8 @@ export async function assembleEpicHandoffPackage(params: {
         byteCount: rawBytes.byteLength
       });
 
-      if (designRequired) {
+      const shouldTrackExternalLocator = designRequired || pinnedDesignRevisionIds.length > 0;
+      if (shouldTrackExternalLocator) {
         const locator = locatorByKey.get(`${rev.id}:${asset.relativePath}`);
         if (!locator) {
           const outcome: ExternalDesignAssetVerificationOutcome = {
@@ -453,11 +454,13 @@ export async function assembleEpicHandoffPackage(params: {
             message: `No external execution-accessible locator pinned for '${asset.relativePath}'`
           };
           externalDesignVerifications.push(outcome);
-          blockers.push({
-            code: 'REQUIRED_EXTERNAL_VISUAL_LOCATOR_MISSING',
-            message: outcome.message,
-            refId: asset.relativePath
-          });
+          if (designRequired) {
+            blockers.push({
+              code: 'REQUIRED_EXTERNAL_VISUAL_LOCATOR_MISSING',
+              message: outcome.message,
+              refId: asset.relativePath
+            });
+          }
         } else if (params.externalArtifactVerifier) {
           const outcome = await params.externalArtifactVerifier.verifyDesignAssetLocator({
             locator,

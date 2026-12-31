@@ -6,6 +6,7 @@ import type {
   PreviewSdlcGitHubIssuesResponseDto
 } from '@solutions-studio/contracts';
 import {
+  autoPinExternalDesignAssetLocators,
   downloadEpicHandoffPackageArchive,
   downloadPlanningOnlyPackageArchive,
   listEpicHandoffPackages,
@@ -14,6 +15,19 @@ import {
   previewSdlcGitHubIssues,
   renderEpicHandoffPackage
 } from '../api/epicCompilationApi';
+
+function suggestPublishedRepoPath(assetRelativePath: string): string {
+  const parts = assetRelativePath.split('/');
+  const filename = parts[parts.length - 1] ?? assetRelativePath;
+  const dotIdx = filename.lastIndexOf('.');
+  const base = dotIdx > 0 ? filename.slice(0, dotIdx) : filename;
+  const ext = dotIdx > 0 ? filename.slice(dotIdx).toLowerCase() : '';
+  const slug = base
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `docs/design/initiative/${slug}${ext}`;
+}
 
 function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -44,6 +58,10 @@ export function EpicHandoffPackagePanel({
   const [loading, setLoading] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [pinning, setPinning] = useState(false);
+  const [autoPinning, setAutoPinning] = useState(false);
+  const [pinningAssetKey, setPinningAssetKey] = useState<string | null>(null);
+  const [inlineRepoPaths, setInlineRepoPaths] = useState<Record<string, string>>({});
+  const [autoPinNotice, setAutoPinNotice] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [sdlcPreview, setSdlcPreview] = useState<PreviewSdlcGitHubIssuesResponseDto | null>(null);
   const [loadingSdlcPreview, setLoadingSdlcPreview] = useState(false);
@@ -114,6 +132,7 @@ export function EpicHandoffPackagePanel({
     e.preventDefault();
     setPinning(true);
     setError(null);
+    setAutoPinNotice(null);
     try {
       await pinExternalDesignAssetLocators(productId, initiativeId, candidate.id, {
         locators: [
@@ -140,6 +159,70 @@ export function EpicHandoffPackagePanel({
       setError(err instanceof Error ? err.message : 'Failed to pin external design locator');
     } finally {
       setPinning(false);
+    }
+  };
+
+  const handleAutoPinAll = async () => {
+    setAutoPinning(true);
+    setError(null);
+    setAutoPinNotice(null);
+    try {
+      const res = await autoPinExternalDesignAssetLocators(productId, initiativeId, candidate.id);
+      const unmatchedMsg =
+        res.unmatchedAssets.length > 0
+          ? ` (${res.unmatchedAssets.length} unmatched: ${res.unmatchedAssets.join(', ')})`
+          : '';
+      setAutoPinNotice(
+        `Matched and pinned ${res.matchedCount} design asset(s) from ${res.repositorySlug}@${res.commitSha.slice(0, 7)}${unmatchedMsg}.`
+      );
+      await loadData();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to auto-match external design locators'
+      );
+    } finally {
+      setAutoPinning(false);
+    }
+  };
+
+  const handleInlinePinAsset = async (
+    v: HandoffDisclosurePreviewResponseDto['externalDesignVerifications'][number]
+  ) => {
+    if (initialTarget.mode !== 'registered-execution' || !initialTarget.commitSha) {
+      setError('A registered execution repository with a pinned commit SHA is required to pin.');
+      return;
+    }
+    const key = `${v.designRevisionId}:${v.assetRelativePath}`;
+    const chosenPath = (
+      inlineRepoPaths[key] ?? suggestPublishedRepoPath(v.assetRelativePath)
+    ).trim();
+    if (!chosenPath) return;
+    setPinningAssetKey(key);
+    setError(null);
+    setAutoPinNotice(null);
+    try {
+      await pinExternalDesignAssetLocators(productId, initiativeId, candidate.id, {
+        locators: [
+          {
+            designArtifactId: v.designArtifactId,
+            designRevisionId: v.designRevisionId,
+            assetRelativePath: v.assetRelativePath,
+            expectedContentHash: v.expectedContentHash,
+            target: {
+              kind: 'git-commit-path',
+              provider: 'github',
+              repositorySlug: initialTarget.repositorySlug,
+              commitSha: initialTarget.commitSha,
+              path: chosenPath
+            }
+          }
+        ]
+      });
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to pin external design locator');
+    } finally {
+      setPinningAssetKey(null);
     }
   };
 
@@ -338,26 +421,116 @@ export function EpicHandoffPackagePanel({
           </div>
 
           {preview.externalDesignVerifications.length > 0 && (
-            <div className="p-3 rounded bg-slate-50 border border-slate-200 space-y-1.5">
-              <p className="text-xs font-semibold text-slate-800">
-                External Design Asset Verifications
-              </p>
-              <ul className="text-xs space-y-1">
-                {preview.externalDesignVerifications.map((v) => (
-                  <li key={`${v.designRevisionId}:${v.assetRelativePath}`} className="flex gap-2">
-                    <span
-                      className={`px-1.5 py-0.5 rounded font-mono ${
-                        v.status === 'verified'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-rose-100 text-rose-800'
-                      }`}
+            <div className="p-3 rounded bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-slate-800">
+                    External Design Asset Verifications (
+                    {
+                      preview.externalDesignVerifications.filter((v) => v.status === 'verified')
+                        .length
+                    }
+                    /{preview.externalDesignVerifications.length} verified)
+                  </p>
+                  {initialTarget.mode === 'registered-execution' && initialTarget.commitSha && (
+                    <p className="text-[11px] text-slate-500">
+                      Target: <code className="font-mono">{initialTarget.repositorySlug}</code> @{' '}
+                      <code className="font-mono">{initialTarget.commitSha.slice(0, 7)}</code>
+                    </p>
+                  )}
+                </div>
+                {initialTarget.mode === 'registered-execution' &&
+                  initialTarget.commitSha &&
+                  preview.externalDesignVerifications.some((v) => v.status !== 'verified') && (
+                    <button
+                      type="button"
+                      data-testid="auto-pin-external-design-locators-btn"
+                      onClick={() => void handleAutoPinAll()}
+                      disabled={autoPinning || pinning || pinningAssetKey !== null}
+                      className="px-3 py-1.5 rounded bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-50"
                     >
-                      {v.status}
-                    </span>
-                    <span className="font-mono">{v.assetRelativePath}</span>
-                    <span className="text-slate-600">{v.message}</span>
-                  </li>
-                ))}
+                      {autoPinning
+                        ? 'Matching SHA-256 in Repo...'
+                        : 'Auto-Match & Pin All from Repo'}
+                    </button>
+                  )}
+              </div>
+
+              {autoPinNotice && (
+                <div className="p-2 rounded bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                  {autoPinNotice}
+                </div>
+              )}
+
+              <ul className="text-xs space-y-1.5">
+                {preview.externalDesignVerifications.map((v) => {
+                  const key = `${v.designRevisionId}:${v.assetRelativePath}`;
+                  const suggestedPath =
+                    inlineRepoPaths[key] ??
+                    (v.target?.kind === 'git-commit-path'
+                      ? v.target.path
+                      : suggestPublishedRepoPath(v.assetRelativePath));
+                  return (
+                    <li
+                      key={key}
+                      className="p-2 rounded bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-mono text-[11px] shrink-0 ${
+                            v.status === 'verified'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : v.status === 'missing_locator'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          {v.status}
+                        </span>
+                        <span className="font-mono font-medium text-slate-900">
+                          {v.assetRelativePath}
+                        </span>
+                        <code className="text-[11px] text-slate-500">
+                          sha256:{v.expectedContentHash.slice(0, 10)}…
+                        </code>
+                        {v.status === 'verified' && v.target?.kind === 'git-commit-path' && (
+                          <span className="text-[11px] text-emerald-700 font-mono">
+                            → {v.target.path}
+                          </span>
+                        )}
+                      </div>
+
+                      {v.status !== 'verified' &&
+                        initialTarget.mode === 'registered-execution' &&
+                        initialTarget.commitSha && (
+                          <div className="flex items-center gap-1.5 flex-1 min-w-[240px] max-w-md">
+                            <input
+                              type="text"
+                              value={suggestedPath}
+                              onChange={(e) =>
+                                setInlineRepoPaths((prev) => ({
+                                  ...prev,
+                                  [key]: e.target.value
+                                }))
+                              }
+                              placeholder="Published path in repo"
+                              className="flex-1 px-2 py-1 rounded border border-slate-300 font-mono text-[11px]"
+                            />
+                            <button
+                              type="button"
+                              disabled={
+                                autoPinning || pinningAssetKey === key || !suggestedPath.trim()
+                              }
+                              onClick={() => void handleInlinePinAsset(v)}
+                              className="px-2.5 py-1 rounded bg-slate-800 text-white text-[11px] font-medium hover:bg-slate-900 disabled:opacity-50 shrink-0"
+                            >
+                              {pinningAssetKey === key ? 'Pinning...' : 'Pin'}
+                            </button>
+                          </div>
+                        )}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}
@@ -365,79 +538,78 @@ export function EpicHandoffPackagePanel({
       )}
 
       {showExternalDesignLocatorForm && (
-        <form
-          onSubmit={(e) => void handlePinLocator(e)}
-          className="p-3 rounded bg-slate-50 border border-slate-200 space-y-2"
-        >
-          <p className="text-xs font-semibold text-slate-800">
-            Pin Immutable External Design Asset Locator
-          </p>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
-            <input
-              type="text"
-              placeholder="Design Artifact ID"
-              value={designArtifactId}
-              onChange={(e) => setDesignArtifactId(e.target.value)}
-              required
-              className="px-2 py-1 rounded border border-slate-300"
-            />
-            <input
-              type="text"
-              placeholder="Design Revision ID"
-              value={designRevisionId}
-              onChange={(e) => setDesignRevisionId(e.target.value)}
-              required
-              className="px-2 py-1 rounded border border-slate-300"
-            />
-            <input
-              type="text"
-              placeholder="Asset Relative Path (e.g. screens/home.png)"
-              value={assetRelativePath}
-              onChange={(e) => setAssetRelativePath(e.target.value)}
-              required
-              className="px-2 py-1 rounded border border-slate-300"
-            />
-            <input
-              type="text"
-              placeholder="Expected SHA-256 (64 hex)"
-              value={expectedContentHash}
-              onChange={(e) => setExpectedContentHash(e.target.value)}
-              required
-              className="px-2 py-1 rounded border border-slate-300"
-            />
-            <input
-              type="text"
-              placeholder="GitHub Repo Slug (owner/repo)"
-              value={repoSlug}
-              onChange={(e) => setRepoSlug(e.target.value)}
-              required
-              className="px-2 py-1 rounded border border-slate-300"
-            />
-            <input
-              type="text"
-              placeholder="Pinned 40-char Commit SHA"
-              value={commitSha}
-              onChange={(e) => setCommitSha(e.target.value)}
-              required
-              className="px-2 py-1 rounded border border-slate-300"
-            />
-            <input
-              type="text"
-              placeholder="Published Path in Repo"
-              value={repoPath}
-              onChange={(e) => setRepoPath(e.target.value)}
-              required
-              className="px-2 py-1 rounded border border-slate-300 md:col-span-2"
-            />
-            <button
-              type="submit"
-              disabled={pinning}
-              className="px-3 py-1 rounded bg-slate-800 text-white font-medium hover:bg-slate-900 disabled:opacity-50"
-            >
-              {pinning ? 'Pinning...' : 'Pin External Locator'}
-            </button>
-          </div>
-        </form>
+        <details className="p-3 rounded bg-slate-50 border border-slate-200">
+          <summary className="text-xs font-semibold text-slate-800 cursor-pointer select-none">
+            Advanced / Custom External Design Locator (manual override)
+          </summary>
+          <form onSubmit={(e) => void handlePinLocator(e)} className="mt-2 space-y-2">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+              <input
+                type="text"
+                placeholder="Design Artifact ID"
+                value={designArtifactId}
+                onChange={(e) => setDesignArtifactId(e.target.value)}
+                required
+                className="px-2 py-1 rounded border border-slate-300"
+              />
+              <input
+                type="text"
+                placeholder="Design Revision ID"
+                value={designRevisionId}
+                onChange={(e) => setDesignRevisionId(e.target.value)}
+                required
+                className="px-2 py-1 rounded border border-slate-300"
+              />
+              <input
+                type="text"
+                placeholder="Asset Relative Path (e.g. screens/home.png)"
+                value={assetRelativePath}
+                onChange={(e) => setAssetRelativePath(e.target.value)}
+                required
+                className="px-2 py-1 rounded border border-slate-300"
+              />
+              <input
+                type="text"
+                placeholder="Expected SHA-256 (64 hex)"
+                value={expectedContentHash}
+                onChange={(e) => setExpectedContentHash(e.target.value)}
+                required
+                className="px-2 py-1 rounded border border-slate-300"
+              />
+              <input
+                type="text"
+                placeholder="GitHub Repo Slug (owner/repo)"
+                value={repoSlug}
+                onChange={(e) => setRepoSlug(e.target.value)}
+                required
+                className="px-2 py-1 rounded border border-slate-300"
+              />
+              <input
+                type="text"
+                placeholder="Pinned 40-char Commit SHA"
+                value={commitSha}
+                onChange={(e) => setCommitSha(e.target.value)}
+                required
+                className="px-2 py-1 rounded border border-slate-300"
+              />
+              <input
+                type="text"
+                placeholder="Published Path in Repo"
+                value={repoPath}
+                onChange={(e) => setRepoPath(e.target.value)}
+                required
+                className="px-2 py-1 rounded border border-slate-300 md:col-span-2"
+              />
+              <button
+                type="submit"
+                disabled={pinning}
+                className="px-3 py-1 rounded bg-slate-800 text-white font-medium hover:bg-slate-900 disabled:opacity-50"
+              >
+                {pinning ? 'Pinning...' : 'Pin External Locator'}
+              </button>
+            </div>
+          </form>
+        </details>
       )}
 
       <div className="space-y-2">

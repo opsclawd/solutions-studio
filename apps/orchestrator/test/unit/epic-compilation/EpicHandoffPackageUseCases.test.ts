@@ -449,5 +449,53 @@ describe('EpicHandoffPackageUseCases & Adapters (#147)', () => {
         actor: HUMAN_ACTOR
       })
     ).rejects.toThrow(EpicHandoffPackageNotFoundError);
+
+    // Auto-pin matches repository blob paths by slugified filename + exact SHA-256
+    const fakeRepoReader = {
+      listTreeAtCommit: async () => ({
+        repositorySlug: 'acme/web-app',
+        commitSha: COMMIT_SHA,
+        entries: [
+          { path: 'docs/design/initiative/home.png', type: 'blob' as const, sha: 'a'.repeat(40) },
+          { path: 'README.md', type: 'blob' as const, sha: 'b'.repeat(40) }
+        ],
+        truncated: false,
+        omittedSecretPaths: 0,
+        capturedAt: NOW
+      }),
+      readBinaryFileAtCommit: async (params: { readonly path: string }) => {
+        if (params.path === 'docs/design/initiative/home.png') {
+          return {
+            found: true,
+            path: params.path,
+            content: pngBytes,
+            contentHash: pngHash,
+            byteCount: pngBytes.byteLength
+          };
+        }
+        return { found: false, path: params.path };
+      }
+    } as never;
+
+    const autoPinUc = new PinExternalDesignAssetLocatorsUseCase(
+      epicRepo,
+      reqRepo,
+      authz,
+      fakeRepoReader
+    );
+    const autoPinRes = await autoPinUc.autoPinFromTargetRepository({
+      productId: PRODUCT_ID,
+      initiativeId: INITIATIVE_ID,
+      candidateId,
+      actor: HUMAN_ACTOR
+    });
+    expect(autoPinRes.matchedCount).toBe(1);
+    expect(autoPinRes.unmatchedAssets).toEqual([]);
+    expect(autoPinRes.locators[0]?.target).toMatchObject({
+      kind: 'git-commit-path',
+      repositorySlug: 'acme/web-app',
+      commitSha: COMMIT_SHA,
+      path: 'docs/design/initiative/home.png'
+    });
   });
 });
