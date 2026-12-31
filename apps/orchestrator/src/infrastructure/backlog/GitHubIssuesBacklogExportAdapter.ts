@@ -218,6 +218,42 @@ export function formatGitHubIssueBody(
     .join('\n');
 }
 
+const GITHUB_MAX_LABEL_LENGTH = 50;
+
+export function formatGitHubBaselineLabel(baselineId: string): string {
+  const direct = `baseline:${baselineId}`;
+  if (direct.length <= GITHUB_MAX_LABEL_LENGTH) {
+    return direct;
+  }
+  const stripped = baselineId.replace(/^BASELINE-/i, '');
+  const compact = `baseline:${stripped}`;
+  if (compact.length <= GITHUB_MAX_LABEL_LENGTH) {
+    return compact;
+  }
+  return compact.slice(0, GITHUB_MAX_LABEL_LENGTH);
+}
+
+function formatGitHubValidationErrors(errors: unknown): string {
+  if (!Array.isArray(errors) || errors.length === 0) {
+    return '';
+  }
+  const parts = errors.slice(0, 5).map((entry) => {
+    if (typeof entry === 'string') return entry;
+    if (typeof entry === 'object' && entry !== null) {
+      const e = entry as Record<string, unknown>;
+      const fields = [
+        typeof e['resource'] === 'string' ? e['resource'] : undefined,
+        typeof e['field'] === 'string' ? `field=${e['field']}` : undefined,
+        typeof e['code'] === 'string' ? `code=${e['code']}` : undefined,
+        typeof e['message'] === 'string' ? e['message'] : undefined
+      ].filter(Boolean);
+      if (fields.length > 0) return fields.join(' ');
+    }
+    return JSON.stringify(entry);
+  });
+  return ` [${parts.join('; ')}]`;
+}
+
 export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
   public readonly providerId = 'github-issues';
   private readonly baseUrl: string;
@@ -423,8 +459,9 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
 
     if (res.status === 422) {
       const errors = (responseJson as { errors?: unknown })?.errors;
+      const errorDetails = formatGitHubValidationErrors(errors);
       throw new ProviderValidationError(
-        `GitHub validation failed (422): ${msg || 'Validation failed'}`,
+        `GitHub validation failed (422): ${msg || 'Validation failed'}${errorDetails}`,
         errors
       );
     }
@@ -961,7 +998,7 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
       ? `[${params.payload.story.id}] ${escapeMarkdownHeadingText(params.payload.story.title)}`
       : `[${params.payload.story.id}] ${params.payload.story.title}`;
     const body = formatGitHubIssueBody(params.payload, params.targetContainer);
-    const labels = ['solutions-studio', `baseline:${params.payload.baseline.id}`];
+    const labels = ['solutions-studio', formatGitHubBaselineLabel(params.payload.baseline.id)];
 
     const url = `${this.baseUrl}/repos/${owner}/${repo}/issues`;
 

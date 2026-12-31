@@ -719,4 +719,74 @@ describe('GitHubIssuesBacklogExportAdapter Contract & Protocol Tests', () => {
     });
     expect(found?.externalWorkItemId).toBe('11');
   });
+
+  it('keeps baseline labels within GitHub 50-char limit and surfaces 422 validation error details', async () => {
+    let capturedLabels: string[] | undefined;
+    let calls = 0;
+    stubServer.on('POST', '/repos/acme/security-app/issues', (req) => {
+      calls++;
+      if (calls === 1) {
+        const body = req.jsonBody as { labels?: string[] };
+        capturedLabels = body.labels;
+        return {
+          status: 201,
+          body: {
+            id: 999,
+            number: 99,
+            title: 'Created',
+            body: '',
+            html_url: 'https://github.com/acme/security-app/issues/99',
+            state: 'open'
+          }
+        };
+      }
+      return {
+        status: 422,
+        body: {
+          message: 'Validation Failed',
+          errors: [
+            {
+              resource: 'Issue',
+              field: 'labels',
+              code: 'invalid',
+              message: 'label name is too long (maximum is 50 characters)'
+            }
+          ]
+        }
+      };
+    });
+
+    const adapter = new GitHubIssuesBacklogExportAdapter({
+      baseUrl: stubServer.url,
+      exportToken: 'test-export-token',
+      readToken: 'test-read-token'
+    });
+
+    const uuidBaselineId = createRequirementsBaselineId(
+      'BASELINE-b5f4d54e-60f2-4c1f-bf91-70288a7b0d41'
+    );
+    await adapter.createWorkItem({
+      targetContainer: 'acme/security-app',
+      payload: {
+        ...samplePayload,
+        baseline: {
+          ...samplePayload.baseline,
+          id: uuidBaselineId
+        }
+      }
+    });
+
+    expect(capturedLabels).toEqual([
+      'solutions-studio',
+      'baseline:b5f4d54e-60f2-4c1f-bf91-70288a7b0d41'
+    ]);
+    expect(capturedLabels!.every((l) => l.length <= 50)).toBe(true);
+
+    await expect(
+      adapter.createWorkItem({
+        targetContainer: 'acme/security-app',
+        payload: samplePayload
+      })
+    ).rejects.toThrow(/field=labels code=invalid label name is too long/);
+  });
 });
