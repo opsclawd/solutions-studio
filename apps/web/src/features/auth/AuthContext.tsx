@@ -1,11 +1,22 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef
+} from 'react';
+import { useRouter } from 'next/navigation';
 import type { AuthenticatedActorDto, ApplicationCapabilityDto } from '@solutions-studio/contracts';
 import {
   PRESET_PERSONAS,
   type PersonaDefinition,
   getAuthToken,
+  getAuthTokenExpiresAt,
+  hasRefreshSession,
   setAuthToken,
   getSelectedPersona,
   setSelectedPersona,
@@ -18,8 +29,15 @@ import {
   savePkceState,
   getAndClearPkceState,
   buildAuthorizationUrl,
-  exchangeCodeForToken
+  sanitizeReturnTo
 } from './pkce';
+import {
+  clearTerminalRefreshFailure,
+  refreshAccessToken,
+  registerSessionExpiredHandler,
+  registerTokenRefreshedHandler,
+  resetRefreshState
+} from './sessionRefresh';
 import { apiClient } from '../review/api/client';
 
 export interface AuthContextValue {
@@ -32,25 +50,34 @@ export interface AuthContextValue {
   switchPersona: (personaId: string) => Promise<void>;
   setCustomToken: (token: string) => Promise<void>;
   refreshActor: () => Promise<void>;
-  login: () => Promise<void>;
-  logout: () => void;
+  login: (returnTo?: string) => Promise<void>;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+const PROACTIVE_REFRESH_SKEW_MS = 60_000;
+const MIN_PROACTIVE_DELAY_MS = 5_000;
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const [token, setTokenState] = useState<string | null>(null);
   const [personaId, setPersonaIdState] = useState<string>('anonymous');
   const [actor, setActor] = useState<AuthenticatedActorDto | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  const fetchActor = useCallback(async (currentToken: string | null) => {
+  const actorRef = useRef<AuthenticatedActorDto | null>(null);
+  const tokenRef = useRef<string | null>(null);
+  const pkceCallbackKeyRef = useRef<string | null>(null);
+  actorRef.current = actor;
+  tokenRef.current = token;
+
+  const fetchActor = useCallback(async () => {
     try {
       setIsLoading(true);
-      const actorDto = await apiClient<AuthenticatedActorDto>('/api/auth/me', {
-        headers: currentToken ? { Authorization: `Bearer ${currentToken}` } : undefined
-      });
+      const actorDto = await apiClient<AuthenticatedActorDto>('/api/auth/me');
       setActor(actorDto);
+      setTokenState(getAuthToken());
     } catch {
       // Invariant: Fail closed on /api/auth/me failure — never fabricate actor identities!
       setActor(null);
@@ -60,38 +87,103 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // Check for PKCE authorization code callback in URL parameters
+    const unsubscribeToken = registerTokenRefreshedHandler((nextToken) => {
+      setTokenState(nextToken);
+    });
+
+    const unsubscribeExpired = registerSessionExpiredHandler(() => {
+      const hadPriorSession = Boolean(actorRef.current || tokenRef.current);
+      setTokenState(null);
+      setActor(null);
+      setPersonaIdState('anonymous');
+      setIsLoading(false);
+
+      if (typeof window === 'undefined') {
+        return;
+      }
+      if (process.env.NEXT_PUBLIC_AUTH_MODE === 'test') {
+        return;
+      }
+      const pathname = window.location.pathname;
+      if (pathname === '/login' || pathname.startsWith('/dev/sandbox')) {
+        return;
+      }
+
+      const currentRoute = sanitizeReturnTo(
+        `${window.location.pathname}${window.location.search}${window.location.hash}`
+      );
+      const loginParams = new URLSearchParams();
+      if (currentRoute) {
+        loginParams.set('returnTo', currentRoute);
+      }
+      if (hadPriorSession) {
+        loginParams.set('reason', 'session_expired');
+      }
+      const query = loginParams.toString();
+      router.replace(query ? `/login?${query}` : '/login');
+    });
+
+    return () => {
+      unsubscribeToken();
+      unsubscribeExpired();
+    };
+  }, [router]);
+
+  useEffect(() => {
     if (typeof window !== 'undefined' && window.location.search) {
       const params = new URLSearchParams(window.location.search);
       const code = params.get('code');
       const state = params.get('state');
 
       if (code && state) {
+        const callbackKey = `${code}:${state}`;
+        if (pkceCallbackKeyRef.current === callbackKey) {
+          return;
+        }
+
         const pkceState = getAndClearPkceState();
         if (pkceState && pkceState.state === state) {
-          const issuer =
-            process.env.NEXT_PUBLIC_OIDC_ISSUER || 'http://localhost:8080/realms/solutions-studio';
-          const tokenEndpoint =
-            process.env.NEXT_PUBLIC_OIDC_TOKEN_ENDPOINT ||
-            `${issuer.replace(/\/$/, '')}/protocol/openid-connect/token`;
-          const clientId = process.env.NEXT_PUBLIC_OIDC_CLIENT_ID || 'solutions-studio-web';
+          pkceCallbackKeyRef.current = callbackKey;
           const redirectUri = `${window.location.origin}${window.location.pathname}`;
 
-          exchangeCodeForToken({
-            tokenEndpoint,
-            clientId,
-            redirectUri,
-            code,
-            codeVerifier: pkceState.verifier
+          fetch('/api/auth/session', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              code,
+              codeVerifier: pkceState.verifier,
+              redirectUri
+            }),
+            cache: 'no-store'
           })
-            .then((tokens) => {
-              setAuthToken(tokens.access_token);
-              setTokenState(tokens.access_token);
-              window.history.replaceState({}, document.title, window.location.pathname);
-              return fetchActor(tokens.access_token);
+            .then(async (res) => {
+              if (!res.ok) {
+                throw new Error(`Session exchange failed (${res.status})`);
+              }
+              return (await res.json()) as {
+                accessToken: string;
+                expiresIn?: number;
+                hasRefreshSession?: boolean;
+              };
             })
-            .catch((err) => {
-              console.error('OIDC PKCE token exchange failed:', err);
+            .then((sessionData) => {
+              clearTerminalRefreshFailure();
+              setAuthToken(sessionData.accessToken, {
+                expiresIn: sessionData.expiresIn,
+                hasRefreshSession: Boolean(sessionData.hasRefreshSession)
+              });
+              setTokenState(sessionData.accessToken);
+              const targetRoute =
+                sanitizeReturnTo(pkceState.returnTo) ??
+                sanitizeReturnTo(window.location.pathname) ??
+                '/';
+              router.replace(targetRoute);
+              return fetchActor();
+            })
+            .catch(() => {
               setActor(null);
               setIsLoading(false);
             });
@@ -104,35 +196,70 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const initialToken = getAuthToken();
     setPersonaIdState(initialPersona);
     setTokenState(initialToken);
-    void fetchActor(initialToken);
-  }, [fetchActor]);
+    void fetchActor();
+  }, [fetchActor, router]);
 
-  const switchPersona = async (newPersonaId: string) => {
-    if (process.env.NEXT_PUBLIC_AUTH_MODE !== 'test') {
+  // Proactive silent token renewal timer before access token expiry
+  useEffect(() => {
+    if (typeof window === 'undefined' || process.env.NEXT_PUBLIC_AUTH_MODE === 'test') {
       return;
     }
-    const target = PRESET_PERSONAS.find((p) => p.id === newPersonaId);
-    if (!target) return;
+    if (!token || !hasRefreshSession()) {
+      return;
+    }
+    const expiresAt = getAuthTokenExpiresAt();
+    if (expiresAt === null) {
+      return;
+    }
 
-    const newToken = target.token || null;
-    setSelectedPersona(newPersonaId);
-    setAuthToken(newToken);
-    setPersonaIdState(newPersonaId);
-    setTokenState(newToken);
+    const delayMs = Math.max(
+      MIN_PROACTIVE_DELAY_MS,
+      expiresAt - Date.now() - PROACTIVE_REFRESH_SKEW_MS
+    );
 
-    await fetchActor(newToken);
-  };
+    const timerId = window.setTimeout(() => {
+      void refreshAccessToken(getAuthToken());
+    }, delayMs);
 
-  const setCustomToken = async (newToken: string) => {
-    const trimmed = newToken.trim();
-    setSelectedPersona('custom');
-    setAuthToken(trimmed || null);
-    setPersonaIdState('custom');
-    setTokenState(trimmed || null);
-    await fetchActor(trimmed || null);
-  };
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [token]);
 
-  const login = async () => {
+  const switchPersona = useCallback(
+    async (newPersonaId: string) => {
+      if (process.env.NEXT_PUBLIC_AUTH_MODE !== 'test') {
+        return;
+      }
+      const target = PRESET_PERSONAS.find((p) => p.id === newPersonaId);
+      if (!target) return;
+
+      const newToken = target.token || null;
+      resetRefreshState();
+      setSelectedPersona(newPersonaId);
+      setAuthToken(newToken, { expiresAt: null, hasRefreshSession: false });
+      setPersonaIdState(newPersonaId);
+      setTokenState(newToken);
+
+      await fetchActor();
+    },
+    [fetchActor]
+  );
+
+  const setCustomToken = useCallback(
+    async (newToken: string) => {
+      const trimmed = newToken.trim();
+      resetRefreshState();
+      setSelectedPersona('custom');
+      setAuthToken(trimmed || null, { expiresAt: null, hasRefreshSession: false });
+      setPersonaIdState('custom');
+      setTokenState(trimmed || null);
+      await fetchActor();
+    },
+    [fetchActor]
+  );
+
+  const login = useCallback(async (returnTo?: string) => {
     if (typeof window === 'undefined') return;
     const issuer =
       process.env.NEXT_PUBLIC_OIDC_ISSUER || 'http://localhost:8080/realms/solutions-studio';
@@ -146,7 +273,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const challenge = await generateCodeChallenge(verifier);
     const state = generateRandomString(32);
 
-    savePkceState(state, verifier);
+    const currentRoute = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const safeReturnTo = sanitizeReturnTo(returnTo) ?? sanitizeReturnTo(currentRoute);
+
+    savePkceState(state, verifier, safeReturnTo);
 
     const authUrl = buildAuthorizationUrl({
       authorizationEndpoint: authEndpoint,
@@ -157,14 +287,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     window.location.href = authUrl;
-  };
+  }, []);
 
-  const logout = () => {
+  const logout = useCallback(async () => {
     resetAuthStore();
+    resetRefreshState();
     setTokenState(null);
     setActor(null);
     setPersonaIdState('anonymous');
-  };
+
+    if (typeof window !== 'undefined' && process.env.NEXT_PUBLIC_AUTH_MODE !== 'test') {
+      try {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store'
+        });
+      } catch {
+        // Ignore network errors during logout cookie clearing
+      }
+    }
+  }, []);
 
   const hasCapability = useCallback(
     (cap: string): boolean => {
@@ -184,11 +327,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       hasCapability,
       switchPersona,
       setCustomToken,
-      refreshActor: () => fetchActor(token),
+      refreshActor: fetchActor,
       login,
       logout
     }),
-    [actor, token, personaId, isLoading, hasCapability, fetchActor]
+    [
+      actor,
+      token,
+      personaId,
+      isLoading,
+      hasCapability,
+      switchPersona,
+      setCustomToken,
+      fetchActor,
+      login,
+      logout
+    ]
   );
 
   return <AuthContext.Provider value={contextValue}>{children}</AuthContext.Provider>;
@@ -208,7 +362,7 @@ export function useAuth(): AuthContextValue {
       setCustomToken: async () => {},
       refreshActor: async () => {},
       login: async () => {},
-      logout: () => {}
+      logout: async () => {}
     };
   }
   return ctx;
