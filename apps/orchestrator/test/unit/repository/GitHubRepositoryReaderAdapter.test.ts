@@ -364,4 +364,78 @@ describe('GitHubRepositoryReaderAdapter', () => {
       timeoutAdapter.verifyRepository({ repositorySlug: 'acme/studio' })
     ).rejects.toThrow(RepositoryTimeoutError);
   });
+
+  it('readBinaryFileAtCommit falls back to Git Blobs API when Contents API omits content for files > 1 MB and rejects oversized files before blob fetch', async () => {
+    const commitSha = 'a'.repeat(40);
+    const blobSha = 'b'.repeat(40);
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
+    const requestedUrls: string[] = [];
+
+    const blobFallbackAdapter = new GitHubRepositoryReaderAdapter({
+      allowedRepositories: 'acme/studio',
+      fetchImpl: async (input) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url.includes('/contents/docs/design/all-tasks.png')) {
+          return jsonResponse({
+            type: 'file',
+            path: 'docs/design/all-tasks.png',
+            sha: blobSha,
+            size: 1_400_000,
+            encoding: 'none',
+            content: ''
+          });
+        }
+        if (url.endsWith(`/git/blobs/${blobSha}`)) {
+          return jsonResponse({
+            sha: blobSha,
+            size: pngBytes.byteLength,
+            encoding: 'base64',
+            content: pngBytes.toString('base64')
+          });
+        }
+        return jsonResponse({ message: 'Not Found' }, 404);
+      }
+    });
+
+    const result = await blobFallbackAdapter.readBinaryFileAtCommit({
+      repositorySlug: 'acme/studio',
+      commitSha,
+      path: 'docs/design/all-tasks.png',
+      maxBytes: 5 * 1024 * 1024
+    });
+
+    expect(result.found).toBe(true);
+    expect(result.content?.equals(pngBytes)).toBe(true);
+    expect(result.sha).toBe(blobSha);
+    expect(requestedUrls.some((u) => u.endsWith(`/git/blobs/${blobSha}`))).toBe(true);
+
+    // Oversized file is rejected before making a /git/blobs request
+    const blobRequestsWhenOversized: string[] = [];
+    const oversizedAdapter = new GitHubRepositoryReaderAdapter({
+      allowedRepositories: 'acme/studio',
+      fetchImpl: async (input) => {
+        const url = String(input);
+        blobRequestsWhenOversized.push(url);
+        return jsonResponse({
+          type: 'file',
+          path: 'docs/design/huge.png',
+          sha: blobSha,
+          size: 8 * 1024 * 1024,
+          encoding: 'none',
+          content: ''
+        });
+      }
+    });
+
+    const oversizedRes = await oversizedAdapter.readBinaryFileAtCommit({
+      repositorySlug: 'acme/studio',
+      commitSha,
+      path: 'docs/design/huge.png',
+      maxBytes: 5 * 1024 * 1024
+    });
+    expect(oversizedRes.found).toBe(false);
+    expect(oversizedRes.omittedReason).toBe('too_large');
+    expect(blobRequestsWhenOversized).toHaveLength(1);
+  });
 });

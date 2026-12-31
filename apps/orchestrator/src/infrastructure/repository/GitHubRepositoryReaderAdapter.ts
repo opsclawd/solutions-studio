@@ -118,6 +118,13 @@ interface GitHubContentApiResponse {
   readonly content?: string;
 }
 
+interface GitHubBlobApiResponse {
+  readonly sha?: string;
+  readonly size?: number;
+  readonly encoding?: string;
+  readonly content?: string;
+}
+
 interface GitHubIssueApiItem {
   readonly number?: number;
   readonly title?: string;
@@ -645,11 +652,7 @@ export class GitHubRepositoryReaderAdapter implements IRepositoryReaderPort {
       throw err;
     }
 
-    if (
-      payload.type !== 'file' ||
-      payload.encoding !== 'base64' ||
-      typeof payload.content !== 'string'
-    ) {
+    if (payload.type !== 'file') {
       return {
         found: false,
         path: safePath,
@@ -658,7 +661,71 @@ export class GitHubRepositoryReaderAdapter implements IRepositoryReaderPort {
       };
     }
 
-    const buffer = Buffer.from(payload.content.replace(/\s+/g, ''), 'base64');
+    if (typeof payload.size === 'number' && payload.size > maxBytes) {
+      return {
+        found: false,
+        path: safePath,
+        omittedReason: 'too_large',
+        byteCount: payload.size,
+        untrusted: true
+      };
+    }
+
+    let base64Content: string | undefined;
+    if (
+      payload.encoding === 'base64' &&
+      typeof payload.content === 'string' &&
+      payload.content.length > 0
+    ) {
+      base64Content = payload.content;
+    } else if (typeof payload.sha === 'string' && /^[0-9a-f]{40}$/i.test(payload.sha)) {
+      // GitHub Contents API omits inline content (encoding: "none") for files > 1 MB;
+      // fall back to the Git Blobs API (supports up to 100 MB, still bounded by maxBytes).
+      const blobUrl = buildSameOriginRepoUrl(this.baseUrl, [
+        'repos',
+        owner,
+        repo,
+        'git',
+        'blobs',
+        payload.sha
+      ]);
+      try {
+        const blobRes = await this.getJson<GitHubBlobApiResponse>(blobUrl);
+        if (typeof blobRes.data.size === 'number' && blobRes.data.size > maxBytes) {
+          return {
+            found: false,
+            path: safePath,
+            omittedReason: 'too_large',
+            byteCount: blobRes.data.size,
+            untrusted: true
+          };
+        }
+        if (blobRes.data.encoding === 'base64' && typeof blobRes.data.content === 'string') {
+          base64Content = blobRes.data.content;
+        }
+      } catch (err) {
+        if (err instanceof RepositoryNotFoundError) {
+          return {
+            found: false,
+            path: safePath,
+            omittedReason: 'not_found',
+            untrusted: true
+          };
+        }
+        throw err;
+      }
+    }
+
+    if (typeof base64Content !== 'string') {
+      return {
+        found: false,
+        path: safePath,
+        omittedReason: 'not_found',
+        untrusted: true
+      };
+    }
+
+    const buffer = Buffer.from(base64Content.replace(/\s+/g, ''), 'base64');
     if (buffer.byteLength > maxBytes) {
       return {
         found: false,
