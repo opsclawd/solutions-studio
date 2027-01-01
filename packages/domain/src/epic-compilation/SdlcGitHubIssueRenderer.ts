@@ -49,6 +49,54 @@ const FORBIDDEN_LOCAL_OR_MUTABLE_REF_PATTERNS: readonly RegExp[] = [
   /[?&](?:token|access_token|secret|sig|signature|auth)=/i
 ];
 
+const BARE_INFINITIVE_FEATURE_REGEX =
+  /^(verify|implement|enforce|ensure|manage|create|update|delete|view|track|handle|sync|render|validate|export|compile|reconcile|support|enable|build|run|test|check|provide|integrate|persist|expose|calculate|compute|display|show)\b/i;
+const BARE_INFINITIVE_BENEFIT_REGEX =
+  /^(ensure|verify|prevent|avoid|enable|support|maintain|reduce|improve)\b/i;
+
+function formatUserStoryNarrative(narrative: {
+  readonly role: string;
+  readonly feature: string;
+  readonly benefit: string;
+}): string {
+  const role = sanitizeSingleLineMarkdown(narrative.role);
+  const rawFeature = sanitizeSingleLineMarkdown(narrative.feature).trim();
+  const feature =
+    !/^to\s+/i.test(rawFeature) && BARE_INFINITIVE_FEATURE_REGEX.test(rawFeature)
+      ? `to ${rawFeature}`
+      : rawFeature;
+  const rawBenefit = sanitizeSingleLineMarkdown(narrative.benefit).trim();
+  const benefit = BARE_INFINITIVE_BENEFIT_REGEX.test(rawBenefit)
+    ? `I can ${rawBenefit}`
+    : rawBenefit;
+  return `**As a** ${role}, **I want** ${feature}, **so that** ${benefit}.`;
+}
+
+function normalizeProseForDedup(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function filterPolicyChecksByLayerScope(
+  checks: readonly string[],
+  layerScope?: readonly string[]
+): string[] {
+  if (!layerScope || layerScope.length === 0) {
+    return [...checks];
+  }
+  const scopeSet = new Set(layerScope.map((l) => l.toLowerCase()));
+  const hasInfra = scopeSet.has('infrastructure');
+  const hasPresentation = scopeSet.has('presentation');
+  return checks.filter((chk) => {
+    if (!hasInfra && /\b(adapter|http|rest|graphql|controller|route)\b/i.test(chk)) {
+      return false;
+    }
+    if (!hasPresentation && /\b(ui|browser|playwright|e2e)\b/i.test(chk)) {
+      return false;
+    }
+    return true;
+  });
+}
+
 function isInaccessibleOrMutableReference(ref: string): boolean {
   const trimmed = ref.trim();
   if (!trimmed) return true;
@@ -463,7 +511,7 @@ export function renderSdlcGitHubIssue(
   const contextLines: string[] = [
     '## Context',
     '',
-    `**As a** ${sanitizeSingleLineMarkdown(story.narrative.role)}, **I want** ${sanitizeSingleLineMarkdown(story.narrative.feature)}, **so that** ${sanitizeSingleLineMarkdown(story.narrative.benefit)}.`,
+    formatUserStoryNarrative(story.narrative),
     '',
     `- **Target Repository**: \`${escapeMarkdownHeadingText(targetContainer)}\``,
     `- **Pinned Commit SHA**: \`${sdlcContext.targetCommitSha ?? 'unpinned'}\``,
@@ -503,6 +551,9 @@ export function renderSdlcGitHubIssue(
     scopeLines.push('');
   }
   scopeLines.push('### Normative Business Rules & Requirements', '');
+  const renderedReqIds = new Set<string>();
+  const renderedRuleByReqId = new Map<string, { ruleId: string; reqId: string }>();
+  const renderedReqStatementsByReqId = new Map<string, string>();
   if (rich && rich.businessRules.length > 0) {
     const sortedRules = [...rich.businessRules].sort((a, b) => a.ruleId.localeCompare(b.ruleId));
     for (const rule of sortedRules) {
@@ -513,17 +564,46 @@ export function renderSdlcGitHubIssue(
           refId: rule.ruleId
         });
       }
-      scopeLines.push(
-        `- **${sanitizeSingleLineMarkdown(rule.ruleId)}** (\`${rule.authorityKind}\`): ${sanitizeSingleLineMarkdown(rule.normativeText)} [refs: ${rule.sourceRefIds.join(', ')}]`
-      );
+      const singleReqRef =
+        rule.authorityKind === 'requirement-revision' && rule.sourceRefIds.length === 1
+          ? requirementsById.get(rule.sourceRefIds[0]! as (typeof sortedReqIds)[number])
+          : undefined;
+      if (
+        singleReqRef &&
+        normalizeProseForDedup(rule.normativeText) ===
+          normalizeProseForDedup(singleReqRef.statement)
+      ) {
+        const statusLabel = singleReqRef.reviewState === 'ACCEPTED' ? 'approved' : 'normative';
+        scopeLines.push(
+          `- **${sanitizeSingleLineMarkdown(rule.ruleId)}** (\`${singleReqRef.id}\` rev ${singleReqRef.revision}, ${statusLabel}): ${sanitizeSingleLineMarkdown(rule.normativeText)}`
+        );
+        renderedReqIds.add(singleReqRef.id);
+        renderedRuleByReqId.set(singleReqRef.id, {
+          ruleId: rule.ruleId,
+          reqId: singleReqRef.id
+        });
+        renderedReqStatementsByReqId.set(
+          singleReqRef.id,
+          normalizeProseForDedup(singleReqRef.statement)
+        );
+      } else {
+        scopeLines.push(
+          `- **${sanitizeSingleLineMarkdown(rule.ruleId)}** (\`${rule.authorityKind}\`): ${sanitizeSingleLineMarkdown(rule.normativeText)} [refs: ${rule.sourceRefIds.join(', ')}]`
+        );
+      }
     }
   }
   for (const reqId of sortedReqIds) {
+    if (renderedReqIds.has(reqId)) {
+      continue;
+    }
     const req = requirementsById.get(reqId);
     if (req) {
+      const statusLabel = req.reviewState === 'ACCEPTED' ? 'approved' : 'normative';
       scopeLines.push(
-        `- **${req.id}** (rev ${req.revision}, \`${req.origin}\`): ${sanitizeSingleLineMarkdown(req.statement)}`
+        `- **${req.id}** (rev ${req.revision}, ${statusLabel}): ${sanitizeSingleLineMarkdown(req.statement)}`
       );
+      renderedReqStatementsByReqId.set(req.id, normalizeProseForDedup(req.statement));
     }
   }
   if (rich && rich.nfrs.length > 0) {
@@ -742,7 +822,28 @@ export function renderSdlcGitHubIssue(
   // 7. Acceptance Criteria
   includedSections.push('Acceptance Criteria');
   const acItems: string[] = [];
+  const sharedVerificationMethods: string[] = [];
+  const sharedVerificationKeySet = new Set<string>();
   if (rich && rich.behavioralAc.length > 0) {
+    const verifyMethodCounts = new Map<string, { raw: string; count: number }>();
+    for (const ac of rich.behavioralAc) {
+      const norm = normalizeProseForDedup(ac.verificationMethod);
+      if (norm) {
+        const existing = verifyMethodCounts.get(norm);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          verifyMethodCounts.set(norm, { raw: ac.verificationMethod, count: 1 });
+        }
+      }
+    }
+    for (const [norm, entry] of verifyMethodCounts.entries()) {
+      if (entry.count >= 2) {
+        sharedVerificationKeySet.add(norm);
+        sharedVerificationMethods.push(entry.raw);
+      }
+    }
+
     const sortedBehavioral = [...rich.behavioralAc].sort((a, b) => a.acId.localeCompare(b.acId));
     for (const ac of sortedBehavioral) {
       if (isPlaceholderContent(ac.statement)) {
@@ -752,9 +853,28 @@ export function renderSdlcGitHubIssue(
           refId: ac.acId
         });
       }
-      acItems.push(
-        `**${sanitizeSingleLineMarkdown(ac.acId)}**: ${sanitizeSingleLineMarkdown(ac.statement)} (Verify: ${sanitizeSingleLineMarkdown(ac.verificationMethod)})`
-      );
+      const singleReqId =
+        ac.requirementRevisionIds.length === 1 ? ac.requirementRevisionIds[0] : undefined;
+      const renderedReqNorm = singleReqId
+        ? renderedReqStatementsByReqId.get(singleReqId)
+        : undefined;
+      let statementText = sanitizeSingleLineMarkdown(ac.statement);
+      if (
+        singleReqId &&
+        renderedReqNorm &&
+        normalizeProseForDedup(ac.statement) === renderedReqNorm
+      ) {
+        const merged = renderedRuleByReqId.get(singleReqId);
+        const refLabel = merged
+          ? `\`${merged.reqId}\` / \`${merged.ruleId}\``
+          : `\`${singleReqId}\``;
+        statementText = `Satisfies normative requirement ${refLabel} as specified in Scope above.`;
+      }
+      const normVerify = normalizeProseForDedup(ac.verificationMethod);
+      const verifySuffix = sharedVerificationKeySet.has(normVerify)
+        ? ''
+        : ` (Verify: ${sanitizeSingleLineMarkdown(ac.verificationMethod)})`;
+      acItems.push(`**${sanitizeSingleLineMarkdown(ac.acId)}**: ${statementText}${verifySuffix}`);
     }
   }
   if (archAc) {
@@ -808,9 +928,15 @@ export function renderSdlcGitHubIssue(
   if (rich && rich.negativeCases.length > 0) {
     const sortedNeg = [...rich.negativeCases].sort((a, b) => a.caseId.localeCompare(b.caseId));
     for (const nc of sortedNeg) {
-      negLines.push(
-        `- **${sanitizeSingleLineMarkdown(nc.caseId)}** (\`${nc.category}\`): Trigger: ${sanitizeSingleLineMarkdown(nc.trigger)} -> Expected: ${sanitizeSingleLineMarkdown(nc.expectedOutcome)}`
-      );
+      if (nc.category === 'not-applicable') {
+        negLines.push(
+          `- **${sanitizeSingleLineMarkdown(nc.caseId)}** (\`not-applicable\`): ${sanitizeSingleLineMarkdown(nc.expectedOutcome)}`
+        );
+      } else {
+        negLines.push(
+          `- **${sanitizeSingleLineMarkdown(nc.caseId)}** (\`${nc.category}\`): Trigger: ${sanitizeSingleLineMarkdown(nc.trigger)} -> Expected: ${sanitizeSingleLineMarkdown(nc.expectedOutcome)}`
+        );
+      }
     }
   } else {
     negLines.push(
@@ -823,6 +949,11 @@ export function renderSdlcGitHubIssue(
   // 9. Validation
   includedSections.push('Validation');
   const valLines: string[] = ['## Validation', ''];
+  for (const sharedMethod of sharedVerificationMethods) {
+    valLines.push(
+      `- **Shared Acceptance Verification**: ${sanitizeSingleLineMarkdown(sharedMethod)}`
+    );
+  }
   if (archAc && archAc.verificationCommandsOrTests.length > 0) {
     for (const cmd of archAc.verificationCommandsOrTests) {
       valLines.push(
@@ -831,7 +962,8 @@ export function renderSdlcGitHubIssue(
     }
   }
   if (archCtx?.requiredChecks && archCtx.requiredChecks.length > 0) {
-    for (const chk of archCtx.requiredChecks) {
+    const scopedChecks = filterPolicyChecksByLayerScope(archCtx.requiredChecks, archAc?.layerScope);
+    for (const chk of scopedChecks) {
       valLines.push(`- **Policy Check**: ${sanitizeSingleLineMarkdown(chk)}`);
     }
   }

@@ -461,4 +461,127 @@ describe('ReconcileEpicDesignUseCase (#161)', () => {
       'provider-visual-inspection'
     );
   });
+
+  it('treats manifest states: ["all"] as covering all required states even when screen.state is undefined', async () => {
+    const manifestBytes = new TextEncoder().encode(
+      JSON.stringify({
+        screens: [
+          {
+            screenId: 'morning',
+            label: 'Morning',
+            route: '/',
+            states: ['all'],
+            viewports: ['desktop-1280'],
+            assetPaths: ['screens/morning.png']
+          }
+        ]
+      })
+    );
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const manifestHash = createHash('sha256').update(manifestBytes).digest('hex');
+    const pngHash = createHash('sha256').update(pngBytes).digest('hex');
+
+    const candidate = makeCandidate('design-first');
+
+    const designRev: DesignArtifactRevision = {
+      id: 'desrev-1' as never,
+      designArtifactId: 'desart-1' as never,
+      scope,
+      revision: 1,
+      assets: [
+        {
+          assetId: 'asset-manifest',
+          relativePath: 'screen-manifest.json',
+          assetRole: 'screen-manifest',
+          mimeType: 'application/json',
+          byteCount: manifestBytes.byteLength,
+          contentHash: manifestHash,
+          objectKey: 'design/prod-1/screen-manifest.json'
+        },
+        {
+          assetId: 'asset-morning',
+          relativePath: 'screens/morning.png',
+          assetRole: 'screenshot',
+          mimeType: 'image/png',
+          byteCount: pngBytes.byteLength,
+          contentHash: pngHash,
+          objectKey: 'design/prod-1/morning.png'
+        }
+      ],
+      screens: [
+        {
+          screenId: 'morning',
+          label: 'Morning',
+          assetPaths: ['screens/morning.png']
+        }
+      ],
+      manifestDigest: manifestHash,
+      visualIntentStatus: 'APPROVED_VISUAL_INTENT',
+      authorityClassification: 'approved-visual-intent',
+      createdAt: now(),
+      createdBy: 'founder-1' as never
+    } as unknown as DesignArtifactRevision;
+
+    const savedFindings: unknown[] = [];
+    const epicRepo = {
+      getCandidate: vi.fn().mockResolvedValue(candidate),
+      getLatestBehavioralSpecRevision: vi.fn().mockResolvedValue(undefined),
+      getLatestArchitectureFoundationRevision: vi.fn().mockResolvedValue(undefined),
+      getLatestSharedSolutionDesignRevision: vi.fn().mockResolvedValue(undefined),
+      getLatestDesignBriefRevision: vi.fn().mockResolvedValue(undefined),
+      listCandidateConfirmedDesignObservations: vi.fn().mockResolvedValue([]),
+      listVisualIntentContractRevisions: vi.fn().mockResolvedValue([]),
+      listVisualInspectionRecords: vi.fn().mockResolvedValue([]),
+      recordVisualInspection: vi.fn().mockImplementation(async (rec) => rec),
+      createVisualIntentContractRevision: vi.fn().mockImplementation(async (c) => c)
+    } as unknown as IEpicCompilationRepository;
+
+    const reqRepo = {
+      getRequirementsBaseline: vi.fn().mockResolvedValue({
+        id: 'base-1',
+        requirementRevisions: [],
+        policyConstraintRevisions: [],
+        createdAt: now(),
+        createdBy: 'founder-1'
+      }),
+      listRequirementsBaselines: vi.fn().mockResolvedValue([]),
+      listCandidateFindings: vi.fn().mockResolvedValue([]),
+      saveCandidateFinding: vi.fn().mockImplementation(async (f) => {
+        savedFindings.push(f);
+      }),
+      listClarificationProposals: vi.fn().mockResolvedValue([]),
+      saveClarificationProposal: vi.fn().mockResolvedValue(undefined),
+      listDesignArtifacts: vi.fn().mockResolvedValue([]),
+      getDesignArtifact: vi.fn().mockResolvedValue({ id: 'desart-1', lifecycleState: 'ACTIVE' }),
+      getDesignArtifactRevision: vi.fn().mockResolvedValue(designRev),
+      findScopedBinaryObjectByKey: vi.fn().mockImplementation(async (key: string) => {
+        if (key === 'design/prod-1/screen-manifest.json') return { id: 'bin-manifest' };
+        if (key === 'design/prod-1/morning.png') return { id: 'bin-morning' };
+        return undefined;
+      }),
+      getScopedBinaryObjectContent: vi.fn().mockImplementation(async (id: string) => {
+        if (id === 'bin-manifest') {
+          return { record: { id: 'bin-manifest' }, content: manifestBytes };
+        }
+        return { record: { id: 'bin-morning' }, content: pngBytes };
+      })
+    } as unknown as IRequirementsRepository;
+
+    const uc = new ReconcileEpicDesignUseCase(
+      epicRepo,
+      reqRepo,
+      new FixtureVisualInspectionGateway()
+    );
+    const res = await uc.execute({
+      productId: 'prod-1' as never,
+      candidateId: 'cand-1' as never,
+      actor: human
+    });
+
+    const morning = res.contractRevision.screens[0];
+    expect(morning?.route).toBe('/');
+    expect(morning?.viewports).toEqual(['desktop-1280']);
+    expect(morning?.states.every((s) => s.coverageStatus === 'covered')).toBe(true);
+    expect(savedFindings).toHaveLength(0);
+  });
 });

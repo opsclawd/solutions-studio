@@ -119,6 +119,16 @@ export const FOUNDATION_LAYER_KINDS = [
 ] as const;
 export type FoundationLayerKind = (typeof FOUNDATION_LAYER_KINDS)[number];
 
+export const REQUIRED_AI_SDLC_LABELS = Object.freeze([
+  'ai:in-progress',
+  'ai:pr-ready',
+  'ai:blocked',
+  'ai:failed',
+  'ai:needs-human-review',
+  'ai:run-issue',
+  'sdlc:story'
+] as const);
+
 export interface EpicArchitectureFoundationApprovalRecord {
   readonly approvedBy: ActorId;
   readonly actorType: 'human';

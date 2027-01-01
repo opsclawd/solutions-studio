@@ -233,6 +233,23 @@ export function formatGitHubBaselineLabel(baselineId: string): string {
   return compact.slice(0, GITHUB_MAX_LABEL_LENGTH);
 }
 
+export function buildGitHubIssueLabels(payload: BacklogExportPayload): readonly string[] {
+  const labels = ['solutions-studio', formatGitHubBaselineLabel(payload.baseline.id)];
+  if (payload.sdlcContext) {
+    labels.push('sdlc:story');
+  }
+  const seen = new Set<string>();
+  const bounded: string[] = [];
+  for (const label of labels) {
+    const clipped = label.slice(0, GITHUB_MAX_LABEL_LENGTH);
+    if (!seen.has(clipped)) {
+      seen.add(clipped);
+      bounded.push(clipped);
+    }
+  }
+  return bounded;
+}
+
 function formatGitHubValidationErrors(errors: unknown): string {
   if (!Array.isArray(errors) || errors.length === 0) {
     return '';
@@ -998,7 +1015,7 @@ export class GitHubIssuesBacklogExportAdapter implements IBacklogExportGateway {
       ? `[${params.payload.story.id}] ${escapeMarkdownHeadingText(params.payload.story.title)}`
       : `[${params.payload.story.id}] ${params.payload.story.title}`;
     const body = formatGitHubIssueBody(params.payload, params.targetContainer);
-    const labels = ['solutions-studio', formatGitHubBaselineLabel(params.payload.baseline.id)];
+    const labels = [...buildGitHubIssueLabels(params.payload)];
 
     const url = `${this.baseUrl}/repos/${owner}/${repo}/issues`;
 

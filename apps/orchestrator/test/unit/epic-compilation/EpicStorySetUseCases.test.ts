@@ -739,4 +739,192 @@ describe('EpicStorySet UseCases & Staging/Atomic Promotion (#143)', () => {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('emits per-screen VIS-CHECK entries and derives real or not-applicable negative cases instead of blind NEG-1 placeholder (#245)', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'epic-story-245-'));
+    try {
+      const reqRepo = new FilesystemRequirementsRepository({ baseDir: tmpDir });
+      const jobRepo = new FilesystemBackgroundJobRepository(tmpDir);
+      const epicRepo = new FilesystemEpicCompilationRepository(tmpDir, jobRepo);
+      await seedBaseline(reqRepo);
+
+      const baseCandidate = makeCandidate();
+      const candidate = {
+        ...baseCandidate,
+        inputManifest: {
+          ...baseCandidate.inputManifest,
+          designBranch: { mode: 'design-first' as const, required: true }
+        }
+      };
+      vi.spyOn(epicRepo, 'getCandidate').mockResolvedValue(candidate);
+      vi.spyOn(epicRepo, 'getLatestVisualIntentContractRevision').mockResolvedValue({
+        id: 'vic-rev-245',
+        contractId: 'vic-245',
+        productId: PRODUCT_ID,
+        initiativeId: INITIATIVE_ID,
+        candidateId: CANDIDATE_ID,
+        revisionNumber: 1,
+        status: 'APPROVED',
+        authorityClassification: 'founder-approved-visual-intent',
+        designEvidenceMode: 'provider-visual-inspection',
+        pinnedInputs: {
+          candidateId: CANDIDATE_ID,
+          baselineId: BASELINE_ID,
+          baselineDigest: DIGEST_A
+        },
+        screens: [
+          {
+            screenId: 'morning-dashboard',
+            label: 'Morning Dashboard',
+            route: '/',
+            viewports: ['desktop-1280', 'tablet-820'],
+            states: [{ stateKind: 'success', stateLabel: 'Success', coverageStatus: 'covered' }],
+            layoutExpectations: ['Layout'],
+            interactionExpectations: ['Click'],
+            accessibilityExpectations: ['A11y'],
+            sourceReferences: [],
+            linkedRequirementRevisionIds: [REQ_1],
+            applicableStoryKeys: [],
+            objectiveVerificationCriteria: ['Verify']
+          },
+          {
+            screenId: 'morning-sync-failed',
+            label: 'Morning Sync Failed',
+            route: '/',
+            viewports: ['desktop-1280', 'tablet-820'],
+            states: [{ stateKind: 'error', stateLabel: 'Error', coverageStatus: 'covered' }],
+            layoutExpectations: ['Error banner'],
+            interactionExpectations: ['Retry'],
+            accessibilityExpectations: ['Alert role'],
+            sourceReferences: [],
+            linkedRequirementRevisionIds: [REQ_1],
+            applicableStoryKeys: [],
+            objectiveVerificationCriteria: ['Verify error']
+          }
+        ],
+        componentTokenRules: [],
+        referenceOnlyAssets: [],
+        unverifiedVisualClaims: [],
+        deviationsAndUnknowns: [],
+        resolvedSharedDesignDivergenceKeys: [],
+        contractInputDigest: DIGEST_A,
+        contractContentDigest: DIGEST_A,
+        createdBy: 'user-founder',
+        createdAt: NOW,
+        updatedAt: NOW
+      } as never);
+
+      const gateway: IGenerationGateway = {
+        generate: async (req) => {
+          if (req.prompt.includes('EPIC_STORY_SET_DECOMPOSITION_V1')) {
+            return {
+              text: JSON.stringify({
+                strategy: 'brownfield-capability-slices',
+                slicingRationale: 'Split pure domain and multi-screen UI',
+                slices: [
+                  {
+                    sliceKey: 'domain-calc',
+                    title: 'Pure Domain Scoring',
+                    sliceKind: 'domain-capability',
+                    objective: 'Calculate priority score deterministically',
+                    inScope: ['Deterministic scoring'],
+                    outOfScope: ['HTTP routes'],
+                    requirementRevisionIds: [REQ_1],
+                    prerequisiteSliceKeys: [],
+                    independentVerificationSummary: 'Domain unit tests'
+                  },
+                  {
+                    sliceKey: 'ui-morning',
+                    title: 'Morning Dashboard UI',
+                    sliceKind: 'ui-capability',
+                    objective: 'Render morning dashboard and sync failure state',
+                    inScope: ['Dashboard UI'],
+                    outOfScope: ['Settings'],
+                    requirementRevisionIds: [REQ_2],
+                    prerequisiteSliceKeys: ['domain-calc'],
+                    independentVerificationSummary: 'Playwright UI tests',
+                    uiDesignRefs: {
+                      screenRefs: [
+                        { screenId: 'morning-dashboard', coveredStates: ['success'] },
+                        { screenId: 'morning-sync-failed', coveredStates: ['error'] }
+                      ]
+                    }
+                  }
+                ]
+              }),
+              metadata: {}
+            };
+          }
+          if (req.prompt.includes(REQ_1)) {
+            return {
+              text: `# @baseline ${BASELINE_ID}\n# @requirements ${REQ_1}\nFeature: Scoring\n  As a user\n  I want to compute scores\n  So that items are ordered\n\n  @requirements:${REQ_1}\n  Scenario: Compute score\n    Given valid items\n    When score is computed\n    Then deterministic score is returned`,
+              metadata: {}
+            };
+          }
+          return {
+            text: `# @baseline ${BASELINE_ID}\n# @requirements ${REQ_2}\nFeature: Dashboard\n  As a user\n  I want to view dashboard\n  So that I see sync status\n\n  @requirements:${REQ_2}\n  Scenario: Sync failed banner shown\n    Given calendar sync fails\n    When morning dashboard loads\n    And sync error details are present\n    Then error banner is displayed\n    And retry action is offered`,
+            metadata: {}
+          };
+        }
+      };
+
+      const genStories = new GenerateStoriesProjectionUseCase(
+        gateway,
+        new GherkinValidatorAdapter(),
+        reqRepo,
+        'fake'
+      );
+      const compile = new CompileEpicStorySetUseCase(
+        epicRepo,
+        reqRepo,
+        genStories,
+        gateway,
+        ALLOW_AUTHZ
+      );
+      const res = await compile.execute({
+        productId: PRODUCT_ID,
+        initiativeId: INITIATIVE_ID,
+        candidateId: CANDIDATE_ID,
+        actor: HUMAN_ACTOR
+      });
+
+      const domainStory = res.storySetRevision.stagedStories.find(
+        (s) => s.sliceKey === 'domain-calc'
+      )?.story;
+      const uiStory = res.storySetRevision.stagedStories.find(
+        (s) => s.sliceKey === 'ui-morning'
+      )?.story;
+
+      expect(domainStory?.richSpecification?.negativeCases[0]?.category).toBe('not-applicable');
+      expect(domainStory?.richSpecification?.negativeCases[0]?.trigger).not.toContain(
+        'Invalid or unauthorized input submitted during'
+      );
+
+      expect(uiStory?.richSpecification?.negativeCases[0]?.category).toBe('error-handling');
+      expect(uiStory?.richSpecification?.negativeCases[0]?.trigger).toContain(
+        'calendar sync fails'
+      );
+      expect(uiStory?.richSpecification?.negativeCases[0]?.trigger).toContain(
+        'And sync error details are present'
+      );
+      expect(uiStory?.richSpecification?.negativeCases[0]?.expectedOutcome).toContain(
+        'Then error banner is displayed'
+      );
+      expect(uiStory?.richSpecification?.negativeCases[0]?.expectedOutcome).toContain(
+        'And retry action is offered'
+      );
+      expect(uiStory?.richSpecification?.negativeCases[0]?.expectedOutcome).not.toContain(
+        'sync error details'
+      );
+
+      const visChecks = uiStory?.richSpecification?.visualAc?.visualVerificationChecks ?? [];
+      expect(visChecks).toHaveLength(2);
+      expect(visChecks[0]?.checkId).toBe('VIS-CHECK-1');
+      expect(visChecks[0]?.target).toContain('morning-dashboard');
+      expect(visChecks[1]?.checkId).toBe('VIS-CHECK-2');
+      expect(visChecks[1]?.target).toContain('morning-sync-failed');
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

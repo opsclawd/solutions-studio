@@ -1,4 +1,48 @@
-import type { EpicArchitectureFoundationRevision } from './EpicArchitectureFoundation.js';
+import {
+  REQUIRED_AI_SDLC_LABELS,
+  type BootstrapToolingProfile,
+  type EpicArchitectureFoundationRevision
+} from './EpicArchitectureFoundation.js';
+
+export interface AiOrchestratorConfigTemplate {
+  readonly validation: {
+    readonly commands: readonly string[];
+    readonly tiers: readonly (readonly string[])[];
+    readonly timeout: number;
+  };
+}
+
+export function buildAiOrchestratorConfigTemplate(
+  tooling: BootstrapToolingProfile
+): AiOrchestratorConfigTemplate {
+  const rawCommands = [
+    tooling.recommendedCommands.build,
+    tooling.recommendedCommands.lint,
+    tooling.recommendedCommands.typecheck,
+    tooling.recommendedCommands.boundaryCheck,
+    tooling.recommendedCommands.test
+  ];
+  const commands: string[] = [];
+  const seen = new Set<string>();
+  for (const cmd of rawCommands) {
+    const trimmed = cmd.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      commands.push(trimmed);
+    }
+  }
+  const buildCmd = tooling.recommendedCommands.build.trim();
+  const tier1 = buildCmd ? [buildCmd] : [];
+  const tier2 = commands.filter((c) => c !== buildCmd);
+  const tiers = [...(tier1.length > 0 ? [tier1] : []), ...(tier2.length > 0 ? [tier2] : [])];
+  return {
+    validation: {
+      commands,
+      tiers,
+      timeout: 600
+    }
+  };
+}
 
 export interface ArchitectureFoundationMarkdownFile {
   readonly path: string;
@@ -242,6 +286,7 @@ export function renderBootstrapChecklistMarkdown(
 
   if (spec.recommendedTooling) {
     const t = spec.recommendedTooling;
+    const configTemplateJson = JSON.stringify(buildAiOrchestratorConfigTemplate(t), null, 2);
     lines.push(
       '## Recommended Language-Appropriate Tooling',
       '',
@@ -251,6 +296,16 @@ export function renderBootstrapChecklistMarkdown(
       `- **Linter / Typechecker / Test**: ${t.linter} / ${t.typechecker} / ${t.testRunner}`,
       `- **Target \`.ai-orchestrator.json\` Commands**: \`${t.recommendedCommands.build}\`, \`${t.recommendedCommands.lint}\`, \`${t.recommendedCommands.typecheck}\`, \`${t.recommendedCommands.test}\`, \`${t.recommendedCommands.boundaryCheck}\``,
       `- **Rationale**: ${t.selectionRationale}`,
+      '',
+      '### Target `.ai-orchestrator.json` Template (`ai-sdlc` validation schema)',
+      '',
+      '```json',
+      configTemplateJson,
+      '```',
+      '',
+      '### Required GitHub Labels (`ai-sdlc`)',
+      '',
+      ...REQUIRED_AI_SDLC_LABELS.map((label) => `- \`${label}\``),
       ''
     );
   }

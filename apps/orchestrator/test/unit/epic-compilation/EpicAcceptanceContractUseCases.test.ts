@@ -2049,7 +2049,8 @@ describe('Whole-Epic Acceptance Contract Lifecycle, Export Gating, Persistence P
       productId: seeded.productId,
       initiativeId: seeded.initiativeId,
       candidateId: seeded.candidateId,
-      actor: HUMAN_ACTOR
+      actor: HUMAN_ACTOR,
+      forceRecompile: true
     });
     expect(compiled.readiness.isPlanningOnly, JSON.stringify(compiled.readiness.blockers)).toBe(
       true
@@ -2107,7 +2108,8 @@ describe('Whole-Epic Acceptance Contract Lifecycle, Export Gating, Persistence P
       productId: seeded.productId,
       initiativeId: seeded.initiativeId,
       candidateId: seeded.candidateId,
-      actor: HUMAN_ACTOR
+      actor: HUMAN_ACTOR,
+      forceRecompile: true
     });
 
     expect(compiled.liveReport.uncoveredVisualRequirementsCount).toBeGreaterThan(0);
@@ -2115,5 +2117,148 @@ describe('Whole-Epic Acceptance Contract Lifecycle, Export Gating, Persistence P
     expect(
       compiled.readiness.blockers.some((b) => b.code === 'UNCOVERED_VISUAL_REQUIREMENTS')
     ).toBe(true);
+  });
+
+  it('uses real configured boundary command instead of epic-architecture-boundaries and grammatical final integration narrative (#245)', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'epic-245-boundary-'));
+    cleanups.push(() => fs.rm(tempDir, { recursive: true, force: true }));
+    const requirementsRepo = new FilesystemRequirementsRepository({ baseDir: tempDir });
+    const jobRepo = new FilesystemBackgroundJobRepository(tempDir);
+    const epicRepo = new FilesystemEpicCompilationRepository(tempDir, jobRepo);
+
+    const seeded = await seedWholeEpicReadyFixture({
+      epicRepo,
+      requirementsRepo,
+      mode: 'registered-execution',
+      designMode: 'no-design'
+    });
+
+    epicRepo.getLatestArchitectureFoundationRevision = async () =>
+      ({
+        id: 'eaf-rev-245',
+        foundationContentDigest: 'a'.repeat(64),
+        status: 'APPROVED',
+        authorityClassification: 'founder-approved-foundation',
+        modelingSizingRationale: 'Lightweight',
+        executableFoundationStories: [],
+        foundationWorkPlan: {
+          operatorPreAdmissionGate: {
+            checklistStepIds: [],
+            executableInSdlcGraph: false,
+            note: 'n/a'
+          },
+          executableFoundationStories: []
+        },
+        storySeedingPlan: { executableFoundationStories: [] },
+        boundedContexts: [],
+        domainModel: {
+          invariants: [{ invariantId: 'INV-1', requirementRevisionIds: ['req-rev-e2e-1'] }],
+          aggregates: [],
+          valueObjects: [],
+          domainEvents: [],
+          repositories: []
+        },
+        pinnedInputs: {
+          approvedBaselineId: 'base-e2e-146',
+          approvedBaselineDigest: 'b'.repeat(64),
+          pinnedDecisionRefs: [],
+          pinnedDecisionRevisions: [],
+          approvedExceptionRefs: [],
+          targetContext: {
+            targetMode: 'registered-execution',
+            targetStatus: 'pinned-verified',
+            architectureOrigin: 'greenfield-seeded'
+          }
+        },
+        adrDrafts: [],
+        bootstrapSpecification: {
+          applicable: false,
+          onboardingGuideReference: 'docs/onboarding-a-repository.md',
+          planningOnlyDisclaimer: 'n/a',
+          checklistItems: [],
+          evidenceLimitations: 'n/a',
+          recommendedTooling: {
+            recommendedCommands: {
+              build: 'uv build',
+              lint: 'uv run ruff check',
+              typecheck: 'uv run mypy',
+              test: 'uv run pytest',
+              boundaryCheck: 'uv run lint-imports'
+            }
+          }
+        }
+      }) as never;
+
+    const stubPolicyRepo = {
+      findActivePolicyForProduct: async () => ({
+        id: 'pol-1',
+        productId: seeded.productId,
+        lifecycleState: 'ACTIVE',
+        activeApprovedRevisionId: 'pol-rev-1'
+      }),
+      listRevisionsForPolicy: async () => [
+        {
+          id: 'pol-rev-1',
+          policyId: 'pol-1',
+          productId: seeded.productId,
+          revisionNumber: 1,
+          status: 'APPROVED',
+          policyDigest: 'b'.repeat(64),
+          approval: {
+            actorType: 'human',
+            actorId: ACTOR_ID,
+            approvedAt: NOW,
+            rationale: 'Approved'
+          },
+          rules: [],
+          decisions: {},
+          specification: {
+            applicability: {
+              targetModes: ['greenfield', 'brownfield'],
+              scopeSummary: 'All targets'
+            },
+            decisions: {},
+            normativeRules: [],
+            dependencyDirection: {
+              allowedDirections: ['application -> domain'],
+              forbiddenDirections: ['domain -> infrastructure'],
+              summary: 'Clean dependency direction'
+            },
+            allowedCrossModuleInteractions: {
+              allowedContracts: [],
+              summary: 'Explicit contracts'
+            },
+            domainPurity: {
+              summary: 'Pure domain',
+              allowFrameworkImportsInDomain: false
+            },
+            requiredChecks: []
+          }
+        }
+      ],
+      listExceptionsForPolicy: async () => []
+    } as never;
+
+    const compileUc = new CompileEpicAcceptanceContractUseCase(
+      epicRepo,
+      requirementsRepo,
+      authz,
+      stubPolicyRepo
+    );
+    const compiled = await compileUc.execute({
+      productId: seeded.productId,
+      initiativeId: seeded.initiativeId,
+      candidateId: seeded.candidateId,
+      actor: HUMAN_ACTOR,
+      forceRecompile: true
+    });
+
+    const integrationStory = compiled.acceptanceContract.finalIntegrationStory.story;
+    const boundaryCmd =
+      integrationStory.richSpecification?.architectureAc?.verificationCommandsOrTests[0]?.target;
+    expect(boundaryCmd).toBe('uv run lint-imports');
+    expect(boundaryCmd).not.toBe('epic-architecture-boundaries');
+    expect(integrationStory.narrative.feature).toMatch(/^to verify /);
+    expect(integrationStory.narrative.benefit).not.toMatch(/^ensure /);
   });
 });
