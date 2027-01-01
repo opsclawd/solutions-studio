@@ -39,9 +39,9 @@ describe('Server OIDC BFF Auth Routes & Cookie Sealing', () => {
       exp: expect.any(Number)
     });
 
-    // Tamper with ciphertext segment
+    // Tamper with ciphertext segment (flip first char so full payload bits change, avoiding base64url trailing pad bits)
     const parts = sealed.split('.');
-    parts[3] = `${parts[3].slice(0, -1)}${parts[3].endsWith('A') ? 'B' : 'A'}`;
+    parts[3] = `${parts[3].startsWith('A') ? 'B' : 'A'}${parts[3].slice(1)}`;
     expect(unsealRefreshSession(parts.join('.'))).toBeNull();
 
     // Expired payload
