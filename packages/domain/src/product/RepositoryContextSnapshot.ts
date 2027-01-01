@@ -213,6 +213,9 @@ export interface ObservedCiWorkflowSummary {
   readonly path: string;
   readonly provisionsPostgres: boolean;
   readonly provisionsPlaywright: boolean;
+  readonly workflowName?: string;
+  readonly jobNames?: readonly string[];
+  readonly suggestedCheckNames?: readonly string[];
 }
 
 export interface RepositoryWorkspaceProfile {

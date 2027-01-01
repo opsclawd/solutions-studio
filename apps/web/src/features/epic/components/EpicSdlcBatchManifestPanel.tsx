@@ -16,6 +16,7 @@ interface EpicSdlcBatchManifestPanelProps {
   readonly initiativeId: string;
   readonly candidate: EpicCompilationCandidateDto;
   readonly refreshVersion?: number;
+  readonly exportCompletedVersion?: number;
   readonly onUpdated?: () => void;
 }
 
@@ -24,6 +25,7 @@ export function EpicSdlcBatchManifestPanel({
   initiativeId,
   candidate,
   refreshVersion = 0,
+  exportCompletedVersion = 0,
   onUpdated
 }: EpicSdlcBatchManifestPanelProps) {
   const [preview, setPreview] = useState<PreviewSdlcBatchManifestResponseDto | null>(null);
@@ -85,11 +87,27 @@ export function EpicSdlcBatchManifestPanel({
     void loadManifests();
   }, [candidate.id, loadManifests]);
 
+  const lastHandledRefreshVersionRef = useRef(refreshVersion);
+  const lastHandledExportCompletedVersionRef = useRef(exportCompletedVersion);
+
   useEffect(() => {
-    if (refreshVersion === 0) return;
+    const refreshChanged = refreshVersion !== lastHandledRefreshVersionRef.current;
+    const exportCompletedChanged =
+      exportCompletedVersion !== lastHandledExportCompletedVersionRef.current;
+    lastHandledRefreshVersionRef.current = refreshVersion;
+    lastHandledExportCompletedVersionRef.current = exportCompletedVersion;
+
+    if (!refreshChanged && !exportCompletedChanged) return;
+    if (refreshVersion === 0 && exportCompletedVersion === 0) return;
+
     let cancelled = false;
     void loadManifests();
-    if (hasLoadedPreviewRef.current || candidate.approvalStatus === 'approved') {
+
+    const shouldPreview =
+      exportCompletedChanged ||
+      hasLoadedPreviewRef.current ||
+      candidate.approvalStatus === 'approved';
+    if (shouldPreview) {
       const built = buildRequestParamsRef.current();
       if (built.ok) {
         void previewSdlcBatchManifest(productId, initiativeId, candidate.id, built.params)
@@ -100,7 +118,9 @@ export function EpicSdlcBatchManifestPanel({
           })
           .catch(() => {
             if (cancelled) return;
-            setPreview(null);
+            if (!exportCompletedChanged) {
+              setPreview(null);
+            }
           });
       }
     }
@@ -109,6 +129,7 @@ export function EpicSdlcBatchManifestPanel({
     };
   }, [
     refreshVersion,
+    exportCompletedVersion,
     productId,
     initiativeId,
     candidate.id,

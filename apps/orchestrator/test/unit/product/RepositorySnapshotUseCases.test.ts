@@ -647,7 +647,9 @@ describe('RepositorySnapshotUseCases', () => {
       {
         path: '.github/workflows/ci.yml',
         provisionsPostgres: true,
-        provisionsPlaywright: true
+        provisionsPlaywright: true,
+        jobNames: ['test'],
+        suggestedCheckNames: ['test']
       }
     ]);
     expect(profile?.detectedPlaceholderDomainPaths).toEqual(['packages/domain/src/placeholder.ts']);
@@ -720,5 +722,40 @@ describe('RepositorySnapshotUseCases', () => {
     });
 
     expect(snapshot.manifest.workspaceProfile?.boundaryCheckedRoots).toEqual(['packages']);
+  });
+
+  it('extracts workflowName, jobNames, and suggestedCheckNames from .github/workflows YAML and ignores malformed YAML (#243)', async () => {
+    reader.files.set(
+      '.github/workflows/ci.yml',
+      `name: CI\non: [push]\njobs:\n  verify:\n    name: verify\n    runs-on: ubuntu-latest\n  lint:\n    runs-on: ubuntu-latest\n`
+    );
+    reader.files.set('.github/workflows/broken.yml', 'name: [unclosed');
+
+    const refresh = new RefreshRepositorySnapshotUseCase(
+      repoStore,
+      { getReader: () => reader },
+      new RepositoryCapabilityAnalyzer()
+    );
+
+    const { snapshot } = await refresh.execute({
+      productId: 'prod-1',
+      repositoryId: 'repo-1',
+      capturedBy: 'founder-1'
+    });
+
+    const ci = snapshot.manifest.workspaceProfile?.ciWorkflows.find(
+      (w) => w.path === '.github/workflows/ci.yml'
+    );
+    expect(ci).toMatchObject({
+      path: '.github/workflows/ci.yml',
+      workflowName: 'CI',
+      jobNames: ['verify', 'lint'],
+      suggestedCheckNames: ['verify', 'CI / verify', 'lint', 'CI / lint']
+    });
+    const broken = snapshot.manifest.workspaceProfile?.ciWorkflows.find(
+      (w) => w.path === '.github/workflows/broken.yml'
+    );
+    expect(broken).toBeDefined();
+    expect(broken?.suggestedCheckNames).toBeUndefined();
   });
 });

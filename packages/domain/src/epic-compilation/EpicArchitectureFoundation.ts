@@ -496,6 +496,13 @@ export interface GreenfieldSeedGateRunEvidence {
   };
 }
 
+export const BRANCH_PROTECTION_ATTESTATION_MODES = [
+  'configured',
+  'private-repo-free-tier-unavailable'
+] as const;
+
+export type BranchProtectionAttestationMode = (typeof BRANCH_PROTECTION_ATTESTATION_MODES)[number];
+
 export interface GreenfieldSeedOperatorAttestation {
   readonly attestedBy: ActorId;
   readonly actorType: 'human';
@@ -503,6 +510,7 @@ export interface GreenfieldSeedOperatorAttestation {
   readonly ciWorkflowConfigured: boolean;
   readonly ciRequiredCheckName: string;
   readonly branchProtectionConfigured: boolean;
+  readonly branchProtectionAttestationMode?: BranchProtectionAttestationMode;
   readonly requiredSdlcLabelsPresent: boolean;
   readonly cleanWorkingTreeVerified: boolean;
   readonly repositoryRegisteredInSdlc: boolean;
@@ -900,6 +908,7 @@ export interface CreateGreenfieldSeedEvidenceParams {
     readonly ciWorkflowConfigured: boolean;
     readonly ciRequiredCheckName: string;
     readonly branchProtectionConfigured: boolean;
+    readonly branchProtectionAttestationMode?: BranchProtectionAttestationMode;
     readonly requiredSdlcLabelsPresent: boolean;
     readonly cleanWorkingTreeVerified: boolean;
     readonly repositoryRegisteredInSdlc: boolean;
@@ -966,6 +975,12 @@ export function createGreenfieldSeedEvidence(
     ciWorkflowConfigured: params.operatorAttestation.ciWorkflowConfigured,
     ciRequiredCheckName: params.operatorAttestation.ciRequiredCheckName.trim(),
     branchProtectionConfigured: params.operatorAttestation.branchProtectionConfigured,
+    ...(params.operatorAttestation.branchProtectionAttestationMode
+      ? {
+          branchProtectionAttestationMode:
+            params.operatorAttestation.branchProtectionAttestationMode
+        }
+      : {}),
     requiredSdlcLabelsPresent: params.operatorAttestation.requiredSdlcLabelsPresent,
     cleanWorkingTreeVerified: params.operatorAttestation.cleanWorkingTreeVerified,
     repositoryRegisteredInSdlc: params.operatorAttestation.repositoryRegisteredInSdlc,
