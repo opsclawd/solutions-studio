@@ -97,6 +97,10 @@ export function ArchitecturePolicyPanel({
   const [showRevisionEditor, setShowRevisionEditor] = useState(false);
   const [revisionStatement, setRevisionStatement] = useState('');
   const [revisionRationale, setRevisionRationale] = useState('');
+  const [revisionTargetModes, setRevisionTargetModes] = useState<
+    readonly ('greenfield' | 'brownfield')[]
+  >(['greenfield']);
+  const [revisionScopeSummary, setRevisionScopeSummary] = useState('');
 
   // Exception form state
   const [showExceptionForm, setShowExceptionForm] = useState(false);
@@ -212,30 +216,84 @@ export function ArchitecturePolicyPanel({
     }
   };
 
+  const latestRevision = revisions.length > 0 ? revisions[revisions.length - 1]! : null;
+  const isLatestGreenfieldOnly = Boolean(
+    latestRevision &&
+    latestRevision.specification.applicability.targetModes.includes('greenfield') &&
+    !latestRevision.specification.applicability.targetModes.includes('brownfield')
+  );
+
+  const openRevisionEditor = (preset?: {
+    targetModes?: readonly ('greenfield' | 'brownfield')[];
+    scopeSummary?: string;
+    rationale?: string;
+  }) => {
+    const baseModes = latestRevision?.specification.applicability.targetModes ?? ['greenfield'];
+    setRevisionTargetModes(preset?.targetModes ?? baseModes);
+    setRevisionScopeSummary(
+      preset?.scopeSummary ?? latestRevision?.specification.applicability.scopeSummary ?? ''
+    );
+    if (preset?.rationale !== undefined) {
+      setRevisionRationale(preset.rationale);
+    }
+    setShowRevisionEditor(true);
+  };
+
   const handleCreateRevision = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activePolicy || revisions.length === 0) return;
+    if (revisionTargetModes.length === 0) {
+      setError('Select at least one target mode (greenfield or brownfield) for the new revision.');
+      return;
+    }
     const latestRev = revisions[revisions.length - 1]!;
+    const trimmedStatement = revisionStatement.trim();
+    const trimmedRationale = revisionRationale.trim();
+    const trimmedScopeSummary = revisionScopeSummary.trim();
+    const prevModes = latestRev.specification.applicability.targetModes;
+    const modesChanged =
+      revisionTargetModes.length !== prevModes.length ||
+      revisionTargetModes.some((m) => !prevModes.includes(m));
+    const scopeChanged =
+      trimmedScopeSummary.length > 0 &&
+      trimmedScopeSummary !== latestRev.specification.applicability.scopeSummary;
+
+    if (!trimmedStatement && !modesChanged && !scopeChanged) {
+      setError(
+        'Provide a custom rule statement or update applicability target modes / scope summary.'
+      );
+      return;
+    }
+
     setBusy(true);
     setError(null);
     try {
       const updatedSpec: ArchitecturePolicySpecificationDto = {
         ...latestRev.specification,
-        normativeRules: [
-          ...latestRev.specification.normativeRules.filter((r) => r.key !== 'custom.revision-rule'),
-          {
-            key: 'custom.revision-rule',
-            category: 'custom',
-            statement: revisionStatement.trim(),
-            rationale: revisionRationale.trim(),
-            materiality: 'material'
-          }
-        ]
+        applicability: {
+          ...latestRev.specification.applicability,
+          targetModes: [...revisionTargetModes],
+          ...(trimmedScopeSummary ? { scopeSummary: trimmedScopeSummary } : {})
+        },
+        normativeRules: trimmedStatement
+          ? [
+              ...latestRev.specification.normativeRules.filter(
+                (r) => r.key !== 'custom.revision-rule'
+              ),
+              {
+                key: 'custom.revision-rule',
+                category: 'custom',
+                statement: trimmedStatement,
+                rationale: trimmedRationale,
+                materiality: 'material'
+              }
+            ]
+          : latestRev.specification.normativeRules
       };
       await createArchitecturePolicyRevision(productId, activePolicy.id, {
         profileKind: latestRev.profileKind,
         specification: updatedSpec,
-        rationale: revisionRationale.trim()
+        rationale: trimmedRationale
       });
       setShowRevisionEditor(false);
       setRevisionStatement('');
@@ -506,7 +564,14 @@ export function ArchitecturePolicyPanel({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowRevisionEditor((v) => !v)}
+                  data-testid="new-draft-revision-btn"
+                  onClick={() => {
+                    if (showRevisionEditor) {
+                      setShowRevisionEditor(false);
+                    } else {
+                      openRevisionEditor();
+                    }
+                  }}
                   className="px-2.5 py-1 text-xs font-semibold border border-gray-300 rounded-lg hover:bg-gray-50"
                 >
                   New Draft Revision
@@ -522,6 +587,34 @@ export function ArchitecturePolicyPanel({
             )}
           </div>
 
+          {!isReadOnly && activePolicy?.lifecycleState === 'ACTIVE' && isLatestGreenfieldOnly && (
+            <div
+              data-testid="policy-greenfield-scope-guidance"
+              className="p-3 bg-sky-50 border border-sky-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs text-sky-900"
+            >
+              <span>
+                This policy currently applies only to <strong>greenfield</strong> targets. Once your
+                seeded repository is registered for subsequent brownfield epics, draft and approve a
+                new revision allowing <code>brownfield</code> targets.
+              </span>
+              <button
+                type="button"
+                data-testid="draft-allow-brownfield-btn"
+                onClick={() =>
+                  openRevisionEditor({
+                    targetModes: ['greenfield', 'brownfield'],
+                    scopeSummary: 'Greenfield and seeded brownfield product repositories',
+                    rationale:
+                      'Expand policy applicability to allow brownfield targets after greenfield seeding'
+                  })
+                }
+                className="px-2.5 py-1 bg-sky-700 text-white rounded-lg font-semibold hover:bg-sky-800"
+              >
+                Draft Revision to Allow Brownfield
+              </button>
+            </div>
+          )}
+
           {showRevisionEditor && activePolicy?.lifecycleState === 'ACTIVE' && (
             <form
               onSubmit={handleCreateRevision}
@@ -530,14 +623,44 @@ export function ArchitecturePolicyPanel({
               <div className="text-xs font-semibold text-gray-800">
                 Customize New Draft Revision
               </div>
+              <div className="flex flex-wrap items-center gap-4 text-xs text-gray-700">
+                <span className="font-medium">Target Modes:</span>
+                {(['greenfield', 'brownfield'] as const).map((mode) => (
+                  <label key={mode} className="flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      data-testid={`revision-target-mode-${mode}`}
+                      checked={revisionTargetModes.includes(mode)}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setRevisionTargetModes((prev) =>
+                            prev.includes(mode) ? prev : [...prev, mode]
+                          );
+                        } else {
+                          setRevisionTargetModes((prev) => prev.filter((m) => m !== mode));
+                        }
+                      }}
+                    />
+                    <span>{mode}</span>
+                  </label>
+                ))}
+              </div>
+              <input
+                type="text"
+                aria-label="Applicability scope summary"
+                data-testid="revision-scope-summary-input"
+                value={revisionScopeSummary}
+                onChange={(e) => setRevisionScopeSummary(e.target.value)}
+                placeholder="Applicability scope summary (optional)"
+                className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg"
+              />
               <input
                 type="text"
                 aria-label="Revision rule statement"
                 value={revisionStatement}
                 onChange={(e) => setRevisionStatement(e.target.value)}
-                placeholder="New or customized normative rule statement"
+                placeholder="New or customized normative rule statement (optional if changing scope)"
                 className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg"
-                required
               />
               <input
                 type="text"
@@ -628,7 +751,11 @@ export function ArchitecturePolicyPanel({
                       )}
                   </div>
                   <div className="text-gray-600">
-                    Profile: <span className="font-medium">{rev.profileKind}</span> · Topology:{' '}
+                    Profile: <span className="font-medium">{rev.profileKind}</span> · Target Modes:{' '}
+                    <span className="font-medium">
+                      {rev.specification.applicability.targetModes.join(', ')}
+                    </span>{' '}
+                    · Topology:{' '}
                     <span className="font-medium">
                       {rev.specification.decisions.deploymentTopology}
                     </span>{' '}

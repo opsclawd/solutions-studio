@@ -104,6 +104,7 @@ export function EpicCompilationWorkspace({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [exportCompletedVersion, setExportCompletedVersion] = useState(0);
   const [pendingScrollAnchor, setPendingScrollAnchor] = useState<string | null>(null);
   const [activeDecisionSessionId, setActiveDecisionSessionId] = useState<string | undefined>(
     undefined
@@ -605,6 +606,37 @@ export function EpicCompilationWorkspace({
                 </button>
               </div>
             </div>
+            <p
+              data-testid="epic-target-mode-helper"
+              className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded px-3 py-2"
+            >
+              {targetMode === 'registered-execution' ? (
+                <>
+                  <strong>Registered Execution:</strong> Compiles execution-ready stories and GitHub
+                  export against an active registered repository with a verified snapshot.
+                  {repositories.filter((r) => r.status === 'ACTIVE').length === 0 && (
+                    <>
+                      {' '}
+                      No active repositories registered yet —{' '}
+                      <Link
+                        href={`/products?productId=${encodeURIComponent(productId)}`}
+                        className="underline text-indigo-700 hover:text-indigo-900"
+                      >
+                        register a repository on /products
+                      </Link>{' '}
+                      or switch to Greenfield Planning-Only.
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <strong>Greenfield Planning-Only:</strong> Uses a prospective repository slug (
+                  <code>owner/repo</code> or <code>new-service</code>) to compile planning-only
+                  architecture and stories before external seeding; once seeded and registered,
+                  record Greenfield Seed Evidence to transition to Registered Execution.
+                </>
+              )}
+            </p>
           </form>
         )}
 
@@ -1074,6 +1106,7 @@ export function EpicCompilationWorkspace({
                         candidate={detail.candidate}
                         refreshVersion={refreshVersion}
                         onUpdated={() => handleCandidateMutated(detail.candidate.id)}
+                        onExportCompleted={() => setExportCompletedVersion((v) => v + 1)}
                       />
                     </div>
                     <div id="epic-panel-sdlc-batch-manifest">
@@ -1082,6 +1115,7 @@ export function EpicCompilationWorkspace({
                         initiativeId={initiativeId}
                         candidate={detail.candidate}
                         refreshVersion={refreshVersion}
+                        exportCompletedVersion={exportCompletedVersion}
                         onUpdated={() => handleCandidateMutated(detail.candidate.id)}
                       />
                     </div>

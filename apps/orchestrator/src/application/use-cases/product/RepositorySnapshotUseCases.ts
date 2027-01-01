@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import YAML from 'yaml';
 import {
   ArchivedScopeMutationError,
   assertProductCanInitiateWork,
@@ -746,10 +747,12 @@ function extractRepositoryWorkspaceProfile(
         /\bplaywright\s+install\b/i.test(item.content) ||
         /\bplaywright-core\b/i.test(item.content) ||
         /\bmcr\.microsoft\.com\/playwright\b/i.test(item.content);
+      const metadata = extractCiWorkflowMetadata(item.content);
       ciWorkflows.push({
         path: p,
         provisionsPostgres,
-        provisionsPlaywright
+        provisionsPlaywright,
+        ...metadata
       });
     }
   }
@@ -763,4 +766,67 @@ function extractRepositoryWorkspaceProfile(
     ciWorkflows: ciWorkflows.sort((a, b) => a.path.localeCompare(b.path)),
     detectedPlaceholderDomainPaths: [...placeholderDomainPaths].sort()
   };
+}
+
+function extractCiWorkflowMetadata(content: string): {
+  readonly workflowName?: string;
+  readonly jobNames?: readonly string[];
+  readonly suggestedCheckNames?: readonly string[];
+} {
+  try {
+    const parsed = YAML.parse(content) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const doc = parsed as Record<string, unknown>;
+    const workflowName =
+      typeof doc['name'] === 'string' && doc['name'].trim().length > 0
+        ? doc['name'].trim()
+        : undefined;
+
+    const jobNames: string[] = [];
+    const seenJobs = new Set<string>();
+    const suggestedCheckNames: string[] = [];
+    const seenChecks = new Set<string>();
+
+    const jobs = doc['jobs'];
+    if (jobs && typeof jobs === 'object' && !Array.isArray(jobs)) {
+      for (const [jobKey, jobDef] of Object.entries(jobs as Record<string, unknown>)) {
+        let displayName = jobKey.trim();
+        if (jobDef && typeof jobDef === 'object' && !Array.isArray(jobDef)) {
+          const rawName = (jobDef as Record<string, unknown>)['name'];
+          if (typeof rawName === 'string') {
+            const trimmed = rawName.trim();
+            if (trimmed.length > 0 && !trimmed.includes('${{')) {
+              displayName = trimmed;
+            }
+          }
+        }
+        if (!displayName) continue;
+        if (!seenJobs.has(displayName)) {
+          seenJobs.add(displayName);
+          jobNames.push(displayName);
+        }
+        if (!seenChecks.has(displayName)) {
+          seenChecks.add(displayName);
+          suggestedCheckNames.push(displayName);
+        }
+        if (workflowName && workflowName !== displayName) {
+          const qualified = `${workflowName} / ${displayName}`;
+          if (!seenChecks.has(qualified)) {
+            seenChecks.add(qualified);
+            suggestedCheckNames.push(qualified);
+          }
+        }
+      }
+    }
+
+    return {
+      ...(workflowName ? { workflowName } : {}),
+      ...(jobNames.length > 0 ? { jobNames } : {}),
+      ...(suggestedCheckNames.length > 0 ? { suggestedCheckNames } : {})
+    };
+  } catch {
+    return {};
+  }
 }

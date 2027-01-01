@@ -589,6 +589,9 @@ export async function epicCompilationRoutes(
           ciWorkflowConfigured: body.ciWorkflowConfigured,
           ciRequiredCheckName: body.ciRequiredCheckName,
           branchProtectionConfigured: body.branchProtectionConfigured,
+          ...(body.branchProtectionAttestationMode
+            ? { branchProtectionAttestationMode: body.branchProtectionAttestationMode }
+            : {}),
           requiredSdlcLabelsPresent: body.requiredSdlcLabelsPresent,
           cleanWorkingTreeVerified: body.cleanWorkingTreeVerified,
           repositoryRegisteredInSdlc: body.repositoryRegisteredInSdlc,

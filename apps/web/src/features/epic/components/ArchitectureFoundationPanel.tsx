@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createInstant } from '@solutions-studio/domain';
 import type {
   ArchitectureFoundationExportBundleDto,
@@ -7,9 +7,14 @@ import type {
   EpicArchitectureFoundationRevisionDto,
   EpicCompilationReadinessReportDto,
   GreenfieldSeedEvidenceDto,
-  RegisteredRepositoryDto
+  RegisteredRepositoryDto,
+  RepositoryContextSnapshotDto
 } from '@solutions-studio/contracts';
-import { refreshRepositorySnapshot } from '../../products/api/repositorySnapshotsApi';
+import {
+  getRepositorySnapshot,
+  listRepositorySnapshots,
+  refreshRepositorySnapshot
+} from '../../products/api/repositorySnapshotsApi';
 import { useAsyncOperationState } from '../../shared/asyncOperations';
 import { AsyncOperationProgressBanner } from '../../shared/AsyncOperationProgressBanner';
 import {
@@ -76,6 +81,8 @@ export function ArchitectureFoundationPanel({
   const [restoredSeedPassed, setRestoredSeedPassed] = useState(false);
   const [ciWorkflowConfigured, setCiWorkflowConfigured] = useState(false);
   const [branchProtectionConfigured, setBranchProtectionConfigured] = useState(false);
+  const [branchProtectionFreeTierAttested, setBranchProtectionFreeTierAttested] = useState(false);
+  const [suggestedCiCheckNames, setSuggestedCiCheckNames] = useState<readonly string[]>([]);
   const [requiredSdlcLabelsPresent, setRequiredSdlcLabelsPresent] = useState(false);
   const [cleanWorkingTreeVerified, setCleanWorkingTreeVerified] = useState(false);
   const [repositoryRegisteredInSdlc, setRepositoryRegisteredInSdlc] = useState(false);
@@ -172,6 +179,51 @@ export function ArchitectureFoundationPanel({
 
   const resolvedSeedRepoId = seedRepoId || activeRepos[0]?.id || '';
 
+  const extractSuggestedCheckNames = (
+    snapshot: RepositoryContextSnapshotDto | undefined
+  ): readonly string[] => {
+    const workflows = snapshot?.manifest?.workspaceProfile?.ciWorkflows ?? [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const wf of workflows) {
+      for (const name of wf.suggestedCheckNames ?? wf.jobNames ?? []) {
+        if (name && !seen.has(name)) {
+          seen.add(name);
+          out.push(name);
+        }
+      }
+    }
+    return out;
+  };
+
+  useEffect(() => {
+    if (!resolvedSeedRepoId) {
+      setSuggestedCiCheckNames([]);
+      return;
+    }
+    let cancelled = false;
+    void listRepositorySnapshots(productId, resolvedSeedRepoId)
+      .then(async (res) => {
+        if (cancelled) return;
+        const latestId = res.snapshots[0]?.id;
+        if (!latestId) {
+          setSuggestedCiCheckNames([]);
+          return;
+        }
+        const detail = await getRepositorySnapshot(productId, resolvedSeedRepoId, latestId);
+        if (cancelled) return;
+        setSuggestedCiCheckNames(extractSuggestedCheckNames(detail.snapshot));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSuggestedCiCheckNames([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [productId, resolvedSeedRepoId]);
+
   const handleRefreshTargetSnapshot = async () => {
     if (!resolvedSeedRepoId) {
       setError('Select an active registered repository before refreshing its snapshot.');
@@ -189,6 +241,7 @@ export function ArchitectureFoundationPanel({
             signal
           })
       );
+      setSuggestedCiCheckNames(extractSuggestedCheckNames(res.snapshot));
       setNotice(
         `Refreshed snapshot '${res.snapshot.id}' (${res.snapshot.commitSha.slice(0, 12)}). You can now record operator seed evidence pinned to this snapshot.`
       );
@@ -258,6 +311,11 @@ export function ArchitectureFoundationPanel({
         ciWorkflowConfigured,
         ciRequiredCheckName: ciRequiredCheckName.trim() || 'ci/verify',
         branchProtectionConfigured,
+        ...(branchProtectionConfigured
+          ? { branchProtectionAttestationMode: 'configured' as const }
+          : branchProtectionFreeTierAttested
+            ? { branchProtectionAttestationMode: 'private-repo-free-tier-unavailable' as const }
+            : {}),
         requiredSdlcLabelsPresent,
         cleanWorkingTreeVerified,
         repositoryRegisteredInSdlc,
@@ -502,10 +560,22 @@ export function ArchitectureFoundationPanel({
       )}
 
       {latestSeedEvidence && (
-        <div className="p-3 rounded border border-emerald-200 bg-emerald-50 text-xs text-emerald-900">
-          <strong>Verified Seed Evidence:</strong> <code>{latestSeedEvidence.id}</code> @{' '}
-          <code>{latestSeedEvidence.observedFacts.commitSha.slice(0, 12)}</code> (
-          {latestSeedEvidence.gateRunEvidence.test.executedTestCount} tests passed)
+        <div
+          data-testid="verified-seed-evidence-banner"
+          className="p-3 rounded border border-emerald-200 bg-emerald-50 text-xs text-emerald-900 space-y-1"
+        >
+          <div>
+            <strong>Verified Seed Evidence:</strong> <code>{latestSeedEvidence.id}</code> @{' '}
+            <code>{latestSeedEvidence.observedFacts.commitSha.slice(0, 12)}</code> (
+            {latestSeedEvidence.gateRunEvidence.test.executedTestCount} tests passed)
+          </div>
+          {latestSeedEvidence.operatorAttestation.branchProtectionAttestationMode ===
+            'private-repo-free-tier-unavailable' && (
+            <div className="text-[11px] text-amber-800">
+              Branch protection: GitHub Free private repo (HTTP 403 — unavailable; operator attested
+              manual merge-gate enforcement).
+            </div>
+          )}
         </div>
       )}
 
@@ -563,11 +633,38 @@ export function ArchitectureFoundationPanel({
               <span className="font-medium text-slate-700">CI Required Check Name</span>
               <input
                 type="text"
+                list="seed-ci-check-suggestions-list"
                 data-testid="seed-ci-check-name"
                 value={ciRequiredCheckName}
                 onChange={(e) => setCiRequiredCheckName(e.target.value)}
+                placeholder="e.g. verify or CI / verify"
                 className="px-2 py-1.5 rounded border border-slate-300 bg-white text-xs"
               />
+              {suggestedCiCheckNames.length > 0 && (
+                <datalist id="seed-ci-check-suggestions-list">
+                  {suggestedCiCheckNames.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+              )}
+              {suggestedCiCheckNames.length > 0 && (
+                <div
+                  data-testid="seed-ci-check-suggestions"
+                  className="flex flex-wrap items-center gap-1 pt-0.5"
+                >
+                  <span className="text-[10px] text-slate-500">From workflow:</span>
+                  {suggestedCiCheckNames.map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => setCiRequiredCheckName(name)}
+                      className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] hover:bg-indigo-100"
+                    >
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              )}
             </label>
           </div>
 
@@ -687,9 +784,34 @@ export function ArchitectureFoundationPanel({
                   type="checkbox"
                   data-testid="seed-branch-protection-configured"
                   checked={branchProtectionConfigured}
-                  onChange={(e) => setBranchProtectionConfigured(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setBranchProtectionConfigured(checked);
+                    if (checked) {
+                      setBranchProtectionFreeTierAttested(false);
+                    }
+                  }}
                 />
                 <span>Branch protection configured</span>
+              </label>
+              <label className="flex items-start gap-1.5 text-[11px] text-slate-700">
+                <input
+                  type="checkbox"
+                  data-testid="seed-branch-protection-free-tier-attestation"
+                  checked={branchProtectionFreeTierAttested}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setBranchProtectionFreeTierAttested(checked);
+                    if (checked) {
+                      setBranchProtectionConfigured(false);
+                    }
+                  }}
+                  className="mt-0.5"
+                />
+                <span>
+                  GitHub Free private repo (HTTP 403 — branch protection unavailable; operator
+                  attests manual merge-gate enforcement)
+                </span>
               </label>
               <label className="flex items-center gap-1.5">
                 <input

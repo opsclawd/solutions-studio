@@ -715,4 +715,77 @@ describe('EpicArchitectureFoundation domain model and validation (#182)', () => 
     expect(md).not.toContain('`ai-blocked`');
     expect(md).not.toContain('`ai-review`');
   });
+
+  it('validates private-repo-free-tier-unavailable branch-protection attestation and rejects contradictions (#243)', () => {
+    const baseGate = { passed: true, command: 'pnpm test', executedAt: NOW, summary: 'ok' };
+    const makeEvidence = (att: {
+      branchProtectionConfigured: boolean;
+      branchProtectionAttestationMode?: 'configured' | 'private-repo-free-tier-unavailable';
+    }) =>
+      createGreenfieldSeedEvidence({
+        id: createGreenfieldSeedEvidenceId('gfseed-1'),
+        productId: 'prod-1',
+        initiativeId: 'init-1',
+        candidateId: createEpicCompilationCandidateId('cand-1'),
+        observedFacts: {
+          repositoryId: 'repo-1',
+          repositorySlug: 'acme/app',
+          repositorySnapshotId: 'snap-1',
+          commitSha: SHA1_A,
+          manifestDigest: SHA256_A,
+          observedFiles: ['pnpm-lock.yaml', 'test/app.test.ts', '.dependency-cruiser.cjs'],
+          observedLockfilePresent: true,
+          observedTestFilePresent: true,
+          observedBoundaryConfigPresent: true
+        },
+        gateRunEvidence: {
+          build: baseGate,
+          lint: baseGate,
+          typecheck: baseGate,
+          test: { ...baseGate, executedTestCount: 3 },
+          boundaryCheck: baseGate,
+          boundaryViolationSmokeTest: {
+            deliberateViolationCommand: 'pnpm boundaries --smoke',
+            deliberateViolationFailedAsExpected: true,
+            restoredSeedPassed: true,
+            summary: 'ok'
+          }
+        },
+        operatorAttestation: {
+          attestedBy: 'user-founder',
+          actorType: 'human',
+          attestedAt: NOW,
+          ciWorkflowConfigured: true,
+          ciRequiredCheckName: 'CI / verify',
+          branchProtectionConfigured: att.branchProtectionConfigured,
+          ...(att.branchProtectionAttestationMode
+            ? { branchProtectionAttestationMode: att.branchProtectionAttestationMode }
+            : {}),
+          requiredSdlcLabelsPresent: true,
+          cleanWorkingTreeVerified: true,
+          repositoryRegisteredInSdlc: true
+        },
+        evidenceLimitations: 'Operator attested.',
+        recordedAt: NOW
+      });
+
+    const configured = makeEvidence({ branchProtectionConfigured: true });
+    expect(validateGreenfieldSeedEvidence(configured).valid).toBe(true);
+
+    const freeTier = makeEvidence({
+      branchProtectionConfigured: false,
+      branchProtectionAttestationMode: 'private-repo-free-tier-unavailable'
+    });
+    expect(validateGreenfieldSeedEvidence(freeTier).valid).toBe(true);
+    expect(freeTier.seedEvidenceDigest).not.toBe(configured.seedEvidenceDigest);
+
+    const contradictory = makeEvidence({
+      branchProtectionConfigured: true,
+      branchProtectionAttestationMode: 'private-repo-free-tier-unavailable'
+    });
+    expect(validateGreenfieldSeedEvidence(contradictory).valid).toBe(false);
+
+    const unattested = makeEvidence({ branchProtectionConfigured: false });
+    expect(validateGreenfieldSeedEvidence(unattested).valid).toBe(false);
+  });
 });

@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { act } from 'react';
+import ReactDOM from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EpicCompilationCandidateDto } from '@solutions-studio/contracts';
@@ -155,5 +156,129 @@ describe('EpicSdlcBatchManifestPanel & API client', () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
       `${getOrchestratorBaseUrl()}/api/products/prod-150/initiatives/init-150/epic-compilation/candidates/cand-150/batch-manifest/preview`
     );
+  });
+
+  it('consolidates simultaneous refreshVersion and exportCompletedVersion updates into a single refresh', async () => {
+    class FakeElement {
+      nodeType = 1;
+      nodeName: string;
+      tagName: string;
+      style: Record<string, string> = {};
+      children: FakeElement[] = [];
+      constructor(name = 'div') {
+        this.nodeName = name.toUpperCase();
+        this.tagName = name.toUpperCase();
+      }
+      setAttribute() {}
+      getAttribute() {
+        return null;
+      }
+      removeAttribute() {}
+      appendChild(child: FakeElement) {
+        this.children.push(child);
+      }
+      removeChild(child: FakeElement) {
+        this.children = this.children.filter((c) => c !== child);
+      }
+      insertBefore(child: FakeElement) {
+        this.children.push(child);
+      }
+      addEventListener() {}
+      removeEventListener() {}
+    }
+    const doc = {
+      nodeType: 9,
+      nodeName: '#document',
+      documentElement: new FakeElement('html'),
+      createComment: () => ({ nodeType: 8 }),
+      createElement: (name: string) => new FakeElement(name),
+      createTextNode: (text: string) => ({ nodeType: 3, textContent: text }),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      activeElement: null
+    };
+    (doc.documentElement as unknown as { ownerDocument: unknown }).ownerDocument = doc;
+    vi.stubGlobal('window', {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      document: doc,
+      HTMLIFrameElement: class extends FakeElement {}
+    });
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('HTMLElement', FakeElement);
+    vi.stubGlobal('Element', FakeElement);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.endsWith('/batch-manifest/preview')) {
+        return new Response(
+          JSON.stringify({
+            productId: 'prod-150',
+            initiativeId: 'init-150',
+            candidateId: 'cand-150',
+            candidateVersion: 1,
+            candidateDigest: DIGEST_B,
+            handoffPackageDigest: DIGEST_C,
+            isReadyForBatchExecution: true,
+            blockers: [],
+            warnings: []
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ manifests: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const container = new FakeElement('div');
+    (container as unknown as { ownerDocument: unknown }).ownerDocument = doc;
+    const root = ReactDOM.createRoot(container as unknown as Element);
+    const candidate = makeCandidate();
+
+    await act(async () => {
+      root.render(
+        <EpicSdlcBatchManifestPanel
+          productId="prod-150"
+          initiativeId="init-150"
+          candidate={candidate}
+          refreshVersion={0}
+          exportCompletedVersion={0}
+        />
+      );
+    });
+
+    // Initial mount calls listSdlcBatchManifests once.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fetchMock.mockClear();
+
+    // Simultaneous increment of refreshVersion and exportCompletedVersion should trigger
+    // only ONE listSdlcBatchManifests and ONE previewSdlcBatchManifest call.
+    await act(async () => {
+      root.render(
+        <EpicSdlcBatchManifestPanel
+          productId="prod-150"
+          initiativeId="init-150"
+          candidate={candidate}
+          refreshVersion={1}
+          exportCompletedVersion={1}
+        />
+      );
+    });
+
+    const listCalls = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes('/batch-manifests')
+    );
+    const previewCalls = fetchMock.mock.calls.filter(([url]) =>
+      String(url).endsWith('/batch-manifest/preview')
+    );
+    expect(listCalls).toHaveLength(1);
+    expect(previewCalls).toHaveLength(1);
+
+    await act(async () => {
+      root.unmount();
+    });
   });
 });

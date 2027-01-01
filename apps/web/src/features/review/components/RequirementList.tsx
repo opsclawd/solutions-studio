@@ -25,6 +25,16 @@ export function RequirementList({
   );
   const [acceptingGroupKey, setAcceptingGroupKey] = useState<string | null>(null);
 
+  const isPendingEligible = (r: RequirementRevisionDto) =>
+    r.reviewState === 'PENDING' &&
+    r.resolutionState !== 'CONFLICTED' &&
+    r.resolutionState !== 'SUPERSEDED';
+
+  const totalPendingEligibleCount = useMemo(
+    () => revisions.filter(isPendingEligible).length,
+    [revisions]
+  );
+
   const grouped = useMemo(() => {
     if (groupBy === 'flat') {
       return [['ALL', revisions] as const];
@@ -57,14 +67,7 @@ export function RequirementList({
 
   const handleAcceptGroup = async (groupKey: string, items: readonly RequirementRevisionDto[]) => {
     if (!onAcceptGroup || !groupRationale.trim()) return;
-    const pendingEligibleIds = items
-      .filter(
-        (r) =>
-          r.reviewState === 'PENDING' &&
-          r.resolutionState !== 'CONFLICTED' &&
-          r.resolutionState !== 'SUPERSEDED'
-      )
-      .map((r) => r.id);
+    const pendingEligibleIds = items.filter(isPendingEligible).map((r) => r.id);
     if (pendingEligibleIds.length === 0) return;
     setAcceptingGroupKey(groupKey);
     try {
@@ -104,7 +107,7 @@ export function RequirementList({
               ))}
             </div>
           </div>
-          {groupBy !== 'flat' && (
+          {(groupBy !== 'flat' || totalPendingEligibleCount > 0) && (
             <input
               type="text"
               data-testid="group-accept-rationale"
@@ -118,22 +121,17 @@ export function RequirementList({
       )}
 
       {grouped.map(([groupKey, items]) => {
-        const pendingEligibleCount = items.filter(
-          (r) =>
-            r.reviewState === 'PENDING' &&
-            r.resolutionState !== 'CONFLICTED' &&
-            r.resolutionState !== 'SUPERSEDED'
-        ).length;
+        const pendingEligibleCount = items.filter(isPendingEligible).length;
 
         return (
           <div
             key={groupKey}
             className="divide-y divide-gray-100 bg-white rounded-xl border border-gray-200 overflow-hidden shadow-xs"
           >
-            {groupBy !== 'flat' && (
+            {(groupBy !== 'flat' || (onAcceptGroup && pendingEligibleCount > 0)) && (
               <div className="px-4 py-2 bg-gray-50 flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-gray-700">
-                  {groupKey} ({items.length})
+                  {groupBy === 'flat' ? 'All Requirements' : groupKey} ({items.length})
                 </span>
                 {onAcceptGroup && pendingEligibleCount > 0 && (
                   <button
