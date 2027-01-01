@@ -51,7 +51,12 @@ import {
 } from '@solutions-studio/domain';
 import { ClarificationProposalGenerationResponseDtoSchema } from '@solutions-studio/contracts';
 import type { IGenerationGateway } from '../ports/generation/IGenerationGateway.js';
+import type { IOperationalLogger } from '../ports/observability/index.js';
 import type { IRequirementsRepository } from '../ports/persistence/IRequirementsRepository.js';
+import {
+  StructuredGenerationExhaustedError,
+  StructuredGenerationRunner
+} from '../generation/index.js';
 import { FabricatedVisualObservationError } from './CompileRequirementsErrors.js';
 import {
   ConflictingClarificationProposalError,
@@ -207,23 +212,19 @@ function extractDesignRefsForFinding(
   return refs;
 }
 
-function stripJsonCodeFence(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith('```')) {
-    const firstNewline = trimmed.indexOf('\n');
-    const lastFence = trimmed.lastIndexOf('```');
-    if (firstNewline !== -1 && lastFence > firstNewline) {
-      return trimmed.slice(firstNewline + 1, lastFence).trim();
-    }
-  }
-  return trimmed;
-}
-
 export class GenerateClarificationProposalsUseCase {
+  private readonly structuredRunner: StructuredGenerationRunner;
+
   constructor(
     private readonly repo: IRequirementsRepository,
-    private readonly generationGateway: IGenerationGateway
-  ) {}
+    private readonly generationGateway: IGenerationGateway,
+    private readonly operationalLogger?: IOperationalLogger
+  ) {
+    this.structuredRunner = new StructuredGenerationRunner(
+      this.generationGateway,
+      this.operationalLogger
+    );
+  }
 
   async execute(
     input: GenerateClarificationProposalsInput
@@ -452,8 +453,6 @@ export class GenerateClarificationProposalsUseCase {
 
     // Build generation request if any groups need generation
     const newlyCreatedProposals: ClarificationProposal[] = [];
-    let generationProvider: string | undefined;
-    let generationModel: string | undefined;
 
     if (proposalReconcile.groupsToGenerate.length > 0) {
       const allowedSourceRevisionIds = new Set<string>();
@@ -488,36 +487,20 @@ export class GenerateClarificationProposalsUseCase {
         confirmedObservations
       });
 
-      const parseAndBuildProposals = (
-        rawText: string,
+      const buildProposalsFromDto = (
+        dto: {
+          proposals: readonly (typeof ClarificationProposalGenerationResponseDtoSchema._type)['proposals'][number][];
+        },
         providerName: string | undefined,
         modelName: string | undefined
       ): ClarificationProposal[] => {
-        let parsedJson: unknown;
-        try {
-          parsedJson = JSON.parse(stripJsonCodeFence(rawText));
-        } catch (err) {
-          throw new MalformedClarificationProposalError(
-            `Clarification proposal generation returned invalid JSON: ${
-              err instanceof Error ? err.message : String(err)
-            }`
-          );
-        }
-
-        const parsedDto = ClarificationProposalGenerationResponseDtoSchema.safeParse(parsedJson);
-        if (!parsedDto.success) {
-          throw new MalformedClarificationProposalError(
-            `Clarification proposal generation failed schema validation: ${parsedDto.error.message}`
-          );
-        }
-
         const groupByKey = new Map(
           proposalReconcile.groupsToGenerate.map((entry) => [entry.group.groupKey, entry])
         );
         const seenGeneratedGroupKeys = new Set<string>();
         const built: ClarificationProposal[] = [];
 
-        for (const item of parsedDto.data.proposals) {
+        for (const item of dto.proposals) {
           if (seenGeneratedGroupKeys.has(item.groupKey)) {
             throw new DuplicateClarificationProposalError(
               `Duplicate generated proposal for groupKey '${item.groupKey}'`
@@ -718,48 +701,58 @@ export class GenerateClarificationProposalsUseCase {
         return built;
       };
 
-      const genResult = await this.generationGateway.generate({
-        prompt,
-        temperature: 0
-      });
-      generationProvider = genResult.metadata?.provider;
-      generationModel = genResult.metadata?.model;
-
-      let validatedProposals: ClarificationProposal[];
       try {
-        validatedProposals = parseAndBuildProposals(
-          genResult.text,
-          generationProvider,
-          generationModel
-        );
-      } catch (firstErr) {
-        if (firstErr instanceof FabricatedVisualObservationError) {
-          throw firstErr;
-        }
-        const errorMessage = firstErr instanceof Error ? firstErr.message : String(firstErr);
-        const repairPrompt = [
-          CLARIFICATION_PROPOSAL_GENERATION_PROMPT_HEADER,
-          'Your previous JSON output failed strict schema or semantic validation.',
-          `Validation error:\n${errorMessage}`,
-          'Return ONLY the corrected raw JSON object matching the exact schema and rules below (no markdown commentary).',
-          prompt
-        ].join('\n\n');
-
-        const repairedResult = await this.generationGateway.generate({
-          prompt: repairPrompt,
-          temperature: 0
+        const runResult = await this.structuredRunner.run({
+          operation: 'clarification-proposals',
+          prompt,
+          temperature: 0,
+          repairTemperature: 0,
+          maxRepairAttempts: 1,
+          repairPromptHeader: CLARIFICATION_PROPOSAL_GENERATION_PROMPT_HEADER,
+          schema: ClarificationProposalGenerationResponseDtoSchema,
+          validateSemantic: (parsed, context) => {
+            try {
+              const built = buildProposalsFromDto(
+                parsed,
+                context.metadata?.provider,
+                context.metadata?.model
+              );
+              return { ok: true, value: built };
+            } catch (err) {
+              if (err instanceof FabricatedVisualObservationError) {
+                return {
+                  ok: false,
+                  errors: [err.message],
+                  retryable: false,
+                  cause: err
+                };
+              }
+              return {
+                ok: false,
+                errors: [err instanceof Error ? err.message : String(err)],
+                retryable: true,
+                cause: err instanceof Error ? err : undefined
+              };
+            }
+          }
         });
-        generationProvider = repairedResult.metadata?.provider ?? generationProvider;
-        generationModel = repairedResult.metadata?.model ?? generationModel;
 
-        validatedProposals = parseAndBuildProposals(
-          repairedResult.text,
-          generationProvider,
-          generationModel
-        );
+        if (runResult.status === 'ok') {
+          newlyCreatedProposals.push(...runResult.data);
+        }
+      } catch (err) {
+        if (err instanceof StructuredGenerationExhaustedError) {
+          if (
+            err.lastCause instanceof DuplicateClarificationProposalError ||
+            err.lastCause instanceof InvalidProposalReferenceError ||
+            err.lastCause instanceof UnsupportedProposalChoiceError
+          ) {
+            throw err.lastCause;
+          }
+          throw new MalformedClarificationProposalError(err.message);
+        }
+        throw err;
       }
-
-      newlyCreatedProposals.push(...validatedProposals);
     }
 
     // Assemble active proposals before persistence and run duplicate/conflict + 100% coverage checks

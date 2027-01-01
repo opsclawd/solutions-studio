@@ -994,4 +994,51 @@ describe('EpicSharedSolutionDesign use cases', () => {
       compiled.designRevision.migrationConstraints.some((m) => m.constraintKey.includes('gap-'))
     ).toBe(true);
   });
+
+  it('triggers repair retry when architectureConflicts or uiDivergences omit materiality and never fabricates blocking material conflicts (#237)', async () => {
+    let calls = 0;
+    const gateway: IGenerationGateway = {
+      generate: async (req) => {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            text: JSON.stringify({
+              rationaleSummary: 'Initial response with missing materiality',
+              architectureConflicts: [{ description: 'Missing materiality conflict' }]
+            }),
+            model: 'test-model'
+          };
+        }
+        expect(req.prompt).toContain('--- REPAIR REQUIRED ---');
+        return {
+          text: JSON.stringify({
+            rationaleSummary: 'Repaired response without fabricated material conflicts',
+            architectureConflicts: [
+              {
+                conflictKey: 'adv-1',
+                conflictType: 'foundation-mismatch',
+                description: 'Minor naming note',
+                materiality: 'advisory',
+                resolutionStatus: 'open'
+              }
+            ]
+          }),
+          model: 'test-model'
+        };
+      }
+    };
+
+    const h = await setupHarness(gateway);
+    const compiled = await h.compileDesign.execute({
+      productId: 'prod-1',
+      initiativeId: 'init-1',
+      candidateId: h.candidate.id,
+      actor: FOUNDER
+    });
+
+    expect(calls).toBe(2);
+    expect(compiled.designRevision.architectureConflicts).toHaveLength(1);
+    expect(compiled.designRevision.architectureConflicts[0]?.materiality).toBe('advisory');
+    expect(compiled.readiness.isReadyForApproval).toBe(true);
+  });
 });
