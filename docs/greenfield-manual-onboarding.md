@@ -17,10 +17,10 @@ Aligned with `docs/onboarding-a-repository.md` (external `opsclawd/automation` g
 2. **Base Language Configuration**: Configure strict linter and static typechecker settings.
 3. **Real Package Export & Non-Vacuous Test**: Add a real module export and at least one deterministic test (`executedTestCount > 0`; empty/vacuous suites are rejected).
 4. **Deterministic Boundary Checker**: Configure a language-appropriate boundary checker (e.g., `dependency-cruiser` for TypeScript, `import-linter` for Python, `depguard` for Go) enforcing layer and module dependency directions.
-5. **Target `.ai-orchestrator.json`**: Populate effective `build`, `lint`, `typecheck`, `test`, and `boundaryCheck` commands.
+5. **Target `.ai-orchestrator.json`**: Populate `.ai-orchestrator.json` using the `ai-sdlc` validation schema (`{ "validation": { "commands": [...], "tiers": [[...], [...]], "timeout": 600 } }`) with effective `build`, `lint`, `typecheck`, `boundaryCheck`, and `test` commands.
 6. **Deliberate Boundary-Violation Smoke Test**: Temporarily introduce a prohibited cross-layer import, confirm the boundary checker fails as expected, then revert the violation and confirm all gates pass on the clean seed.
 7. **CI & Branch Protection**: Configure CI to run the exact gates and configure branch protection requiring the CI status check name.
-8. **SDLC Labels, Clean Tree & Registration**: Create required SDLC labels, verify a clean git working tree, register the repository in Solutions Studio, and refresh/verify its `RepositoryContextSnapshot`.
+8. **SDLC Labels, Clean Tree & Registration**: Create required colon-delimited `ai-sdlc` GitHub labels (`ai:in-progress`, `ai:pr-ready`, `ai:blocked`, `ai:failed`, `ai:needs-human-review`, `ai:run-issue`, `sdlc:story`), verify a clean git working tree, register the repository in Solutions Studio, and refresh/verify its `RepositoryContextSnapshot`.
 9. **Record Seed Evidence & Reconcile**: Submit authenticated human operator seed evidence (`POST .../seed-evidence`) and run `refresh-resume` with `transitionGreenfieldToRegistered: true`.
 
 ## Evidence Limitations

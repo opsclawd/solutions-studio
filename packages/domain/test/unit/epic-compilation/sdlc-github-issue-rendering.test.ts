@@ -638,4 +638,140 @@ describe('SDLC-compatible GitHub Issue Rendering (#148)', () => {
     expect(run1.issues[0]!.privacyPreview.approvedSourceExcerptIds).toEqual(['ase-1']);
     expect(run1.issues[0]!.privacyPreview.excludedRawPrivateSourcesCount).toBe(1);
   });
+
+  it('deduplicates repeated Verify clauses and 3x requirement prose, omits raw ASSUMED origin, and scopes Policy Checks by layerScope (#245)', () => {
+    const sharedVerify =
+      'Execute deterministic domain unit tests with zero external I/O and verify state invariants';
+    const duplicatedStatement =
+      'System must deterministically compute priority scores for all active work items using pure domain rules without side effects.';
+    const req1Id = createRequirementRevisionId('REQ-DUP-1');
+    const req2Id = createRequirementRevisionId('REQ-DUP-2');
+    const req1 = {
+      ...makeRequirement(duplicatedStatement),
+      id: req1Id,
+      origin: 'ASSUMED'
+    } as unknown as RequirementRevision;
+    const req2 = {
+      ...makeRequirement(
+        'System must sort tie-broken work items deterministically by stable item ID.'
+      ),
+      id: req2Id,
+      origin: 'ASSUMED'
+    } as unknown as RequirementRevision;
+
+    const base = makeBaseInput();
+    const story = createStory({
+      ...base.story,
+      narrative: {
+        role: 'Engineering Team',
+        feature: 'verify deterministic priority scoring',
+        benefit: 'ensure reproducible ordering'
+      },
+      requirementRevisionIds: [req1.id, req2.id],
+      scenarios: [
+        {
+          title: 'Deterministic priority scoring',
+          requirementRevisionIds: [req1.id, req2.id],
+          steps: [
+            { keyword: 'Given', text: 'active work items' },
+            { keyword: 'When', text: 'priority scores are computed' },
+            { keyword: 'Then', text: 'tie-broken items are ordered deterministically' }
+          ]
+        }
+      ],
+      richSpecification: {
+        ...base.story.richSpecification!,
+        businessRules: [
+          {
+            ruleId: 'RULE-1',
+            normativeText: duplicatedStatement,
+            sourceRefIds: [req1.id],
+            authorityKind: 'requirement-revision'
+          },
+          {
+            ruleId: 'RULE-2',
+            normativeText: req2.statement,
+            sourceRefIds: [req2.id],
+            authorityKind: 'requirement-revision'
+          }
+        ],
+        behavioralAc: [
+          {
+            acId: 'AC-BEH-1',
+            statement: duplicatedStatement,
+            verificationMethod: sharedVerify,
+            requirementRevisionIds: [req1.id]
+          },
+          {
+            acId: 'AC-BEH-2',
+            statement: req2.statement,
+            verificationMethod: sharedVerify,
+            requirementRevisionIds: [req2.id]
+          }
+        ],
+        negativeCases: [
+          {
+            caseId: 'NEG-1',
+            category: 'not-applicable',
+            trigger: 'Pure-domain calculation',
+            expectedOutcome:
+              'No separate HTTP or auth failure path applies beyond deterministic pure-domain scoring invariants.',
+            requirementRevisionIds: [req1.id]
+          }
+        ],
+        architectureAc: {
+          ...base.story.richSpecification!.architectureAc!,
+          layerScope: ['domain']
+        }
+      }
+    });
+
+    const rendered = renderSdlcGitHubIssue({
+      ...base,
+      story,
+      requirements: [req1, req2],
+      sdlcContext: {
+        ...base.sdlcContext,
+        architectureContext: {
+          ...base.sdlcContext.architectureContext!,
+          requiredChecks: [
+            'Domain unit tests without I/O',
+            'Adapter contract and HTTP integration tests',
+            'Playwright browser screenshot inspection'
+          ]
+        }
+      }
+    });
+
+    // Grammar fix
+    expect(rendered.body).toContain('**I want** to verify deterministic priority scoring');
+    expect(rendered.body).toContain('**so that** I can ensure reproducible ordering.');
+
+    // Raw ASSUMED origin removed
+    expect(rendered.body).not.toContain('`ASSUMED`');
+    expect(rendered.body).toContain('**RULE-1** (`REQ-DUP-1` rev 1, approved)');
+
+    // 3x prose deduplication: duplicatedStatement appears only once in the body
+    const occurrences = rendered.body.split(duplicatedStatement).length - 1;
+    expect(occurrences).toBe(1);
+    expect(rendered.body).toContain('AC-BEH-1');
+    expect(rendered.body).toContain('AC-BEH-2');
+
+    // Shared Verify deduplicated to Validation section
+    expect(rendered.body).not.toContain(`(Verify: ${sharedVerify})`);
+    expect(rendered.body).toContain(`- **Shared Acceptance Verification**: ${sharedVerify}`);
+
+    // Policy Check scoped by layerScope: ['domain']
+    expect(rendered.body).toContain('- **Policy Check**: Domain unit tests without I/O');
+    expect(rendered.body).not.toContain('Adapter contract and HTTP integration tests');
+    expect(rendered.body).not.toContain('Playwright browser screenshot inspection');
+
+    // Clean not-applicable rendering
+    expect(rendered.body).toContain('- **NEG-1** (`not-applicable`): No separate HTTP');
+    expect(rendered.body).not.toContain('Trigger: Pure-domain calculation -> Expected:');
+
+    // Parser validation still passes
+    const parsed = parseSdlcGitHubIssueMarkdown(rendered.body);
+    expect(validateParsedSdlcIssue(parsed).isValid).toBe(true);
+  });
 });

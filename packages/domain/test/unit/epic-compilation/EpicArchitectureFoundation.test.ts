@@ -19,6 +19,7 @@ import {
   HumanActorRequiredForApprovalError,
   InvalidEpicCompilationTargetError,
   renderArchitectureFoundationMarkdownBundle,
+  renderBootstrapChecklistMarkdown,
   validateEpicArchitectureFoundation,
   validateGreenfieldSeedEvidence
 } from '../../../src/index.js';
@@ -637,5 +638,81 @@ describe('EpicArchitectureFoundation domain model and validation (#182)', () => 
     expect(driftedReport.blockers.map((b) => b.code)).toContain(
       'GREENFIELD_SEED_EVIDENCE_UNVERIFIED'
     );
+  });
+
+  it('renders ai-sdlc validation schema template and colon-delimited ai:* labels in bootstrap checklist (#245)', () => {
+    const baseRev = buildMinimalFoundation();
+    const rev = {
+      ...baseRev,
+      bootstrapSpecification: {
+        ...baseRev.bootstrapSpecification,
+        applicable: true,
+        onboardingGuideReference: 'docs/onboarding-a-repository.md',
+        recommendedTooling: {
+          primaryLanguage: 'TypeScript',
+          packageManagerOrBuildTool: 'pnpm',
+          boundaryChecker: 'dependency-cruiser',
+          linter: 'eslint',
+          typechecker: 'tsc',
+          testRunner: 'vitest',
+          recommendedCommands: {
+            build: 'pnpm -r build',
+            lint: 'pnpm lint',
+            typecheck: 'pnpm typecheck',
+            test: 'pnpm -r test',
+            boundaryCheck: 'pnpm boundaries'
+          },
+          selectionRationale: 'TypeScript monorepo defaults'
+        },
+        checklistItems: [
+          {
+            stepId: 'op-step-1-workspace-lockfile',
+            order: 1,
+            title: 'Initialize workspace and lockfile',
+            instructions: 'Run pnpm init and commit pnpm-lock.yaml.',
+            onboardingGuideSection: 'docs/onboarding-a-repository.md#workspace',
+            verificationExpectation: 'Lockfile committed.',
+            executionOwner: 'operator-manual-outside-studio' as const,
+            executableInSdlcGraph: false as const
+          }
+        ],
+        evidenceLimitations: 'Snapshots observe committed files only.'
+      }
+    };
+    const md = renderBootstrapChecklistMarkdown(rev);
+
+    expect(md).toContain('Target `.ai-orchestrator.json` Template (`ai-sdlc` validation schema)');
+    const jsonMatch = /```json\n([\s\S]*?)\n```/.exec(md);
+    expect(jsonMatch).not.toBeNull();
+    const parsed = JSON.parse(jsonMatch![1]!) as {
+      validation: { commands: string[]; tiers: string[][]; timeout: number };
+    };
+    expect(parsed.validation.commands).toEqual([
+      'pnpm -r build',
+      'pnpm lint',
+      'pnpm typecheck',
+      'pnpm boundaries',
+      'pnpm -r test'
+    ]);
+    expect(parsed.validation.tiers).toEqual([
+      ['pnpm -r build'],
+      ['pnpm lint', 'pnpm typecheck', 'pnpm boundaries', 'pnpm -r test']
+    ]);
+    expect(parsed.validation.timeout).toBe(600);
+
+    for (const label of [
+      'ai:in-progress',
+      'ai:pr-ready',
+      'ai:blocked',
+      'ai:failed',
+      'ai:needs-human-review',
+      'ai:run-issue',
+      'sdlc:story'
+    ]) {
+      expect(md).toContain(`\`${label}\``);
+    }
+    expect(md).not.toContain('`ai-ready`');
+    expect(md).not.toContain('`ai-blocked`');
+    expect(md).not.toContain('`ai-review`');
   });
 });

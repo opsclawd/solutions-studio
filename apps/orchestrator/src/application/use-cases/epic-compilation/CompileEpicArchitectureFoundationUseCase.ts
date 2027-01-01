@@ -198,9 +198,10 @@ function buildOperatorChecklist(
       stepId: 'op-step-5-ai-orchestrator-config',
       order: 5,
       title: 'Configure target .ai-orchestrator.json validation commands',
-      instructions: `Populate .ai-orchestrator.json with effective build, lint, typecheck, test, and boundary commands.`,
+      instructions: `Populate .ai-orchestrator.json using the ai-sdlc validation schema ({ "validation": { "commands": [...], "tiers": [[...], [...]], "timeout": 600 } }) with ${tooling.recommendedCommands.build}, ${tooling.recommendedCommands.lint}, ${tooling.recommendedCommands.typecheck}, ${tooling.recommendedCommands.boundaryCheck}, and ${tooling.recommendedCommands.test}.`,
       onboardingGuideSection: 'docs/onboarding-a-repository.md#orchestrator-config',
-      verificationExpectation: 'All configured commands pass locally on clean seed.'
+      verificationExpectation:
+        'Valid .ai-orchestrator.json schema with validation.commands, validation.tiers, and validation.timeout passes all configured commands locally on clean seed.'
     },
     {
       stepId: 'op-step-6-boundary-smoke-test',
@@ -226,10 +227,10 @@ function buildOperatorChecklist(
       order: 8,
       title: 'Create required SDLC labels, verify clean tree, and register repository',
       instructions:
-        'Create required SDLC labels, ensure clean working tree, and register the repository in Solutions Studio.',
+        'Create the required colon-delimited ai-sdlc GitHub labels (ai:in-progress, ai:pr-ready, ai:blocked, ai:failed, ai:needs-human-review, ai:run-issue, sdlc:story), ensure clean working tree, and register the repository in Solutions Studio.',
       onboardingGuideSection: 'docs/onboarding-a-repository.md#labels-and-registration',
       verificationExpectation:
-        'Repository is ACTIVE with VERIFIED snapshot on exact baseline seed commit.'
+        'All required ai:* and sdlc:story labels exist on GitHub and repository is ACTIVE with VERIFIED snapshot on exact baseline seed commit.'
     }
   ];
 
