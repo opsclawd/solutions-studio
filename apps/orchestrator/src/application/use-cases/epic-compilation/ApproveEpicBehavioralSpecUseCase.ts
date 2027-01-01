@@ -10,6 +10,7 @@ import {
   EpicBehavioralSpecNotFoundError,
   EpicCompilationCandidateNotFoundError,
   now as nowInstant,
+  resolveCompiledLifecycleStatus,
   type AuthenticatedActor,
   type BehavioralSpecBaselineResolution,
   type EpicBehavioralSpecReadinessReport,
@@ -20,6 +21,7 @@ import {
   type RequirementsBaselineId
 } from '@solutions-studio/domain';
 import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
+import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
 import type { IBackgroundJobRepository } from '../../ports/persistence/IBackgroundJobRepository.js';
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
@@ -28,6 +30,7 @@ import {
   evaluateBehavioralSpecLiveReports,
   loadBehavioralSpecLiveInputs
 } from './resolveBehavioralSpecLiveState.js';
+import { evaluateLiveCandidateReadiness } from './resolveEpicCompilationInputs.js';
 
 export interface ApproveEpicBehavioralSpecInput {
   readonly productId: string;
@@ -53,7 +56,8 @@ export class ApproveEpicBehavioralSpecUseCase {
     private readonly requirementsRepo: IRequirementsRepository,
     private readonly jobRepo: IBackgroundJobRepository,
     private readonly createRequirementsBaselineUseCase: CreateRequirementsBaselineUseCase,
-    private readonly authz: IAuthorizationPolicy
+    private readonly authz: IAuthorizationPolicy,
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
   ) {}
 
   async execute(input: ApproveEpicBehavioralSpecInput): Promise<ApproveEpicBehavioralSpecOutput> {
@@ -213,13 +217,35 @@ export class ApproveEpicBehavioralSpecUseCase {
       live: postLive
     });
 
+    const liveReadiness = await evaluateLiveCandidateReadiness({
+      candidate: syncedCandidate,
+      requirementsRepo: this.requirementsRepo,
+      epicCompilationRepo: this.epicCompilationRepo,
+      jobRepo: this.jobRepo,
+      ...(this.architecturePolicyRepo
+        ? { architecturePolicyRepo: this.architecturePolicyRepo }
+        : {}),
+      now
+    });
+
+    const updatedCandidate = await this.epicCompilationRepo.syncCandidateLifecycleStatus({
+      candidateId: syncedCandidate.id,
+      productId,
+      lifecycleStatus: resolveCompiledLifecycleStatus(
+        syncedCandidate.lifecycleStatus,
+        liveReadiness
+      ),
+      readiness: liveReadiness,
+      now
+    });
+
     return {
       specRevision: approvedRevision,
       readiness: postReports.readiness,
       staleness: postReports.staleness,
       frozenBaselineId,
       frozenBaselineDigest,
-      candidate: syncedCandidate
+      candidate: updatedCandidate
     };
   }
 }

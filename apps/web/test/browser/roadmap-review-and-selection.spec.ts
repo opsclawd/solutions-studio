@@ -39,6 +39,7 @@ test.describe('Founder Roadmap Review, Approval, and Initiative Selection (#138)
   test('imports wish list, modifies priorities, edits & approves exact roadmap, selects epic, and preserves selection on later edits', async ({
     page
   }) => {
+    test.setTimeout(60_000);
     const suffix = Date.now().toString(36);
     const productName = `Roadmap Studio ${suffix}`;
     const productSlug = `roadmap-studio-${suffix}`;
@@ -105,7 +106,24 @@ test.describe('Founder Roadmap Review, Approval, and Initiative Selection (#138)
       );
     }
 
-    await page.getByTestId('generate-roadmap-btn').click();
+    const generateBtn = page.getByTestId('generate-roadmap-btn');
+    await expect(generateBtn).toBeEnabled();
+    const [generateRoadmapRes, roadmapAfterGenerateRes] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.url().endsWith(`/api/products/${createdProd.id}/roadmap/generate`) &&
+          res.request().method() === 'POST'
+      ),
+      page.waitForResponse(
+        (res) =>
+          res.url().endsWith(`/api/products/${createdProd.id}/roadmap`) &&
+          res.request().method() === 'GET' &&
+          res.status() === 200
+      ),
+      generateBtn.click()
+    ]);
+    expect(generateRoadmapRes.ok()).toBe(true);
+    expect(roadmapAfterGenerateRes.ok()).toBe(true);
     await expect(page.getByTestId('roadmap-authority-badge')).toHaveText('AI ADVISORY', {
       timeout: 15_000
     });
@@ -117,7 +135,23 @@ test.describe('Founder Roadmap Review, Approval, and Initiative Selection (#138)
     await expect(page.getByTestId('roadmap-revision-summary')).toContainText('founder-revised');
 
     await page.getByTestId('approval-rationale-input').fill('Founder verified wave 1');
-    await page.getByTestId('approve-roadmap-btn').click();
+    const [approveRoadmapRes, roadmapAfterApproveRes] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.url().includes(`/api/products/${createdProd.id}/roadmap/revisions/`) &&
+          res.url().endsWith('/approve') &&
+          res.request().method() === 'POST'
+      ),
+      page.waitForResponse(
+        (res) =>
+          res.url().endsWith(`/api/products/${createdProd.id}/roadmap`) &&
+          res.request().method() === 'GET' &&
+          res.status() === 200
+      ),
+      page.getByTestId('approve-roadmap-btn').click()
+    ]);
+    expect(approveRoadmapRes.ok()).toBe(true);
+    expect(roadmapAfterApproveRes.ok()).toBe(true);
     await expect(page.getByTestId('roadmap-authority-badge')).toHaveText('FOUNDER APPROVED', {
       timeout: 10_000
     });

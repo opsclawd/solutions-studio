@@ -10,6 +10,7 @@ import {
   deriveFinalIntegrationStoryId,
   EpicAcceptanceContractValidationError,
   EpicCompilationCandidateNotFoundError,
+  evaluateDesignBranchPolicy,
   identifyTerminalStoryIds,
   now as nowInstant,
   type AuthenticatedActor,
@@ -380,8 +381,9 @@ export class CompileEpicAcceptanceContractUseCase {
       });
     }
 
+    const designPolicy = evaluateDesignBranchPolicy(manifest.designBranch);
     const isUiEpic =
-      manifest.designBranch.mode !== 'no-design' &&
+      designPolicy.isDesignActive &&
       Boolean(
         live.visualIntentContract && live.visualIntentContract.applicability === 'applicable'
       );
@@ -558,10 +560,9 @@ export class CompileEpicAcceptanceContractUseCase {
         }
       : {
           applicable: false,
-          rationale:
-            manifest.designBranch.mode === 'no-design'
-              ? 'Non-UI epic (designBranch.mode = no-design) does not require visual verification'
-              : 'No approved visual intent contract applies to this epic'
+          rationale: !designPolicy.isDesignActive
+            ? 'Non-UI epic (designBranch.mode = no-design) does not require visual verification'
+            : 'No approved visual intent contract applies to this epic'
         };
 
     const richSpec: StoryRichSpecification = {
@@ -629,53 +630,65 @@ export class CompileEpicAcceptanceContractUseCase {
       ],
       prerequisiteLinks,
       ...(live.architecturePolicy
-        ? {
-            architectureAc: {
-              policyRevisionId: live.architecturePolicy.id,
-              policyDigest: live.architecturePolicy.policyDigest,
-              ...(live.architectureFoundation
-                ? {
-                    architectureFoundationRevisionId: live.architectureFoundation.id,
-                    architectureFoundationContentDigest:
-                      live.architectureFoundation.foundationContentDigest
+        ? (() => {
+            const configuredBoundary =
+              live.architectureFoundation?.bootstrapSpecification.recommendedTooling
+                ?.recommendedCommands.boundaryCheck;
+            const boundaryCommand =
+              configuredBoundary &&
+              configuredBoundary.trim() &&
+              !configuredBoundary.includes('<boundary-check-command>')
+                ? configuredBoundary.trim()
+                : 'pnpm boundaries';
+            return {
+              architectureAc: {
+                policyRevisionId: live.architecturePolicy.id,
+                policyDigest: live.architecturePolicy.policyDigest,
+                ...(live.architectureFoundation
+                  ? {
+                      architectureFoundationRevisionId: live.architectureFoundation.id,
+                      architectureFoundationContentDigest:
+                        live.architectureFoundation.foundationContentDigest
+                    }
+                  : {}),
+                layerScope: ['domain', 'application', 'infrastructure'],
+                requiredInvariantIds: live.architectureFoundation
+                  ? live.architectureFoundation.domainModel.invariants.map((i) => i.invariantId)
+                  : ['INV-SCOPE-ISOLATION'],
+                allowedInteractionContractKeys: sharedContracts.map((c) => c.contractKey),
+                adrKeys: live.architectureFoundation
+                  ? live.architectureFoundation.adrDrafts.map((a) => a.adrKey)
+                  : [],
+                appliedExceptionRefs: live.approvedExceptionRefs.map((e) => ({
+                  exceptionId: e.exceptionId,
+                  exceptionDigest: e.exceptionDigest
+                })),
+                normativeRules: [
+                  {
+                    ruleKey: 'ARCH-INT-01',
+                    normativeText: `Verify architecture policy '${live.architecturePolicy.id}' boundaries and domain invariants in automated integration tests.`,
+                    verificationMechanism: `Automated boundary (${boundaryCommand}) and invariant test suite`
                   }
-                : {}),
-              layerScope: ['domain', 'application', 'infrastructure'],
-              requiredInvariantIds: live.architectureFoundation
-                ? live.architectureFoundation.domainModel.invariants.map((i) => i.invariantId)
-                : ['INV-SCOPE-ISOLATION'],
-              allowedInteractionContractKeys: sharedContracts.map((c) => c.contractKey),
-              adrKeys: live.architectureFoundation
-                ? live.architectureFoundation.adrDrafts.map((a) => a.adrKey)
-                : [],
-              appliedExceptionRefs: live.approvedExceptionRefs.map((e) => ({
-                exceptionId: e.exceptionId,
-                exceptionDigest: e.exceptionDigest
-              })),
-              normativeRules: [
-                {
-                  ruleKey: 'ARCH-INT-01',
-                  normativeText: `Verify architecture policy '${live.architecturePolicy.id}' boundaries and domain invariants in automated integration tests.`,
-                  verificationMechanism: 'Automated boundary and invariant test suite'
-                }
-              ],
-              verificationCommandsOrTests: [
-                {
-                  kind: 'boundary-check' as const,
-                  target: 'epic-architecture-boundaries',
-                  description: 'Run automated dependency boundary and invariant verification tests'
-                }
-              ],
-              ...(isGreenfieldSeeded && seedRef
-                ? {
-                    seededGateEvidenceNote: `Seed evidence '${seedRef.seedEvidenceId}' at commit '${seedRef.commitSha}' is bound as operator-attested context; Studio does not claim actual gate execution.`
+                ],
+                verificationCommandsOrTests: [
+                  {
+                    kind: 'boundary-check' as const,
+                    target: boundaryCommand,
+                    description:
+                      'Run automated dependency boundary and invariant verification tests'
                   }
-                : {}),
-              storyAdditionalWork: [
-                'Implement automated integration tests verifying domain invariants and layer boundaries'
-              ]
-            }
-          }
+                ],
+                ...(isGreenfieldSeeded && seedRef
+                  ? {
+                      seededGateEvidenceNote: `Seed evidence '${seedRef.seedEvidenceId}' at commit '${seedRef.commitSha}' is bound as operator-attested context; Studio does not claim actual gate execution.`
+                    }
+                  : {}),
+                storyAdditionalWork: [
+                  'Implement automated integration tests verifying domain invariants and layer boundaries'
+                ]
+              }
+            };
+          })()
         : {}),
       ...(isUiEpic && live.visualIntentContract
         ? {
@@ -745,8 +758,8 @@ export class CompileEpicAcceptanceContractUseCase {
       title: `Epic Final Integration Verification (${candidate.initiativeId})`,
       narrative: {
         role: 'Engineering Team',
-        feature: 'verify complete integrated epic behavior, contracts, and invariants',
-        benefit: 'ensure the entire epic operates cohesively without regressions'
+        feature: 'to verify complete integrated epic behavior, contracts, and invariants',
+        benefit: 'the entire epic operates cohesively without regressions'
       },
       requirementRevisionIds: allReqIds,
       scenarios: [

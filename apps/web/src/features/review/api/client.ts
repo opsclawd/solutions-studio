@@ -1,7 +1,12 @@
 import type { ApiErrorDto, ApiErrorCode } from '@solutions-studio/contracts';
 import { ApiErrorDtoSchema } from '@solutions-studio/contracts';
 import { getOrchestratorBaseUrl } from './config';
-import { getAuthToken } from '../../auth/tokenStore';
+import {
+  ensureFreshAccessToken,
+  markSessionExpired,
+  refreshAccessToken
+} from '../../auth/sessionRefresh';
+import { hasRefreshSession } from '../../auth/tokenStore';
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -28,6 +33,11 @@ export interface RequestScopeHeaders {
   readonly initiativeId?: string;
 }
 
+export type ApiRequestOptions = RequestInit & {
+  baseUrl?: string;
+  scope?: RequestScopeHeaders;
+};
+
 let activeRequestScope: RequestScopeHeaders = {};
 
 export function setActiveRequestScope(scope?: RequestScopeHeaders): void {
@@ -38,14 +48,10 @@ export function getActiveRequestScope(): RequestScopeHeaders {
   return activeRequestScope;
 }
 
-export async function apiClient<T>(
-  path: string,
-  options?: RequestInit & { baseUrl?: string; scope?: RequestScopeHeaders }
-): Promise<T> {
-  const baseUrl = options?.baseUrl ?? getOrchestratorBaseUrl();
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const url = `${baseUrl.replace(/\/$/, '')}${normalizedPath}`;
-
+function buildRequestHeaders(options?: ApiRequestOptions): {
+  headers: Headers;
+  hasExplicitAuth: boolean;
+} {
   const headers = new Headers(options?.headers);
   const scope = options?.scope ?? activeRequestScope;
   if (scope.productId && !headers.has('X-Product-Id') && !headers.has('x-product-id')) {
@@ -57,12 +63,6 @@ export async function apiClient<T>(
   if (options?.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  if (!headers.has('Authorization')) {
-    const token = getAuthToken();
-    if (token) {
-      headers.set('Authorization', `Bearer ${token}`);
-    }
-  }
   if (!headers.has('X-Correlation-ID') && !headers.has('x-correlation-id')) {
     const correlationId =
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -71,9 +71,49 @@ export async function apiClient<T>(
     headers.set('X-Correlation-ID', correlationId);
   }
 
-  let response: Response;
+  return {
+    headers,
+    hasExplicitAuth: headers.has('Authorization')
+  };
+}
+
+async function parseErrorResponse(response: Response): Promise<ApiError> {
+  let errorDto: ApiErrorDto;
   try {
-    response = await fetch(url, {
+    const text = await response.text();
+    const parsedJson = JSON.parse(text);
+    const parsed = ApiErrorDtoSchema.safeParse(parsedJson);
+    if (parsed.success) {
+      errorDto = parsed.data;
+    } else {
+      errorDto = {
+        code: (parsedJson?.code as ApiErrorCode) || 'INTERNAL_ERROR',
+        message: parsedJson?.message || `HTTP ${response.status} ${response.statusText}`,
+        details: parsedJson
+      };
+    }
+  } catch {
+    errorDto = {
+      code: 'INTERNAL_ERROR',
+      message: `HTTP ${response.status} ${response.statusText}`
+    };
+  }
+
+  return new ApiError({
+    code: errorDto.code,
+    message: errorDto.message,
+    details: errorDto.details,
+    statusCode: response.status
+  });
+}
+
+async function performFetch(
+  url: string,
+  options: ApiRequestOptions | undefined,
+  headers: Headers
+): Promise<Response> {
+  try {
+    return await fetch(url, {
       ...options,
       headers
     });
@@ -84,116 +124,63 @@ export async function apiClient<T>(
       statusCode: 0
     });
   }
-
-  if (!response.ok) {
-    let errorDto: ApiErrorDto;
-    try {
-      const text = await response.text();
-      const parsedJson = JSON.parse(text);
-      const parsed = ApiErrorDtoSchema.safeParse(parsedJson);
-      if (parsed.success) {
-        errorDto = parsed.data;
-      } else {
-        errorDto = {
-          code: (parsedJson?.code as ApiErrorCode) || 'INTERNAL_ERROR',
-          message: parsedJson?.message || `HTTP ${response.status} ${response.statusText}`,
-          details: parsedJson
-        };
-      }
-    } catch {
-      errorDto = {
-        code: 'INTERNAL_ERROR',
-        message: `HTTP ${response.status} ${response.statusText}`
-      };
-    }
-
-    throw new ApiError({
-      code: errorDto.code,
-      message: errorDto.message,
-      details: errorDto.details,
-      statusCode: response.status
-    });
-  }
-
-  if (response.status === 204) {
-    return undefined as unknown as T;
-  }
-
-  return (await response.json()) as T;
 }
 
-async function apiFetchRaw(
+async function executeAuthenticatedFetch(
   path: string,
-  options?: RequestInit & { baseUrl?: string; scope?: RequestScopeHeaders }
+  options?: ApiRequestOptions
 ): Promise<Response> {
   const baseUrl = options?.baseUrl ?? getOrchestratorBaseUrl();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const url = `${baseUrl.replace(/\/$/, '')}${normalizedPath}`;
 
-  const headers = new Headers(options?.headers);
-  const scope = options?.scope ?? activeRequestScope;
-  if (scope.productId && !headers.has('X-Product-Id') && !headers.has('x-product-id')) {
-    headers.set('X-Product-Id', scope.productId);
-  }
-  if (scope.initiativeId && !headers.has('X-Initiative-Id') && !headers.has('x-initiative-id')) {
-    headers.set('X-Initiative-Id', scope.initiativeId);
-  }
-  if (!headers.has('Authorization')) {
-    const token = getAuthToken();
-    if (token) {
-      headers.set('Authorization', `Bearer ${token}`);
+  const { headers, hasExplicitAuth } = buildRequestHeaders(options);
+  let usedToken: string | null = null;
+
+  if (!hasExplicitAuth) {
+    usedToken = await ensureFreshAccessToken();
+    if (usedToken) {
+      headers.set('Authorization', `Bearer ${usedToken}`);
     }
-  }
-  if (!headers.has('X-Correlation-ID') && !headers.has('x-correlation-id')) {
-    const correlationId =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? `c-${crypto.randomUUID()}`
-        : `c-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-    headers.set('X-Correlation-ID', correlationId);
   }
 
-  const response = await fetch(url, { ...options, headers });
-  if (!response.ok) {
-    let errorDto: ApiErrorDto;
-    try {
-      const text = await response.text();
-      const parsedJson = JSON.parse(text);
-      const parsed = ApiErrorDtoSchema.safeParse(parsedJson);
-      errorDto = parsed.success
-        ? parsed.data
-        : {
-            code: (parsedJson?.code as ApiErrorCode) || 'INTERNAL_ERROR',
-            message: parsedJson?.message || `HTTP ${response.status} ${response.statusText}`,
-            details: parsedJson
-          };
-    } catch {
-      errorDto = {
-        code: 'INTERNAL_ERROR',
-        message: `HTTP ${response.status} ${response.statusText}`
-      };
+  let response = await performFetch(url, options, headers);
+
+  const canAttemptSessionRefresh =
+    Boolean(usedToken) || hasRefreshSession() || normalizedPath === '/api/auth/me';
+
+  if (response.status === 401 && !hasExplicitAuth && canAttemptSessionRefresh) {
+    const rotatedToken = await refreshAccessToken(usedToken);
+    if (rotatedToken) {
+      headers.set('Authorization', `Bearer ${rotatedToken}`);
+      response = await performFetch(url, options, headers);
+      if (response.status === 401) {
+        markSessionExpired();
+      }
     }
-    throw new ApiError({
-      code: errorDto.code,
-      message: errorDto.message,
-      details: errorDto.details,
-      statusCode: response.status
-    });
   }
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+
   return response;
 }
 
-export async function apiFetchBlob(
-  path: string,
-  options?: RequestInit & { baseUrl?: string; scope?: RequestScopeHeaders }
-): Promise<Blob> {
-  const res = await apiFetchRaw(path, options);
+export async function apiClient<T>(path: string, options?: ApiRequestOptions): Promise<T> {
+  const response = await executeAuthenticatedFetch(path, options);
+  if (response.status === 204) {
+    return undefined as unknown as T;
+  }
+  return (await response.json()) as T;
+}
+
+export async function apiFetchBlob(path: string, options?: ApiRequestOptions): Promise<Blob> {
+  const res = await executeAuthenticatedFetch(path, options);
   return res.blob();
 }
 
-export async function apiFetchText(
-  path: string,
-  options?: RequestInit & { baseUrl?: string; scope?: RequestScopeHeaders }
-): Promise<string> {
-  const res = await apiFetchRaw(path, options);
+export async function apiFetchText(path: string, options?: ApiRequestOptions): Promise<string> {
+  const res = await executeAuthenticatedFetch(path, options);
   return res.text();
 }

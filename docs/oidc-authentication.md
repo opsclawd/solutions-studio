@@ -208,3 +208,25 @@ Solutions Studio enforces strict boundaries between human operators and automate
      - `operator:admin`
 3. **Payload Spoof Prevention**:
    - Route handlers derive the author/creator identity directly from `request.actor.id`. Any user-supplied `createdBy` or `actorId` fields in HTTP request bodies are strictly ignored or overridden when authenticated.
+
+---
+
+## Web BFF Refresh Session & Silent Renewal
+
+`apps/web` preserves OIDC `refresh_token`s exclusively on the server using an AES-256-GCM encrypted `HttpOnly` cookie (`ss_oidc_rt`, `Path=/api/auth`, `SameSite=Lax`). Refresh tokens are never exposed to `localStorage`, `sessionStorage`, or client-side JavaScript.
+
+### Server BFF Endpoints
+
+- `POST /api/auth/session`: Exchanges the PKCE authorization code with the IdP on the server, seals `refresh_token` into `ss_oidc_rt`, and returns `{ accessToken, expiresIn, tokenType, hasRefreshSession }`.
+- `POST /api/auth/refresh`: Unseals `ss_oidc_rt`, exchanges the refresh token with the IdP, rotates `ss_oidc_rt`, and returns a fresh access token. Clears the cookie and returns `401` on revoked/expired refresh tokens; preserves the cookie and returns `503` on transient IdP outages.
+- `POST /api/auth/logout`: Clears `ss_oidc_rt` and performs best-effort OIDC token revocation when `OIDC_REVOCATION_ENDPOINT` is configured.
+
+### Server Environment Variables (`apps/web`)
+
+| Variable | Description | Default |
+| :--- | :--- | :--- |
+| `OIDC_TOKEN_ENDPOINT` | Server-only OIDC token endpoint (e.g. internal Docker URL `http://keycloak:8080/...`) | Derived from `OIDC_INTERNAL_ISSUER` or `NEXT_PUBLIC_OIDC_ISSUER` |
+| `OIDC_INTERNAL_ISSUER` | Optional server-only issuer base URL used when `OIDC_TOKEN_ENDPOINT` is unset | Unset |
+| `OIDC_SESSION_SECRET` | Secret used to derive the AES-256-GCM key for `ss_oidc_rt` | Ephemeral per-process CSPRNG key |
+| `OIDC_COOKIE_SECURE` | Force `Secure` attribute (`true`/`false`) | Auto-detected from HTTPS / `x-forwarded-proto` |
+| `OIDC_REVOCATION_ENDPOINT` | Optional OIDC revocation endpoint called on logout | Unset |

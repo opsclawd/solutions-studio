@@ -142,6 +142,8 @@ import {
 import { GenerationContextRelevanceAdvisor } from '../infrastructure/context/GenerationContextRelevanceAdvisor.js';
 import type { IBackgroundJobRepository } from '../application/ports/persistence/IBackgroundJobRepository.js';
 import { PostgresBackgroundJobRepository } from '../infrastructure/persistence/postgres/PostgresBackgroundJobRepository.js';
+import { PostgresAsyncOperationStore } from '../infrastructure/persistence/postgres/PostgresAsyncOperationStore.js';
+import { AsyncOperationRegistry } from './asyncOperationRegistry.js';
 import { FilesystemBackgroundJobRepository } from '../infrastructure/persistence/filesystem/FilesystemBackgroundJobRepository.js';
 import { PostgresEpicCompilationRepository } from '../infrastructure/persistence/postgres/PostgresEpicCompilationRepository.js';
 import { FilesystemEpicCompilationRepository } from '../infrastructure/persistence/filesystem/FilesystemEpicCompilationRepository.js';
@@ -765,6 +767,10 @@ export function composeOrchestratorHttpServer(
       ? new PostgresBackgroundJobRepository(dbClient)
       : new FilesystemBackgroundJobRepository(storeDir));
 
+  const asyncOperationRegistry = new AsyncOperationRegistry(
+    dbClient ? { store: new PostgresAsyncOperationStore(dbClient) } : {}
+  );
+
   const epicCompilationRepository = dbClient
     ? new PostgresEpicCompilationRepository(dbClient, jobRepository)
     : new FilesystemEpicCompilationRepository(storeDir, jobRepository);
@@ -1130,7 +1136,8 @@ export function composeOrchestratorHttpServer(
     repository,
     jobRepository,
     baselineUseCase,
-    authorizer
+    authorizer,
+    architecturePolicyRepository
   );
   const compileEpicArchitectureFoundationUseCase = new CompileEpicArchitectureFoundationUseCase(
     repository,
@@ -1212,7 +1219,8 @@ export function composeOrchestratorHttpServer(
   const approveEpicVisualIntentContractUseCase = new ApproveEpicVisualIntentContractUseCase(
     epicCompilationRepository,
     repository,
-    architecturePolicyRepository
+    architecturePolicyRepository,
+    jobRepository
   );
   const upsertCandidateDesignObservationsUseCase = new UpsertCandidateDesignObservationsUseCase(
     epicCompilationRepository
@@ -1237,7 +1245,9 @@ export function composeOrchestratorHttpServer(
   const approveEpicConditionalArtifactPlanUseCase = new ApproveEpicConditionalArtifactPlanUseCase(
     epicCompilationRepository,
     repository,
-    authorizer
+    authorizer,
+    architecturePolicyRepository,
+    jobRepository
   );
   const compileEpicStorySetUseCase = new CompileEpicStorySetUseCase(
     epicCompilationRepository,
@@ -1256,7 +1266,8 @@ export function composeOrchestratorHttpServer(
     epicCompilationRepository,
     repository,
     authorizer,
-    architecturePolicyRepository
+    architecturePolicyRepository,
+    jobRepository
   );
   const runIndependentEpicReviewUseCase = new RunIndependentEpicReviewUseCase(
     epicCompilationRepository,
@@ -1506,7 +1517,8 @@ export function composeOrchestratorHttpServer(
     epicCompilationRepository,
     authorizer,
     backgroundJobWorker,
-    architecturePolicyRepository
+    architecturePolicyRepository,
+    jobRepository
   );
   const cancelEpicCompilationUseCase = new CancelEpicCompilationUseCase(
     epicCompilationRepository,
@@ -2159,7 +2171,8 @@ export function composeOrchestratorHttpServer(
       revokeArchitecturePolicyExceptionUseCase,
       resolveEffectiveArchitecturePolicyUseCase,
       raiseArchitecturePolicyDecisionProposalUseCase,
-      resolveArchitecturePolicyDecisionUseCase
+      resolveArchitecturePolicyDecisionUseCase,
+      asyncOperationRegistry
     },
     options.fastifyOptions
   );
@@ -2183,7 +2196,12 @@ export function composeOrchestratorHttpServer(
     });
   }
 
+  app.addHook('onReady', async () => {
+    asyncOperationRegistry.startCleanupTimer();
+  });
+
   app.addHook('onClose', async () => {
+    asyncOperationRegistry.stopCleanupTimer();
     await backgroundJobWorker.stop();
   });
 

@@ -36,6 +36,7 @@ import {
   CompileEpicAcceptanceContractRequestDtoSchema,
   ApproveEpicCandidateRequestDtoSchema,
   ApproveSourceDisclosureExcerptRequestDtoSchema,
+  AutoPinExternalDesignAssetLocatorsResponseDtoSchema,
   PinExternalDesignAssetLocatorsRequestDtoSchema,
   PreviewSdlcGitHubIssuesRequestDtoSchema,
   PreviewEpicExportRequestDtoSchema,
@@ -421,7 +422,7 @@ export async function epicCompilationRoutes(
             : {})
         };
         if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
-          const op = options.asyncOperationRegistry.start({
+          const op = await options.asyncOperationRegistry.start({
             productId,
             kind: 'epic.behavioral-spec.compile',
             run: () => compileUseCase.execute(execInput)
@@ -623,7 +624,7 @@ export async function epicCompilationRoutes(
           actor: request.actor!
         };
         if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
-          const op = options.asyncOperationRegistry.start({
+          const op = await options.asyncOperationRegistry.start({
             productId,
             kind: 'epic.shared-solution-design.compile',
             run: () => compileDesign.execute(execInput)
@@ -792,16 +793,6 @@ export async function epicCompilationRoutes(
 
   if (options.reconcileEpicDesignUseCase) {
     const reconcileDesign = options.reconcileEpicDesignUseCase;
-    interface AsyncDesignReconcileJobState {
-      readonly jobId: string;
-      readonly productId: string;
-      readonly candidateId: string;
-      status: 'running' | 'succeeded' | 'failed';
-      readonly startedAt: string;
-      finishedAt?: string;
-      error?: string;
-    }
-    const asyncDesignJobs = new Map<string, AsyncDesignReconcileJobState>();
 
     app.post(
       '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/design-reconciliation/reconcile',
@@ -819,50 +810,16 @@ export async function epicCompilationRoutes(
             : {})
         };
 
-        if (isAsyncOperationRequested(request)) {
-          if (options.asyncOperationRegistry) {
-            const op = options.asyncOperationRegistry.start({
-              productId,
-              kind: 'epic.design-reconciliation.reconcile',
-              run: () => reconcileDesign.execute(execInput)
-            });
-            return reply.status(202).send({
-              ...op,
-              jobId: op.operationId,
-              candidateId
-            });
-          }
-          const jobId = `drecjob-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-          const jobState: AsyncDesignReconcileJobState = {
-            jobId,
+        if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
+          const op = await options.asyncOperationRegistry.start({
             productId,
-            candidateId,
-            status: 'running',
-            startedAt: new Date().toISOString()
-          };
-          asyncDesignJobs.set(jobId, jobState);
-          if (asyncDesignJobs.size > 100) {
-            const oldestKey = asyncDesignJobs.keys().next().value;
-            if (oldestKey) asyncDesignJobs.delete(oldestKey);
-          }
-
-          void reconcileDesign
-            .execute(execInput)
-            .then(() => {
-              jobState.status = 'succeeded';
-              jobState.finishedAt = new Date().toISOString();
-            })
-            .catch((err: unknown) => {
-              jobState.status = 'failed';
-              jobState.finishedAt = new Date().toISOString();
-              jobState.error = err instanceof Error ? err.message : String(err);
-            });
-
+            kind: 'epic.design-reconciliation.reconcile',
+            run: () => reconcileDesign.execute(execInput)
+          });
           return reply.status(202).send({
-            jobId: jobState.jobId,
-            candidateId: jobState.candidateId,
-            status: jobState.status,
-            startedAt: jobState.startedAt
+            ...op,
+            jobId: op.operationId,
+            candidateId
           });
         }
 
@@ -882,30 +839,19 @@ export async function epicCompilationRoutes(
         const { productId, candidateId } = CandidateParamsSchema.parse(params);
         assertHeaderProductMatchesPath(request, productId);
         const jobId = typeof params.jobId === 'string' ? params.jobId.trim() : '';
-        const sharedOp = options.asyncOperationRegistry?.get(jobId, productId);
-        if (sharedOp) {
-          return {
-            jobId: sharedOp.operationId,
-            candidateId,
-            status: sharedOp.status,
-            startedAt: sharedOp.startedAt,
-            ...(sharedOp.finishedAt ? { finishedAt: sharedOp.finishedAt } : {}),
-            ...(sharedOp.error ? { error: sharedOp.error } : {})
-          };
-        }
-        const jobState = asyncDesignJobs.get(jobId);
-        if (!jobState || jobState.productId !== productId || jobState.candidateId !== candidateId) {
+        const sharedOp = await options.asyncOperationRegistry?.get(jobId, productId);
+        if (!sharedOp) {
           return reply
             .status(404)
             .send({ error: `Design reconciliation job '${jobId}' not found` });
         }
         return {
-          jobId: jobState.jobId,
-          candidateId: jobState.candidateId,
-          status: jobState.status,
-          startedAt: jobState.startedAt,
-          ...(jobState.finishedAt ? { finishedAt: jobState.finishedAt } : {}),
-          ...(jobState.error ? { error: jobState.error } : {})
+          jobId: sharedOp.operationId,
+          candidateId,
+          status: sharedOp.status,
+          startedAt: sharedOp.startedAt,
+          ...(sharedOp.finishedAt ? { finishedAt: sharedOp.finishedAt } : {}),
+          ...(sharedOp.error ? { error: sharedOp.error } : {})
         };
       }
     );
@@ -963,7 +909,7 @@ export async function epicCompilationRoutes(
           ...(body.forceRecompile !== undefined ? { forceRecompile: body.forceRecompile } : {})
         };
         if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
-          const op = options.asyncOperationRegistry.start({
+          const op = await options.asyncOperationRegistry.start({
             productId,
             kind: 'epic.conditional-artifacts.compile',
             run: () => compileArtifacts.execute(execInput)
@@ -1079,7 +1025,7 @@ export async function epicCompilationRoutes(
           ...(body.forceRecompile !== undefined ? { forceRecompile: body.forceRecompile } : {})
         };
         if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
-          const op = options.asyncOperationRegistry.start({
+          const op = await options.asyncOperationRegistry.start({
             productId,
             kind: 'epic.story-set.compile',
             run: () => compileStorySet.execute(execInput)
@@ -1168,7 +1114,7 @@ export async function epicCompilationRoutes(
           ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {})
         };
         if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
-          const op = options.asyncOperationRegistry.start({
+          const op = await options.asyncOperationRegistry.start({
             productId,
             kind: 'epic.independent-review.run',
             run: () => runReview.execute(execInput)
@@ -1431,12 +1377,13 @@ export async function epicCompilationRoutes(
           request.params
         );
         assertHeaderProductMatchesPath(request, productId);
-        return pinLocators.autoPinFromTargetRepository({
+        const result = await pinLocators.autoPinFromTargetRepository({
           productId: createProductId(productId),
           initiativeId: createInitiativeId(initiativeId),
           candidateId: createEpicCompilationCandidateId(candidateId),
           actor: request.actor!
         });
+        return AutoPinExternalDesignAssetLocatorsResponseDtoSchema.parse(result);
       }
     );
   }

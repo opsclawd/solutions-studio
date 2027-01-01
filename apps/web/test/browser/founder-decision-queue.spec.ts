@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+const ORCHESTRATOR_URL = process.env.NEXT_PUBLIC_ORCHESTRATOR_URL ?? 'http://127.0.0.1:4100';
+
 test.describe('Founder Decision Queue & Authenticated Authority', () => {
   test('supports defer, reject, modify, bulk preview with cancel + confirm, persistence, and stale/concurrency recovery', async ({
     page,
@@ -57,7 +59,7 @@ test.describe('Founder Decision Queue & Authenticated Authority', () => {
       }
     ];
     for (const src of seededSources) {
-      const srcRes = await request.post(`http://127.0.0.1:4000/api/products/${productId}/sources`, {
+      const srcRes = await request.post(`${ORCHESTRATOR_URL}/api/products/${productId}/sources`, {
         headers: authHeaders,
         data: {
           initiativeId,
@@ -117,7 +119,7 @@ test.describe('Founder Decision Queue & Authenticated Authority', () => {
 
     // 8. Concurrent / stale version test: mutate via API behind the UI's back, then try UI action -> conflict banner -> refresh
     const detailRes = await request.get(
-      `http://127.0.0.1:4000/api/products/${productId}/discovery-sessions/${sessionId}/proposals/${secondProposalId}`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/discovery-sessions/${sessionId}/proposals/${secondProposalId}`,
       { headers: authHeaders }
     );
     expect(detailRes.ok()).toBe(true);
@@ -127,7 +129,7 @@ test.describe('Founder Decision Queue & Authenticated Authority', () => {
     };
 
     const apiDefer = await request.post(
-      `http://127.0.0.1:4000/api/products/${productId}/discovery-sessions/${sessionId}/proposals/${secondProposalId}/decide`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/discovery-sessions/${sessionId}/proposals/${secondProposalId}/decide`,
       {
         headers: authHeaders,
         data: {

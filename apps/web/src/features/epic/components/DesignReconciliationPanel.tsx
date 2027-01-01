@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import type {
   DesignArtifactSummaryDto,
@@ -8,8 +8,12 @@ import type {
   EpicVisualIntentContractRevisionDto,
   VisualIntentContractLiveReportDto
 } from '@solutions-studio/contracts';
+import { evaluateDesignBranchPolicy } from '@solutions-studio/domain';
 import { getDesignArtifact, listDesignArtifacts } from '../../knowledge/api/designArtifactsApi';
 import { apiClient } from '../../review/api/client';
+import { AsyncOperationProgressBanner } from '../../shared/AsyncOperationProgressBanner';
+import { useAsyncOperationState } from '../../shared/asyncOperations';
+import { createNonOverlappingPoller } from '../../shared/useNonOverlappingPolling';
 import { buildScopedWorkflowUrl } from '../../workflow/routes';
 import {
   approveEpicVisualIntentContract,
@@ -20,12 +24,6 @@ import {
   startAsyncReconcileEpicDesign,
   upsertCandidateDesignObservations
 } from '../api/epicCompilationApi';
-
-function formatElapsedDuration(totalSeconds: number): string {
-  const mins = Math.floor(totalSeconds / 60);
-  const secs = totalSeconds % 60;
-  return mins > 0 ? `${mins}m ${String(secs).padStart(2, '0')}s` : `${secs}s`;
-}
 
 interface DesignReconciliationPanelProps {
   readonly productId: string;
@@ -65,30 +63,7 @@ export function DesignReconciliationPanel({
   );
   const [consentChecked, setConsentChecked] = useState(false);
   const [visualProviderName, setVisualProviderName] = useState<string>('antigravity-cli');
-  const [reconcileStatusMsg, setReconcileStatusMsg] = useState<string | null>(null);
-  const [reconcileElapsedSec, setReconcileElapsedSec] = useState<number>(0);
-  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const elapsedTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const unmountedRef = useRef(false);
-
-  const clearReconcileTimers = () => {
-    if (pollTimerRef.current) {
-      clearTimeout(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
-    if (elapsedTimerRef.current) {
-      clearInterval(elapsedTimerRef.current);
-      elapsedTimerRef.current = null;
-    }
-  };
-
-  useEffect(() => {
-    unmountedRef.current = false;
-    return () => {
-      unmountedRef.current = true;
-      clearReconcileTimers();
-    };
-  }, []);
+  const reconcileProgress = useAsyncOperationState();
 
   useEffect(() => {
     listDesignArtifacts(productId)
@@ -273,99 +248,111 @@ export function DesignReconciliationPanel({
   };
 
   const handleReconcile = async () => {
-    clearReconcileTimers();
     setBusy(true);
     setError(null);
-    setReconcileElapsedSec(0);
-    const startedMs = Date.now();
     const useConsent = consentChecked && screenshotAssets.length > 0;
-    setReconcileStatusMsg(
-      useConsent
-        ? `Inspecting ${screenshotAssets.length} screenshot(s) with ${visualProviderName} multimodal vision...`
-        : 'Reconciling design metadata and observations...'
-    );
+    const statusLabel = useConsent
+      ? `Inspecting ${screenshotAssets.length} screenshot(s) with ${visualProviderName} multimodal vision...`
+      : 'Reconciling design metadata and observations...';
 
     try {
-      const startedJob = await startAsyncReconcileEpicDesign(productId, initiativeId, candidateId, {
-        forceReconcile: true,
-        ...(useConsent
-          ? {
-              visualTransmissionConsent: {
-                consentedAssetHashes: screenshotAssets.map((a) => a.contentHash),
-                providerName: visualProviderName,
-                disclosureSummary: `Founder authorized transmitting ${screenshotAssets.length} screenshot(s) (${screenshotAssets.map((a) => a.relativePath).join(', ')}) to ${visualProviderName} for multimodal visual inspection.`
+      await reconcileProgress.execute(statusLabel, async ({ onTick, signal }) => {
+        const startedMs = Date.now();
+        const startedJob = await startAsyncReconcileEpicDesign(
+          productId,
+          initiativeId,
+          candidateId,
+          {
+            forceReconcile: true,
+            ...(useConsent
+              ? {
+                  visualTransmissionConsent: {
+                    consentedAssetHashes: screenshotAssets.map((a) => a.contentHash),
+                    providerName: visualProviderName,
+                    disclosureSummary: `Founder authorized transmitting ${screenshotAssets.length} screenshot(s) (${screenshotAssets.map((a) => a.relativePath).join(', ')}) to ${visualProviderName} for multimodal visual inspection.`
+                  }
+                }
+              : {})
+          }
+        );
+
+        await new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const tickTimer = setInterval(() => {
+            if (!settled) {
+              onTick(Math.floor((Date.now() - startedMs) / 1000));
+            }
+          }, 1000);
+
+          let poller: ReturnType<typeof createNonOverlappingPoller> | null = null;
+          const cleanup = () => {
+            poller?.stop();
+            clearInterval(tickTimer);
+            signal.removeEventListener('abort', handleAbort);
+          };
+          const handleAbort = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new DOMException('Operation aborted', 'AbortError'));
+          };
+
+          if (signal.aborted) {
+            handleAbort();
+            return;
+          }
+          signal.addEventListener('abort', handleAbort, { once: true });
+
+          poller = createNonOverlappingPoller({
+            initialDelayMs: 400,
+            intervalMs: 2000,
+            retryIntervalMs: 2500,
+            maxConsecutiveErrors: 3,
+            poll: async () => {
+              if (settled) return false;
+              const job = await getAsyncDesignReconciliationJob(
+                productId,
+                initiativeId,
+                candidateId,
+                startedJob.jobId
+              );
+              if (settled) return false;
+              if (job.status === 'succeeded') {
+                settled = true;
+                cleanup();
+                resolve();
+                return false;
+              }
+              if (job.status === 'failed') {
+                settled = true;
+                cleanup();
+                reject(new Error(job.error ?? 'Failed to reconcile design'));
+                return false;
+              }
+              return true;
+            },
+            onError: (pollErr, consecutiveErrors) => {
+              if (!settled && consecutiveErrors >= 3) {
+                settled = true;
+                cleanup();
+                reject(
+                  pollErr instanceof Error
+                    ? pollErr
+                    : new Error('Lost connection while polling job')
+                );
               }
             }
-          : {})
+          });
+        });
+
+        await onUpdated();
       });
-
-      elapsedTimerRef.current = setInterval(() => {
-        if (!unmountedRef.current) {
-          setReconcileElapsedSec(Math.floor((Date.now() - startedMs) / 1000));
-        }
-      }, 1000);
-
-      let consecutivePollErrors = 0;
-      const pollJob = async () => {
-        if (unmountedRef.current) return;
-        try {
-          const job = await getAsyncDesignReconciliationJob(
-            productId,
-            initiativeId,
-            candidateId,
-            startedJob.jobId
-          );
-          consecutivePollErrors = 0;
-          if (unmountedRef.current) return;
-
-          if (job.status === 'succeeded') {
-            clearReconcileTimers();
-            await onUpdated();
-            if (!unmountedRef.current) {
-              setBusy(false);
-              setReconcileStatusMsg(null);
-            }
-            return;
-          }
-
-          if (job.status === 'failed') {
-            clearReconcileTimers();
-            setError(job.error ?? 'Failed to reconcile design');
-            setBusy(false);
-            setReconcileStatusMsg(null);
-            return;
-          }
-
-          pollTimerRef.current = setTimeout(() => {
-            void pollJob();
-          }, 2000);
-        } catch (pollErr) {
-          consecutivePollErrors += 1;
-          if (consecutivePollErrors >= 3) {
-            clearReconcileTimers();
-            if (!unmountedRef.current) {
-              setError(
-                pollErr instanceof Error ? pollErr.message : 'Lost connection while polling job'
-              );
-              setBusy(false);
-              setReconcileStatusMsg(null);
-            }
-            return;
-          }
-          pollTimerRef.current = setTimeout(() => {
-            void pollJob();
-          }, 2500);
-        }
-      };
-
-      pollTimerRef.current = setTimeout(() => {
-        void pollJob();
-      }, 400);
     } catch (err) {
-      clearReconcileTimers();
-      setError(err instanceof Error ? err.message : 'Failed to start design reconciliation');
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        setError(err instanceof Error ? err.message : 'Failed to start design reconciliation');
+      }
+    } finally {
       setBusy(false);
-      setReconcileStatusMsg(null);
     }
   };
 
@@ -451,7 +438,7 @@ export function DesignReconciliationPanel({
         </pre>
       )}
 
-      {designBranch.mode !== 'no-design' && (
+      {evaluateDesignBranchPolicy(designBranch).isDesignActive && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
           <div className="space-y-1">
             <label className="block text-xs font-medium text-slate-700">
@@ -518,7 +505,7 @@ export function DesignReconciliationPanel({
         </div>
       )}
 
-      {designBranch.mode !== 'no-design' && (
+      {evaluateDesignBranchPolicy(designBranch).isDesignActive && (
         <div className="space-y-3 pt-2 border-t border-slate-100">
           {screenshotAssets.length > 0 && (
             <div
@@ -589,20 +576,11 @@ export function DesignReconciliationPanel({
                   : 'Reconcile Design'}
             </button>
           </div>
-          {reconcileStatusMsg && (
-            <div
-              data-testid="design-reconciliation-progress"
-              className="p-2.5 text-xs rounded bg-blue-50 text-blue-900 border border-blue-200 flex items-center justify-between gap-2"
-            >
-              <span className="flex items-center gap-2">
-                <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-pulse" />
-                <span>{reconcileStatusMsg}</span>
-              </span>
-              <span className="font-mono text-[11px] text-blue-700 shrink-0">
-                Elapsed: {formatElapsedDuration(reconcileElapsedSec)}
-              </span>
-            </div>
-          )}
+          <AsyncOperationProgressBanner
+            statusMessage={reconcileProgress.statusMessage}
+            elapsedSeconds={reconcileProgress.elapsedSeconds}
+            testId="design-reconciliation-progress"
+          />
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
             <input
               type="text"

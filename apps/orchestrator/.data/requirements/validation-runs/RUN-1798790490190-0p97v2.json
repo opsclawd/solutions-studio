@@ -1,7 +1,7 @@
 {
-  "id": "RUN-1789933360601-e4plpm",
-  "candidateSha": "8e46e1318a946e77736f18b5b382706b9a232b86",
-  "executedAt": "2026-09-20T19:42:40.601Z",
+  "id": "RUN-1798790490190-0p97v2",
+  "candidateSha": "d372d7053dde816e966e4b645179d82a70391ade",
+  "executedAt": "2027-01-01T08:01:30.190Z",
   "executedBy": "cli:run-phase-3-exit-gate",
   "phase": "phase-3",
   "executionMode": "deterministic-ci",
@@ -32,11 +32,11 @@
       "payloadRef": "stories/story-order-cancel.md"
     }
   ],
-  "evidenceDigest": "5c061b80b0172ded7e08e7c4caf6f4b43fd0bdafe7c64be59cb42fd03e92c04e",
+  "evidenceDigest": "497928c67b6df0a775fa3a15db6f1f26890eb4a80cfd78a40b80f64cb576f8c9",
   "proposedDisposition": "GO",
   "summary": {
     "success": true,
     "runsCount": 1,
-    "totalDurationMs": 20401
+    "totalDurationMs": 3849
   }
 }

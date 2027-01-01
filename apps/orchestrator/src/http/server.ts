@@ -304,6 +304,7 @@ declare module 'fastify' {
 
 export interface OrchestratorServerDependencies {
   readonly repository?: IRequirementsRepository;
+  readonly asyncOperationRegistry?: AsyncOperationRegistry;
   readonly authenticator?: IAuthenticator;
   readonly authorizer?: IAuthorizationPolicy;
   readonly telemetryRegistry?: ITelemetryRegistry;
@@ -950,7 +951,7 @@ export function buildServer(
     repository: deps.repository
   });
 
-  const asyncOperationRegistry = new AsyncOperationRegistry();
+  const asyncOperationRegistry = deps.asyncOperationRegistry ?? new AsyncOperationRegistry();
   if (deps.repository) {
     app.register(asyncOperationsRoutes, {
       asyncOperationRegistry,

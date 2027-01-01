@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+const ORCHESTRATOR_URL = process.env.NEXT_PUBLIC_ORCHESTRATOR_URL ?? 'http://127.0.0.1:4100';
+
 test.describe('Epic Architecture Foundation & Bootstrap Workspace (#182)', () => {
   test('renders ArchitectureFoundationPanel, compiles greenfield foundation, exports planning-only Markdown, and approves foundation', async ({
     page
@@ -10,7 +12,7 @@ test.describe('Epic Architecture Foundation & Bootstrap Workspace (#182)', () =>
 
     // Approve baseline product architecture policy on the seeded fixture product (which already has approved BASE-001)
     const createPolicyRes = await page.request.post(
-      `http://127.0.0.1:4000/api/products/${productId}/architecture-policies`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/architecture-policies`,
       {
         headers: {
           'content-type': 'application/json',
@@ -26,7 +28,7 @@ test.describe('Epic Architecture Foundation & Bootstrap Workspace (#182)', () =>
     expect(createPolicyRes.status()).toBe(201);
     const createdPolicy = await createPolicyRes.json();
     const approvePolicyRes = await page.request.post(
-      `http://127.0.0.1:4000/api/products/${productId}/architecture-policies/${createdPolicy.policy.id}/revisions/${createdPolicy.revision.id}/approve`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/architecture-policies/${createdPolicy.policy.id}/revisions/${createdPolicy.revision.id}/approve`,
       {
         headers: {
           'content-type': 'application/json',

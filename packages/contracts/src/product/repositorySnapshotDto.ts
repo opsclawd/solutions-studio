@@ -7,6 +7,7 @@ import type {
   DesignEvidenceCitationDtoSchema,
   GetRepositorySnapshotResponseDtoSchema,
   ListRepositorySnapshotsResponseDtoSchema,
+  ObservedCiWorkflowSummaryDtoSchema,
   ObservedComponentLibraryDtoSchema,
   RefreshRepositorySnapshotRequestDtoSchema,
   RefreshRepositorySnapshotResponseDtoSchema,
@@ -16,6 +17,7 @@ import type {
   RepositorySnapshotManifestDtoSchema,
   RepositorySnapshotStalenessDtoSchema,
   RepositorySnapshotSummaryDtoSchema,
+  RepositoryWorkspaceProfileDtoSchema,
   SnapshotCollectedFileDtoSchema,
   SnapshotCollectionBoundsDtoSchema,
   SnapshotModelMetadataDtoSchema,
@@ -34,6 +36,8 @@ export type SnapshotMutableTrackerMetadataDto = z.infer<
   typeof SnapshotMutableTrackerMetadataDtoSchema
 >;
 export type SnapshotModelMetadataDto = z.infer<typeof SnapshotModelMetadataDtoSchema>;
+export type ObservedCiWorkflowSummaryDto = z.infer<typeof ObservedCiWorkflowSummaryDtoSchema>;
+export type RepositoryWorkspaceProfileDto = z.infer<typeof RepositoryWorkspaceProfileDtoSchema>;
 export type RepositorySnapshotManifestDto = z.infer<typeof RepositorySnapshotManifestDtoSchema>;
 export type CapabilityCitationDto = z.infer<typeof CapabilityCitationDtoSchema>;
 export type CapabilityMapEntryDto = z.infer<typeof CapabilityMapEntryDtoSchema>;

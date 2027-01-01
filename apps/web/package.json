@@ -11,7 +11,7 @@
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --dir test/unit",
-    "test:browser": "pnpm build && playwright test --config=playwright.config.ts"
+    "test:browser": "NEXT_PUBLIC_ORCHESTRATOR_URL=${NEXT_PUBLIC_ORCHESTRATOR_URL:-http://localhost:4100} pnpm build && NEXT_PUBLIC_ORCHESTRATOR_URL=${NEXT_PUBLIC_ORCHESTRATOR_URL:-http://localhost:4100} playwright test --config=playwright.config.ts"
   },
   "dependencies": {
     "@babel/standalone": "^7.26.4",

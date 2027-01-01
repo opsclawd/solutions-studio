@@ -43,6 +43,7 @@ import {
   EpicHandoffPackageNotFoundError,
   UnsafeHandoffPackagePathError
 } from '@solutions-studio/domain';
+import { AutoPinExternalDesignAssetLocatorsResponseDtoSchema } from '@solutions-studio/contracts';
 
 const NOW = createInstant('2026-12-23T12:00:00.000Z');
 const PRODUCT_ID = createProductId('prod-147-uc');
@@ -489,13 +490,20 @@ describe('EpicHandoffPackageUseCases & Adapters (#147)', () => {
       candidateId,
       actor: HUMAN_ACTOR
     });
-    expect(autoPinRes.matchedCount).toBe(1);
-    expect(autoPinRes.unmatchedAssets).toEqual([]);
-    expect(autoPinRes.locators[0]?.target).toMatchObject({
+    const parsedAutoPin = AutoPinExternalDesignAssetLocatorsResponseDtoSchema.parse(autoPinRes);
+    expect(parsedAutoPin.matchedCount).toBe(1);
+    expect(parsedAutoPin.unmatchedAssets).toEqual([]);
+    expect(parsedAutoPin.locators[0]?.target).toMatchObject({
       kind: 'git-commit-path',
       repositorySlug: 'acme/web-app',
       commitSha: COMMIT_SHA,
       path: 'docs/design/initiative/home.png'
     });
+    expect(() =>
+      AutoPinExternalDesignAssetLocatorsResponseDtoSchema.parse({
+        ...autoPinRes,
+        commitSha: 'not-a-sha1'
+      })
+    ).toThrow();
   });
 });

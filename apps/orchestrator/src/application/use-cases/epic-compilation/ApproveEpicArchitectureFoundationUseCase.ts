@@ -9,6 +9,7 @@ import {
   EpicCompilationCandidateNotFoundError,
   HumanActorRequiredForApprovalError,
   now as nowInstant,
+  resolveCompiledLifecycleStatus,
   type ArchitectureFoundationReadinessReport,
   type ArchitectureFoundationStalenessReport,
   type AuthenticatedActor,
@@ -164,16 +165,7 @@ export class ApproveEpicArchitectureFoundationUseCase {
       now
     });
 
-    const nextLifecycle =
-      candidate.lifecycleStatus === 'compiled-ready' ||
-      candidate.lifecycleStatus === 'compiled-planning-only' ||
-      candidate.lifecycleStatus === 'compiled-blocked'
-        ? liveReadiness.isExecutionReady
-          ? ('compiled-ready' as const)
-          : liveReadiness.isPlanningOnly
-            ? ('compiled-planning-only' as const)
-            : ('compiled-blocked' as const)
-        : candidate.lifecycleStatus;
+    const nextLifecycle = resolveCompiledLifecycleStatus(candidate.lifecycleStatus, liveReadiness);
 
     const updatedCandidate = await this.epicCompilationRepo.syncCandidateLifecycleStatus({
       candidateId: candidate.id,

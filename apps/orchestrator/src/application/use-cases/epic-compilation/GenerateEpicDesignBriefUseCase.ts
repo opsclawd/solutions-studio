@@ -15,6 +15,7 @@ import {
   createProductScope,
   EpicCompilationCandidateNotFoundError,
   EpicDesignBriefValidationError,
+  evaluateDesignBranchPolicy,
   now
 } from '@solutions-studio/domain';
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
@@ -373,7 +374,7 @@ export class GenerateEpicDesignBriefUseCase {
     if (
       input.enterWaitingForDesign &&
       candidate.lifecycleStatus !== 'waiting-for-design' &&
-      manifest.designBranch.mode !== 'no-design'
+      evaluateDesignBranchPolicy(manifest.designBranch).isDesignActive
     ) {
       resultCandidate = await this.epicCompilationRepo.syncCandidateLifecycleStatus({
         candidateId: candidate.id,

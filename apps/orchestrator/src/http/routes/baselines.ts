@@ -199,7 +199,7 @@ export const baselinesRoutes: FastifyPluginAsync<BaselinesRoutesOptions> = async
       };
 
       if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
-        const op = options.asyncOperationRegistry.start({
+        const op = await options.asyncOperationRegistry.start({
           productId: scope.productId,
           kind: `baseline.projection.${request.body.artifactType}`,
           run: runProjection

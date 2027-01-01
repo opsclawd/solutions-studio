@@ -33,6 +33,7 @@ import {
   createVisualTransmissionConsent,
   EpicCompilationCandidateNotFoundError,
   EpicVisualIntentContractValidationError,
+  evaluateDesignBranchPolicy,
   now as nowInstant,
   resolveDesignContextBundle
 } from '@solutions-studio/domain';
@@ -44,6 +45,13 @@ import {
   computeConfirmedObservationsDigest,
   resolveVisualIntentContractLiveState
 } from './resolveVisualIntentContractLiveState.js';
+import {
+  extractBehavioralSpecRouteAndViewportHints,
+  findMatchingManifestScreen,
+  parseScreenManifestJson,
+  resolveScreenRouteAndViewports,
+  type ParsedScreenManifest
+} from './resolveDesignManifestAndSpecHints.js';
 
 const DESTRUCTIVE_ACTION_REGEX = /\b(delete|remove|archive|revoke|purge|destroy|drop|terminate)\b/i;
 const AUTH_OR_CONFIRM_REGEX =
@@ -180,7 +188,7 @@ export class ReconcileEpicDesignUseCase {
           )
         : undefined;
 
-    if (manifest.designBranch.mode === 'no-design') {
+    if (!evaluateDesignBranchPolicy(manifest.designBranch).isDesignActive) {
       const skippedRevision = createEpicVisualIntentContractRevision({
         id: `evicrev-${randomUUID()}`,
         contractId,
@@ -756,12 +764,48 @@ export class ReconcileEpicDesignUseCase {
       }
     }
 
+    // Load optional screen-manifest.json and Behavioral Spec route/viewport hints
+    let parsedScreenManifest: ParsedScreenManifest | undefined;
+    const screenManifestAsset = packageAssets.find(
+      (a) =>
+        a.assetRole === 'screen-manifest' ||
+        a.relativePath.replace(/^.*[\\/]/, '').toLowerCase() === 'screen-manifest.json'
+    );
+    if (
+      screenManifestAsset &&
+      targetDesignRevision &&
+      typeof this.requirementsRepo.findScopedBinaryObjectByKey === 'function' &&
+      typeof this.requirementsRepo.getScopedBinaryObjectContent === 'function'
+    ) {
+      const manifestObj = await this.requirementsRepo.findScopedBinaryObjectByKey(
+        screenManifestAsset.objectKey,
+        targetDesignRevision.scope
+      );
+      if (manifestObj) {
+        const manifestLoaded = await this.requirementsRepo.getScopedBinaryObjectContent(
+          manifestObj.id,
+          targetDesignRevision.scope
+        );
+        if (manifestLoaded) {
+          parsedScreenManifest = parseScreenManifestJson(
+            Buffer.from(manifestLoaded.content).toString('utf8')
+          );
+        }
+      }
+    }
+    const specDesignHints = extractBehavioralSpecRouteAndViewportHints(latestSpec);
+
     // Build screen specs & run per-screen checks
     const screensMetadata = initiativeDesignPackageRev?.screens ?? [];
     const reqTextCorpus = requirements.map((r) => r.statement).join(' ');
     const screens: VisualIntentScreenSpec[] = [];
 
     for (const screen of screensMetadata) {
+      const manifestEntry = findMatchingManifestScreen(parsedScreenManifest, {
+        screenId: screen.screenId,
+        label: screen.label,
+        assetRelativePath: screen.assetPaths[0]
+      });
       const screenObs = observations.filter((o) => o.screenId === screen.screenId);
       const screenInspObs = (persistedInspectionRecord?.observations ?? []).filter(
         (o) => !o.screenId || o.screenId === screen.screenId
@@ -773,12 +817,16 @@ export class ReconcileEpicDesignUseCase {
       ].join(' ');
 
       const requiredStates = ['loading', 'empty', 'error', 'success'] as const;
-      const declaredState = (screen.state ?? '').toLowerCase();
+      const declaredState = [screen.state ?? '', ...(manifestEntry?.states ?? [])]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
       const states: VisualIntentScreenStateSpec[] = requiredStates.map((st) => {
         const covered =
           declaredState.includes(st) ||
           combinedNotes.toLowerCase().includes(st) ||
-          declaredState === 'all';
+          declaredState.split(/\s+/).includes('all');
         return {
           stateKind: st,
           stateLabel: `${screen.label} ${st}`,
@@ -930,11 +978,20 @@ export class ReconcileEpicDesignUseCase {
         });
       }
 
+      const resolvedRouteAndViewports = resolveScreenRouteAndViewports({
+        screenId: screen.screenId,
+        label: screen.label,
+        screenMetadata: screen,
+        manifest: parsedScreenManifest,
+        manifestEntry,
+        specHints: specDesignHints
+      });
+
       screens.push({
         screenId: screen.screenId,
         label: screen.label,
-        route: screen.route ?? `/${screen.screenId}`,
-        viewports: screen.viewport ? [screen.viewport] : ['mobile-375', 'desktop-1280'],
+        route: resolvedRouteAndViewports.route,
+        viewports: [...resolvedRouteAndViewports.viewports],
         states,
         layoutExpectations: [
           `Preserve layout hierarchy for '${screen.label}' across declared viewports`
@@ -967,9 +1024,18 @@ export class ReconcileEpicDesignUseCase {
           .replace(/^.*[\\/]/, '')
           .replace(/\.[^.]+$/, '')
           .trim();
+        const manifestEntry = findMatchingManifestScreen(parsedScreenManifest, {
+          screenId: obs.screenId,
+          assetRelativePath: obs.assetRelativePath
+        });
         let screenId =
           obs.screenId
             ?.trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, '-')
+            .replace(/^-|-$/g, '') ||
+          manifestEntry?.screenId
+            .trim()
             .toLowerCase()
             .replace(/[^a-z0-9-]+/g, '-')
             .replace(/^-|-$/g, '') ||
@@ -983,11 +1049,20 @@ export class ReconcileEpicDesignUseCase {
         }
         usedScreenIds.add(screenId);
 
+        const obsLabel = manifestEntry?.label ?? (baseName || screenId);
+        const resolvedObsRouteAndViewports = resolveScreenRouteAndViewports({
+          screenId,
+          label: obsLabel,
+          manifest: parsedScreenManifest,
+          manifestEntry,
+          specHints: specDesignHints
+        });
+
         screens.push({
           screenId,
-          label: baseName || screenId,
-          route: `/${screenId}`,
-          viewports: ['mobile-375', 'desktop-1280'],
+          label: obsLabel,
+          route: resolvedObsRouteAndViewports.route,
+          viewports: [...resolvedObsRouteAndViewports.viewports],
           states: [
             { stateKind: 'loading', stateLabel: 'Loading', coverageStatus: 'covered' },
             { stateKind: 'empty', stateLabel: 'Empty', coverageStatus: 'covered' },
@@ -1017,11 +1092,18 @@ export class ReconcileEpicDesignUseCase {
         });
       }
     } else if (screens.length === 0 && targetDesignRevision) {
+      const resolvedFallback = resolveScreenRouteAndViewports({
+        screenId: 'primary-surface',
+        label: 'Primary Surface',
+        manifest: parsedScreenManifest,
+        specHints: specDesignHints,
+        fallbackRoute: '/workspace'
+      });
       screens.push({
         screenId: 'primary-surface',
         label: 'Primary Surface',
-        route: '/workspace',
-        viewports: ['mobile-375', 'desktop-1280'],
+        route: resolvedFallback.route,
+        viewports: [...resolvedFallback.viewports],
         states: [
           { stateKind: 'loading', stateLabel: 'Loading', coverageStatus: 'covered' },
           { stateKind: 'empty', stateLabel: 'Empty', coverageStatus: 'covered' },

@@ -789,4 +789,84 @@ describe('GitHubIssuesBacklogExportAdapter Contract & Protocol Tests', () => {
       })
     ).rejects.toThrow(/field=labels code=invalid label name is too long/);
   });
+
+  it('includes sdlc:story label on createWorkItem when sdlcContext is present (#245)', async () => {
+    let capturedLabels: string[] | undefined;
+    stubServer.on('POST', '/repos/acme/security-app/issues', (req) => {
+      const body = req.jsonBody as { labels?: string[] };
+      capturedLabels = body.labels;
+      return {
+        status: 201,
+        body: {
+          id: 1001,
+          number: 101,
+          title: 'SDLC Story',
+          body: '',
+          html_url: 'https://github.com/acme/security-app/issues/101',
+          state: 'open'
+        }
+      };
+    });
+
+    const adapter = new GitHubIssuesBacklogExportAdapter({
+      baseUrl: stubServer.url,
+      exportToken: 'test-export-token',
+      readToken: 'test-read-token'
+    });
+
+    const sdlcPayload: BacklogExportPayload = {
+      ...samplePayload,
+      story: {
+        ...samplePayload.story,
+        richSpecification: {
+          objective: 'Implement deterministic TOTP verification',
+          inScope: ['TOTP verification'],
+          outOfScope: ['SMS OTP'],
+          businessRules: [
+            {
+              ruleId: 'BR-1',
+              normativeText: 'Enforce 30s TOTP window',
+              sourceRefIds: [samplePayload.requirements[0]!.id],
+              authorityKind: 'requirement-revision'
+            }
+          ],
+          nfrs: [],
+          sharedContractInputsOutputs: [],
+          behavioralAc: [
+            {
+              acId: 'AC-1',
+              statement: 'Verify TOTP code within 30s window',
+              verificationMethod: 'Unit tests',
+              requirementRevisionIds: [samplePayload.requirements[0]!.id]
+            }
+          ],
+          negativeCases: [
+            {
+              caseId: 'NEG-1',
+              category: 'validation',
+              trigger: 'Expired TOTP code submitted',
+              expectedOutcome: 'Reject deterministically',
+              requirementRevisionIds: [samplePayload.requirements[0]!.id]
+            }
+          ],
+          prerequisiteLinks: []
+        }
+      },
+      sdlcContext: {
+        targetCommitSha: 'a'.repeat(40),
+        candidateId: 'cand-1',
+        candidateVersion: 1,
+        candidateDigest: 'b'.repeat(64),
+        epicSummary: 'Auth epic'
+      }
+    };
+
+    await adapter.createWorkItem({
+      targetContainer: 'acme/security-app',
+      payload: sdlcPayload
+    });
+
+    expect(capturedLabels).toEqual(['solutions-studio', 'baseline:BASE-001', 'sdlc:story']);
+    expect(capturedLabels!.every((l) => l.length <= 50)).toBe(true);
+  });
 });

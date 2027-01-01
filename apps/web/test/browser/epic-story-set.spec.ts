@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+const ORCHESTRATOR_URL = process.env.NEXT_PUBLIC_ORCHESTRATOR_URL ?? 'http://127.0.0.1:4100';
+
 test.describe('Epic Whole-Epic Story Set & Decomposition Workspace (#143)', () => {
   test('renders StorySetPanel, compiles multi-story set, and approves/promotes atomically', async ({
     page
@@ -10,7 +12,7 @@ test.describe('Epic Whole-Epic Story Set & Decomposition Workspace (#143)', () =
 
     // Ensure baseline product architecture policy exists and is approved on the seeded fixture product
     const listPoliciesRes = await page.request.get(
-      `http://127.0.0.1:4000/api/products/${productId}/architecture-policies`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/architecture-policies`,
       { headers: { 'x-product-id': productId } }
     );
     expect(listPoliciesRes.status()).toBe(200);
@@ -20,7 +22,7 @@ test.describe('Epic Whole-Epic Story Set & Decomposition Workspace (#143)', () =
     );
     if (!activePolicy) {
       const createPolicyRes = await page.request.post(
-        `http://127.0.0.1:4000/api/products/${productId}/architecture-policies`,
+        `${ORCHESTRATOR_URL}/api/products/${productId}/architecture-policies`,
         {
           headers: {
             'content-type': 'application/json',
@@ -36,7 +38,7 @@ test.describe('Epic Whole-Epic Story Set & Decomposition Workspace (#143)', () =
       expect(createPolicyRes.status()).toBe(201);
       const createdPolicy = await createPolicyRes.json();
       const approvePolicyRes = await page.request.post(
-        `http://127.0.0.1:4000/api/products/${productId}/architecture-policies/${createdPolicy.policy.id}/revisions/${createdPolicy.revision.id}/approve`,
+        `${ORCHESTRATOR_URL}/api/products/${productId}/architecture-policies/${createdPolicy.policy.id}/revisions/${createdPolicy.revision.id}/approve`,
         {
           headers: {
             'content-type': 'application/json',
@@ -50,7 +52,7 @@ test.describe('Epic Whole-Epic Story Set & Decomposition Workspace (#143)', () =
 
     // Cancel any prior in-progress candidate on INIT-FIXTURE so Start Compilation does not 409
     const listCandidatesRes = await page.request.get(
-      `http://127.0.0.1:4000/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates`,
       { headers: { 'x-product-id': productId } }
     );
     if (listCandidatesRes.ok()) {
@@ -64,7 +66,7 @@ test.describe('Epic Whole-Epic Story Set & Decomposition Workspace (#143)', () =
           c.lifecycleStatus === 'waiting-for-bootstrap-evidence'
         ) {
           await page.request.post(
-            `http://127.0.0.1:4000/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${c.id}/cancel`,
+            `${ORCHESTRATOR_URL}/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${c.id}/cancel`,
             {
               headers: { 'content-type': 'application/json', 'x-product-id': productId },
               data: { reason: 'Reset fixture before story-set browser test' }

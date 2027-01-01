@@ -1,6 +1,7 @@
 import type { ArchitecturePolicyRevision } from '../architecture-policy/ArchitecturePolicy.js';
 import type { ArchitecturePolicyException } from '../architecture-policy/ArchitecturePolicyException.js';
 import type { Instant, RequirementRevisionId, StoryId } from '../requirements/ids.js';
+import { evaluateDesignBranchPolicy } from './DesignBranchPolicy.js';
 import type { EpicArchitectureFoundationRevision } from './EpicArchitectureFoundation.js';
 import type { EpicDesignBranchMode } from './EpicCompilationManifest.js';
 import type {
@@ -547,14 +548,19 @@ export function runDeterministicEpicReview(
   }
 
   // 4. External Design / Visual Intent checks
-  const designActive =
-    input.designBranchMode !== 'no-design' ||
-    input.designRequired ||
-    Boolean(input.visualIntentContract);
-  if (designActive) {
+  const designPolicy = evaluateDesignBranchPolicy(
+    {
+      mode: input.designBranchMode,
+      required: input.designRequired
+    },
+    {
+      hasVisualIntentContract: Boolean(input.visualIntentContract)
+    }
+  );
+  if (designPolicy.isDesignActive) {
     const vic = input.visualIntentContract;
     const isRequiredAndInvalid =
-      (input.designRequired || input.designBranchMode !== 'no-design') &&
+      (designPolicy.requiresVisualIntentContract || designPolicy.isWaitingForDesignReturn) &&
       (!vic ||
         vic.status !== 'APPROVED' ||
         Boolean(input.visualIntentContractStale) ||

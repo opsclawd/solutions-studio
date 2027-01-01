@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {
+  buildAiOrchestratorConfigTemplate,
   computeFoundationInputDigest,
   createCandidateFinding,
   createClarificationProposal,
@@ -11,7 +12,9 @@ import {
   createFindingId,
   createInitiativeId,
   createProductId,
+  detectEpicCiRuntimePrerequisites,
   EpicCompilationCandidateNotFoundError,
+  type EpicCiRuntimePrerequisites,
   getTargetArchitectureMode,
   InvalidEpicCompilationTargetError,
   now as nowInstant,
@@ -159,8 +162,34 @@ function selectToolingProfile(
 }
 
 function buildOperatorChecklist(
-  tooling: BootstrapToolingProfile
+  tooling: BootstrapToolingProfile,
+  ciPrerequisites: EpicCiRuntimePrerequisites = {
+    requiresPostgres: false,
+    requiresPlaywright: false,
+    reasons: []
+  }
 ): readonly OperatorChecklistItem[] {
+  const aiOrchestratorJson = JSON.stringify(buildAiOrchestratorConfigTemplate(tooling), null, 2);
+  const ciExtraParts: string[] = [];
+  if (ciPrerequisites.requiresPostgres) {
+    ciExtraParts.push(
+      'Provision PostgreSQL service/binaries (e.g., postgres service or postgresql package with initdb/pg_dump) for database integration tests.'
+    );
+  }
+  if (ciPrerequisites.requiresPlaywright) {
+    ciExtraParts.push(
+      'Install Playwright Chromium browser dependencies (e.g., npx playwright install --with-deps chromium) for browser E2E tests.'
+    );
+  }
+  const ciExtraText = ciExtraParts.length > 0 ? ` ${ciExtraParts.join(' ')}` : '';
+  const ciVerificationExtra =
+    ciExtraParts.length > 0
+      ? ` CI provisions required runtimes (${[
+          ...(ciPrerequisites.requiresPostgres ? ['PostgreSQL'] : []),
+          ...(ciPrerequisites.requiresPlaywright ? ['Playwright Chromium'] : [])
+        ].join(', ')}).`
+      : '';
+
   const steps: Omit<OperatorChecklistItem, 'executionOwner' | 'executableInSdlcGraph'>[] = [
     {
       stepId: 'op-step-1-workspace-lockfile',
@@ -198,9 +227,10 @@ function buildOperatorChecklist(
       stepId: 'op-step-5-ai-orchestrator-config',
       order: 5,
       title: 'Configure target .ai-orchestrator.json validation commands',
-      instructions: `Populate .ai-orchestrator.json with effective build, lint, typecheck, test, and boundary commands.`,
+      instructions: `Create .ai-orchestrator.json at the repository root using the exact ai-sdlc validation schema:\n${aiOrchestratorJson}`,
       onboardingGuideSection: 'docs/onboarding-a-repository.md#orchestrator-config',
-      verificationExpectation: 'All configured commands pass locally on clean seed.'
+      verificationExpectation:
+        'Valid .ai-orchestrator.json schema with validation.commands, validation.tiers, and validation.timeout passes all configured commands locally on clean seed.'
     },
     {
       stepId: 'op-step-6-boundary-smoke-test',
@@ -215,21 +245,19 @@ function buildOperatorChecklist(
       stepId: 'op-step-7-ci-and-branch-protection',
       order: 7,
       title: 'Configure CI workflow, required status check, and branch protection',
-      instructions:
-        'Ensure CI runs the exact validation gates and configure branch protection requiring that check.',
+      instructions: `Ensure CI runs the exact validation gates and configure branch protection requiring that check.${ciExtraText}`,
       onboardingGuideSection: 'docs/onboarding-a-repository.md#ci-and-branch-protection',
-      verificationExpectation:
-        'Operator attests CI workflow, required check name, and branch protection.'
+      verificationExpectation: `Operator attests CI workflow, required check name, and branch protection.${ciVerificationExtra}`
     },
     {
       stepId: 'op-step-8-labels-and-registration',
       order: 8,
       title: 'Create required SDLC labels, verify clean tree, and register repository',
       instructions:
-        'Create required SDLC labels, ensure clean working tree, and register the repository in Solutions Studio.',
+        'Create the required colon-delimited ai-sdlc GitHub labels (ai:in-progress, ai:pr-ready, ai:blocked, ai:failed, ai:needs-human-review, ai:run-issue, sdlc:story), ensure clean working tree, and register the repository in Solutions Studio.',
       onboardingGuideSection: 'docs/onboarding-a-repository.md#labels-and-registration',
       verificationExpectation:
-        'Repository is ACTIVE with VERIFIED snapshot on exact baseline seed commit.'
+        'All required ai:* and sdlc:story labels exist on GitHub and repository is ACTIVE with VERIFIED snapshot on exact baseline seed commit.'
     }
   ];
 
@@ -621,7 +649,8 @@ export class CompileEpicArchitectureFoundationUseCase {
     const ruleKeys = (live.effectivePolicy.effectiveNormativeRules ?? []).map((r) => r.key);
     const primaryRuleKey = ruleKeys[0] ?? 'dependency-direction';
 
-    const technologyChoices: readonly FoundationTechnologyChoice[] = [
+    const stackConstraints = live.effectivePolicy.resolvedStackConstraints?.effective;
+    const technologyChoices: FoundationTechnologyChoice[] = [
       {
         choiceKey: 'primary-language-and-tooling',
         category: 'language',
@@ -643,6 +672,43 @@ export class CompileEpicArchitectureFoundationUseCase {
         policyRuleKeys: [primaryRuleKey]
       }
     ];
+
+    for (const [idx, fw] of (stackConstraints?.frameworks ?? []).entries()) {
+      technologyChoices.push({
+        choiceKey: `policy-framework-${idx + 1}`,
+        category: 'framework',
+        selection: fw,
+        materiality: 'material',
+        alignedWithPolicy: true,
+        requiresFounderApproval: true,
+        rationale: `Mandated by effective architecture policy frameworks (${fw}).`,
+        policyRuleKeys: [primaryRuleKey]
+      });
+    }
+    for (const [idx, storage] of (stackConstraints?.storageConstraints ?? []).entries()) {
+      technologyChoices.push({
+        choiceKey: `policy-storage-${idx + 1}`,
+        category: 'storage',
+        selection: storage,
+        materiality: 'material',
+        alignedWithPolicy: true,
+        requiresFounderApproval: true,
+        rationale: `Mandated by effective architecture policy storageConstraints (${storage}).`,
+        policyRuleKeys: [primaryRuleKey]
+      });
+    }
+    for (const [idx, runtime] of (stackConstraints?.runtimeConstraints ?? []).entries()) {
+      technologyChoices.push({
+        choiceKey: `policy-runtime-${idx + 1}`,
+        category: 'tooling',
+        selection: runtime,
+        materiality: 'advisory',
+        alignedWithPolicy: true,
+        requiresFounderApproval: false,
+        rationale: `Runtime constraint from effective architecture policy (${runtime}).`,
+        policyRuleKeys: [primaryRuleKey]
+      });
+    }
 
     const ubiquitousLanguage: readonly UbiquitousLanguageEntry[] =
       reqRevisions.length > 0
@@ -828,8 +894,17 @@ export class CompileEpicArchitectureFoundationUseCase {
       }
     ];
 
+    const ciPrerequisites = detectEpicCiRuntimePrerequisites({
+      stackConstraints,
+      ...(live.latestBehavioralSpec ? { behavioralSpec: live.latestBehavioralSpec } : {}),
+      requirements: reqRevisions,
+      designRequired: candidate.inputManifest.designBranch.required
+    });
+
     const checklistItems =
-      planningMode === 'greenfield-foundation' ? buildOperatorChecklist(toolingProfile) : [];
+      planningMode === 'greenfield-foundation'
+        ? buildOperatorChecklist(toolingProfile, ciPrerequisites)
+        : [];
 
     const bootstrapSpecification: BootstrapSpecification =
       planningMode === 'greenfield-foundation'

@@ -223,3 +223,23 @@ export function applySelectiveInvalidationToCandidate(input: {
     version: input.candidate.version + 1
   });
 }
+
+export function resolveCompiledLifecycleStatus(
+  current: EpicCompilationLifecycleStatus,
+  readiness: EpicCompilationReadinessReport
+): EpicCompilationLifecycleStatus {
+  if (
+    current !== 'compiled-ready' &&
+    current !== 'compiled-planning-only' &&
+    current !== 'compiled-blocked'
+  ) {
+    return current;
+  }
+  if (readiness.status === 'execution-ready') {
+    return 'compiled-ready';
+  }
+  if (readiness.status === 'planning-only') {
+    return 'compiled-planning-only';
+  }
+  return 'compiled-blocked';
+}

@@ -75,6 +75,13 @@ export interface SdlcAdrSummaryInput {
   readonly consequences: string;
 }
 
+export interface SdlcStackConstraintInput {
+  readonly category: string;
+  readonly selection: string;
+  readonly constraintText: string;
+  readonly applicableLayers: readonly string[];
+}
+
 export interface SdlcArchitectureContextInput {
   readonly policyId?: string;
   readonly policyRevisionId?: string;
@@ -96,6 +103,7 @@ export interface SdlcArchitectureContextInput {
   readonly appliedExceptions?: readonly SdlcAppliedExceptionInput[];
   readonly relevantAdrs?: readonly SdlcAdrSummaryInput[];
   readonly brownfieldPreservationRules?: readonly string[];
+  readonly stackConstraints?: readonly SdlcStackConstraintInput[];
 }
 
 export interface SdlcVisualContextInput {

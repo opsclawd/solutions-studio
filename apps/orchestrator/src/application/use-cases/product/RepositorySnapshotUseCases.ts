@@ -12,12 +12,14 @@ import {
   recordRepositoryVerificationSuccess,
   type ActorId,
   type Instant,
+  type ObservedCiWorkflowSummary,
   type ProductId,
   type RegisteredRepository,
   type RegisteredRepositoryId,
   type RepositoryContextSnapshot,
   type RepositorySnapshotId,
   type RepositorySnapshotStaleness,
+  type RepositoryWorkspaceProfile,
   type SnapshotCollectedFile,
   type SnapshotCollectionBounds,
   type SnapshotCompleteness,
@@ -390,6 +392,8 @@ export class RefreshRepositorySnapshotUseCase {
     );
     const sequenceNumber = (previous?.sequenceNumber ?? 0) + 1;
 
+    const workspaceProfile = extractRepositoryWorkspaceProfile(tree.entries, analyzedFiles);
+
     const snapshot = createRepositoryContextSnapshot({
       id: input.snapshotId
         ? createRepositorySnapshotId(input.snapshotId)
@@ -417,7 +421,8 @@ export class RefreshRepositorySnapshotUseCase {
         bounds,
         completeness,
         mutableMetadata,
-        modelMetadata: analysis.modelMetadata
+        modelMetadata: analysis.modelMetadata,
+        workspaceProfile
       },
       capabilityMap: analysis.capabilityMap,
       designEvidence: analysis.designEvidence
@@ -639,4 +644,123 @@ export class CheckRepositorySnapshotStalenessUseCase {
       repository: updatedRepo
     };
   }
+}
+
+function extractRepositoryWorkspaceProfile(
+  treeEntries: readonly { readonly path: string; readonly type?: string }[],
+  analyzedFiles: readonly AnalyzedFileInput[]
+): RepositoryWorkspaceProfile {
+  const packages = new Set<string>();
+  const apps = new Set<string>();
+  const placeholderDomainPaths = new Set<string>();
+
+  for (const entry of treeEntries) {
+    const p = entry.path.replace(/^\/+/, '');
+    const pkgMatch = p.match(/^(packages\/[^/]+)(?:\/|$)/);
+    if (pkgMatch?.[1]) {
+      packages.add(pkgMatch[1]);
+    }
+    const appMatch = p.match(/^(apps\/[^/]+)(?:\/|$)/);
+    if (appMatch?.[1]) {
+      apps.add(appMatch[1]);
+    }
+    if (
+      entry.type !== 'tree' &&
+      /^packages\/domain\/.*(?:placeholder|sample|example|hello|template)/i.test(p)
+    ) {
+      placeholderDomainPaths.add(p);
+    }
+  }
+
+  const workspaceGlobs = new Set<string>();
+  let rootScripts: Record<string, string> = {};
+  const boundaryCheckedRoots = new Set<string>();
+  const ciWorkflows: ObservedCiWorkflowSummary[] = [];
+
+  for (const item of analyzedFiles) {
+    const p = item.file.path.replace(/^\/+/, '');
+    const lower = p.toLowerCase();
+
+    if (lower === 'pnpm-workspace.yaml' || lower === 'pnpm-workspace.yml') {
+      for (const line of item.content.split(/\r?\n/)) {
+        const match = line.match(/^\s*-\s*['"]?([^'"#\s]+)['"]?\s*$/);
+        if (match?.[1]) {
+          workspaceGlobs.add(match[1].trim());
+        }
+      }
+    } else if (lower === 'package.json') {
+      try {
+        const parsed = JSON.parse(item.content) as { scripts?: unknown };
+        if (
+          parsed.scripts &&
+          typeof parsed.scripts === 'object' &&
+          !Array.isArray(parsed.scripts)
+        ) {
+          const selected: Record<string, string> = {};
+          const relevantKeys = [
+            'start',
+            'dev',
+            'build',
+            'lint',
+            'typecheck',
+            'boundaries',
+            'test',
+            'test:e2e',
+            'test:integration'
+          ];
+          for (const key of relevantKeys) {
+            const val = (parsed.scripts as Record<string, unknown>)[key];
+            if (typeof val === 'string' && val.trim().length > 0) {
+              selected[key] = val.trim();
+            }
+          }
+          rootScripts = selected;
+          const boundariesCmd = selected['boundaries'];
+          if (boundariesCmd) {
+            if (/\bpackages\b/.test(boundariesCmd)) boundaryCheckedRoots.add('packages');
+            if (/\bapps\b/.test(boundariesCmd)) boundaryCheckedRoots.add('apps');
+          }
+        }
+      } catch {
+        // Ignore malformed package.json
+      }
+    } else if (/^\.?dependency-cruiser\.(?:c?js|mjs|json)$/.test(lower)) {
+      // Strip `to: { ... }` blocks so forbid-only target rules do not count as checked roots.
+      const withoutToRules = item.content.replace(/["']?to["']?\s*:\s*\{[^{}]*\}/g, '');
+      if (
+        /['"`](?:\^)?packages(?:\/|['"`])/.test(withoutToRules) ||
+        /['"`][^'"`]*\([^'"`)]*\bpackages\b[^'"`)]*\)/.test(withoutToRules)
+      ) {
+        boundaryCheckedRoots.add('packages');
+      }
+      if (
+        /['"`](?:\^)?apps(?:\/|['"`])/.test(withoutToRules) ||
+        /['"`][^'"`]*\([^'"`)]*\bapps\b[^'"`)]*\)/.test(withoutToRules)
+      ) {
+        boundaryCheckedRoots.add('apps');
+      }
+    } else if (/^\.github\/workflows\/.+\.ya?ml$/.test(lower)) {
+      const provisionsPostgres =
+        /\bpostgres(?:ql)?\b/i.test(item.content) || /\binitdb\b/i.test(item.content);
+      const provisionsPlaywright =
+        /\bplaywright\s+install\b/i.test(item.content) ||
+        /\bplaywright-core\b/i.test(item.content) ||
+        /\bmcr\.microsoft\.com\/playwright\b/i.test(item.content);
+      ciWorkflows.push({
+        path: p,
+        provisionsPostgres,
+        provisionsPlaywright
+      });
+    }
+  }
+
+  return {
+    topLevelPackages: [...packages].sort(),
+    topLevelApps: [...apps].sort(),
+    workspaceGlobs: [...workspaceGlobs].sort(),
+    rootScripts,
+    boundaryCheckedRoots: [...boundaryCheckedRoots].sort(),
+    ciWorkflows: ciWorkflows.sort((a, b) => a.path.localeCompare(b.path)),
+    detectedPlaceholderDomainPaths: [...placeholderDomainPaths].sort()
+  };
 }

@@ -8,6 +8,7 @@ import type { Instant, RequirementRevisionId, StoryId } from '../requirements/id
 import { validateStoryRichSpecification } from '../requirements/StoryAcceptanceCriteriaValidator.js';
 import { validateStoryDependencies } from '../requirements/StoryDependencyGraph.js';
 import type { Story } from '../requirements/Story.js';
+import { evaluateDesignBranchPolicy } from './DesignBranchPolicy.js';
 import type { EpicArchitectureFoundationRevision } from './EpicArchitectureFoundation.js';
 import type { EpicDesignBranchMode } from './EpicCompilationManifest.js';
 import type { EpicSharedSolutionDesignRevision } from './EpicSharedSolutionDesign.js';
@@ -590,7 +591,11 @@ export function validateEpicDecompositionPlan(
 
   // 6. External design / UI contract mapping
   const visual = context.visualIntentContract;
-  if (context.designBranchMode !== 'no-design' && visual && visual.screens.length > 0) {
+  const designPolicy = evaluateDesignBranchPolicy({
+    mode: context.designBranchMode,
+    required: false
+  });
+  if (designPolicy.isDesignActive && visual && visual.screens.length > 0) {
     const validAssetHashes = new Set<string>();
     const expectedStatesByScreen = new Map<string, Set<string>>();
 

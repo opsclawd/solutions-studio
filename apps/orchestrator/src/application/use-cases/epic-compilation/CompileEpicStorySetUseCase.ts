@@ -12,10 +12,15 @@ import {
   deriveEpicStorySetId,
   deriveEpicStorySetProjectionId,
   deriveEpicStorySetStoryId,
+  detectTargetRepoLayoutGaps,
   EpicCompilationCandidateNotFoundError,
   EpicStorySetValidationError,
+  extractObservedTargetRepoLayout,
+  filterStackConstraintsByLayerScope,
   FOUNDATION_LAYER_KINDS,
   now as nowInstant,
+  reconcileSliceWithLayoutGaps,
+  resolveLayerScopedStackConstraints,
   STORY_SET_SLICING_STRATEGIES,
   STORY_SLICE_KINDS,
   validateEpicDecompositionPlan,
@@ -33,16 +38,19 @@ import {
   type EpicStorySliceSpec,
   type EpicVisualIntentContractRevision,
   type InitiativeId,
+  type ObservedTargetRepoLayout,
   type ProductId,
   type RequirementRevision,
   type StagedCompiledStory,
   type Story,
   type StoryArchitectureAcceptanceCriteria,
+  type StoryArchitectureStackConstraint,
   type StoryArchitectureTraceability,
   type StoryId,
   type StoryPrerequisiteLink,
   type StoryRichSpecification,
   type StorySetPinnedInputs,
+  type TargetRepoLayoutGap,
   type StorySetSlicingStrategy,
   type StorySharedDesignRefs,
   type StorySliceKind,
@@ -442,6 +450,129 @@ function parseDecompositionPlanJson(params: {
   };
 }
 
+const NEGATIVE_SCENARIO_REGEX =
+  /\b(fail(?:ed|ure)?|error|invalid|unauthori[sz]ed|forbidden|reject(?:ed)?|denied|missing|not\s+found|empty|timeout|offline|retry|fallback|conflict|stale|corrupt|malformed|exceed(?:s|ed)?|overflow|boundary|unavailable|cannot|unable)\b/i;
+
+function inferNegativeCategory(
+  text: string
+): 'authorization' | 'validation' | 'error-handling' | 'concurrency' | 'boundary-failure' {
+  if (/\b(unauthori[sz]ed|forbidden|permission|role|auth|denied)\b/i.test(text)) {
+    return 'authorization';
+  }
+  if (/\b(conflict|concurrent|stale|race|lock)\b/i.test(text)) {
+    return 'concurrency';
+  }
+  if (/\b(boundary|exceed|overflow|limit|max|min|quota|timeout)\b/i.test(text)) {
+    return 'boundary-failure';
+  }
+  if (/\b(invalid|malformed|validation|missing|empty|required|format)\b/i.test(text)) {
+    return 'validation';
+  }
+  return 'error-handling';
+}
+
+function deriveStoryNegativeCases(params: {
+  readonly slice: EpicStorySliceSpec;
+  readonly domainStory: Story;
+  readonly behavioralSpec?: EpicBehavioralSpecRevision;
+}): StoryRichSpecification['negativeCases'] {
+  const { slice, domainStory, behavioralSpec } = params;
+  const sliceReqSet = new Set<string>(slice.requirementRevisionIds as readonly string[]);
+
+  const fromScenarios: NonNullable<StoryRichSpecification['negativeCases'][number]>[] = [];
+  for (const sc of domainStory.scenarios) {
+    const scenarioText = `${sc.title} ${sc.steps.map((s) => `${s.keyword} ${s.text}`).join(' ')}`;
+    if (!NEGATIVE_SCENARIO_REGEX.test(scenarioText)) {
+      continue;
+    }
+    const triggerSteps: string[] = [];
+    const outcomeSteps: string[] = [];
+    let inThen = false;
+    for (const step of sc.steps) {
+      if (step.keyword === 'Then') {
+        inThen = true;
+        outcomeSteps.push(`${step.keyword} ${step.text}`);
+      } else if (!inThen) {
+        triggerSteps.push(`${step.keyword} ${step.text}`);
+      } else {
+        outcomeSteps.push(`${step.keyword} ${step.text}`);
+      }
+    }
+    const linkedReqs = sc.requirementRevisionIds.filter((id) => sliceReqSet.has(id as string));
+    fromScenarios.push({
+      caseId: `NEG-${fromScenarios.length + 1}`,
+      category: inferNegativeCategory(scenarioText),
+      trigger: triggerSteps.length > 0 ? triggerSteps.join('; ') : sc.title,
+      expectedOutcome:
+        outcomeSteps.length > 0
+          ? outcomeSteps.join('; ')
+          : `Fails deterministically with explicit error handling for scenario: ${sc.title}`,
+      requirementRevisionIds: linkedReqs.length > 0 ? linkedReqs : slice.requirementRevisionIds
+    });
+  }
+  if (fromScenarios.length > 0) {
+    return fromScenarios;
+  }
+
+  if (behavioralSpec) {
+    const fromSpec: NonNullable<StoryRichSpecification['negativeCases'][number]>[] = [];
+    for (const section of behavioralSpec.sections) {
+      if (section.applicability !== 'applicable') {
+        continue;
+      }
+      for (const clause of section.clauses) {
+        if (
+          clause.isExplicitExclusion ||
+          !clause.failureAndRecoveryPaths ||
+          clause.failureAndRecoveryPaths.length === 0
+        ) {
+          continue;
+        }
+        const linkedReqs = clause.requirementRevisionIds.filter((id) =>
+          sliceReqSet.has(id as string)
+        );
+        if (linkedReqs.length === 0) {
+          continue;
+        }
+        for (const path of clause.failureAndRecoveryPaths) {
+          fromSpec.push({
+            caseId: `NEG-${fromSpec.length + 1}`,
+            category: inferNegativeCategory(path),
+            trigger: `Failure or recovery path triggered for ${clause.clauseId}: ${path}`,
+            expectedOutcome: `${path} (per behavioral spec clause ${clause.clauseId})`,
+            requirementRevisionIds: linkedReqs
+          });
+        }
+      }
+    }
+    if (fromSpec.length > 0) {
+      return fromSpec;
+    }
+  }
+
+  return [
+    {
+      caseId: 'NEG-1',
+      category: 'not-applicable',
+      trigger: `Pure-domain / non-failing capability scope for '${slice.title}' (${slice.objective})`,
+      expectedOutcome: `No separate failure or rejection path is applicable for '${slice.title}' beyond deterministic domain invariant enforcement across requirements (${slice.requirementRevisionIds.join(', ')})`,
+      requirementRevisionIds: slice.requirementRevisionIds
+    }
+  ];
+}
+
+function resolveConfiguredBoundaryCommand(
+  architectureFoundation?: EpicArchitectureFoundationRevision
+): string {
+  const configured =
+    architectureFoundation?.bootstrapSpecification.recommendedTooling?.recommendedCommands
+      .boundaryCheck;
+  if (configured && configured.trim() && !configured.includes('<boundary-check-command>')) {
+    return configured.trim();
+  }
+  return 'pnpm boundaries';
+}
+
 export class CompileEpicStorySetUseCase {
   constructor(
     private readonly epicCompilationRepo: IEpicCompilationRepository,
@@ -638,6 +769,26 @@ export class CompileEpicStorySetUseCase {
       }
     }
 
+    const observedLayout = extractObservedTargetRepoLayout(liveState.repositorySnapshot);
+    const layoutGaps = detectTargetRepoLayoutGaps({
+      ...(liveState.repositorySnapshot ? { snapshot: liveState.repositorySnapshot } : {}),
+      ...(liveState.effectivePolicy?.specification?.decisions?.stackConstraints
+        ? { stackConstraints: liveState.effectivePolicy.specification.decisions.stackConstraints }
+        : {}),
+      ...(latestFoundation ? { architectureFoundation: latestFoundation } : {}),
+      ...(latestSpec ? { behavioralSpec: latestSpec } : {}),
+      requirements: validRevisions,
+      ...(latestVisualContract ? { visualIntentContract: latestVisualContract } : {}),
+      designRequired: candidate.inputManifest.designBranch.required
+    });
+    const allStackConstraints = resolveLayerScopedStackConstraints({
+      ...(latestFoundation ? { architectureFoundation: latestFoundation } : {}),
+      ...(liveState.effectivePolicy?.specification?.decisions?.stackConstraints
+        ? { stackConstraints: liveState.effectivePolicy.specification.decisions.stackConstraints }
+        : {}),
+      requirements: validRevisions
+    });
+
     let plan: EpicDecompositionPlan;
     if (resumableDraft) {
       plan = resumableDraft.decompositionPlan;
@@ -652,11 +803,21 @@ export class CompileEpicStorySetUseCase {
         architectureFoundation: latestFoundation,
         sharedSolutionDesign: latestSharedDesign,
         visualIntentContract: latestVisualContract,
-        conditionalArtifactPlan: latestArtifactPlan
+        conditionalArtifactPlan: latestArtifactPlan,
+        observedLayout,
+        layoutGaps
       });
     }
 
-    const orderedSlices = topologicallySortSlices(plan.slices);
+    const sortedSlices = topologicallySortSlices(plan.slices);
+    const orderedSlices = sortedSlices.map(
+      (slice) =>
+        reconcileSliceWithLayoutGaps({
+          slice,
+          allSlices: sortedSlices,
+          gaps: layoutGaps
+        }).slice
+    );
     const orderedPlan: EpicDecompositionPlan = {
       ...plan,
       slices: orderedSlices
@@ -789,13 +950,17 @@ export class CompileEpicStorySetUseCase {
         const baseDomainStory = mapStoryRecordToDomainStory(result.story);
         const richSpecification = this.buildSliceRichSpecification({
           slice,
+          allSlices: orderedSlices,
+          layoutGaps,
+          allStackConstraints,
           domainStory: baseDomainStory,
           revisions: revisions.filter((r): r is RequirementRevision => Boolean(r)),
           architecturePolicy: liveState.effectivePolicy,
           activePolicyExceptions: liveState.activePolicyExceptions,
           architectureFoundation: latestFoundation,
           sharedSolutionDesign: latestSharedDesign,
-          visualIntentContract: latestVisualContract
+          visualIntentContract: latestVisualContract,
+          behavioralSpec: latestSpec
         });
         const authoritativeDependencies =
           richSpecification.prerequisiteLinks.length > 0
@@ -937,6 +1102,8 @@ export class CompileEpicStorySetUseCase {
     readonly sharedSolutionDesign?: EpicSharedSolutionDesignRevision;
     readonly visualIntentContract?: EpicVisualIntentContractRevision;
     readonly conditionalArtifactPlan?: EpicConditionalArtifactPlanRevision;
+    readonly observedLayout?: ObservedTargetRepoLayout;
+    readonly layoutGaps?: readonly TargetRepoLayoutGap[];
   }): Promise<EpicDecompositionPlan> {
     const prompt = this.buildDecompositionPrompt(params);
     const initial = await this.generationGateway.generate({ prompt });
@@ -1035,6 +1202,8 @@ export class CompileEpicStorySetUseCase {
     readonly architectureFoundation?: EpicArchitectureFoundationRevision;
     readonly sharedSolutionDesign?: EpicSharedSolutionDesignRevision;
     readonly visualIntentContract?: EpicVisualIntentContractRevision;
+    readonly observedLayout?: ObservedTargetRepoLayout;
+    readonly layoutGaps?: readonly TargetRepoLayoutGap[];
   }): string {
     const lines = [
       'EPIC_STORY_SET_DECOMPOSITION_V1',
@@ -1091,6 +1260,23 @@ export class CompileEpicStorySetUseCase {
       lines.push(
         '',
         `Architecture Policy: id=${policyObj.id}, profile=${policyObj.profileKind ?? 'unknown'}, topology=${policyObj.specification?.decisions?.deploymentTopology ?? 'unknown'}`
+      );
+    }
+
+    if (params.observedLayout?.hasSnapshot) {
+      lines.push(
+        '',
+        `Observed Target Repo Workspace Layout: packages=[${params.observedLayout.topLevelPackages.join(', ')}], apps=[${params.observedLayout.topLevelApps.join(', ')}], workspaceGlobs=[${params.observedLayout.workspaceGlobs.join(', ')}], boundaryRoots=[${params.observedLayout.boundaryCheckedRoots.join(', ')}], rootScripts=[${Object.keys(params.observedLayout.rootScripts).join(', ')}]`
+      );
+    }
+
+    if (params.layoutGaps && params.layoutGaps.length > 0) {
+      lines.push(
+        '',
+        'Detected Target Repo Gaps (MUST be assigned to owning slice inScope and NEVER placed in outOfScope):',
+        ...params.layoutGaps.map(
+          (g) => `- [${g.ownerRole}] ${g.summary} -> REQUIRED inScope: ${g.requiredInScopeItem}`
+        )
       );
     }
 
@@ -1176,6 +1362,9 @@ export class CompileEpicStorySetUseCase {
 
   private buildSliceRichSpecification(params: {
     readonly slice: EpicStorySliceSpec;
+    readonly allSlices?: readonly EpicStorySliceSpec[];
+    readonly layoutGaps?: readonly TargetRepoLayoutGap[];
+    readonly allStackConstraints?: readonly StoryArchitectureStackConstraint[];
     readonly domainStory: Story;
     readonly revisions: readonly RequirementRevision[];
     readonly architecturePolicy?: Awaited<
@@ -1187,6 +1376,7 @@ export class CompileEpicStorySetUseCase {
     readonly architectureFoundation?: EpicArchitectureFoundationRevision;
     readonly sharedSolutionDesign?: EpicSharedSolutionDesignRevision;
     readonly visualIntentContract?: EpicVisualIntentContractRevision;
+    readonly behavioralSpec?: EpicBehavioralSpecRevision;
   }): StoryRichSpecification {
     const {
       slice,
@@ -1196,8 +1386,18 @@ export class CompileEpicStorySetUseCase {
       activePolicyExceptions,
       architectureFoundation,
       sharedSolutionDesign,
-      visualIntentContract
+      visualIntentContract,
+      behavioralSpec
     } = params;
+    const reconciled =
+      params.layoutGaps && params.layoutGaps.length > 0
+        ? reconcileSliceWithLayoutGaps({
+            slice,
+            allSlices: params.allSlices ?? [slice],
+            gaps: params.layoutGaps
+          })
+        : undefined;
+    const effectiveSlice = reconciled?.slice ?? slice;
     const revById = new Map(revisions.map((r) => [r.id as string, r]));
     const sliceRevs = slice.requirementRevisionIds
       .map((id) => revById.get(id as string))
@@ -1224,31 +1424,30 @@ export class CompileEpicStorySetUseCase {
       })
     );
 
-    const behavioralAc = slice.requirementRevisionIds.map((reqId, idx) => {
-      const rev = revById.get(reqId as string);
-      return {
-        acId: `AC-BEH-${idx + 1}`,
-        statement:
-          rev?.statement ??
-          domainStory.acceptanceCriteria[idx] ??
-          `Verify ${slice.objective} for ${reqId}`,
-        verificationMethod: slice.independentVerificationSummary,
-        requirementRevisionIds: [reqId],
-        ...(domainStory.policyConstraintRevisionIds?.length
-          ? { policyConstraintRevisionIds: domainStory.policyConstraintRevisionIds }
-          : {})
-      };
-    });
-
-    const negativeCases = [
-      {
-        caseId: 'NEG-1',
-        category: 'validation' as const,
-        trigger: `Invalid or unauthorized input submitted during ${slice.title}`,
-        expectedOutcome: `Request is rejected deterministically with an explicit domain/validation error without mutating state`,
-        requirementRevisionIds: slice.requirementRevisionIds
-      }
+    const behavioralAc = [
+      ...slice.requirementRevisionIds.map((reqId, idx) => {
+        const rev = revById.get(reqId as string);
+        return {
+          acId: `AC-BEH-${idx + 1}`,
+          statement:
+            rev?.statement ??
+            domainStory.acceptanceCriteria[idx] ??
+            `Verify ${slice.objective} for ${reqId}`,
+          verificationMethod: slice.independentVerificationSummary,
+          requirementRevisionIds: [reqId],
+          ...(domainStory.policyConstraintRevisionIds?.length
+            ? { policyConstraintRevisionIds: domainStory.policyConstraintRevisionIds }
+            : {})
+        };
+      }),
+      ...(reconciled?.extraBehavioralAcs ?? [])
     ];
+
+    const negativeCases = deriveStoryNegativeCases({
+      slice,
+      domainStory,
+      behavioralSpec
+    });
 
     const prerequisiteLinks: StoryPrerequisiteLink[] =
       slice.prerequisiteLinks && slice.prerequisiteLinks.length > 0
@@ -1269,6 +1468,18 @@ export class CompileEpicStorySetUseCase {
       const foundationDigest =
         trace?.architectureFoundationContentDigest ??
         architectureFoundation?.foundationContentDigest;
+      const rawLayerScope = trace?.layerScope ?? ['domain', 'application', 'infrastructure'];
+      const effectiveLayerScope =
+        slice.sliceKind === 'ui-capability' && !rawLayerScope.includes('presentation')
+          ? [...rawLayerScope, 'presentation' as const]
+          : rawLayerScope;
+      const applicableStackConstraints = filterStackConstraintsByLayerScope(
+        params.allStackConstraints ?? [],
+        effectiveLayerScope,
+        {
+          hasVisualCriteria: slice.sliceKind === 'ui-capability' && Boolean(visualIntentContract)
+        }
+      );
 
       architectureAc = {
         policyRevisionId: policyRevId,
@@ -1279,7 +1490,7 @@ export class CompileEpicStorySetUseCase {
           ? { executableFoundationStoryKey: trace.executableFoundationStoryKey }
           : {}),
         ...(trace?.boundedContextKey ? { boundedContextKey: trace.boundedContextKey } : {}),
-        layerScope: trace?.layerScope ?? ['domain', 'application', 'infrastructure'],
+        layerScope: effectiveLayerScope,
         requiredInvariantIds: trace?.requiredInvariantIds ?? [],
         allowedInteractionContractKeys: trace?.allowedInteractionContractKeys ?? [],
         adrKeys: trace?.adrKeys ?? [],
@@ -1299,9 +1510,10 @@ export class CompileEpicStorySetUseCase {
         verificationCommandsOrTests: [
           {
             kind: 'boundary-check',
-            target: 'pnpm boundaries',
+            target: resolveConfiguredBoundaryCommand(architectureFoundation),
             description: `Verify Clean Architecture dependency direction and contract boundaries for ${slice.title}`
-          }
+          },
+          ...(reconciled?.extraVerificationCommands ?? [])
         ],
         ...(architectureFoundation
           ? {
@@ -1311,7 +1523,10 @@ export class CompileEpicStorySetUseCase {
           : {}),
         storyAdditionalWork: [
           `Implement and test domain, application, and adapter behavior for ${slice.title}`
-        ]
+        ],
+        ...(applicableStackConstraints.length > 0
+          ? { stackConstraints: applicableStackConstraints }
+          : {})
       };
     }
 
@@ -1373,24 +1588,33 @@ export class CompileEpicStorySetUseCase {
         accessibilityExpectations: [
           'All interactive controls expose accessible names, roles, and keyboard navigation'
         ],
-        visualVerificationChecks: [
-          {
-            checkId: 'VIS-CHECK-1',
-            kind: 'playwright-screenshot-inspection',
-            target: screenTargets[0]?.route ?? '/app',
-            expectation:
-              'Playwright screenshot inspection confirms layout hierarchy, states, and responsive alignment match visual intent',
-            meaningfulRationale:
-              'Verifies layout structure, state visibility, and accessibility rather than arbitrary pixel identity'
-          }
-        ]
+        visualVerificationChecks:
+          screenTargets.length > 0
+            ? screenTargets.map((target, idx) => ({
+                checkId: `VIS-CHECK-${idx + 1}`,
+                kind: 'playwright-screenshot-inspection' as const,
+                target: `${target.route} (${target.screenId}; states: ${target.states.join(', ')})`,
+                expectation: `Playwright screenshot inspection of '${target.screenId}' at route '${target.route}' across viewports [${target.viewports.join(', ')}] confirms layout hierarchy, states (${target.states.join(', ')}), and responsive alignment match visual intent`,
+                meaningfulRationale: `Verifies layout structure, state visibility, and accessibility for screen '${target.screenId}' rather than arbitrary pixel identity`
+              }))
+            : [
+                {
+                  checkId: 'VIS-CHECK-1',
+                  kind: 'playwright-screenshot-inspection' as const,
+                  target: '/app',
+                  expectation:
+                    'Playwright screenshot inspection confirms layout hierarchy, states, and responsive alignment match visual intent',
+                  meaningfulRationale:
+                    'Verifies layout structure, state visibility, and accessibility rather than arbitrary pixel identity'
+                }
+              ]
       };
     }
 
     return {
-      objective: slice.objective,
-      inScope: slice.inScope,
-      outOfScope: slice.outOfScope,
+      objective: effectiveSlice.objective,
+      inScope: effectiveSlice.inScope,
+      outOfScope: effectiveSlice.outOfScope,
       businessRules,
       nfrs: [],
       sharedContractInputsOutputs,

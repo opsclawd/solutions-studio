@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+const ORCHESTRATOR_URL = process.env.NEXT_PUBLIC_ORCHESTRATOR_URL ?? 'http://127.0.0.1:4100';
+
 /**
  * Deterministic synthetic browser/API end-to-end verification for #133:
  * Uses the `fake` generation provider and `test` auth provider fixtures.
@@ -46,7 +48,7 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
 
     // Activate initiative so scope-active-and-valid passes
     const activateRes = await request.patch(
-      `http://127.0.0.1:4000/api/products/${productId}/initiatives/${initiativeId}`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/initiatives/${initiativeId}`,
       {
         headers: authHeaders,
         data: { toState: 'ACTIVE' }
@@ -55,7 +57,7 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
     expect(activateRes.ok()).toBe(true);
 
     // Seed knowledge source
-    const srcRes = await request.post(`http://127.0.0.1:4000/api/products/${productId}/sources`, {
+    const srcRes = await request.post(`${ORCHESTRATOR_URL}/api/products/${productId}/sources`, {
       headers: authHeaders,
       data: {
         initiativeId,
@@ -107,7 +109,7 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
       (await page.getByTestId('readiness-input-digest').textContent()) ?? ''
     ).trim();
     const blockedFreezeRes = await request.post(
-      `http://127.0.0.1:4000/api/products/${productId}/discovery-sessions/${sessionId}/baselines/freeze`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/discovery-sessions/${sessionId}/baselines/freeze`,
       {
         headers: authHeaders,
         data: {
@@ -188,7 +190,7 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
       .poll(
         async () => {
           const detailRes = await request.get(
-            `http://127.0.0.1:4000/api/products/${productId}/discovery-sessions/${sessionId}`,
+            `${ORCHESTRATOR_URL}/api/products/${productId}/discovery-sessions/${sessionId}`,
             { headers: authHeaders }
           );
           const detail = (await detailRes.json()) as {
@@ -238,7 +240,7 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
       Authorization: 'Bearer test:reviewer'
     };
 
-    const prodRes = await request.post('http://127.0.0.1:4000/api/products', {
+    const prodRes = await request.post(`${ORCHESTRATOR_URL}/api/products`, {
       headers: authHeaders,
       data: { name: `NoDesign ${suffix}`, slug: `nodesign-${suffix}` }
     });
@@ -246,7 +248,7 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
     const productId = (await prodRes.json()).id as string;
 
     const initRes = await request.post(
-      `http://127.0.0.1:4000/api/products/${productId}/initiatives`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/initiatives`,
       {
         headers: authHeaders,
         data: { name: `Init ${suffix}`, slug: `init-${suffix}` }
@@ -256,7 +258,7 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
     const initiativeId = (await initRes.json()).id as string;
 
     await request.patch(
-      `http://127.0.0.1:4000/api/products/${productId}/initiatives/${initiativeId}`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/initiatives/${initiativeId}`,
       {
         headers: authHeaders,
         data: { toState: 'ACTIVE' }
@@ -286,7 +288,7 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
 
     // Stale digest fails closed with 409 STALE_DISCOVERY_READINESS
     const staleRes = await request.post(
-      `http://127.0.0.1:4000/api/products/${productId}/discovery-sessions/${sessionId}/baselines/freeze`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/discovery-sessions/${sessionId}/baselines/freeze`,
       {
         headers: authHeaders,
         data: {
@@ -300,7 +302,7 @@ test.describe('Integrated Founder Discovery Readiness & Baseline Workspace (#133
 
     // Non-human / viewer actor fails closed with 403
     const viewerRes = await request.post(
-      `http://127.0.0.1:4000/api/products/${productId}/discovery-sessions/${sessionId}/baselines/freeze`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/discovery-sessions/${sessionId}/baselines/freeze`,
       {
         headers: { Authorization: 'Bearer test:viewer' },
         data: {

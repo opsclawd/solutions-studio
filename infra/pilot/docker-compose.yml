@@ -156,6 +156,8 @@ services:
       NEXT_PUBLIC_ORCHESTRATOR_URL: ${NEXT_PUBLIC_ORCHESTRATOR_URL:-http://localhost:4000}
       NEXT_PUBLIC_OIDC_ISSUER: ${NEXT_PUBLIC_OIDC_ISSUER:-http://localhost:8080/realms/solutions-studio}
       NEXT_PUBLIC_OIDC_CLIENT_ID: ${NEXT_PUBLIC_OIDC_CLIENT_ID:-solutions-studio-web}
+      OIDC_TOKEN_ENDPOINT: ${OIDC_TOKEN_ENDPOINT:-http://keycloak:8080/realms/solutions-studio/protocol/openid-connect/token}
+      OIDC_SESSION_SECRET: ${OIDC_SESSION_SECRET:-}
     ports:
       - '${WEB_BIND_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${WEB_PORT:-3000}:3000'
     depends_on:
@@ -190,6 +192,12 @@ services:
         condition: service_healthy
       orchestrator:
         condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', '/bin/busybox pidof crond >/dev/null && test -r /etc/crontabs/root']
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     networks:
       - pilot-network
 

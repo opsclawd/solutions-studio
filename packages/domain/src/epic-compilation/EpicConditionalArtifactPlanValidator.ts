@@ -1,6 +1,7 @@
 import type { RequirementsBaselineId } from '../requirements/ids.js';
 import { canonicalJsonStringify } from '../architecture-policy/ArchitecturePolicy.js';
 import { sha256Hex } from '../roadmap/sha256.js';
+import { evaluateDesignBranchPolicy } from './DesignBranchPolicy.js';
 import type { EpicConditionalArtifactPlanRevision } from './EpicConditionalArtifactPlan.js';
 import type { EpicDesignBranchMode, PinnedDecisionRevisionRef } from './EpicCompilationManifest.js';
 
@@ -255,8 +256,12 @@ export function evaluateConditionalArtifactPlanReadiness(
   const hasApplicablePrototype = plan.entries.some(
     (e) => e.artifactKind === 'prototype' && e.applicability === 'applicable'
   );
+  const designPolicy = evaluateDesignBranchPolicy({
+    mode: live.designBranchMode,
+    required: live.designRequired
+  });
   if (
-    (live.designRequired || live.designBranchMode !== 'no-design') &&
+    (designPolicy.requiresVisualIntentContract || designPolicy.isWaitingForDesignReturn) &&
     (hasPrototypeSatisfiedByExternal || hasApplicablePrototype) &&
     !live.visualIntentContractRevisionId
   ) {

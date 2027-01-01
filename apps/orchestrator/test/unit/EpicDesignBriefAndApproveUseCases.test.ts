@@ -231,13 +231,19 @@ describe('EpicDesignBrief, ApproveVisualIntentContract & UpsertObservations UseC
     const epicRepo = {
       getCandidate: vi.fn().mockResolvedValue(candidate),
       getVisualIntentContractRevision: vi.fn().mockResolvedValue(contract),
+      getLatestVisualIntentContractRevision: vi.fn().mockResolvedValue(contract),
       getLatestBehavioralSpecRevision: vi.fn().mockResolvedValue(undefined),
       getLatestArchitectureFoundationRevision: vi.fn().mockResolvedValue(undefined),
       getLatestSharedSolutionDesignRevision: vi.fn().mockResolvedValue(undefined),
+      getLatestConditionalArtifactPlanRevision: vi.fn().mockResolvedValue(undefined),
+      getLatestStorySetRevision: vi.fn().mockResolvedValue(undefined),
+      getLatestIndependentReview: vi.fn().mockResolvedValue(undefined),
+      getLatestAcceptanceContractRevision: vi.fn().mockResolvedValue(undefined),
       listCandidateConfirmedDesignObservations: vi.fn().mockResolvedValue(obsList),
       approveVisualIntentContractRevision: vi
         .fn()
-        .mockImplementation(async ({ updatedRevision }) => updatedRevision)
+        .mockImplementation(async ({ updatedRevision }) => updatedRevision),
+      syncCandidateLifecycleStatus: vi.fn().mockResolvedValue(candidate)
     } as unknown as IEpicCompilationRepository;
 
     const reqRepo = {
@@ -258,7 +264,8 @@ describe('EpicDesignBrief, ApproveVisualIntentContract & UpsertObservations UseC
         createdBy: 'founder-1'
       }),
       listCandidateFindings: vi.fn().mockImplementation(async () => openFindings),
-      listDesignArtifacts: vi.fn().mockResolvedValue([])
+      listDesignArtifacts: vi.fn().mockResolvedValue([]),
+      listStories: vi.fn().mockResolvedValue([])
     } as unknown as IRequirementsRepository;
 
     const uc = new ApproveEpicVisualIntentContractUseCase(epicRepo, reqRepo);

@@ -299,4 +299,298 @@ describe('PreviewSdlcGitHubIssuesUseCase (#148)', () => {
     expect(result.issues[0]!.isRenderableForExport).toBe(true);
     expect(result.issues[0]!.body).toContain('Tracking issue #115 (not an execution dependency).');
   });
+
+  it('propagates layer-scoped stack constraints from Architecture Foundation into downstream presentation issues (#246)', async () => {
+    const reqRevId = createRequirementRevisionId('req-rev-246');
+    const reqRev = createRequirementRevision({
+      id: reqRevId,
+      requirementId: createRequirementId('req-246'),
+      revision: 1,
+      statement: 'Render operator dashboard UI.',
+      category: 'business-rule',
+      origin: 'ASSUMED',
+      reviewState: 'ACCEPTED',
+      resolutionState: 'CLEAR',
+      scope: SCOPE
+    });
+    await reqRepo.saveRequirementRevision(reqRev);
+    const baseline = createRequirementsBaseline({
+      id: createRequirementsBaselineId('base-246'),
+      requirements: [reqRev],
+      policyConstraints: [],
+      createdBy: createReviewerId('actor-founder'),
+      createdAt: NOW,
+      scope: SCOPE
+    });
+    await reqRepo.saveRequirementsBaseline(baseline);
+
+    const uiStory = createStory({
+      id: createStoryId('STORY-02'),
+      baselineId: baseline.id,
+      title: 'Operator Dashboard UI',
+      narrative: {
+        role: 'operator',
+        feature: 'dashboard UI',
+        benefit: 'view operations'
+      },
+      requirementRevisionIds: [reqRevId],
+      scenarios: [
+        {
+          title: 'View dashboard',
+          requirementRevisionIds: [reqRevId],
+          steps: [
+            { keyword: 'Given', text: 'apps/web is running' },
+            { keyword: 'When', text: 'operator opens /' },
+            { keyword: 'Then', text: 'dashboard renders' }
+          ]
+        }
+      ],
+      acceptanceCriteria: ['Dashboard renders'],
+      gherkinText: 'Feature: Dashboard\nScenario: View\nGiven running\nWhen open\nThen renders',
+      scope: SCOPE,
+      richSpecification: {
+        objective: 'Render operator dashboard.',
+        inScope: ['Dashboard page'],
+        outOfScope: ['Backend migrations'],
+        businessRules: [
+          {
+            ruleId: 'BR-1',
+            normativeText: 'Render in apps/web.',
+            sourceRefIds: [reqRevId],
+            authorityKind: 'requirement-revision'
+          }
+        ],
+        nfrs: [],
+        sharedContractInputsOutputs: [],
+        behavioralAc: [
+          {
+            acId: 'AC-1',
+            statement: 'Dashboard renders.',
+            verificationMethod: 'Playwright test',
+            requirementRevisionIds: [reqRevId]
+          }
+        ],
+        negativeCases: [
+          {
+            caseId: 'NEG-1',
+            category: 'error-handling',
+            trigger: 'API error',
+            expectedOutcome: 'Shows error banner',
+            requirementRevisionIds: [reqRevId]
+          }
+        ],
+        prerequisiteLinks: [],
+        architectureAc: {
+          policyRevisionId: 'pol-rev-1' as never,
+          policyDigest: DIGEST_A,
+          layerScope: ['presentation'],
+          requiredInvariantIds: [],
+          allowedInteractionContractKeys: [],
+          adrKeys: [],
+          appliedExceptionRefs: [],
+          normativeRules: [],
+          verificationCommandsOrTests: [],
+          storyAdditionalWork: []
+        }
+      }
+    });
+
+    await reqRepo.saveStory({
+      ...uiStory,
+      projectionId: 'proj-246',
+      metadata: {
+        baselineId: baseline.id,
+        requirementRevisionIds: [reqRevId],
+        artifactType: 'story',
+        declaredProvenance: { baselineId: baseline.id, requirementRevisionIds: [reqRevId] },
+        configuredExecution: { provider: 'test', artifactType: 'story' },
+        measuredVerification: {
+          repairsNeeded: 0,
+          attemptCount: 1,
+          contentHash: DIGEST_A,
+          verifiedAt: NOW
+        }
+      }
+    });
+
+    const candidate = createEpicCompilationCandidate({
+      id: createEpicCompilationCandidateId('cand-246'),
+      productId: PRODUCT_ID,
+      initiativeId: INITIATIVE_ID,
+      candidateVersion: 1,
+      jobId: 'job-246',
+      inputManifest: createEpicCompilationInputManifest({
+        productId: PRODUCT_ID,
+        initiativeId: INITIATIVE_ID,
+        originKind: 'roadmap-epic',
+        approvedBaselineId: baseline.id,
+        approvedBaselineDigest: DIGEST_A,
+        pinnedSourceRevisions: [],
+        pinnedDecisionRevisions: [],
+        target: createEpicCompilationTarget({
+          mode: 'registered-execution',
+          targetStatus: 'pinned-verified',
+          repositoryId: createRegisteredRepositoryId('repo-1'),
+          repositorySlug: 'opsclawd/solutions-studio',
+          repositorySnapshotId: createRepositorySnapshotId('snap-1'),
+          commitSha: COMMIT_SHA,
+          repositorySnapshotManifestDigest: DIGEST_A
+        }),
+        designBranch: { mode: 'no-design', required: false }
+      }),
+      readiness: {
+        status: 'execution-ready',
+        isExecutionReady: true,
+        isPlanningOnly: false,
+        isPlanningDownloadable: true,
+        canApproveForExecution: true,
+        blockers: [],
+        evaluatedAt: NOW
+      },
+      createdAt: NOW,
+      createdBy: createActorId('actor-founder')
+    });
+    const job = createBackgroundJob({
+      id: createBackgroundJobId('job-246'),
+      kind: 'epic-compilation',
+      scope: SCOPE,
+      totalStages: 1,
+      inputManifest: {
+        operationType: 'epic-compilation',
+        scope: SCOPE,
+        inputDigest: DIGEST_A,
+        parametersSummary: 'test'
+      },
+      createdBy: createActorId('actor-founder'),
+      createdAt: NOW
+    });
+    await epicRepo.createCandidateAndJobAtomic({ candidate, job });
+
+    await epicRepo.createArchitectureFoundationRevision({
+      id: 'found-rev-246' as never,
+      foundationId: 'found-246' as never,
+      productId: PRODUCT_ID,
+      initiativeId: INITIATIVE_ID,
+      candidateId: candidate.id,
+      revisionNumber: 1,
+      status: 'APPROVED',
+      planningMode: 'brownfield-delta',
+      pinnedInputs: {
+        policyId: 'pol-1',
+        policyRevisionId: 'pol-rev-1',
+        policyRevisionNumber: 1,
+        policyDigest: DIGEST_A,
+        effectivePolicyDigest: DIGEST_A,
+        policyProfileKind: 'clean-architecture-pragmatic-ddd-modular-monolith',
+        appliedExceptionRefs: [],
+        approvedBaselineId: baseline.id,
+        approvedBaselineDigest: DIGEST_A,
+        pinnedSourceRevisions: [],
+        pinnedDecisionRevisions: [],
+        targetContext: {
+          targetMode: 'registered-execution',
+          targetStatus: 'pinned-verified',
+          architectureOrigin: 'brownfield',
+          repoEvidenceState: 'verified-snapshot',
+          repositoryId: createRegisteredRepositoryId('repo-1'),
+          repositorySlug: 'opsclawd/solutions-studio',
+          repositorySnapshotId: createRepositorySnapshotId('snap-1'),
+          commitSha: COMMIT_SHA,
+          repositorySnapshotManifestDigest: DIGEST_A
+        }
+      },
+      modelingProfile: 'pragmatic-ddd-clean-architecture',
+      modelingSizingRationale: 'Clean layered architecture.',
+      authorityClassification: 'founder-approved-foundation',
+      rationaleSummary: 'Foundation',
+      ubiquitousLanguage: [],
+      boundedContexts: [],
+      interactionContracts: [],
+      domainModel: {
+        modelingStyle: 'pragmatic-ddd',
+        entities: [],
+        valueObjects: [],
+        aggregates: [],
+        invariants: [],
+        ownershipAndTransactionBoundaries: []
+      },
+      testStrategy: {
+        unit: ['vitest'],
+        contract: ['vitest'],
+        integration: ['pglite'],
+        boundaryCheck: ['pnpm boundaries'],
+        adversarialAndRegression: ['vitest']
+      },
+      domainModelDigest: DIGEST_A,
+      adrBundleDigest: DIGEST_A,
+      bootstrapSpecDigest: DIGEST_A,
+      layerArchitecture: {
+        layers: [],
+        applicationPorts: [],
+        compositionRoots: [],
+        packageModuleDirection: {
+          allowedDirections: [],
+          forbiddenDirections: []
+        },
+        dependencyRestrictions: []
+      },
+      technologyChoices: [
+        {
+          choiceKey: 'framework-web',
+          category: 'framework',
+          selection: 'Next.js App Router + Tailwind CSS in apps/web',
+          rationale: 'Mandated web UI stack.',
+          materiality: 'advisory',
+          alignedWithPolicy: true,
+          requiresFounderApproval: false,
+          policyRuleKeys: []
+        },
+        {
+          choiceKey: 'storage-db',
+          category: 'storage',
+          selection: 'PostgreSQL + Prisma',
+          rationale: 'Mandated persistence stack.',
+          materiality: 'advisory',
+          alignedWithPolicy: true,
+          requiresFounderApproval: false,
+          policyRuleKeys: []
+        }
+      ],
+      adrDrafts: [],
+      bootstrapSpecification: {
+        applicable: true,
+        onboardingGuideReference: 'docs/onboarding.md',
+        planningOnlyDisclaimer: 'Planning only',
+        checklistItems: [],
+        evidenceLimitations: 'None'
+      },
+      foundationWorkPlan: {
+        operatorPreAdmissionGate: {
+          checklistStepIds: [],
+          executableInSdlcGraph: false,
+          note: 'Operator gate'
+        },
+        executableFoundationStories: []
+      },
+      foundationInputDigest: DIGEST_A,
+      foundationContentDigest: DIGEST_A,
+      createdBy: createActorId('actor-founder'),
+      createdAt: NOW
+    });
+
+    const useCase = new PreviewSdlcGitHubIssuesUseCase(epicRepo, reqRepo, authz);
+    const result = await useCase.execute({
+      productId: PRODUCT_ID,
+      initiativeId: INITIATIVE_ID,
+      candidateId: candidate.id,
+      actor: AUTHORIZED_ACTOR,
+      mode: 'preview'
+    });
+
+    expect(result.issues).toHaveLength(1);
+    const body = result.issues[0]!.body;
+    expect(body).toContain('### Applicable Technology & Entrypoint Constraints');
+    expect(body).toContain('Next.js App Router + Tailwind CSS in apps/web');
+    expect(body).not.toContain('PostgreSQL + Prisma');
+  });
 });

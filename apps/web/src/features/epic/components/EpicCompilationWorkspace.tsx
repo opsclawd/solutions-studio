@@ -12,6 +12,7 @@ import type {
 import { listRepositories } from '../../products/api/repositoriesApi';
 import { FounderWorkflowShell } from '../../workflow/components/FounderWorkflowShell';
 import { buildScopedWorkflowUrl } from '../../workflow/routes';
+import { useNonOverlappingPolling } from '../../shared/useNonOverlappingPolling';
 import {
   cancelEpicCompilation,
   getEpicCompilationCandidateDetail,
@@ -194,32 +195,13 @@ export function EpicCompilationWorkspace({
     detail?.job.status === 'queued' ||
     detail?.job.status === 'running';
 
-  useEffect(() => {
-    if (!isInFlight) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-
-    const poll = async () => {
-      try {
-        await refreshList(selectedId, { silent: true });
-      } finally {
-        if (!cancelled) {
-          timer = setTimeout(() => {
-            void poll();
-          }, 2000);
-        }
-      }
-    };
-
-    timer = setTimeout(() => {
-      void poll();
-    }, 2000);
-
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [isInFlight, refreshList, selectedId]);
+  useNonOverlappingPolling({
+    enabled: Boolean(isInFlight),
+    intervalMs: 2000,
+    poll: async () => {
+      await refreshList(selectedId, { silent: true });
+    }
+  });
 
   async function handleStart(e: React.FormEvent) {
     e.preventDefault();
