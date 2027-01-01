@@ -186,6 +186,10 @@ export function classifyRepositoryFile(path: string): SnapshotFileCategory {
   }
   if (
     basename === 'package.json' ||
+    basename === 'pnpm-workspace.yaml' ||
+    basename === 'pnpm-workspace.yml' ||
+    basename === '.ai-orchestrator.json' ||
+    /^\.github\/workflows\/.+\.ya?ml$/.test(lower) ||
     /^(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|uv\.lock|poetry\.lock|go\.sum|cargo\.lock)$/.test(
       basename
     ) ||

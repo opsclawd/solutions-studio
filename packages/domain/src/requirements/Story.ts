@@ -130,6 +130,13 @@ export interface StoryArchitectureAppliedExceptionRef {
   readonly exceptionDigest: string;
 }
 
+export interface StoryArchitectureStackConstraint {
+  readonly category: string;
+  readonly selection: string;
+  readonly constraintText: string;
+  readonly applicableLayers: readonly FoundationLayerKind[];
+}
+
 export interface StoryArchitectureAcceptanceCriteria {
   readonly policyRevisionId: string;
   readonly policyDigest: string;
@@ -146,6 +153,7 @@ export interface StoryArchitectureAcceptanceCriteria {
   readonly verificationCommandsOrTests: readonly StoryArchitectureVerificationCommandOrTest[];
   readonly seededGateEvidenceNote?: string;
   readonly storyAdditionalWork: readonly string[];
+  readonly stackConstraints?: readonly StoryArchitectureStackConstraint[];
 }
 
 export interface StoryVisualAssetRef {
@@ -614,7 +622,21 @@ export function canonicalizeRichSpecification(
         ...(spec.architectureAc.seededGateEvidenceNote !== undefined
           ? { seededGateEvidenceNote: spec.architectureAc.seededGateEvidenceNote.trim() }
           : {}),
-        storyAdditionalWork: freezeTrimmedStrings(spec.architectureAc.storyAdditionalWork)
+        storyAdditionalWork: freezeTrimmedStrings(spec.architectureAc.storyAdditionalWork),
+        ...(spec.architectureAc.stackConstraints !== undefined
+          ? {
+              stackConstraints: Object.freeze(
+                spec.architectureAc.stackConstraints.map((c) =>
+                  Object.freeze({
+                    category: c.category.trim(),
+                    selection: c.selection.trim(),
+                    constraintText: c.constraintText.trim(),
+                    applicableLayers: Object.freeze([...c.applicableLayers].sort())
+                  })
+                )
+              )
+            }
+          : {})
       })
     : undefined;
 

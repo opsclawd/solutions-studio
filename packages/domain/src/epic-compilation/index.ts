@@ -37,3 +37,4 @@ export * from './SdlcGitHubIssueRenderer.js';
 export * from './EpicExportRun.js';
 export * from './SdlcBatchCommand.js';
 export * from './SdlcBatchManifest.js';
+export * from './TargetRepoLayoutReconciliation.js';

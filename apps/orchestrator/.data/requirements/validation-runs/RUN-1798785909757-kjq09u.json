@@ -1,7 +1,7 @@
 {
-  "id": "RUN-1789939272120-wdbytm",
-  "candidateSha": "9abbeed744a2df142dee10c4d56761fe19f548c2",
-  "executedAt": "2026-09-20T21:21:12.120Z",
+  "id": "RUN-1798785909757-kjq09u",
+  "candidateSha": "5f313013f18ee6bb205dd4d7529ac65b2e1fd597",
+  "executedAt": "2027-01-01T06:45:09.757Z",
   "executedBy": "cli:run-phase-3-exit-gate",
   "phase": "phase-3",
   "executionMode": "deterministic-ci",
@@ -32,11 +32,11 @@
       "payloadRef": "stories/story-order-cancel.md"
     }
   ],
-  "evidenceDigest": "daee2e824df5759b8843e5cb35703139607a0932fd842880cfe7964007982fd2",
+  "evidenceDigest": "6a16d12cc2240e9577a52ed3fcd110b6d64c2136689c6b02db129367413c0973",
   "proposedDisposition": "GO",
   "summary": {
     "success": true,
     "runsCount": 1,
-    "totalDurationMs": 20180
+    "totalDurationMs": 3910
   }
 }

@@ -774,4 +774,77 @@ describe('SDLC-compatible GitHub Issue Rendering (#148)', () => {
     const parsed = parseSdlcGitHubIssueMarkdown(rendered.body);
     expect(validateParsedSdlcIssue(parsed).isValid).toBe(true);
   });
+
+  it('renders layer-scoped Applicable Technology & Entrypoint Constraints in Architecture & Contracts', () => {
+    const base = makeBaseInput();
+    const stackConstraints = [
+      {
+        category: 'framework',
+        selection: 'apps/web (Next.js App Router + Tailwind CSS)',
+        constraintText: 'Implement web UI in apps/web using Next.js App Router and Tailwind CSS.',
+        applicableLayers: ['presentation']
+      },
+      {
+        category: 'storage',
+        selection: 'PostgreSQL / Prisma',
+        constraintText: 'Implement persistence using PostgreSQL and Prisma.',
+        applicableLayers: ['infrastructure']
+      }
+    ];
+
+    const presentationStory = createStory({
+      ...base.story,
+      richSpecification: {
+        ...base.story.richSpecification!,
+        architectureAc: {
+          ...base.story.richSpecification!.architectureAc!,
+          layerScope: ['presentation']
+        }
+      }
+    });
+
+    const renderedPresentation = renderSdlcGitHubIssue({
+      ...base,
+      story: presentationStory,
+      sdlcContext: {
+        ...base.sdlcContext,
+        architectureContext: {
+          ...base.sdlcContext.architectureContext!,
+          stackConstraints
+        }
+      }
+    });
+
+    expect(renderedPresentation.body).toContain(
+      '### Applicable Technology & Entrypoint Constraints'
+    );
+    expect(renderedPresentation.body).toContain('apps/web (Next.js App Router + Tailwind CSS)');
+    expect(renderedPresentation.body).not.toContain('PostgreSQL / Prisma');
+
+    const infraStory = createStory({
+      ...base.story,
+      richSpecification: {
+        ...base.story.richSpecification!,
+        architectureAc: {
+          ...base.story.richSpecification!.architectureAc!,
+          layerScope: ['infrastructure']
+        }
+      }
+    });
+
+    const renderedInfra = renderSdlcGitHubIssue({
+      ...base,
+      story: infraStory,
+      sdlcContext: {
+        ...base.sdlcContext,
+        architectureContext: {
+          ...base.sdlcContext.architectureContext!,
+          stackConstraints
+        }
+      }
+    });
+
+    expect(renderedInfra.body).toContain('PostgreSQL / Prisma');
+    expect(renderedInfra.body).not.toContain('apps/web (Next.js App Router + Tailwind CSS)');
+  });
 });

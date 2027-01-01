@@ -33,6 +33,7 @@ import type { IRequirementsRepository } from '../ports/persistence/IRequirements
 import type { IEpicCompilationRepository } from '../ports/persistence/IEpicCompilationRepository.js';
 import type { IArchitecturePolicyRepository } from '../ports/persistence/IArchitecturePolicyRepository.js';
 import type { IAuthorizationPolicy } from '../ports/identity/IAuthorizationPolicy.js';
+import { buildSdlcArchitectureContext } from './epic-compilation/buildSdlcArchitectureContext.js';
 import type { IBacklogExportGateway } from '../ports/backlog/IBacklogExportGateway.js';
 import type { GetAuthorityBundleUseCase } from './GetAuthorityBundleUseCase.js';
 import type { BuildStoryDependencyGraphUseCase } from './BuildStoryDependencyGraphUseCase.js';
@@ -203,53 +204,13 @@ export class EvaluateExportStalenessUseCase {
               const targetCommitSha =
                 target.mode === 'registered-execution' ? target.commitSha : undefined;
 
-              const policy = live.architecturePolicy;
-              const foundation = live.architectureFoundation;
               const architectureContext: SdlcArchitectureContextInput | undefined =
-                policy || foundation
-                  ? {
-                      policyId: policy?.policyId,
-                      policyRevisionId: policy?.id,
-                      policyRevisionNumber: policy?.revisionNumber,
-                      policyProfileKind: policy?.profileKind,
-                      policyDigest: policy?.policyDigest,
-                      effectivePolicyDigest: live.effectivePolicyDigest,
-                      architectureFoundationRevisionId: foundation?.id,
-                      architectureFoundationContentDigest: foundation?.foundationContentDigest,
-                      modelingProfile: foundation?.modelingProfile,
-                      dependencyDirectionSummary: policy?.specification.dependencyDirection.summary,
-                      allowedDirections:
-                        policy?.specification.dependencyDirection.allowedDirections,
-                      forbiddenDirections:
-                        policy?.specification.dependencyDirection.forbiddenDirections,
-                      domainPuritySummary: policy?.specification.domainPurity.summary,
-                      testObligationsSummary:
-                        policy?.specification.testAndValidationObligations.summary,
-                      boundaryVerificationRequired:
-                        policy?.specification.testAndValidationObligations
-                          .boundaryVerificationRequired,
-                      requiredChecks:
-                        policy?.specification.testAndValidationObligations.requiredChecks,
-                      appliedExceptions: live.activePolicyExceptions.map((ex) => ({
-                        exceptionId: ex.id,
-                        exceptionDigest: ex.exceptionDigest,
-                        status: ex.status,
-                        ruleKeys: ex.overrides.map((o) => o.ruleKey),
-                        rationale: ex.rationale,
-                        expiresAt: ex.expiresAt
-                      })),
-                      relevantAdrs: foundation?.adrDrafts.map((adr) => ({
-                        adrKey: adr.adrKey,
-                        title: adr.title,
-                        decision: adr.decision,
-                        consequences: adr.consequences.join('; ')
-                      })),
-                      brownfieldPreservationRules:
-                        foundation?.brownfieldDelta?.observedConventions.map(
-                          (c) => `${c.conventionKey}: ${c.summary}`
-                        )
-                    }
-                  : undefined;
+                buildSdlcArchitectureContext({
+                  policy: live.architecturePolicy,
+                  foundation: live.architectureFoundation,
+                  effectivePolicyDigest: live.effectivePolicyDigest,
+                  activePolicyExceptions: live.activePolicyExceptions
+                });
 
               const sharedContracts: readonly SdlcEmbeddedContractInput[] = (
                 live.sharedSolutionDesign?.integrationContracts ?? []
@@ -388,10 +349,11 @@ export class EvaluateExportStalenessUseCase {
                 targetCommitSha,
                 seedEvidenceId,
                 seedEvidenceDigest,
-                policyRevisionId: policy?.id,
+                policyRevisionId: live.architecturePolicy?.id,
                 effectivePolicyDigest: live.effectivePolicyDigest,
-                architectureFoundationRevisionId: foundation?.id,
-                architectureFoundationContentDigest: foundation?.foundationContentDigest,
+                architectureFoundationRevisionId: live.architectureFoundation?.id,
+                architectureFoundationContentDigest:
+                  live.architectureFoundation?.foundationContentDigest,
                 visualIntentContractRevisionId: live.visualIntentContract?.id,
                 visualIntentContractDigest: live.visualIntentContract?.contractContentDigest,
                 designAssets: externalLocators.map((loc) => ({

@@ -927,4 +927,418 @@ describe('EpicStorySet UseCases & Staging/Atomic Promotion (#143)', () => {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('reconciles layout gaps onto owning slices and propagates layer-scoped stack constraints (#246)', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'epic-story-246-'));
+    try {
+      const reqRepo = new FilesystemRequirementsRepository({ baseDir: tmpDir });
+      const jobRepo = new FilesystemBackgroundJobRepository(tmpDir);
+      const epicRepo = new FilesystemEpicCompilationRepository(tmpDir, jobRepo);
+      const {
+        createRepositoryContextSnapshot,
+        createRepositorySnapshotId,
+        createRegisteredRepositoryId
+      } = await import('@solutions-studio/domain');
+
+      const rev1 = createRequirementRevision({
+        id: REQ_1,
+        requirementId: createRequirementId('REQ-1'),
+        revision: 1,
+        statement:
+          'Scaffold apps/web with Next.js App Router, Tailwind CSS, and PostgreSQL persistence.',
+        category: 'business-rule',
+        origin: 'ASSUMED',
+        reviewState: 'ACCEPTED',
+        resolutionState: 'CLEAR',
+        scope: SCOPE
+      });
+      const rev2 = createRequirementRevision({
+        id: REQ_2,
+        requirementId: createRequirementId('REQ-2'),
+        revision: 1,
+        statement: 'Render operator dashboard summary.',
+        category: 'business-rule',
+        origin: 'ASSUMED',
+        reviewState: 'ACCEPTED',
+        resolutionState: 'CLEAR',
+        scope: SCOPE
+      });
+      await reqRepo.saveRequirementRevision(rev1);
+      await reqRepo.saveRequirementRevision(rev2);
+      const baseline = createRequirementsBaseline({
+        id: BASELINE_ID,
+        requirements: [rev1, rev2],
+        policyConstraints: [],
+        createdBy: createReviewerId('founder-1'),
+        createdAt: NOW,
+        scope: SCOPE
+      });
+      await reqRepo.saveRequirementsBaseline(baseline);
+
+      const snapshot = createRepositoryContextSnapshot({
+        id: createRepositorySnapshotId('snap-246'),
+        productId: PRODUCT_ID,
+        repositoryId: createRegisteredRepositoryId('repo-246'),
+        provider: 'github',
+        repositorySlug: 'acme/cockpit',
+        branch: 'main',
+        commitSha: '1234567890abcdef1234567890abcdef12345678',
+        sequenceNumber: 1,
+        capturedAt: NOW,
+        capturedBy: HUMAN_ACTOR.id,
+        manifestDigest: DIGEST_A,
+        manifest: {
+          commitSha: '1234567890abcdef1234567890abcdef12345678',
+          selectionPolicyVersion: '1.0',
+          treeEntryCount: 2,
+          treeTruncated: false,
+          omittedSecretPathCount: 0,
+          collectedFiles: [
+            {
+              path: 'packages/domain/src/placeholder.ts',
+              blobSha: 'b'.repeat(40),
+              contentHash: DIGEST_A,
+              byteCount: 20,
+              lineCount: 1,
+              category: 'source',
+              untrusted: true
+            }
+          ],
+          omissions: [],
+          totalBytesRead: 20,
+          bounds: {
+            maxTreeEntries: 100,
+            maxFiles: 40,
+            maxFileBytes: 10000,
+            maxTotalBytes: 100000,
+            maxTrackerItems: 100
+          },
+          completeness: 'complete',
+          mutableMetadata: {
+            capturedAt: NOW,
+            issues: {
+              available: true,
+              itemCount: 0,
+              truncated: false,
+              snapshotHash: DIGEST_A,
+              capturedAt: NOW,
+              items: []
+            },
+            pullRequests: {
+              available: true,
+              itemCount: 0,
+              truncated: false,
+              snapshotHash: DIGEST_A,
+              capturedAt: NOW,
+              items: []
+            }
+          },
+          modelMetadata: { analysisMode: 'structural_only' },
+          workspaceProfile: {
+            topLevelPackages: ['packages/domain'],
+            topLevelApps: [],
+            workspaceGlobs: ['packages/*'],
+            rootScripts: { build: 'pnpm -r build', boundaries: 'depcruise packages' },
+            boundaryCheckedRoots: ['packages'],
+            ciWorkflows: [
+              {
+                path: '.github/workflows/ci.yml',
+                provisionsPostgres: false,
+                provisionsPlaywright: false
+              }
+            ],
+            detectedPlaceholderDomainPaths: ['packages/domain/src/placeholder.ts']
+          }
+        },
+        capabilityMap: { entries: [], contradictions: [], evidenceGaps: [] },
+        designEvidence: {
+          status: 'missing',
+          authorityDistinction: 'observed_repository_convention',
+          designDocs: [],
+          tokensAndThemes: [],
+          componentLibraries: [],
+          uiRoutes: [],
+          visualAndInteractionTests: [],
+          contradictions: [],
+          missingSignals: ['no-ui-found']
+        }
+      });
+      await reqRepo.saveRepositoryContextSnapshot(snapshot);
+
+      const manifest = createEpicCompilationInputManifest({
+        productId: PRODUCT_ID,
+        initiativeId: INITIATIVE_ID,
+        originKind: 'direct-epic',
+        target: createEpicCompilationTarget({
+          mode: 'registered-execution',
+          targetStatus: 'pinned-verified',
+          repositoryId: createRegisteredRepositoryId('repo-246'),
+          repositorySlug: 'acme/cockpit',
+          repositorySnapshotId: snapshot.id,
+          commitSha: '1234567890abcdef1234567890abcdef12345678',
+          repositorySnapshotManifestDigest: DIGEST_A
+        }),
+        approvedBaselineId: BASELINE_ID,
+        approvedBaselineDigest: DIGEST_A,
+        pinnedSourceRevisions: [],
+        pinnedDecisionRevisions: [],
+        designBranch: { mode: 'no-design', required: false }
+      });
+      const candidate: EpicCompilationCandidate = {
+        ...makeCandidate(),
+        inputManifest: manifest
+      };
+      vi.spyOn(epicRepo, 'getCandidate').mockResolvedValue(candidate);
+      vi.spyOn(epicRepo, 'getLatestArchitectureFoundationRevision').mockResolvedValue({
+        id: 'found-246' as never,
+        foundationId: 'f-246' as never,
+        productId: PRODUCT_ID,
+        initiativeId: INITIATIVE_ID,
+        candidateId: CANDIDATE_ID,
+        revisionNumber: 1,
+        status: 'APPROVED',
+        planningMode: 'brownfield-delta',
+        authorityClassification: 'founder-approved-foundation',
+        rationaleSummary: 'Foundation',
+        modelingSizingRationale: 'Layered TS',
+        pinnedInputs: {
+          policyId: 'pol-1',
+          policyRevisionId: 'pol-1',
+          policyRevisionNumber: 1,
+          policyDigest: DIGEST_A,
+          effectivePolicyDigest: DIGEST_A,
+          policyProfileKind: 'standard',
+          appliedExceptionRefs: [],
+          approvedBaselineId: BASELINE_ID,
+          approvedBaselineDigest: DIGEST_A,
+          pinnedSourceRevisions: [],
+          pinnedDecisionRevisions: [],
+          targetContext: {
+            targetMode: 'registered-execution',
+            targetStatus: 'pinned-verified',
+            architectureOrigin: 'brownfield',
+            repoEvidenceState: 'verified-snapshot',
+            repositoryId: createRegisteredRepositoryId('repo-246'),
+            repositorySlug: 'acme/cockpit',
+            repositorySnapshotId: snapshot.id,
+            commitSha: '1234567890abcdef1234567890abcdef12345678',
+            repositorySnapshotManifestDigest: DIGEST_A
+          }
+        },
+        modelingProfile: 'pragmatic-ddd-clean-architecture',
+        ubiquitousLanguage: [],
+        boundedContexts: [],
+        interactionContracts: [],
+        domainModel: {
+          modelingStyle: 'rich-ddd',
+          entities: [],
+          valueObjects: [],
+          aggregates: [],
+          invariants: [],
+          ownershipAndTransactionBoundaries: []
+        },
+        layerArchitecture: {
+          layers: [],
+          applicationPorts: [],
+          compositionRoots: [],
+          packageModuleDirection: {
+            allowedDirections: [],
+            forbiddenDirections: [],
+            domainPurityRule: 'pure'
+          },
+          dependencyRestrictions: []
+        },
+        testStrategy: {
+          unit: ['vitest'],
+          contract: ['vitest'],
+          integration: ['pglite'],
+          boundaryCheck: ['pnpm boundaries'],
+          adversarialAndRegression: ['vitest']
+        },
+        technologyChoices: [
+          {
+            choiceKey: 'framework-web',
+            category: 'framework',
+            selection: 'Next.js App Router + Tailwind CSS in apps/web',
+            rationale: 'Web UI',
+            materiality: 'advisory',
+            alignedWithPolicy: true,
+            requiresFounderApproval: false,
+            policyRuleKeys: []
+          },
+          {
+            choiceKey: 'storage-db',
+            category: 'storage',
+            selection: 'PostgreSQL + Prisma',
+            rationale: 'Persistence',
+            materiality: 'advisory',
+            alignedWithPolicy: true,
+            requiresFounderApproval: false,
+            policyRuleKeys: []
+          }
+        ],
+        adrDrafts: [],
+        bootstrapSpecification: {
+          requiredRepositoryFiles: [],
+          recommendedTooling: {
+            language: 'TypeScript',
+            packageManager: 'pnpm',
+            testRunner: 'vitest',
+            linter: 'eslint',
+            formatter: 'prettier',
+            typeChecker: 'tsc',
+            boundaryCheck: 'pnpm boundaries',
+            recommendedCommands: {
+              build: 'pnpm build',
+              test: 'pnpm test',
+              lint: 'pnpm lint',
+              typecheck: 'pnpm typecheck',
+              boundaryCheck: 'pnpm boundaries'
+            }
+          },
+          checklistItems: [],
+          summary: 'Bootstrap'
+        },
+        foundationWorkPlan: {
+          operatorPreAdmissionGate: {
+            checklistStepIds: [],
+            executableInSdlcGraph: false,
+            note: 'Operator gate'
+          },
+          executableFoundationStories: []
+        },
+        foundationInputDigest: DIGEST_A,
+        domainModelDigest: DIGEST_A,
+        adrBundleDigest: DIGEST_A,
+        bootstrapSpecDigest: DIGEST_A,
+        foundationContentDigest: DIGEST_A,
+        createdBy: HUMAN_ACTOR.id,
+        createdAt: NOW
+      } as never);
+
+      const gateway: IGenerationGateway = {
+        generate: async (req) => {
+          if (req.prompt.includes('EPIC_STORY_SET_DECOMPOSITION_V1')) {
+            return {
+              text: JSON.stringify({
+                strategy: 'brownfield-capability-slices',
+                slicingRationale: 'Foundation and UI shell',
+                slices: [
+                  {
+                    sliceKey: 'foundation',
+                    title: 'Core Domain & Persistence Foundation',
+                    sliceKind: 'foundation',
+                    objective: 'Establish domain and Postgres persistence.',
+                    inScope: ['Core domain model', 'PostgreSQL persistence'],
+                    outOfScope: ['Workspace setup and pnpm-workspace.yaml changes', 'UI routes'],
+                    requirementRevisionIds: [REQ_1],
+                    prerequisiteSliceKeys: [],
+                    independentVerificationSummary: 'Domain and Postgres tests',
+                    architectureTraceability: {
+                      policyRevisionId: 'pol-1',
+                      policyDigest: DIGEST_A,
+                      layerScope: ['domain', 'infrastructure'],
+                      requiredPolicyRuleKeys: ['dependency-direction'],
+                      requiredInvariantIds: [],
+                      allowedInteractionContractKeys: [],
+                      adrKeys: [],
+                      appliedExceptionRefs: []
+                    }
+                  },
+                  {
+                    sliceKey: 'ui-shell',
+                    title: 'Operator Dashboard UI',
+                    sliceKind: 'ui-capability',
+                    objective: 'Render operator dashboard summary.',
+                    inScope: ['Dashboard summary view'],
+                    outOfScope: ['apps/web Next.js scaffolding', 'Backend migrations'],
+                    requirementRevisionIds: [REQ_2],
+                    prerequisiteSliceKeys: ['foundation'],
+                    independentVerificationSummary: 'Playwright smoke tests',
+                    architectureTraceability: {
+                      policyRevisionId: 'pol-1',
+                      policyDigest: DIGEST_A,
+                      layerScope: ['presentation'],
+                      requiredPolicyRuleKeys: ['dependency-direction'],
+                      requiredInvariantIds: [],
+                      allowedInteractionContractKeys: [],
+                      adrKeys: [],
+                      appliedExceptionRefs: []
+                    }
+                  }
+                ]
+              }),
+              metadata: {}
+            };
+          }
+          if (req.prompt.includes(REQ_1)) {
+            return {
+              text: `# @baseline ${BASELINE_ID}\n# @requirements ${REQ_1}\nFeature: Foundation\n  As an operator\n  I want persistence\n  So that data is stored\n\n  @requirements:${REQ_1}\n  Scenario: Persist record\n    Given valid record\n    When saved\n    Then stored in Postgres`,
+              metadata: {}
+            };
+          }
+          return {
+            text: `# @baseline ${BASELINE_ID}\n# @requirements ${REQ_2}\nFeature: Dashboard\n  As an operator\n  I want a dashboard\n  So that I see summary\n\n  @requirements:${REQ_2}\n  Scenario: View dashboard\n    Given apps/web is running\n    When operator opens /\n    Then summary is rendered`,
+            metadata: {}
+          };
+        }
+      };
+
+      const genStories = new GenerateStoriesProjectionUseCase(
+        gateway,
+        new GherkinValidatorAdapter(),
+        reqRepo,
+        'fake'
+      );
+      const compile = new CompileEpicStorySetUseCase(
+        epicRepo,
+        reqRepo,
+        genStories,
+        gateway,
+        ALLOW_AUTHZ
+      );
+      const res = await compile.execute({
+        productId: PRODUCT_ID,
+        initiativeId: INITIATIVE_ID,
+        candidateId: CANDIDATE_ID,
+        actor: HUMAN_ACTOR
+      });
+
+      const foundationStory = res.storySetRevision.stagedStories.find(
+        (s) => s.sliceKey === 'foundation'
+      )?.story;
+      const uiStory = res.storySetRevision.stagedStories.find(
+        (s) => s.sliceKey === 'ui-shell'
+      )?.story;
+
+      expect(
+        foundationStory?.richSpecification?.inScope.some((s) => s.includes('pnpm-workspace.yaml'))
+      ).toBe(true);
+      expect(
+        foundationStory?.richSpecification?.outOfScope.some((s) =>
+          s.includes('pnpm-workspace.yaml')
+        )
+      ).toBe(false);
+
+      expect(uiStory?.richSpecification?.inScope.some((s) => s.includes('apps/web'))).toBe(true);
+      expect(
+        uiStory?.richSpecification?.outOfScope.some((s) => s.includes('apps/web Next.js'))
+      ).toBe(false);
+      expect(
+        uiStory?.richSpecification?.behavioralAc.some((ac) => ac.acId === 'AC-FRAMEWORK-APPS-WEB')
+      ).toBe(true);
+      expect(
+        uiStory?.richSpecification?.architectureAc?.stackConstraints?.some((c) =>
+          c.selection.includes('Next.js')
+        )
+      ).toBe(true);
+      expect(
+        uiStory?.richSpecification?.architectureAc?.stackConstraints?.some((c) =>
+          c.selection.includes('PostgreSQL')
+        )
+      ).toBe(false);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -803,4 +803,195 @@ describe('EpicSharedSolutionDesign use cases', () => {
     expect(compiled.readiness.isReadyForApproval).toBe(false);
     expect(compiled.readiness.unverifiedAssumptionCount).toBe(1);
   });
+
+  it('passes target-repo workspace layout gaps into Stage 4 prompt and grounds scaffolding in migrationConstraints (#246)', async () => {
+    const prompts: string[] = [];
+    const gateway: IGenerationGateway = {
+      generate: async (req) => {
+        prompts.push(req.prompt);
+        return {
+          text: JSON.stringify({
+            rationaleSummary: 'Grounded shared design'
+          }),
+          model: 'test-model'
+        };
+      }
+    };
+
+    const h = await setupHarness(gateway);
+    const reqWithStack = createRequirementRevision({
+      id: 'req-rev-246' as never,
+      requirementId: 'req-246' as never,
+      scope: {
+        kind: 'initiative',
+        productId: 'prod-1' as never,
+        initiativeId: 'init-1' as never
+      },
+      revision: 1,
+      statement: 'Build cockpit web UI in apps/web with Next.js App Router and Tailwind CSS.',
+      category: 'business-rule',
+      origin: 'ASSUMED',
+      reviewState: 'ACCEPTED',
+      resolutionState: 'CLEAR',
+      actorId: FOUNDER.id
+    });
+    await h.reqRepo.saveRequirementRevision(reqWithStack);
+    const updatedBaseline = createRequirementsBaseline({
+      id: createRequirementsBaselineId('baseline-246'),
+      requirements: [reqWithStack],
+      policyConstraints: [],
+      createdBy: createReviewerId('founder-1'),
+      createdAt: NOW,
+      scope: {
+        kind: 'initiative',
+        productId: 'prod-1' as never,
+        initiativeId: 'init-1' as never
+      }
+    });
+    await h.reqRepo.saveRequirementsBaseline(updatedBaseline);
+
+    const gapSnapshot = createRepositoryContextSnapshot({
+      id: 'snap-246',
+      productId: 'prod-1',
+      repositoryId: createRegisteredRepositoryId('repo-1'),
+      provider: 'github',
+      repositorySlug: 'acme/orders-repo',
+      branch: 'main',
+      commitSha: SHA1_A,
+      sequenceNumber: 2,
+      capturedAt: NOW,
+      capturedBy: FOUNDER.id,
+      manifest: {
+        commitSha: SHA1_A,
+        selectionPolicyVersion: '1.0',
+        treeEntryCount: 2,
+        treeTruncated: false,
+        omittedSecretPathCount: 0,
+        collectedFiles: [
+          {
+            path: 'packages/domain/src/placeholder.ts',
+            blobSha: SHA1_A,
+            contentHash: SHA256_A,
+            byteCount: 20,
+            lineCount: 1,
+            category: 'source',
+            untrusted: true
+          },
+          {
+            path: 'package.json',
+            blobSha: SHA1_A,
+            contentHash: SHA256_A,
+            byteCount: 50,
+            lineCount: 3,
+            category: 'package_manifest',
+            untrusted: true
+          }
+        ],
+        omissions: [],
+        totalBytesRead: 70,
+        bounds: {
+          maxTreeEntries: 100,
+          maxFiles: 40,
+          maxFileBytes: 10000,
+          maxTotalBytes: 100000,
+          maxTrackerItems: 100
+        },
+        completeness: 'complete',
+        mutableMetadata: {
+          capturedAt: NOW,
+          issues: {
+            available: true,
+            itemCount: 0,
+            truncated: false,
+            snapshotHash: SHA256_A,
+            capturedAt: NOW,
+            items: []
+          },
+          pullRequests: {
+            available: true,
+            itemCount: 0,
+            truncated: false,
+            snapshotHash: SHA256_A,
+            capturedAt: NOW,
+            items: []
+          }
+        },
+        modelMetadata: { analysisMode: 'structural_only' },
+        workspaceProfile: {
+          topLevelPackages: ['packages/domain'],
+          topLevelApps: [],
+          workspaceGlobs: ['packages/*'],
+          rootScripts: { build: 'pnpm -r build', boundaries: 'depcruise packages' },
+          boundaryCheckedRoots: ['packages'],
+          ciWorkflows: [
+            {
+              path: '.github/workflows/ci.yml',
+              provisionsPostgres: false,
+              provisionsPlaywright: false
+            }
+          ],
+          detectedPlaceholderDomainPaths: ['packages/domain/src/placeholder.ts']
+        }
+      },
+      manifestDigest: SHA256_A,
+      capabilityMap: { entries: [], contradictions: [], evidenceGaps: [] },
+      designEvidence: {
+        status: 'missing',
+        authorityDistinction: 'observed_repository_convention',
+        tokensAndThemes: [],
+        componentLibraries: [],
+        uiRoutes: [],
+        designDocs: [],
+        visualAndInteractionTests: [],
+        contradictions: [],
+        missingSignals: ['no-ui-found']
+      }
+    });
+    await h.reqRepo.saveRepositoryContextSnapshot(gapSnapshot);
+
+    const cand246 = createEpicCompilationCandidate({
+      id: h.candidate.id,
+      productId: 'prod-1',
+      initiativeId: 'init-1',
+      candidateVersion: 1,
+      jobId: h.candidate.jobId,
+      inputManifest: createEpicCompilationInputManifest({
+        productId: createProductId('prod-1'),
+        initiativeId: createInitiativeId('init-1'),
+        originKind: 'roadmap-epic',
+        approvedBaselineId: updatedBaseline.id,
+        approvedBaselineDigest:
+          (updatedBaseline as { readonly baselineHash?: string }).baselineHash ?? SHA256_A,
+        pinnedSourceRevisions: [],
+        pinnedDecisionRevisions: [],
+        target: createEpicCompilationTarget({
+          mode: 'registered-execution',
+          targetStatus: 'pinned-verified',
+          repositoryId: createRegisteredRepositoryId('repo-1'),
+          repositorySlug: 'acme/orders-repo',
+          repositorySnapshotId: gapSnapshot.id,
+          commitSha: SHA1_A,
+          repositorySnapshotManifestDigest: SHA256_A
+        }),
+        designBranch: { mode: 'no-design', required: false },
+        architecturePolicyRef: h.candidate.inputManifest.architecturePolicyRef
+      }),
+      readiness: h.candidate.readiness,
+      createdBy: FOUNDER.id,
+      createdAt: NOW
+    });
+    h.epicRepo.getCandidate = async () => cand246;
+
+    const compiled = await h.compileDesign.execute({
+      productId: 'prod-1',
+      initiativeId: 'init-1',
+      candidateId: cand246.id,
+      actor: FOUNDER
+    });
+
+    expect(prompts.some((p) => p.includes('gap-missing-apps-web'))).toBe(true);
+    expect(
+      compiled.designRevision.migrationConstraints.some((m) => m.constraintKey.includes('gap-'))
+    ).toBe(true);
+  });
 });
