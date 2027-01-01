@@ -16,6 +16,7 @@ import type {
 import type { FindingDisposition } from '@solutions-studio/domain';
 
 import { useReviewState } from '../state/useReviewState';
+import { useNonOverlappingPolling } from '../../shared/useNonOverlappingPolling';
 import {
   acceptRequirement,
   rejectRequirement,
@@ -243,45 +244,19 @@ export function ReviewWorkspace({
   }, [isIntegratedMode, integratedTab]);
 
   // Auto-poll while background job is queued or running
-  React.useEffect(() => {
-    const jobStatus = sessionDetail?.latestJob?.status;
-    if (
-      !isIntegratedMode ||
-      !activeSessionId ||
-      (jobStatus !== 'queued' && jobStatus !== 'running')
-    ) {
-      return;
+  const activeJobStatus = sessionDetail?.latestJob?.status;
+  useNonOverlappingPolling({
+    enabled: Boolean(
+      isIntegratedMode &&
+      activeSessionId &&
+      (activeJobStatus === 'queued' || activeJobStatus === 'running')
+    ),
+    intervalMs: 2000,
+    poll: async () => {
+      if (!activeSessionId) return false;
+      await Promise.all([loadDiscoveryState(activeSessionId), refresh()]);
     }
-    let cancelled = false;
-    let timer: number | null = null;
-
-    const poll = async () => {
-      try {
-        await Promise.all([loadDiscoveryState(activeSessionId), refresh()]);
-      } finally {
-        if (!cancelled) {
-          timer = window.setTimeout(() => {
-            void poll();
-          }, 2000);
-        }
-      }
-    };
-
-    timer = window.setTimeout(() => {
-      void poll();
-    }, 2000);
-
-    return () => {
-      cancelled = true;
-      if (timer !== null) window.clearTimeout(timer);
-    };
-  }, [
-    isIntegratedMode,
-    activeSessionId,
-    sessionDetail?.latestJob?.status,
-    loadDiscoveryState,
-    refresh
-  ]);
+  });
 
   // Cross-panel deep-link navigation handlers
   const handleNavigateToRequirement = (reqId: string) => {

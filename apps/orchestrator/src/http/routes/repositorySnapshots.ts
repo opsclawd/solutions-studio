@@ -61,7 +61,7 @@ export async function repositorySnapshotsRoutes(
         });
 
       if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
-        const op = options.asyncOperationRegistry.start({
+        const op = await options.asyncOperationRegistry.start({
           productId: params.productId,
           kind: 'repository.snapshot.capture',
           run: runCapture

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useNonOverlappingPolling } from '../../shared/useNonOverlappingPolling';
 import type {
   BackgroundJobAttemptDto,
   BackgroundJobDto,
@@ -200,42 +201,14 @@ export function DiscoveryWorkspace({
   const hasRunningReconciliation = reconciliationRuns[0]?.status === 'running';
   const isJobActive = latestJob?.status === 'queued' || latestJob?.status === 'running';
 
-  useEffect(() => {
-    if (!productId || !selectedSessionId) return;
-    if (!isJobActive && !hasRunningReconciliation) {
-      return;
+  useNonOverlappingPolling({
+    enabled: Boolean(productId && selectedSessionId && (isJobActive || hasRunningReconciliation)),
+    intervalMs: 2000,
+    poll: async () => {
+      if (!selectedSessionId) return false;
+      await Promise.all([loadSessionDetail(selectedSessionId), loadSessionsAndManifests()]);
     }
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-
-    const poll = async () => {
-      try {
-        await Promise.all([loadSessionDetail(selectedSessionId), loadSessionsAndManifests()]);
-      } finally {
-        if (!cancelled) {
-          timer = setTimeout(() => {
-            void poll();
-          }, 2000);
-        }
-      }
-    };
-
-    timer = setTimeout(() => {
-      void poll();
-    }, 2000);
-
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [
-    hasRunningReconciliation,
-    isJobActive,
-    loadSessionDetail,
-    loadSessionsAndManifests,
-    productId,
-    selectedSessionId
-  ]);
+  });
 
   if (!productId) {
     return (
