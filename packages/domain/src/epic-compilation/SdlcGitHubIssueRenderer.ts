@@ -696,6 +696,45 @@ export function renderSdlcGitHubIssue(
           archLines.push(`- ${sanitizeSingleLineMarkdown(pRule)}`);
         }
       }
+
+      const effectiveLayers = new Set<string>(archAc?.layerScope ?? []);
+      if (visualAc) {
+        effectiveLayers.add('presentation');
+      }
+      const mergedStackConstraints: Array<{
+        readonly category: string;
+        readonly selection: string;
+        readonly constraintText: string;
+        readonly applicableLayers: readonly string[];
+      }> = [];
+      const seenStackKeys = new Set<string>();
+      for (const sc of [
+        ...(archAc?.stackConstraints ?? []),
+        ...(archCtx?.stackConstraints ?? [])
+      ]) {
+        const key = `${sc.category.toLowerCase()}::${sc.selection.toLowerCase()}`;
+        if (seenStackKeys.has(key)) continue;
+        if (
+          effectiveLayers.size === 0 ||
+          sc.applicableLayers.length === 0 ||
+          sc.applicableLayers.some((l) => effectiveLayers.has(l))
+        ) {
+          seenStackKeys.add(key);
+          mergedStackConstraints.push(sc);
+        }
+      }
+      if (mergedStackConstraints.length > 0) {
+        archLines.push('', '### Applicable Technology & Entrypoint Constraints', '');
+        const sortedStack = [...mergedStackConstraints].sort((a, b) =>
+          `${a.category}:${a.selection}`.localeCompare(`${b.category}:${b.selection}`)
+        );
+        for (const sc of sortedStack) {
+          archLines.push(
+            `- **${sanitizeSingleLineMarkdown(sc.category)}: ${sanitizeSingleLineMarkdown(sc.selection)}**: ${sanitizeSingleLineMarkdown(sc.constraintText)}`
+          );
+        }
+      }
+
       if (archAc && archAc.normativeRules.length > 0) {
         archLines.push('', '### Normative Architecture Rules', '');
         const sortedArchRules = [...archAc.normativeRules].sort((a, b) =>

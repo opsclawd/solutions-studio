@@ -209,6 +209,22 @@ export interface SnapshotModelMetadata {
   readonly fallbackReason?: string;
 }
 
+export interface ObservedCiWorkflowSummary {
+  readonly path: string;
+  readonly provisionsPostgres: boolean;
+  readonly provisionsPlaywright: boolean;
+}
+
+export interface RepositoryWorkspaceProfile {
+  readonly topLevelPackages: readonly string[];
+  readonly topLevelApps: readonly string[];
+  readonly workspaceGlobs: readonly string[];
+  readonly rootScripts: Readonly<Record<string, string>>;
+  readonly boundaryCheckedRoots: readonly string[];
+  readonly ciWorkflows: readonly ObservedCiWorkflowSummary[];
+  readonly detectedPlaceholderDomainPaths: readonly string[];
+}
+
 export interface RepositorySnapshotManifest {
   readonly commitSha: string;
   readonly selectionPolicyVersion: string;
@@ -222,6 +238,7 @@ export interface RepositorySnapshotManifest {
   readonly completeness: SnapshotCompleteness;
   readonly mutableMetadata: SnapshotMutableTrackerMetadata;
   readonly modelMetadata: SnapshotModelMetadata;
+  readonly workspaceProfile?: RepositoryWorkspaceProfile;
 }
 
 export interface FileCapabilityCitation {

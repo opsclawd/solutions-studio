@@ -12,7 +12,8 @@ import {
   type EpicStorySetLiveInputs,
   type EpicStorySetReadinessResult,
   type EpicStorySetRevision,
-  type EpicStorySetStalenessResult
+  type EpicStorySetStalenessResult,
+  type RepositoryContextSnapshot
 } from '@solutions-studio/domain';
 import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
@@ -24,6 +25,7 @@ export interface StorySetLiveStateResult {
   readonly readiness: EpicStorySetReadinessResult;
   readonly effectivePolicy?: ArchitecturePolicyRevision;
   readonly activePolicyExceptions: readonly ArchitecturePolicyException[];
+  readonly repositorySnapshot?: RepositoryContextSnapshot;
 }
 
 export async function resolveStorySetLiveState(params: {
@@ -117,11 +119,13 @@ export async function resolveStorySetLiveState(params: {
 
   let repositorySnapshotId: string | undefined;
   let repositoryCommitSha: string | undefined;
+  let repositorySnapshot: RepositoryContextSnapshot | undefined;
   if (manifest.target.mode === 'registered-execution') {
     const latestSnap = await params.requirementsRepo.getLatestRepositoryContextSnapshot(
       candidate.productId,
       manifest.target.repositoryId
     );
+    repositorySnapshot = latestSnap ?? undefined;
     repositorySnapshotId = latestSnap?.id ?? manifest.target.repositorySnapshotId;
     repositoryCommitSha = latestSnap?.commitSha ?? manifest.target.commitSha;
   }
@@ -195,6 +199,7 @@ export async function resolveStorySetLiveState(params: {
     staleness,
     readiness,
     effectivePolicy,
-    activePolicyExceptions
+    activePolicyExceptions,
+    ...(repositorySnapshot ? { repositorySnapshot } : {})
   };
 }

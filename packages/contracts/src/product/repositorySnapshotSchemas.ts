@@ -106,6 +106,22 @@ export const SnapshotModelMetadataDtoSchema = z.object({
   fallbackReason: z.string().min(1).optional()
 });
 
+export const ObservedCiWorkflowSummaryDtoSchema = z.object({
+  path: z.string().min(1),
+  provisionsPostgres: z.boolean(),
+  provisionsPlaywright: z.boolean()
+});
+
+export const RepositoryWorkspaceProfileDtoSchema = z.object({
+  topLevelPackages: z.array(z.string().min(1)),
+  topLevelApps: z.array(z.string().min(1)),
+  workspaceGlobs: z.array(z.string().min(1)),
+  rootScripts: z.record(z.string(), z.string()),
+  boundaryCheckedRoots: z.array(z.string().min(1)),
+  ciWorkflows: z.array(ObservedCiWorkflowSummaryDtoSchema),
+  detectedPlaceholderDomainPaths: z.array(z.string().min(1))
+});
+
 export const RepositorySnapshotManifestDtoSchema = z.object({
   commitSha: CommitShaSchema,
   selectionPolicyVersion: z.string().min(1),
@@ -118,7 +134,8 @@ export const RepositorySnapshotManifestDtoSchema = z.object({
   bounds: SnapshotCollectionBoundsDtoSchema,
   completeness: SnapshotCompletenessSchema,
   mutableMetadata: SnapshotMutableTrackerMetadataDtoSchema,
-  modelMetadata: SnapshotModelMetadataDtoSchema
+  modelMetadata: SnapshotModelMetadataDtoSchema,
+  workspaceProfile: RepositoryWorkspaceProfileDtoSchema.optional()
 });
 
 export const FileCapabilityCitationDtoSchema = z.object({

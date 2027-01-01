@@ -599,4 +599,126 @@ describe('RepositorySnapshotUseCases', () => {
     expect(fetched.snapshot.id).toBe(snapshot.id);
     expect(fetched.staleness.isStale).toBe(false);
   });
+
+  it('extracts workspaceProfile including workspace globs, scripts, boundary roots, CI workflows, and placeholders', async () => {
+    reader.files.set('pnpm-workspace.yaml', 'packages:\n  - "packages/*"\n  - "apps/*"\n');
+    reader.files.set(
+      'package.json',
+      JSON.stringify({
+        name: 'cockpit',
+        scripts: {
+          build: 'pnpm -r build',
+          start: 'node apps/web/server.js',
+          boundaries: 'depcruise packages apps'
+        }
+      })
+    );
+    reader.files.set(
+      '.dependency-cruiser.cjs',
+      'module.exports = { forbidden: [], options: { includeOnly: "^(packages|apps)/" } };'
+    );
+    reader.files.set(
+      '.github/workflows/ci.yml',
+      'jobs:\n  test:\n    services:\n      postgres:\n        image: postgres:16\n    steps:\n      - run: npx playwright install --with-deps chromium\n'
+    );
+    reader.files.set('packages/domain/src/placeholder.ts', 'export const todo = true;\n');
+    reader.files.set('apps/web/src/app.tsx', 'export default function App() { return null; }\n');
+
+    const refresh = new RefreshRepositorySnapshotUseCase(
+      repoStore,
+      { getReader: () => reader },
+      new RepositoryCapabilityAnalyzer()
+    );
+
+    const { snapshot } = await refresh.execute({
+      productId: 'prod-1',
+      repositoryId: 'repo-1',
+      capturedBy: 'founder-1'
+    });
+
+    const profile = snapshot.manifest.workspaceProfile;
+    expect(profile).toBeDefined();
+    expect(profile?.topLevelPackages).toContain('packages/domain');
+    expect(profile?.topLevelApps).toContain('apps/web');
+    expect(profile?.workspaceGlobs).toEqual(['apps/*', 'packages/*']);
+    expect(profile?.rootScripts['start']).toBe('node apps/web/server.js');
+    expect(profile?.boundaryCheckedRoots).toEqual(['apps', 'packages']);
+    expect(profile?.ciWorkflows).toEqual([
+      {
+        path: '.github/workflows/ci.yml',
+        provisionsPostgres: true,
+        provisionsPlaywright: true
+      }
+    ]);
+    expect(profile?.detectedPlaceholderDomainPaths).toEqual(['packages/domain/src/placeholder.ts']);
+  });
+
+  it('detects anchored and grouped boundaryCheckedRoots from .dependency-cruiser.cjs without scripts.boundaries', async () => {
+    reader.files.set(
+      'package.json',
+      JSON.stringify({
+        name: 'cockpit',
+        scripts: {
+          boundaries: 'depcruise .'
+        }
+      })
+    );
+    reader.files.set(
+      '.dependency-cruiser.cjs',
+      `module.exports = {
+        forbidden: [
+          { name: 'no-apps-in-domain', from: { path: '^packages/domain' }, to: { path: '^apps/' } }
+        ],
+        options: { includeOnly: '^(packages|apps)/' }
+      };`
+    );
+
+    const refresh = new RefreshRepositorySnapshotUseCase(
+      repoStore,
+      { getReader: () => reader },
+      new RepositoryCapabilityAnalyzer()
+    );
+
+    const { snapshot } = await refresh.execute({
+      productId: 'prod-1',
+      repositoryId: 'repo-1',
+      capturedBy: 'founder-1'
+    });
+
+    expect(snapshot.manifest.workspaceProfile?.boundaryCheckedRoots).toEqual(['apps', 'packages']);
+  });
+
+  it('does not treat forbid-only to rules in .dependency-cruiser.cjs as checked boundary roots', async () => {
+    reader.files.set(
+      'package.json',
+      JSON.stringify({
+        name: 'cockpit',
+        scripts: {
+          boundaries: 'depcruise .'
+        }
+      })
+    );
+    reader.files.set(
+      '.dependency-cruiser.cjs',
+      `module.exports = {
+        forbidden: [
+          { name: 'no-apps-in-domain', from: { path: '^packages/domain' }, to: { path: '^apps/' } }
+        ]
+      };`
+    );
+
+    const refresh = new RefreshRepositorySnapshotUseCase(
+      repoStore,
+      { getReader: () => reader },
+      new RepositoryCapabilityAnalyzer()
+    );
+
+    const { snapshot } = await refresh.execute({
+      productId: 'prod-1',
+      repositoryId: 'repo-1',
+      capturedBy: 'founder-1'
+    });
+
+    expect(snapshot.manifest.workspaceProfile?.boundaryCheckedRoots).toEqual(['packages']);
+  });
 });

@@ -709,6 +709,13 @@ export const NegativeAcceptanceCaseDtoSchema = z.object({
   scenarioId: z.string().min(1).optional()
 });
 
+export const StoryArchitectureStackConstraintDtoSchema = z.object({
+  category: z.string().min(1),
+  selection: z.string().min(1),
+  constraintText: z.string().min(1),
+  applicableLayers: z.array(z.string().min(1))
+});
+
 export const StoryArchitectureAcceptanceCriteriaDtoSchema = z.object({
   policyRevisionId: z.string().min(1),
   policyDigest: z.string().min(1),
@@ -741,7 +748,8 @@ export const StoryArchitectureAcceptanceCriteriaDtoSchema = z.object({
     })
   ),
   seededGateEvidenceNote: z.string().min(1).optional(),
-  storyAdditionalWork: z.array(z.string().min(1))
+  storyAdditionalWork: z.array(z.string().min(1)),
+  stackConstraints: z.array(StoryArchitectureStackConstraintDtoSchema).optional()
 });
 
 export const StoryVisualAssetRefDtoSchema = z.object({

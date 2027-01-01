@@ -13,8 +13,10 @@ import {
   createInitiativeId,
   createProductId,
   deriveSharedSolutionDesignEngineeringDecisionId,
+  detectTargetRepoLayoutGaps,
   EpicCompilationCandidateNotFoundError,
   EpicSharedSolutionDesignValidationError,
+  extractObservedTargetRepoLayout,
   INTEGRATION_CONTRACT_COMPATIBILITY_STATUSES,
   INTEGRATION_CONTRACT_KINDS,
   isBlockingCandidateFinding,
@@ -28,6 +30,8 @@ import {
   UI_DESIGN_DIVERGENCE_RESOLUTION_STATUSES,
   validateEpicSharedSolutionDesign,
   type ActorId,
+  type ObservedTargetRepoLayout,
+  type TargetRepoLayoutGap,
   type AuthorityBundle,
   type AuthenticatedActor,
   type DesignAlternativeOption,
@@ -201,11 +205,28 @@ export class CompileEpicSharedSolutionDesignUseCase {
       }
     }
 
+    const observedLayout = extractObservedTargetRepoLayout(live.repositorySnapshot);
+    const layoutGaps = detectTargetRepoLayoutGaps({
+      ...(live.repositorySnapshot ? { snapshot: live.repositorySnapshot } : {}),
+      ...(live.effectivePolicy.resolvedStackConstraints?.effective
+        ? { stackConstraints: live.effectivePolicy.resolvedStackConstraints.effective }
+        : {}),
+      architectureFoundation: foundation,
+      ...(live.latestBehavioralSpec ? { behavioralSpec: live.latestBehavioralSpec } : {}),
+      requirements: authorityBundle.requirements,
+      ...(live.latestVisualIntentContract
+        ? { visualIntentContract: live.latestVisualIntentContract }
+        : {}),
+      designRequired: candidate.inputManifest.designBranch.required
+    });
+
     const proposed = await this.tryGenerateProposal({
       candidate,
       authorityBundle,
       foundation,
-      live
+      live,
+      observedLayout,
+      layoutGaps
     });
 
     const synthesized = this.buildGroundedDesignSections({
@@ -213,7 +234,8 @@ export class CompileEpicSharedSolutionDesignUseCase {
       authorityBundle,
       foundation,
       live,
-      proposed
+      proposed,
+      layoutGaps
     });
 
     const revisionId = createEpicSharedSolutionDesignRevisionId(`ssd-rev-${randomUUID()}`);
@@ -408,16 +430,19 @@ export class CompileEpicSharedSolutionDesignUseCase {
     readonly authorityBundle: AuthorityBundle;
     readonly foundation: EpicArchitectureFoundationRevision;
     readonly live: SharedSolutionDesignLiveInputs;
+    readonly observedLayout: ObservedTargetRepoLayout;
+    readonly layoutGaps: readonly TargetRepoLayoutGap[];
   }): Promise<ProposedDesignPayload | undefined> {
     if (!this.generationGateway) {
       return undefined;
     }
 
-    const { authorityBundle, foundation, live } = input;
+    const { authorityBundle, foundation, live, observedLayout, layoutGaps } = input;
     const untrustedSnapshotBlock = live.repositorySnapshot
       ? JSON.stringify({
           repositorySlug: live.repositorySnapshot.repositorySlug,
           commitSha: live.repositorySnapshot.commitSha,
+          workspaceLayout: observedLayout,
           collectedFiles: live.repositorySnapshot.manifest.collectedFiles.slice(0, 60).map((f) => ({
             path: f.path,
             contentHash: f.contentHash,
@@ -494,6 +519,15 @@ export class CompileEpicSharedSolutionDesignUseCase {
       '',
       'Policy Constraints:',
       policyConstraintsList,
+      ...(layoutGaps.length > 0
+        ? [
+            '',
+            'Detected Target Repository Workspace / Entrypoint / CI Gaps (must be addressed in migrationConstraints and NEVER assumed already present or deferred):',
+            ...layoutGaps.map(
+              (g) => `- [${g.gapId}] (${g.ownerRole}): ${g.summary} -> ${g.requiredInScopeItem}`
+            )
+          ]
+        : []),
       '',
       behavioralSpecSummary,
       '',
@@ -702,6 +736,7 @@ export class CompileEpicSharedSolutionDesignUseCase {
     readonly foundation: EpicArchitectureFoundationRevision;
     readonly live: SharedSolutionDesignLiveInputs;
     readonly proposed?: ProposedDesignPayload;
+    readonly layoutGaps: readonly TargetRepoLayoutGap[];
   }) {
     const { candidate, authorityBundle, foundation, live, proposed } = input;
     const snap = live.repositorySnapshot;
@@ -933,6 +968,22 @@ export class CompileEpicSharedSolutionDesignUseCase {
               observedRepoRefs: defaultObservedRefs
             }
           ];
+
+    for (const gap of input.layoutGaps) {
+      if (!migrationConstraints.some((m) => m.constraintKey === gap.gapId)) {
+        migrationConstraints.push({
+          constraintKey: gap.gapId,
+          category: 'workspace-and-runtime-scaffolding',
+          statement: `${gap.summary} ${gap.requiredInScopeItem}`,
+          rationale:
+            'Target repository snapshot lacks required workspace, framework entrypoint, boundary coverage, or CI runtime prerequisites.',
+          alternativesConsidered: [],
+          reversible: true,
+          policyRuleKeys: ['workspace-reconciliation'],
+          observedRepoRefs: defaultObservedRefs
+        });
+      }
+    }
 
     const policyConstraintIds = authorityBundle.policyConstraints.map((p) => p.id);
     const securityConstraints: SecurityAuthorityConstraint[] =
