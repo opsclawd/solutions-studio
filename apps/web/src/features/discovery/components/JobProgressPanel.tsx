@@ -1,7 +1,10 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import type { BackgroundJobAttemptDto, BackgroundJobDto } from '@solutions-studio/contracts';
+import { formatElapsedDuration, useElapsedSeconds } from '../../shared/useNonOverlappingPolling';
+
+export { formatElapsedDuration };
 
 export interface JobProgressPanelProps {
   readonly job: BackgroundJobDto;
@@ -9,20 +12,6 @@ export interface JobProgressPanelProps {
   readonly busyAction?: boolean;
   readonly onCancel?: (jobId: string, reason?: string) => Promise<void>;
   readonly onResume?: (jobId: string, rationale: string) => Promise<void>;
-}
-
-export function formatElapsedDuration(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  if (hours > 0) {
-    return `${hours}h ${minutes}m ${seconds}s`;
-  }
-  if (minutes > 0) {
-    return `${minutes}m ${seconds}s`;
-  }
-  return `${seconds}s`;
 }
 
 const STATUS_BADGE_CLASS: Record<BackgroundJobDto['status'], string> = {
@@ -45,18 +34,10 @@ export function JobProgressPanel({
 }: JobProgressPanelProps) {
   const [resumeRationale, setResumeRationale] = useState('');
   const [cancelReason, setCancelReason] = useState('');
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const isActive = job.status === 'queued' || job.status === 'running';
-
-  useEffect(() => {
-    if (!isActive) return;
-    setNowMs(Date.now());
-    const interval = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [isActive]);
+  useElapsedSeconds(isActive);
+  const nowMs = Date.now();
 
   const startIso = job.startedAt ?? job.createdAt;
   const startMs = Date.parse(startIso);

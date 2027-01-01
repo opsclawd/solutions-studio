@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AsyncOperationDto } from '@solutions-studio/contracts';
 import { apiClient, type RequestScopeHeaders } from '../review/api/client';
+import { createNonOverlappingPoller, formatElapsedDuration } from './useNonOverlappingPolling';
 
 export function isAsyncOperationDto(value: unknown): value is AsyncOperationDto {
   if (!value || typeof value !== 'object') return false;
@@ -15,9 +16,7 @@ export function isAsyncOperationDto(value: unknown): value is AsyncOperationDto 
 }
 
 export function formatAsyncElapsed(totalSeconds: number): string {
-  const mins = Math.floor(totalSeconds / 60);
-  const secs = totalSeconds % 60;
-  return mins > 0 ? `${mins}m ${String(secs).padStart(2, '0')}s` : `${secs}s`;
+  return formatElapsedDuration(totalSeconds * 1000);
 }
 
 export async function runAsyncOperationRequest<T>(params: {
@@ -57,16 +56,13 @@ export async function runAsyncOperationRequest<T>(params: {
     : `/api/async-operations/${encodeURIComponent(initial.operationId)}`;
 
   return new Promise<T>((resolve, reject) => {
-    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    let poller: ReturnType<typeof createNonOverlappingPoller> | null = null;
     let tickTimer: ReturnType<typeof setInterval> | null = null;
     let settled = false;
-    let consecutivePollErrors = 0;
 
     const cleanup = () => {
-      if (pollTimer) {
-        clearTimeout(pollTimer);
-        pollTimer = null;
-      }
+      poller?.stop();
+      poller = null;
       if (tickTimer) {
         clearInterval(tickTimer);
         tickTimer = null;
@@ -95,9 +91,13 @@ export async function runAsyncOperationRequest<T>(params: {
       }, 1000);
     }
 
-    const poll = async () => {
-      if (settled) return;
-      try {
+    poller = createNonOverlappingPoller({
+      initialDelayMs: 350,
+      intervalMs: 2000,
+      retryIntervalMs: 2500,
+      maxConsecutiveErrors: 3,
+      poll: async () => {
+        if (settled) return false;
         const op = await apiClient<AsyncOperationDto>(pollPath, {
           method: 'GET',
           ...(params.baseUrl !== undefined ? { baseUrl: params.baseUrl } : {}),
@@ -107,44 +107,32 @@ export async function runAsyncOperationRequest<T>(params: {
               ? { scope: { productId: params.productId } }
               : {})
         });
-        consecutivePollErrors = 0;
-        if (settled) return;
+        if (settled) return false;
 
         if (op.status === 'succeeded') {
           settled = true;
           cleanup();
           resolve(op.result as T);
-          return;
+          return false;
         }
         if (op.status === 'failed') {
           settled = true;
           cleanup();
           reject(new Error(op.error ?? `Async operation '${op.kind}' failed`));
-          return;
+          return false;
         }
-
-        pollTimer = setTimeout(() => {
-          void poll();
-        }, 2000);
-      } catch (err) {
-        consecutivePollErrors += 1;
-        if (consecutivePollErrors >= 3) {
+        return true;
+      },
+      onError: (err, consecutiveErrors) => {
+        if (!settled && consecutiveErrors >= 3) {
           settled = true;
           cleanup();
           reject(
             err instanceof Error ? err : new Error('Lost connection while polling async operation')
           );
-          return;
         }
-        pollTimer = setTimeout(() => {
-          void poll();
-        }, 2500);
       }
-    };
-
-    pollTimer = setTimeout(() => {
-      void poll();
-    }, 350);
+    });
   });
 }
 

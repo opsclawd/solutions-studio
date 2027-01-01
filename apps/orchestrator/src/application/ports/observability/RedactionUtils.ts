@@ -1,8 +1,11 @@
+const SENSITIVE_KEY_PATTERN =
+  /^(?:authorization|cookie|set-cookie|api[_-]?key|x-api-key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|password|passwd|secret|private[_-]?key|token)$/i;
+
 /**
- * Pure redaction utilities safe for use across application and HTTP boundaries
- * without introducing infrastructure dependencies.
+ * Redacts raw secrets, API keys, bearer tokens, JWTs, URL credentials, and
+ * query-string secrets without masking benign email addresses in domain DTOs.
  */
-export function redactSensitiveText(input: string): string {
+export function redactSecretsText(input: string): string {
   let sanitized = input;
   // Redact bearer tokens
   sanitized = sanitized.replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]');
@@ -27,12 +30,72 @@ export function redactSensitiveText(input: string): string {
   );
   // Redact passwords in connection strings or log strings: e.g. :password@ or password=...
   sanitized = sanitized.replace(/(:\/\/[^:]+:)[^@]+(@)/g, '$1[REDACTED]$2');
+  return sanitized;
+}
+
+/**
+ * Pure redaction utilities safe for use across application and HTTP boundaries
+ * without introducing infrastructure dependencies.
+ */
+export function redactSensitiveText(input: string): string {
+  const sanitized = redactSecretsText(input);
   // Redact email addresses
-  sanitized = sanitized.replace(
+  return sanitized.replace(
     /[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+/g,
     '[REDACTED_IDENTITY]'
   );
-  return sanitized;
+}
+
+/**
+ * Recursively sanitizes a JSON-serializable payload before persistence so raw
+ * credentials and secret tokens are never stored in Postgres JSONB.
+ */
+export function sanitizeAsyncOperationPayload(
+  value: unknown,
+  seen: WeakSet<object> = new WeakSet()
+): unknown {
+  if (value === null || value === undefined) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    return redactSecretsText(value);
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'bigint') {
+    return String(value);
+  }
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (typeof value !== 'object') {
+    return undefined;
+  }
+  if (seen.has(value)) {
+    return '[CIRCULAR]';
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => sanitizeAsyncOperationPayload(item, seen));
+    }
+
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_KEY_PATTERN.test(key)) {
+        out[key] = '[REDACTED]';
+        continue;
+      }
+      const sanitizedEntry = sanitizeAsyncOperationPayload(entry, seen);
+      if (sanitizedEntry !== undefined) {
+        out[key] = sanitizedEntry;
+      }
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
 }
 
 export function redactErrorForLog(error: unknown): Record<string, unknown> {

@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { formatAsyncElapsed } from './asyncOperations';
+import { formatElapsedDuration } from './useNonOverlappingPolling';
 
 export interface AsyncOperationProgressBannerProps {
   readonly statusMessage: string | null;
@@ -28,7 +28,7 @@ export function AsyncOperationProgressBanner({
         <span>{statusMessage}</span>
       </span>
       <span className="font-mono text-[11px] text-blue-700 shrink-0">
-        Elapsed: {formatAsyncElapsed(elapsedSeconds)}
+        Elapsed: {formatElapsedDuration(elapsedSeconds * 1000)}
       </span>
     </div>
   );

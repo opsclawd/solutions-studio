@@ -324,7 +324,7 @@ export async function discoverySessionsRoutes(
           actor: request.actor!
         };
         if (options.asyncOperationRegistry && isAsyncOperationRequested(request)) {
-          const op = options.asyncOperationRegistry.start({
+          const op = await options.asyncOperationRegistry.start({
             productId: params.productId,
             kind: 'discovery.proposals.generate',
             run: () => generateProposalsUseCase.execute(execInput)

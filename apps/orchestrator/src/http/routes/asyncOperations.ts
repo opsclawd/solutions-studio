@@ -33,7 +33,7 @@ export async function asyncOperationsRoutes(
       );
     }
 
-    const op = options.asyncOperationRegistry.get(operationId, productId);
+    const op = await options.asyncOperationRegistry.get(operationId, productId);
     if (!op) {
       return reply.status(404).send({
         code: 'NOT_FOUND',
@@ -46,7 +46,7 @@ export async function asyncOperationsRoutes(
   app.get('/api/async-operations/:operationId', async (request, reply) => {
     const { operationId } = ScopedOperationParamsSchema.parse(request.params);
     const scope = await resolveInitiativeRequestScope(request, options.repository, 'read');
-    const op = options.asyncOperationRegistry.get(operationId, scope.productId);
+    const op = await options.asyncOperationRegistry.get(operationId, scope.productId);
     if (!op) {
       return reply.status(404).send({
         code: 'NOT_FOUND',
