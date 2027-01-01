@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   EpicCompilationCandidateDto,
   PreviewSdlcBatchManifestResponseDto,
@@ -15,6 +15,7 @@ interface EpicSdlcBatchManifestPanelProps {
   readonly productId: string;
   readonly initiativeId: string;
   readonly candidate: EpicCompilationCandidateDto;
+  readonly refreshVersion?: number;
   readonly onUpdated?: () => void;
 }
 
@@ -22,6 +23,7 @@ export function EpicSdlcBatchManifestPanel({
   productId,
   initiativeId,
   candidate,
+  refreshVersion = 0,
   onUpdated
 }: EpicSdlcBatchManifestPanelProps) {
   const [preview, setPreview] = useState<PreviewSdlcBatchManifestResponseDto | null>(null);
@@ -66,12 +68,53 @@ export function EpicSdlcBatchManifestPanel({
     }
   }, [productId, initiativeId, candidate.id]);
 
+  const hasLoadedPreviewRef = useRef(false);
+  useEffect(() => {
+    hasLoadedPreviewRef.current = preview !== null;
+  }, [preview]);
+
+  const buildRequestParamsRef = useRef(buildRequestParams);
+  useEffect(() => {
+    buildRequestParamsRef.current = buildRequestParams;
+  }, [buildRequestParams]);
+
   useEffect(() => {
     setPreview(null);
     setError(null);
     setCopiedId(null);
     void loadManifests();
   }, [candidate.id, loadManifests]);
+
+  useEffect(() => {
+    if (refreshVersion === 0) return;
+    let cancelled = false;
+    void loadManifests();
+    if (hasLoadedPreviewRef.current || candidate.approvalStatus === 'approved') {
+      const built = buildRequestParamsRef.current();
+      if (built.ok) {
+        void previewSdlcBatchManifest(productId, initiativeId, candidate.id, built.params)
+          .then((res) => {
+            if (cancelled) return;
+            setPreview(res);
+            setError(null);
+          })
+          .catch(() => {
+            if (cancelled) return;
+            setPreview(null);
+          });
+      }
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    refreshVersion,
+    productId,
+    initiativeId,
+    candidate.id,
+    candidate.approvalStatus,
+    loadManifests
+  ]);
 
   const handlePreview = async () => {
     const built = buildRequestParams();

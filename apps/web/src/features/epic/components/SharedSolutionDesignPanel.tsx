@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import React, { useState } from 'react';
 import type {
   EpicSharedSolutionDesignRevisionDto,
   SharedSolutionDesignReadinessReportDto,
@@ -7,6 +7,8 @@ import type {
 import {
   approveEpicSharedSolutionDesign,
   compileEpicSharedSolutionDesign,
+  resolveSharedSolutionDesignAssumption,
+  resolveSharedSolutionDesignConflict,
   transitionSharedSolutionDesignDecision
 } from '../api/epicCompilationApi';
 import { useAsyncOperationState } from '../../shared/asyncOperations';
@@ -20,6 +22,7 @@ export interface SharedSolutionDesignPanelProps {
   readonly readiness?: SharedSolutionDesignReadinessReportDto;
   readonly staleness?: SharedSolutionDesignStalenessReportDto;
   readonly onUpdated: () => Promise<void> | void;
+  readonly onOpenDecisionQueue?: () => void;
 }
 
 export function SharedSolutionDesignPanel({
@@ -29,11 +32,14 @@ export function SharedSolutionDesignPanel({
   latestDesign,
   readiness,
   staleness,
-  onUpdated
+  onUpdated,
+  onOpenDecisionQueue
 }: SharedSolutionDesignPanelProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [approvalRationale, setApprovalRationale] = useState('');
+  const [blockerRationales, setBlockerRationales] = useState<Record<string, string>>({});
+  const [resolvingKey, setResolvingKey] = useState<string | null>(null);
   const asyncOp = useAsyncOperationState();
 
   async function handleCompile(forceRecompile = false) {
@@ -82,6 +88,55 @@ export function SharedSolutionDesignPanel({
       setError(err instanceof Error ? err.message : 'Failed to transition engineering decision');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleResolveBlocker(
+    kind: 'assumption' | 'conflict',
+    itemKey: string,
+    action: 'verify' | 'accept' | 'dismiss'
+  ) {
+    if (!latestDesign) return;
+    const stateKey = `${kind}:${itemKey}`;
+    const rationale = (blockerRationales[stateKey] ?? '').trim();
+    if (!rationale) {
+      setError(`Enter a rationale before choosing '${action}' for ${itemKey}.`);
+      return;
+    }
+    setBusy(true);
+    setResolvingKey(stateKey);
+    setError(null);
+    try {
+      if (kind === 'assumption') {
+        await resolveSharedSolutionDesignAssumption(
+          productId,
+          initiativeId,
+          candidateId,
+          latestDesign.id,
+          itemKey,
+          { action, rationale }
+        );
+      } else {
+        await resolveSharedSolutionDesignConflict(
+          productId,
+          initiativeId,
+          candidateId,
+          latestDesign.id,
+          itemKey,
+          { action, rationale }
+        );
+      }
+      setBlockerRationales((prev) => {
+        const next = { ...prev };
+        delete next[stateKey];
+        return next;
+      });
+      await onUpdated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Failed to ${action} ${kind} '${itemKey}'`);
+    } finally {
+      setBusy(false);
+      setResolvingKey(null);
     }
   }
 
@@ -316,40 +371,204 @@ export function SharedSolutionDesignPanel({
                           </button>
                         </div>
                       )}
+                    {d.requiresFounderDecision &&
+                      d.status !== 'resolved-by-founder' &&
+                      onOpenDecisionQueue && (
+                        <button
+                          type="button"
+                          onClick={onOpenDecisionQueue}
+                          data-testid={`ssd-decision-queue-btn-${d.decisionKey}`}
+                          className="px-2 py-1 rounded border border-indigo-300 bg-indigo-50 text-indigo-700 font-medium hover:bg-indigo-100"
+                        >
+                          Open Founder Decision Queue →
+                        </button>
+                      )}
                   </div>
                 ))}
               </div>
             </div>
           )}
 
-          {latestDesign.assumptions.length > 0 && (
-            <div>
-              <h4 className="font-semibold text-slate-800 mb-1">Assumptions</h4>
-              <div className="space-y-1.5">
-                {latestDesign.assumptions.map((a) => (
-                  <div
-                    key={a.assumptionKey}
-                    className={`p-2 rounded border ${
-                      a.materiality === 'material' && a.status === 'unverified'
-                        ? 'border-rose-200 bg-rose-50/40'
-                        : 'border-slate-200'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-medium text-slate-900">{a.statement}</span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[11px] ${
-                          a.materiality === 'material'
-                            ? 'bg-rose-100 text-rose-800'
-                            : 'bg-slate-100 text-slate-700'
-                        }`}
-                      >
-                        {a.materiality} · {a.status}
-                      </span>
+          {latestDesign.architectureConflicts.length > 0 && (
+            <div data-testid="ssd-architecture-conflicts">
+              <h4 className="font-semibold text-slate-800 mb-1">Architecture Conflicts</h4>
+              <div className="space-y-2">
+                {latestDesign.architectureConflicts.map((c) => {
+                  const stateKey = `conflict:${c.conflictKey}`;
+                  const rationaleValue = blockerRationales[stateKey] ?? '';
+                  const isOpen = c.resolutionStatus === 'open';
+                  const canResolve = isOpen && latestDesign.status !== 'APPROVED';
+                  return (
+                    <div
+                      key={c.conflictKey}
+                      data-testid={`ssd-conflict-${c.conflictKey}`}
+                      className={`p-2.5 rounded border space-y-2 ${
+                        c.materiality === 'material' && isOpen
+                          ? 'border-rose-200 bg-rose-50/40'
+                          : 'border-slate-200'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-medium text-slate-900">
+                            {c.conflictKey} [{c.conflictType}]
+                          </span>
+                          <div className="text-slate-700 mt-0.5">{c.description}</div>
+                        </div>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[11px] ${
+                            c.materiality === 'material' && isOpen
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {c.materiality} · {c.resolutionStatus}
+                        </span>
+                      </div>
+                      {canResolve && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70">
+                          <input
+                            type="text"
+                            aria-label={`Rationale for conflict ${c.conflictKey}`}
+                            data-testid={`ssd-conflict-rationale-${c.conflictKey}`}
+                            value={rationaleValue}
+                            onChange={(e) =>
+                              setBlockerRationales((prev) => ({
+                                ...prev,
+                                [stateKey]: e.target.value
+                              }))
+                            }
+                            placeholder="Resolution rationale (required)..."
+                            className="flex-1 min-w-[180px] px-2 py-1 rounded border border-slate-300 bg-white text-xs"
+                          />
+                          <button
+                            type="button"
+                            disabled={busy || !rationaleValue.trim()}
+                            data-testid={`ssd-conflict-verify-${c.conflictKey}`}
+                            onClick={() =>
+                              handleResolveBlocker('conflict', c.conflictKey, 'verify')
+                            }
+                            className="px-2 py-1 rounded bg-sky-600 text-white hover:bg-sky-700 disabled:opacity-50"
+                          >
+                            {resolvingKey === stateKey ? 'Saving…' : 'Verify'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || !rationaleValue.trim()}
+                            data-testid={`ssd-conflict-accept-${c.conflictKey}`}
+                            onClick={() =>
+                              handleResolveBlocker('conflict', c.conflictKey, 'accept')
+                            }
+                            className="px-2 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || !rationaleValue.trim()}
+                            data-testid={`ssd-conflict-dismiss-${c.conflictKey}`}
+                            onClick={() =>
+                              handleResolveBlocker('conflict', c.conflictKey, 'dismiss')
+                            }
+                            className="px-2 py-1 rounded bg-slate-600 text-white hover:bg-slate-700 disabled:opacity-50"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    {a.rationale && <div className="text-slate-600 mt-0.5">{a.rationale}</div>}
-                  </div>
-                ))}
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {latestDesign.assumptions.length > 0 && (
+            <div data-testid="ssd-assumptions">
+              <h4 className="font-semibold text-slate-800 mb-1">Assumptions</h4>
+              <div className="space-y-2">
+                {latestDesign.assumptions.map((a) => {
+                  const stateKey = `assumption:${a.assumptionKey}`;
+                  const rationaleValue = blockerRationales[stateKey] ?? '';
+                  const isUnverified = a.status === 'unverified';
+                  const canResolve = isUnverified && latestDesign.status !== 'APPROVED';
+                  return (
+                    <div
+                      key={a.assumptionKey}
+                      data-testid={`ssd-assumption-${a.assumptionKey}`}
+                      className={`p-2.5 rounded border space-y-2 ${
+                        a.materiality === 'material' && isUnverified
+                          ? 'border-rose-200 bg-rose-50/40'
+                          : 'border-slate-200'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium text-slate-900">{a.statement}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[11px] ${
+                            a.materiality === 'material' && isUnverified
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {a.materiality} · {a.status}
+                        </span>
+                      </div>
+                      {a.rationale && <div className="text-slate-600">{a.rationale}</div>}
+                      {canResolve && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70">
+                          <input
+                            type="text"
+                            aria-label={`Rationale for assumption ${a.assumptionKey}`}
+                            data-testid={`ssd-assumption-rationale-${a.assumptionKey}`}
+                            value={rationaleValue}
+                            onChange={(e) =>
+                              setBlockerRationales((prev) => ({
+                                ...prev,
+                                [stateKey]: e.target.value
+                              }))
+                            }
+                            placeholder="Resolution rationale (required)..."
+                            className="flex-1 min-w-[180px] px-2 py-1 rounded border border-slate-300 bg-white text-xs"
+                          />
+                          <button
+                            type="button"
+                            disabled={busy || !rationaleValue.trim()}
+                            data-testid={`ssd-assumption-verify-${a.assumptionKey}`}
+                            onClick={() =>
+                              handleResolveBlocker('assumption', a.assumptionKey, 'verify')
+                            }
+                            className="px-2 py-1 rounded bg-sky-600 text-white hover:bg-sky-700 disabled:opacity-50"
+                          >
+                            {resolvingKey === stateKey ? 'Saving…' : 'Verify'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || !rationaleValue.trim()}
+                            data-testid={`ssd-assumption-accept-${a.assumptionKey}`}
+                            onClick={() =>
+                              handleResolveBlocker('assumption', a.assumptionKey, 'accept')
+                            }
+                            className="px-2 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || !rationaleValue.trim()}
+                            data-testid={`ssd-assumption-dismiss-${a.assumptionKey}`}
+                            onClick={() =>
+                              handleResolveBlocker('assumption', a.assumptionKey, 'dismiss')
+                            }
+                            className="px-2 py-1 rounded bg-slate-600 text-white hover:bg-slate-700 disabled:opacity-50"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

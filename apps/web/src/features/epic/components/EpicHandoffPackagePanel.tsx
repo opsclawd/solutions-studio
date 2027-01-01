@@ -45,6 +45,7 @@ interface EpicHandoffPackagePanelProps {
   readonly productId: string;
   readonly initiativeId: string;
   readonly candidate: EpicCompilationCandidateDto;
+  readonly refreshVersion?: number;
   readonly onUpdated?: () => void;
 }
 
@@ -52,6 +53,7 @@ export function EpicHandoffPackagePanel({
   productId,
   initiativeId,
   candidate,
+  refreshVersion = 0,
   onUpdated
 }: EpicHandoffPackagePanelProps) {
   const [preview, setPreview] = useState<HandoffDisclosurePreviewResponseDto | null>(null);
@@ -108,7 +110,7 @@ export function EpicHandoffPackagePanel({
 
   useEffect(() => {
     void loadData();
-  }, [loadData]);
+  }, [loadData, refreshVersion]);
 
   const handleRenderPackage = async () => {
     if (!preview) return;
@@ -154,6 +156,7 @@ export function EpicHandoffPackagePanel({
       setExpectedContentHash('');
       setRepoPath('');
       await loadData();
+      await onUpdated?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to pin external design locator');
     } finally {
@@ -175,6 +178,7 @@ export function EpicHandoffPackagePanel({
         `Matched and pinned ${res.matchedCount} design asset(s) from ${res.repositorySlug}@${res.commitSha.slice(0, 7)}${unmatchedMsg}.`
       );
       await loadData();
+      await onUpdated?.();
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to auto-match external design locators'
@@ -218,6 +222,7 @@ export function EpicHandoffPackagePanel({
         ]
       });
       await loadData();
+      await onUpdated?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to pin external design locator');
     } finally {

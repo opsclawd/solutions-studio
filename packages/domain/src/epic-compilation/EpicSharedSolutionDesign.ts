@@ -143,6 +143,7 @@ export type SolutionDesignDecisionStatus = (typeof SOLUTION_DESIGN_DECISION_STAT
 
 export const SOLUTION_DESIGN_ASSUMPTION_STATUSES = [
   'unverified',
+  'verified',
   'accepted-by-founder',
   'rejected'
 ] as const;

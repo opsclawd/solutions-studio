@@ -150,6 +150,7 @@ import { FilesystemEpicCompilationRepository } from '../infrastructure/persisten
 import { EpicCompilationStagePipeline } from '../application/jobs/EpicCompilationStagePipeline.js';
 import {
   AcceptSharedSolutionDesignDecisionUseCase,
+  ResolveSharedSolutionDesignBlockerUseCase,
   ApplyArtifactApplicabilityOverrideUseCase,
   ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
@@ -520,6 +521,7 @@ export interface ComposedHttpServer {
   readonly getEpicSharedSolutionDesignUseCase: GetEpicSharedSolutionDesignUseCase;
   readonly approveEpicSharedSolutionDesignUseCase: ApproveEpicSharedSolutionDesignUseCase;
   readonly acceptSharedSolutionDesignDecisionUseCase: AcceptSharedSolutionDesignDecisionUseCase;
+  readonly resolveSharedSolutionDesignBlockerUseCase: ResolveSharedSolutionDesignBlockerUseCase;
   readonly generateEpicDesignBriefUseCase: GenerateEpicDesignBriefUseCase;
   readonly getEpicDesignBriefUseCase: GetEpicDesignBriefUseCase;
   readonly exportEpicDesignBriefMarkdownUseCase: ExportEpicDesignBriefMarkdownUseCase;
@@ -1191,6 +1193,14 @@ export function composeOrchestratorHttpServer(
     jobRepository
   );
   const acceptSharedSolutionDesignDecisionUseCase = new AcceptSharedSolutionDesignDecisionUseCase(
+    repository,
+    epicCompilationRepository,
+    recordEngineeringDecisionUseCase,
+    transitionEngineeringDecisionUseCase,
+    authorizer,
+    architecturePolicyRepository
+  );
+  const resolveSharedSolutionDesignBlockerUseCase = new ResolveSharedSolutionDesignBlockerUseCase(
     repository,
     epicCompilationRepository,
     recordEngineeringDecisionUseCase,
@@ -2125,6 +2135,7 @@ export function composeOrchestratorHttpServer(
       getEpicSharedSolutionDesignUseCase,
       approveEpicSharedSolutionDesignUseCase,
       acceptSharedSolutionDesignDecisionUseCase,
+      resolveSharedSolutionDesignBlockerUseCase,
       generateEpicDesignBriefUseCase,
       getEpicDesignBriefUseCase,
       exportEpicDesignBriefMarkdownUseCase,
@@ -2310,6 +2321,7 @@ export function composeOrchestratorHttpServer(
     getEpicSharedSolutionDesignUseCase,
     approveEpicSharedSolutionDesignUseCase,
     acceptSharedSolutionDesignDecisionUseCase,
+    resolveSharedSolutionDesignBlockerUseCase,
     generateEpicDesignBriefUseCase,
     getEpicDesignBriefUseCase,
     exportEpicDesignBriefMarkdownUseCase,

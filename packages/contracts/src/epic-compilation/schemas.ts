@@ -1689,6 +1689,23 @@ export const TransitionSharedSolutionDesignDecisionResponseDtoSchema = z.object(
   engineeringDecisionId: NonEmptyIdSchema
 });
 
+export const ResolveSharedSolutionDesignAssumptionRequestDtoSchema = z.object({
+  action: z.enum(['verify', 'accept', 'dismiss']),
+  rationale: z.string().trim().min(1).max(2000)
+});
+
+export const ResolveSharedSolutionDesignConflictRequestDtoSchema = z.object({
+  action: z.enum(['verify', 'accept', 'dismiss']),
+  rationale: z.string().trim().min(1).max(2000)
+});
+
+export const ResolveSharedSolutionDesignBlockerResponseDtoSchema = z.object({
+  designRevision: EpicSharedSolutionDesignRevisionDtoSchema,
+  readiness: SharedSolutionDesignReadinessReportDtoSchema,
+  staleness: SharedSolutionDesignStalenessReportDtoSchema,
+  engineeringDecisionId: NonEmptyIdSchema
+});
+
 // ---------------------------------------------------------------------------
 // Design Brief & Visual Intent Contract (#161)
 // ---------------------------------------------------------------------------

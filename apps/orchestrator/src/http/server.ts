@@ -79,6 +79,7 @@ import type {
 } from '../application/use-cases/architecture-policy/index.js';
 import type {
   AcceptSharedSolutionDesignDecisionUseCase,
+  ResolveSharedSolutionDesignBlockerUseCase,
   ApplyArtifactApplicabilityOverrideUseCase,
   ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
@@ -487,6 +488,7 @@ export interface OrchestratorServerDependencies {
   readonly getEpicSharedSolutionDesignUseCase?: GetEpicSharedSolutionDesignUseCase;
   readonly approveEpicSharedSolutionDesignUseCase?: ApproveEpicSharedSolutionDesignUseCase;
   readonly acceptSharedSolutionDesignDecisionUseCase?: AcceptSharedSolutionDesignDecisionUseCase;
+  readonly resolveSharedSolutionDesignBlockerUseCase?: ResolveSharedSolutionDesignBlockerUseCase;
   readonly generateEpicDesignBriefUseCase?: GenerateEpicDesignBriefUseCase;
   readonly getEpicDesignBriefUseCase?: GetEpicDesignBriefUseCase;
   readonly exportEpicDesignBriefMarkdownUseCase?: ExportEpicDesignBriefMarkdownUseCase;
@@ -1411,6 +1413,12 @@ export function buildServer(
         ? {
             acceptSharedSolutionDesignDecisionUseCase:
               deps.acceptSharedSolutionDesignDecisionUseCase
+          }
+        : {}),
+      ...(deps.resolveSharedSolutionDesignBlockerUseCase
+        ? {
+            resolveSharedSolutionDesignBlockerUseCase:
+              deps.resolveSharedSolutionDesignBlockerUseCase
           }
         : {}),
       ...(deps.generateEpicDesignBriefUseCase
