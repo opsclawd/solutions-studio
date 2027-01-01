@@ -2183,4 +2183,106 @@ describe('EpicHandoffPackage Assembly, Lifecycle, Conditional Artifacts & Securi
     });
     expect(sizeOutcome.status).toBe('size_exceeded');
   });
+
+  it('tracks and verifies pinned external locators for design-first with required=false without hard-blocking when locator is omitted', async () => {
+    const seeded = await seedFullCandidate({
+      suffix: 'NONREQ',
+      mode: 'registered-execution',
+      designRequired: true
+    });
+
+    const nonRequiredCandidate: EpicCompilationCandidate = {
+      ...seeded.candidate,
+      inputManifest: {
+        ...seeded.candidate.inputManifest,
+        designBranch: {
+          ...seeded.candidate.inputManifest.designBranch,
+          mode: 'design-first',
+          required: false
+        }
+      }
+    };
+
+    const excerptUc = new ApproveSourceDisclosureExcerptUseCase(epicRepo, reqRepo, authz);
+    await excerptUc.execute({
+      productId: PRODUCT_ID,
+      initiativeId: INITIATIVE_ID,
+      candidateId: seeded.candidate.id,
+      sourceId: seeded.sourceId,
+      sourceRevisionId: seeded.sourceRevisionId,
+      locator: 'L1',
+      excerptText: 'Approved non-sensitive excerpt for agent.',
+      rationale: 'Needed for context',
+      actor: HUMAN_ACTOR
+    });
+
+    // 1. Omitted external locator: tracked in externalDesignVerifications as missing_locator, but NOT a hard blocker
+    const withoutLocator = await assembleEpicHandoffPackage({
+      candidate: nonRequiredCandidate,
+      requestedPackageKind: 'executable-handoff-package',
+      requirementsRepo: reqRepo,
+      epicCompilationRepo: epicRepo,
+      architecturePolicyRepo: archPolicyRepo,
+      objectStore
+    });
+    expect(
+      withoutLocator.blockers.some((b) => b.code === 'REQUIRED_EXTERNAL_VISUAL_LOCATOR_MISSING')
+    ).toBe(false);
+    expect(
+      withoutLocator.externalDesignVerifications.some((v) => v.status === 'missing_locator')
+    ).toBe(true);
+
+    // 2. Pinned external locator with hash mismatch: still verified and fails closed
+    const locator = createExternalDesignAssetLocator({
+      id: 'edl-nonreq-1' as never,
+      productId: PRODUCT_ID,
+      initiativeId: INITIATIVE_ID,
+      candidateId: seeded.candidate.id,
+      designArtifactId: seeded.designArtifactId!,
+      designRevisionId: seeded.designRevId!,
+      assetRelativePath: 'screens/dashboard.png',
+      expectedContentHash: seeded.assetHash!,
+      target: {
+        kind: 'git-commit-path',
+        provider: 'github',
+        repositorySlug: 'acme/web-app',
+        commitSha: COMMIT_SHA,
+        path: 'docs/design/screens/dashboard.png'
+      },
+      pinnedBy: APPROVAL_ACTOR,
+      pinnedAt: NOW
+    });
+    await epicRepo.upsertExternalDesignAssetLocators({
+      candidateId: seeded.candidate.id,
+      productId: PRODUCT_ID,
+      locators: [locator]
+    });
+
+    const mismatchVerifier: IExternalArtifactVerifierPort = {
+      verifyDesignAssetLocator: async (p): Promise<ExternalDesignAssetVerificationOutcome> => ({
+        assetRelativePath: p.locator.assetRelativePath,
+        designArtifactId: p.locator.designArtifactId,
+        designRevisionId: p.locator.designRevisionId,
+        expectedContentHash: p.locator.expectedContentHash,
+        status: 'hash_mismatch',
+        locatorRef: p.locator.id,
+        target: p.locator.target,
+        observedContentHash: 'f'.repeat(64),
+        message: 'Hash mismatch'
+      })
+    };
+
+    const withMismatch = await assembleEpicHandoffPackage({
+      candidate: nonRequiredCandidate,
+      requestedPackageKind: 'executable-handoff-package',
+      requirementsRepo: reqRepo,
+      epicCompilationRepo: epicRepo,
+      architecturePolicyRepo: archPolicyRepo,
+      objectStore,
+      externalArtifactVerifier: mismatchVerifier
+    });
+    expect(
+      withMismatch.blockers.some((b) => b.code === 'EXTERNAL_VISUAL_ASSET_HASH_MISMATCH')
+    ).toBe(true);
+  });
 });

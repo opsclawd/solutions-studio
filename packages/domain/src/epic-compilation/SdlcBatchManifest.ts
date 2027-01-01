@@ -8,6 +8,7 @@ import type { InitiativeId, ProductId } from '../product/ids.js';
 import type { ActorId, Instant, RequirementsBaselineId } from '../requirements/ids.js';
 import type { StoryDependencyGraph } from '../requirements/StoryDependencyGraph.js';
 import { sha256Hex } from '../roadmap/sha256.js';
+import { evaluateDesignBranchPolicy } from './DesignBranchPolicy.js';
 import type { EpicCompilationCandidate } from './EpicCompilationCandidate.js';
 import type { ArchitecturePolicyExceptionRef } from './EpicCompilationManifest.js';
 import type { EpicExportRunId } from './EpicExportRun.js';
@@ -444,10 +445,10 @@ function validateArchitectureAndDesign(
   }
 
   const designBranch = candidate.inputManifest.designBranch;
-  const designRequired =
-    designBranch.required ||
-    designBranch.mode !== 'no-design' ||
-    input.visualIntentContractRevisionId !== undefined;
+  const designPolicy = evaluateDesignBranchPolicy(designBranch, {
+    hasVisualIntentContract: input.visualIntentContractRevisionId !== undefined
+  });
+  const designRequired = designPolicy.requiresExternalLocatorsForSdlc;
 
   const expectedAssets = normalizeDesignAssetRefs(
     handoffManifest.externalDesignAssetLocators.map((loc) => ({

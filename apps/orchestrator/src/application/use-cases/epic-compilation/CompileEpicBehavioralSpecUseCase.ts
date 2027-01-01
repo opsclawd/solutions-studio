@@ -18,6 +18,7 @@ import {
   detectDeterministicBehavioralSpecGaps,
   EpicBehavioralSpecValidationError,
   EpicCompilationCandidateNotFoundError,
+  evaluateDesignBranchPolicy,
   isBlockingCandidateFinding,
   isBlockingClarificationProposal,
   now as nowInstant,
@@ -398,12 +399,12 @@ export class CompileEpicBehavioralSpecUseCase {
     }
 
     const designBranch = candidate.inputManifest.designBranch;
-    const uiApplicability: 'applicable' | 'not-applicable' =
-      designBranch.required ||
-      designBranch.mode !== 'no-design' ||
-      live.liveDesignRevisionIds.length > 0
-        ? 'applicable'
-        : 'not-applicable';
+    const designPolicy = evaluateDesignBranchPolicy(designBranch, {
+      hasLiveDesignRevisions: live.liveDesignRevisionIds.length > 0
+    });
+    const uiApplicability: 'applicable' | 'not-applicable' = designPolicy.isDesignActive
+      ? 'applicable'
+      : 'not-applicable';
 
     const pinnedInputs: BehavioralSpecPinnedInputs = {
       ...(pinnedBaselineId ? { baselineId: pinnedBaselineId } : {}),

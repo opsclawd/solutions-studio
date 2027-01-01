@@ -1,3 +1,4 @@
+import { evaluateDesignBranchPolicy } from './DesignBranchPolicy.js';
 import type { Instant } from '../requirements/ids.js';
 import type {
   EpicCompilationInputManifest,
@@ -341,10 +342,8 @@ export function evaluateEpicCompilationReadiness(
 
   // 4. Design branch checks
   const designBranch = inputManifest.designBranch;
-  if (
-    designBranch.mode === 'design-brief-return' &&
-    !designBranch.initiativeDesignPackageRevisionId
-  ) {
+  const designPolicy = evaluateDesignBranchPolicy(designBranch);
+  if (designPolicy.isWaitingForDesignReturn) {
     blockers.push(
       Object.freeze({
         code: 'WAITING_FOR_DESIGN',
@@ -352,9 +351,8 @@ export function evaluateEpicCompilationReadiness(
       })
     );
   } else if (
-    designBranch.required &&
-    !designBranch.productDesignSystemRevisionId &&
-    !designBranch.initiativeDesignPackageRevisionId
+    designPolicy.requiresExternalLocatorsForPackage &&
+    !designPolicy.hasPinnedDesignRevisions
   ) {
     blockers.push(
       Object.freeze({
@@ -648,12 +646,7 @@ export function evaluateEpicCompilationReadiness(
   }
 
   // 12. Visual intent contract readiness & staleness (only when design branch is active with a package or design-first)
-  if (
-    input.visualIntentContractState &&
-    designBranch.mode !== 'no-design' &&
-    (designBranch.mode !== 'design-brief-return' ||
-      Boolean(designBranch.initiativeDesignPackageRevisionId))
-  ) {
+  if (input.visualIntentContractState && designPolicy.requiresVisualIntentContract) {
     const visualState = input.visualIntentContractState;
     if (!visualState.exists) {
       blockers.push(
