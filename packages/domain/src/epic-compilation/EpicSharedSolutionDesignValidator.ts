@@ -561,7 +561,7 @@ export function evaluateSharedSolutionDesignReadiness(
     (a) =>
       a.materiality === 'material' &&
       (a.status === 'unverified' ||
-        (a.status === 'accepted-by-founder' &&
+        ((a.status === 'verified' || a.status === 'accepted-by-founder') &&
           !isProvenanceRefVerified(
             a.resolvedByRef
               ? {

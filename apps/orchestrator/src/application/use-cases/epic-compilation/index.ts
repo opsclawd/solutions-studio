@@ -17,6 +17,7 @@ export * from './CompileEpicSharedSolutionDesignUseCase.js';
 export * from './GetEpicSharedSolutionDesignUseCase.js';
 export * from './ApproveEpicSharedSolutionDesignUseCase.js';
 export * from './AcceptSharedSolutionDesignDecisionUseCase.js';
+export * from './ResolveSharedSolutionDesignBlockerUseCase.js';
 export * from './VisualInspectionGuard.js';
 export * from './resolveVisualIntentContractLiveState.js';
 export * from './GenerateEpicDesignBriefUseCase.js';

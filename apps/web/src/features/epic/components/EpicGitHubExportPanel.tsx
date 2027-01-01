@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   BaselineExportStalenessReportDto,
   EpicCompilationCandidateDto,
@@ -16,6 +16,7 @@ interface EpicGitHubExportPanelProps {
   readonly productId: string;
   readonly initiativeId: string;
   readonly candidate: EpicCompilationCandidateDto;
+  readonly refreshVersion?: number;
   readonly onUpdated?: () => void;
 }
 
@@ -23,6 +24,7 @@ export function EpicGitHubExportPanel({
   productId,
   initiativeId,
   candidate,
+  refreshVersion = 0,
   onUpdated
 }: EpicGitHubExportPanelProps) {
   const [preview, setPreview] = useState<PreviewEpicExportResponseDto | null>(null);
@@ -43,12 +45,41 @@ export function EpicGitHubExportPanel({
     }
   }, [productId, initiativeId, candidate.id]);
 
+  const hasLoadedPreviewRef = useRef(false);
+  useEffect(() => {
+    hasLoadedPreviewRef.current = preview !== null;
+  }, [preview]);
+
   useEffect(() => {
     setPreview(null);
     setStaleness(null);
     setError(null);
     void loadRuns();
   }, [candidate.id, loadRuns]);
+
+  useEffect(() => {
+    if (refreshVersion === 0) return;
+    let cancelled = false;
+    void loadRuns();
+    if (hasLoadedPreviewRef.current || candidate.approvalStatus === 'approved') {
+      void previewEpicExport(productId, initiativeId, candidate.id, {})
+        .then((res) => {
+          if (cancelled) return;
+          setPreview(res);
+          if (res.stalenessReport) {
+            setStaleness(res.stalenessReport);
+          }
+          setError(null);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setPreview(null);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshVersion, productId, initiativeId, candidate.id, candidate.approvalStatus, loadRuns]);
 
   const handlePreview = async () => {
     setBusyAction('preview');

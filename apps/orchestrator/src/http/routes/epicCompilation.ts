@@ -55,10 +55,13 @@ import {
   RetryEpicCompilationRequestDtoSchema,
   StartEpicCompilationRequestDtoSchema,
   TransitionSharedSolutionDesignDecisionRequestDtoSchema,
+  ResolveSharedSolutionDesignAssumptionRequestDtoSchema,
+  ResolveSharedSolutionDesignConflictRequestDtoSchema,
   UpsertCandidateDesignObservationsRequestDtoSchema
 } from '@solutions-studio/contracts';
 import type {
   AcceptSharedSolutionDesignDecisionUseCase,
+  ResolveSharedSolutionDesignBlockerUseCase,
   ApplyArtifactApplicabilityOverrideUseCase,
   ApproveEpicArchitectureFoundationUseCase,
   ApproveEpicBehavioralSpecUseCase,
@@ -138,6 +141,7 @@ export interface EpicCompilationRoutesOptions {
   readonly getEpicSharedSolutionDesignUseCase?: GetEpicSharedSolutionDesignUseCase;
   readonly approveEpicSharedSolutionDesignUseCase?: ApproveEpicSharedSolutionDesignUseCase;
   readonly acceptSharedSolutionDesignDecisionUseCase?: AcceptSharedSolutionDesignDecisionUseCase;
+  readonly resolveSharedSolutionDesignBlockerUseCase?: ResolveSharedSolutionDesignBlockerUseCase;
   readonly generateEpicDesignBriefUseCase?: GenerateEpicDesignBriefUseCase;
   readonly getEpicDesignBriefUseCase?: GetEpicDesignBriefUseCase;
   readonly exportEpicDesignBriefMarkdownUseCase?: ExportEpicDesignBriefMarkdownUseCase;
@@ -720,6 +724,68 @@ export async function epicCompilationRoutes(
         });
       }
     );
+
+    if (options.resolveSharedSolutionDesignBlockerUseCase) {
+      const resolveBlocker = options.resolveSharedSolutionDesignBlockerUseCase;
+
+      app.post(
+        '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/shared-solution-design/revisions/:revisionId/assumptions/:assumptionKey/resolve',
+        async (request) => {
+          const { productId, initiativeId, candidateId, revisionId, assumptionKey } = z
+            .object({
+              productId: z.string().min(1),
+              initiativeId: z.string().min(1),
+              candidateId: z.string().min(1),
+              revisionId: z.string().min(1),
+              assumptionKey: z.string().min(1)
+            })
+            .parse(request.params);
+          assertHeaderProductMatchesPath(request, productId);
+          const body = ResolveSharedSolutionDesignAssumptionRequestDtoSchema.parse(
+            request.body ?? {}
+          );
+          return resolveBlocker.resolveAssumption({
+            productId,
+            initiativeId,
+            candidateId,
+            revisionId,
+            assumptionKey,
+            action: body.action,
+            rationale: body.rationale,
+            actor: request.actor!
+          });
+        }
+      );
+
+      app.post(
+        '/api/products/:productId/initiatives/:initiativeId/epic-compilation/candidates/:candidateId/shared-solution-design/revisions/:revisionId/conflicts/:conflictKey/resolve',
+        async (request) => {
+          const { productId, initiativeId, candidateId, revisionId, conflictKey } = z
+            .object({
+              productId: z.string().min(1),
+              initiativeId: z.string().min(1),
+              candidateId: z.string().min(1),
+              revisionId: z.string().min(1),
+              conflictKey: z.string().min(1)
+            })
+            .parse(request.params);
+          assertHeaderProductMatchesPath(request, productId);
+          const body = ResolveSharedSolutionDesignConflictRequestDtoSchema.parse(
+            request.body ?? {}
+          );
+          return resolveBlocker.resolveConflict({
+            productId,
+            initiativeId,
+            candidateId,
+            revisionId,
+            conflictKey,
+            action: body.action,
+            rationale: body.rationale,
+            actor: request.actor!
+          });
+        }
+      );
+    }
   }
 
   if (options.generateEpicDesignBriefUseCase) {
