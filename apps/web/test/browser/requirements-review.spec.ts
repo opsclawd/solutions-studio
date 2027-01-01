@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 
+const ORCHESTRATOR_URL = process.env.NEXT_PUBLIC_ORCHESTRATOR_URL ?? 'http://127.0.0.1:4100';
+
 test.describe('Interactive Requirements Review & Reconciliation Workspace', () => {
   test('1. Loads persisted review state through HTTP and renders requirements, evidence, and authority badges', async ({
     page
@@ -217,19 +219,16 @@ test.describe('Interactive Requirements Review & Reconciliation Workspace', () =
     await expect(page.getByTestId('detail-revision-id')).toContainText('REQ-002-R1');
 
     // Behind the browser's back, mutate REQ-002 on the server using direct HTTP POST
-    const reviseRes = await request.post(
-      'http://localhost:4000/api/requirements/REQ-002-R1/revise',
-      {
-        headers: {
-          'x-product-id': 'PROD-FIXTURE',
-          'x-initiative-id': 'INIT-FIXTURE'
-        },
-        data: {
-          statement: 'Mutated statement from concurrent reviewer',
-          rationale: 'Concurrent edit from automated background agent'
-        }
+    const reviseRes = await request.post(`${ORCHESTRATOR_URL}/api/requirements/REQ-002-R1/revise`, {
+      headers: {
+        'x-product-id': 'PROD-FIXTURE',
+        'x-initiative-id': 'INIT-FIXTURE'
+      },
+      data: {
+        statement: 'Mutated statement from concurrent reviewer',
+        rationale: 'Concurrent edit from automated background agent'
       }
-    );
+    });
     expect(reviseRes.status()).toBe(200);
     const revisedData = await reviseRes.json();
     const successorId = revisedData.id; // e.g. REQ-002-R2

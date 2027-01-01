@@ -4,6 +4,9 @@
 
 const PKCE_STATE_KEY = 'solutions_studio_pkce_state';
 const PKCE_VERIFIER_KEY = 'solutions_studio_pkce_verifier';
+const PKCE_RETURN_TO_KEY = 'solutions_studio_pkce_return_to';
+
+const OIDC_CALLBACK_QUERY_PARAMS = ['code', 'state', 'session_state', 'iss'];
 
 export function generateRandomString(length: number = 64): string {
   const charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
@@ -53,10 +56,50 @@ function base64UrlEncode(bytes: Uint8Array): string {
   return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-let inMemoryPkceState: { state: string; verifier: string } | null = null;
+/**
+ * Validates and normalizes a post-login return route.
+ * Strictly permits same-origin relative paths and blocks open redirects or /login loops.
+ */
+export function sanitizeReturnTo(rawReturnTo?: string | null): string | null {
+  if (!rawReturnTo || typeof rawReturnTo !== 'string') {
+    return null;
+  }
+  const trimmed = rawReturnTo.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return null;
+  }
 
-export function savePkceState(state: string, verifier: string): void {
-  inMemoryPkceState = { state, verifier };
+  try {
+    const dummyOrigin = 'https://solutions-studio.local';
+    const parsed = new URL(trimmed, dummyOrigin);
+    if (parsed.origin !== dummyOrigin) {
+      return null;
+    }
+    if (parsed.pathname === '/login') {
+      return null;
+    }
+    for (const param of OIDC_CALLBACK_QUERY_PARAMS) {
+      parsed.searchParams.delete(param);
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+export interface PkceState {
+  readonly state: string;
+  readonly verifier: string;
+  readonly returnTo?: string;
+}
+
+let inMemoryPkceState: PkceState | null = null;
+
+export function savePkceState(state: string, verifier: string, returnTo?: string | null): void {
+  const safeReturnTo = sanitizeReturnTo(returnTo);
+  inMemoryPkceState = safeReturnTo
+    ? { state, verifier, returnTo: safeReturnTo }
+    : { state, verifier };
   const storage =
     typeof window !== 'undefined'
       ? window.sessionStorage
@@ -67,13 +110,18 @@ export function savePkceState(state: string, verifier: string): void {
     try {
       storage.setItem(PKCE_STATE_KEY, state);
       storage.setItem(PKCE_VERIFIER_KEY, verifier);
+      if (safeReturnTo) {
+        storage.setItem(PKCE_RETURN_TO_KEY, safeReturnTo);
+      } else {
+        storage.removeItem(PKCE_RETURN_TO_KEY);
+      }
     } catch {
       // Ignore restricted environments
     }
   }
 }
 
-export function getAndClearPkceState(): { state: string; verifier: string } | null {
+export function getAndClearPkceState(): PkceState | null {
   const storage =
     typeof window !== 'undefined'
       ? window.sessionStorage
@@ -84,11 +132,14 @@ export function getAndClearPkceState(): { state: string; verifier: string } | nu
     try {
       const state = storage.getItem(PKCE_STATE_KEY);
       const verifier = storage.getItem(PKCE_VERIFIER_KEY);
+      const rawReturnTo = storage.getItem(PKCE_RETURN_TO_KEY);
       storage.removeItem(PKCE_STATE_KEY);
       storage.removeItem(PKCE_VERIFIER_KEY);
+      storage.removeItem(PKCE_RETURN_TO_KEY);
       if (state && verifier) {
         inMemoryPkceState = null;
-        return { state, verifier };
+        const safeReturnTo = sanitizeReturnTo(rawReturnTo);
+        return safeReturnTo ? { state, verifier, returnTo: safeReturnTo } : { state, verifier };
       }
     } catch {
       // Ignore
