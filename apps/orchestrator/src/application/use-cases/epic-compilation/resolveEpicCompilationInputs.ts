@@ -5,6 +5,7 @@ import {
   createArchitecturePolicyRevisionId,
   createEpicCompilationTarget,
   evaluateArchitecturePolicyStaleness,
+  evaluateDesignBranchPolicy,
   evaluateEpicCompilationReadiness,
   getTargetArchitectureMode,
   InvalidEpicCompilationTargetError,
@@ -847,10 +848,9 @@ export async function evaluateLiveCandidateReadiness(input: {
 
   const strict = Boolean(input.requireWholeEpicArtifacts);
   const missingApprovedArtifact = { exists: false, isApproved: false, isStale: false } as const;
-  const designApplies =
-    manifest.designBranch.mode !== 'no-design' &&
-    (manifest.designBranch.mode !== 'design-brief-return' ||
-      Boolean(manifest.designBranch.initiativeDesignPackageRevisionId));
+  const designApplies = evaluateDesignBranchPolicy(
+    manifest.designBranch
+  ).requiresVisualIntentContract;
 
   let storyReadinessGraphState:
     | {
@@ -1087,10 +1087,7 @@ export async function computeVisualIntentContractReadinessState(input: {
   | undefined
 > {
   const { designBranch } = input.candidate.inputManifest;
-  if (
-    designBranch.mode === 'no-design' ||
-    (designBranch.mode === 'design-brief-return' && !designBranch.initiativeDesignPackageRevisionId)
-  ) {
+  if (!evaluateDesignBranchPolicy(designBranch).requiresVisualIntentContract) {
     return undefined;
   }
 

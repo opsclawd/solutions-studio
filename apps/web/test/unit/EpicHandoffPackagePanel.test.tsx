@@ -185,4 +185,54 @@ describe('EpicHandoffPackagePanel & Authenticated Download API (#147)', () => {
     const [url] = fetchMock.mock.calls[0]!;
     expect(url).toContain('/sdlc-issues/preview');
   });
+
+  it('hides external design locator form for no-design and shows it for design-first (required=false) and design-brief-return', () => {
+    const noDesignHtml = renderToStaticMarkup(
+      React.createElement(EpicHandoffPackagePanel, {
+        productId: 'prod-147',
+        initiativeId: 'init-147',
+        candidate: makeCandidate(false)
+      })
+    );
+    expect(noDesignHtml).not.toContain(
+      'Advanced / Custom External Design Locator (manual override)'
+    );
+
+    const baseCandidate = makeCandidate(false);
+    const designFirstCandidate: EpicCompilationCandidateDto = {
+      ...baseCandidate,
+      inputManifest: {
+        ...baseCandidate.inputManifest,
+        designBranch: { mode: 'design-first', required: false }
+      }
+    };
+    const designFirstHtml = renderToStaticMarkup(
+      React.createElement(EpicHandoffPackagePanel, {
+        productId: 'prod-147',
+        initiativeId: 'init-147',
+        candidate: designFirstCandidate
+      })
+    );
+    expect(designFirstHtml).toContain(
+      'Advanced / Custom External Design Locator (manual override)'
+    );
+
+    const designBriefReturnCandidate: EpicCompilationCandidateDto = {
+      ...baseCandidate,
+      inputManifest: {
+        ...baseCandidate.inputManifest,
+        designBranch: { mode: 'design-brief-return', required: false }
+      }
+    };
+    const designBriefReturnHtml = renderToStaticMarkup(
+      React.createElement(EpicHandoffPackagePanel, {
+        productId: 'prod-147',
+        initiativeId: 'init-147',
+        candidate: designBriefReturnCandidate
+      })
+    );
+    expect(designBriefReturnHtml).toContain(
+      'Advanced / Custom External Design Locator (manual override)'
+    );
+  });
 });

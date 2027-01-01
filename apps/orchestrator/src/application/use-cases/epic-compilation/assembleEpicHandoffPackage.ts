@@ -5,6 +5,7 @@ import {
   checkDesignMarkupInertness,
   computeDisclosurePreviewDigest,
   computeEpicHandoffPackageDigest,
+  evaluateDesignBranchPolicy,
   evaluateEpicCandidateApprovalStatus,
   isSensitiveAssetPath,
   now as nowInstant,
@@ -311,7 +312,10 @@ export async function assembleEpicHandoffPackage(params: {
 
   // Load & verify approved design revisions and bytes from IObjectStore
   const designConfig = candidate.inputManifest.designBranch;
-  const designRequired = Boolean(designConfig?.required);
+  const designPolicy = evaluateDesignBranchPolicy(
+    designConfig ?? { mode: 'no-design', required: false }
+  );
+  const designRequired = designPolicy.requiresExternalLocatorsForPackage;
   const pinnedDesignRevisionIds: Array<{
     readonly prefix: 'system' | 'initiative';
     readonly revisionId: string;
@@ -441,7 +445,7 @@ export async function assembleEpicHandoffPackage(params: {
         byteCount: rawBytes.byteLength
       });
 
-      const shouldTrackExternalLocator = designRequired || pinnedDesignRevisionIds.length > 0;
+      const shouldTrackExternalLocator = designPolicy.isDesignActive;
       if (shouldTrackExternalLocator) {
         const locator = locatorByKey.get(`${rev.id}:${asset.relativePath}`);
         if (!locator) {

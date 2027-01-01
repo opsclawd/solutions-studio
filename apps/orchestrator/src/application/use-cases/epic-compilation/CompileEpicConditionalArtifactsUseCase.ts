@@ -13,6 +13,7 @@ import {
   createProductScope,
   EpicCompilationCandidateNotFoundError,
   EpicCompilationInvalidStateError,
+  evaluateDesignBranchPolicy,
   now as nowInstant,
   validatePrototypeStaticSecurity,
   validatorTypeForArtifactKind,
@@ -419,7 +420,7 @@ export class CompileEpicConditionalArtifactsUseCase {
     let prototypeSecurityStatus: 'passed' | 'failed' | 'not-applicable' = 'not-applicable';
 
     const deferPrototypeForInvalidExternalDesign =
-      manifest.designBranch.mode !== 'no-design' &&
+      evaluateDesignBranchPolicy(manifest.designBranch).isDesignActive &&
       Boolean(latestVisualContract) &&
       latestVisualContract!.applicability === 'applicable' &&
       externalValidationStatus === 'failed';

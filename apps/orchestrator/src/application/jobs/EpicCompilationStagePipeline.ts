@@ -4,6 +4,7 @@ import {
   createAuthenticatedActor,
   createEpicCompilationStageOutputId,
   EPIC_COMPILATION_STAGES,
+  evaluateDesignBranchPolicy,
   evaluateEpicCompilationReadiness,
   isBlockingCandidateFinding,
   now as nowInstant,
@@ -818,7 +819,8 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       capabilities: ['product:manage']
     });
 
-    if (designBranch.mode === 'no-design') {
+    const designPolicy = evaluateDesignBranchPolicy(designBranch);
+    if (!designPolicy.isDesignActive) {
       const rationale =
         designBranch.applicabilityRationale || 'Design branch skipped (no-design mode)';
       const outputDigest = sha256({
@@ -854,10 +856,7 @@ export class EpicCompilationStagePipeline implements IJobStagePipeline {
       });
     }
 
-    if (
-      designBranch.mode === 'design-brief-return' &&
-      !designBranch.initiativeDesignPackageRevisionId
-    ) {
+    if (designPolicy.isWaitingForDesignReturn) {
       const now = nowInstant();
       const waitingReason = 'Waiting for external design package revision to be attached/returned';
       const outputDigest = sha256({

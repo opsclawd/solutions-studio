@@ -8,6 +8,7 @@ import type {
   EpicVisualIntentContractRevisionDto,
   VisualIntentContractLiveReportDto
 } from '@solutions-studio/contracts';
+import { evaluateDesignBranchPolicy } from '@solutions-studio/domain';
 import { getDesignArtifact, listDesignArtifacts } from '../../knowledge/api/designArtifactsApi';
 import { apiClient } from '../../review/api/client';
 import { buildScopedWorkflowUrl } from '../../workflow/routes';
@@ -451,7 +452,7 @@ export function DesignReconciliationPanel({
         </pre>
       )}
 
-      {designBranch.mode !== 'no-design' && (
+      {evaluateDesignBranchPolicy(designBranch).isDesignActive && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
           <div className="space-y-1">
             <label className="block text-xs font-medium text-slate-700">
@@ -518,7 +519,7 @@ export function DesignReconciliationPanel({
         </div>
       )}
 
-      {designBranch.mode !== 'no-design' && (
+      {evaluateDesignBranchPolicy(designBranch).isDesignActive && (
         <div className="space-y-3 pt-2 border-t border-slate-100">
           {screenshotAssets.length > 0 && (
             <div

@@ -10,6 +10,7 @@ import {
   deriveFinalIntegrationStoryId,
   EpicAcceptanceContractValidationError,
   EpicCompilationCandidateNotFoundError,
+  evaluateDesignBranchPolicy,
   identifyTerminalStoryIds,
   now as nowInstant,
   type AuthenticatedActor,
@@ -380,8 +381,9 @@ export class CompileEpicAcceptanceContractUseCase {
       });
     }
 
+    const designPolicy = evaluateDesignBranchPolicy(manifest.designBranch);
     const isUiEpic =
-      manifest.designBranch.mode !== 'no-design' &&
+      designPolicy.isDesignActive &&
       Boolean(
         live.visualIntentContract && live.visualIntentContract.applicability === 'applicable'
       );
@@ -558,10 +560,9 @@ export class CompileEpicAcceptanceContractUseCase {
         }
       : {
           applicable: false,
-          rationale:
-            manifest.designBranch.mode === 'no-design'
-              ? 'Non-UI epic (designBranch.mode = no-design) does not require visual verification'
-              : 'No approved visual intent contract applies to this epic'
+          rationale: !designPolicy.isDesignActive
+            ? 'Non-UI epic (designBranch.mode = no-design) does not require visual verification'
+            : 'No approved visual intent contract applies to this epic'
         };
 
     const richSpec: StoryRichSpecification = {

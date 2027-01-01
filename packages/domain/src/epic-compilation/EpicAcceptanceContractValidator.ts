@@ -9,6 +9,7 @@ import { validateStoryRichSpecification } from '../requirements/StoryAcceptanceC
 import { buildStoryDependencyGraph } from '../requirements/StoryDependencyGraph.js';
 import { evaluateStoryReadiness } from '../requirements/StoryReadiness.js';
 import type { RequirementRevisionId, StoryId } from '../requirements/ids.js';
+import { evaluateDesignBranchPolicy } from './DesignBranchPolicy.js';
 import type { EpicArchitectureFoundationRevision } from './EpicArchitectureFoundation.js';
 import type { EpicBehavioralSpecRevision } from './EpicBehavioralSpec.js';
 import type {
@@ -447,11 +448,20 @@ export function validateEpicAcceptanceContract(
   // 7. Visual fidelity verification rules
   const uncoveredVisualScreens: string[] = [];
   const uncoveredVisualStates: string[] = [];
-  const isDesignRequired =
-    contract.pinnedInputs.designBranchMode !== 'no-design' &&
-    (contract.pinnedInputs.designRequired || Boolean(context.visualIntentContract));
+  const hasApplicableVisualIntentContract = Boolean(
+    context.visualIntentContract && context.visualIntentContract.applicability === 'applicable'
+  );
+  const designPolicy = evaluateDesignBranchPolicy(
+    {
+      mode: contract.pinnedInputs.designBranchMode,
+      required: contract.pinnedInputs.designRequired
+    },
+    {
+      hasVisualIntentContract: hasApplicableVisualIntentContract
+    }
+  );
 
-  if (contract.pinnedInputs.designBranchMode === 'no-design') {
+  if (!designPolicy.isDesignActive) {
     if (contract.visualVerification.applicable) {
       issues.push({
         code: 'UNEXPECTED_VISUAL_VERIFICATION_FOR_NO_DESIGN',
@@ -460,7 +470,10 @@ export function validateEpicAcceptanceContract(
         message: 'Non-UI (no-design) epic must have visualVerification.applicable = false'
       });
     }
-  } else if (isDesignRequired && context.visualIntentContract) {
+  } else if (
+    (designPolicy.requiresVisualIntentContract || hasApplicableVisualIntentContract) &&
+    context.visualIntentContract
+  ) {
     if (!contract.visualVerification.applicable) {
       issues.push({
         code: 'MISSING_VISUAL_VERIFICATION_CONTRACT',

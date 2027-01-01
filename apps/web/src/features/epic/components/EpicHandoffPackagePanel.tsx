@@ -5,6 +5,7 @@ import type {
   HandoffDisclosurePreviewResponseDto,
   PreviewSdlcGitHubIssuesResponseDto
 } from '@solutions-studio/contracts';
+import { evaluateDesignBranchPolicy } from '@solutions-studio/domain';
 import {
   autoPinExternalDesignAssetLocators,
   downloadEpicHandoffPackageArchive,
@@ -84,11 +85,9 @@ export function EpicHandoffPackagePanel({
   );
   const [repoPath, setRepoPath] = useState('');
 
-  const showExternalDesignLocatorForm =
-    candidate.inputManifest.designBranch.required ||
-    candidate.inputManifest.designBranch.mode !== 'no-design' ||
-    Boolean(candidate.inputManifest.designBranch.initiativeDesignPackageRevisionId) ||
-    Boolean(candidate.inputManifest.designBranch.productDesignSystemRevisionId);
+  const showExternalDesignLocatorForm = evaluateDesignBranchPolicy(
+    candidate.inputManifest.designBranch
+  ).isDesignActive;
 
   const loadData = useCallback(async () => {
     setLoading(true);

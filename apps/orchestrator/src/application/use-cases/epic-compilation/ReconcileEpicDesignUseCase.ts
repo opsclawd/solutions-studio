@@ -33,6 +33,7 @@ import {
   createVisualTransmissionConsent,
   EpicCompilationCandidateNotFoundError,
   EpicVisualIntentContractValidationError,
+  evaluateDesignBranchPolicy,
   now as nowInstant,
   resolveDesignContextBundle
 } from '@solutions-studio/domain';
@@ -180,7 +181,7 @@ export class ReconcileEpicDesignUseCase {
           )
         : undefined;
 
-    if (manifest.designBranch.mode === 'no-design') {
+    if (!evaluateDesignBranchPolicy(manifest.designBranch).isDesignActive) {
       const skippedRevision = createEpicVisualIntentContractRevision({
         id: `evicrev-${randomUUID()}`,
         contractId,

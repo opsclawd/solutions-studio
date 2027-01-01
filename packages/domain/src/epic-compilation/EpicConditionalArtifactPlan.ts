@@ -27,6 +27,7 @@ import {
 import { isLegacyScope, validatePlanningScope } from '../product/Scope.js';
 import { LegacyScopeAssignmentError } from '../product/errors.js';
 import type { ClarificationProposalId } from '../discovery/ids.js';
+import { evaluateDesignBranchPolicy } from './DesignBranchPolicy.js';
 import { canonicalJsonStringify } from '../architecture-policy/ArchitecturePolicy.js';
 import { sha256Hex } from '../roadmap/sha256.js';
 import type {
@@ -886,9 +887,10 @@ export function classifyConditionalArtifactApplicability(
     ];
     const hasUiScope = signals.length > 0;
     const visualContract = input.visualIntentContract;
+    const designPolicy = evaluateDesignBranchPolicy(input.designBranch);
     const canSatisfyExternally =
       hasUiScope &&
-      input.designBranch.mode !== 'no-design' &&
+      designPolicy.isDesignActive &&
       Boolean(input.externalDesignValid) &&
       Boolean(visualContract) &&
       visualContract!.applicability === 'applicable' &&
@@ -947,7 +949,7 @@ export function classifyConditionalArtifactApplicability(
       );
     } else {
       const deferredForInvalidExternalDesign =
-        input.designBranch.mode !== 'no-design' &&
+        designPolicy.isDesignActive &&
         Boolean(visualContract) &&
         visualContract!.applicability === 'applicable' &&
         !input.externalDesignValid;
