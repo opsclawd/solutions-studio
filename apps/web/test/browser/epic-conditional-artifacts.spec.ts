@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+const ORCHESTRATOR_URL = process.env.NEXT_PUBLIC_ORCHESTRATOR_URL ?? 'http://127.0.0.1:4100';
+
 test.describe('Epic Conditional Validated Artifacts & Design Discoveries (#142)', () => {
   test('renders ConditionalArtifactsPanel, compiles conditional artifact plan, applies founder override, and approves', async ({
     page
@@ -10,7 +12,7 @@ test.describe('Epic Conditional Validated Artifacts & Design Discoveries (#142)'
 
     // Ensure baseline product architecture policy exists and is active on the seeded fixture product
     const listPoliciesRes = await page.request.get(
-      `http://127.0.0.1:4000/api/products/${productId}/architecture-policies`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/architecture-policies`,
       { headers: { 'x-product-id': productId } }
     );
     expect(listPoliciesRes.status()).toBe(200);
@@ -20,7 +22,7 @@ test.describe('Epic Conditional Validated Artifacts & Design Discoveries (#142)'
     );
     if (!activePolicy) {
       const createPolicyRes = await page.request.post(
-        `http://127.0.0.1:4000/api/products/${productId}/architecture-policies`,
+        `${ORCHESTRATOR_URL}/api/products/${productId}/architecture-policies`,
         {
           headers: { 'content-type': 'application/json', 'x-product-id': productId },
           data: {
@@ -33,7 +35,7 @@ test.describe('Epic Conditional Validated Artifacts & Design Discoveries (#142)'
       expect(createPolicyRes.status()).toBe(201);
       const createdPolicy = await createPolicyRes.json();
       const approvePolicyRes = await page.request.post(
-        `http://127.0.0.1:4000/api/products/${productId}/architecture-policies/${createdPolicy.policy.id}/revisions/${createdPolicy.revision.id}/approve`,
+        `${ORCHESTRATOR_URL}/api/products/${productId}/architecture-policies/${createdPolicy.policy.id}/revisions/${createdPolicy.revision.id}/approve`,
         {
           headers: { 'content-type': 'application/json', 'x-product-id': productId },
           data: { rationale: 'Approved baseline policy for conditional artifacts browser test' }
@@ -44,7 +46,7 @@ test.describe('Epic Conditional Validated Artifacts & Design Discoveries (#142)'
 
     // Cancel any prior in-progress candidate on INIT-FIXTURE
     const listCandidatesRes = await page.request.get(
-      `http://127.0.0.1:4000/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates`,
+      `${ORCHESTRATOR_URL}/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates`,
       { headers: { 'x-product-id': productId } }
     );
     if (listCandidatesRes.ok()) {
@@ -58,7 +60,7 @@ test.describe('Epic Conditional Validated Artifacts & Design Discoveries (#142)'
           c.lifecycleStatus === 'waiting-for-bootstrap-evidence'
         ) {
           await page.request.post(
-            `http://127.0.0.1:4000/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${c.id}/cancel`,
+            `${ORCHESTRATOR_URL}/api/products/${productId}/initiatives/${initiativeId}/epic-compilation/candidates/${c.id}/cancel`,
             {
               headers: { 'content-type': 'application/json', 'x-product-id': productId },
               data: { reason: 'Reset fixture before conditional artifacts browser test' }
