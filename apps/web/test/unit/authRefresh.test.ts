@@ -273,6 +273,38 @@ describe('Client Silent Refresh, Single-Flight Coalescing & Route Preservation',
     unsubscribe();
   });
 
+  it('does not trigger refresh or session expiry on 401 for non-auth endpoints when no token or refresh session is active', async () => {
+    resetAuthStore();
+    const onExpired = vi.fn();
+    const unsubscribe = registerSessionExpiredHandler(onExpired);
+
+    const refreshFetcher = vi.fn();
+    configureSessionRefresh({ refreshFetcher });
+
+    global.fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          code: 'UNAUTHENTICATED',
+          message: 'Explicit authentication required for backlog export operations'
+        }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    await expect(
+      apiClient('/api/baselines/BASE-001/export/backlog/staleness', {
+        baseUrl: 'http://test-server'
+      })
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      statusCode: 401
+    });
+
+    expect(refreshFetcher).not.toHaveBeenCalled();
+    expect(onExpired).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
   it('sanitizes returnTo routes and preserves scoped workflow query params across PKCE state', () => {
     expect(sanitizeReturnTo('/epic?productId=p1&initiativeId=i2&code=abc&state=xyz')).toBe(
       '/epic?productId=p1&initiativeId=i2'

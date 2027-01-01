@@ -6,6 +6,7 @@ import {
   markSessionExpired,
   refreshAccessToken
 } from '../../auth/sessionRefresh';
+import { hasRefreshSession } from '../../auth/tokenStore';
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -145,7 +146,10 @@ async function executeAuthenticatedFetch(
 
   let response = await performFetch(url, options, headers);
 
-  if (response.status === 401 && !hasExplicitAuth) {
+  const canAttemptSessionRefresh =
+    Boolean(usedToken) || hasRefreshSession() || normalizedPath === '/api/auth/me';
+
+  if (response.status === 401 && !hasExplicitAuth && canAttemptSessionRefresh) {
     const rotatedToken = await refreshAccessToken(usedToken);
     if (rotatedToken) {
       headers.set('Authorization', `Bearer ${rotatedToken}`);
