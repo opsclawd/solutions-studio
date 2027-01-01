@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import {
   assertRemediationAuthorityGuard,
   computeReviewInputDigest,
@@ -53,9 +54,14 @@ import {
 } from '@solutions-studio/domain';
 import type { IGenerationGateway } from '../../ports/generation/IGenerationGateway.js';
 import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
+import type { IOperationalLogger } from '../../ports/observability/index.js';
 import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
+import {
+  StructuredGenerationExhaustedError,
+  StructuredGenerationRunner
+} from '../../generation/index.js';
 import { resolveIndependentReviewLiveState } from './resolveIndependentReviewLiveState.js';
 import { resolveStorySetLiveState } from './resolveStorySetLiveState.js';
 
@@ -66,40 +72,64 @@ export interface RunIndependentEpicReviewOutput {
   readonly latestStorySet?: EpicStorySetRevision;
 }
 
-interface SemanticReviewRawFinding {
-  readonly category?: string;
-  readonly ruleCode?: string;
-  readonly severity?: string;
-  readonly materiality?: string;
-  readonly remediationEligibility?: string;
-  readonly title?: string;
-  readonly description?: string;
-  readonly recommendedAction?: string;
-  readonly visualEvidenceMode?: string;
-  readonly targetStoryIds?: readonly string[];
-  readonly targetSliceKeys?: readonly string[];
-  readonly targetRequirementRevisionIds?: readonly string[];
-  readonly targetScreenIds?: readonly string[];
-  readonly targetPolicyRuleKeys?: readonly string[];
-  readonly evidence?: readonly {
-    readonly artifactKind?: string;
-    readonly artifactId?: string;
-    readonly fieldPath?: string;
-    readonly excerpt?: string;
-    readonly visualInspectionRecordId?: string;
-    readonly confirmedObservationId?: string;
-    readonly designAssetContentHash?: string;
-  }[];
-}
+const SemanticReviewFindingEvidenceSchema = z
+  .object({
+    artifactKind: z.string().optional(),
+    artifactId: z.string().optional(),
+    fieldPath: z.string().optional(),
+    excerpt: z.string().optional(),
+    visualInspectionRecordId: z.string().optional(),
+    confirmedObservationId: z.string().optional(),
+    designAssetContentHash: z.string().optional()
+  })
+  .passthrough();
+
+const SemanticReviewFindingSchema = z
+  .object({
+    category: z.enum(EPIC_REVIEW_FINDING_CATEGORIES),
+    ruleCode: z.string().optional(),
+    severity: z.enum(EPIC_REVIEW_FINDING_SEVERITIES),
+    materiality: z.enum(EPIC_REVIEW_FINDING_MATERIALITIES),
+    remediationEligibility: z.enum(EPIC_REMEDIATION_ELIGIBILITIES),
+    title: z.string().trim().min(1),
+    description: z.string().optional(),
+    recommendedAction: z.string().optional(),
+    visualEvidenceMode: z
+      .enum(['visual-observation', 'visual-inference', 'not-applicable'])
+      .optional(),
+    targetStoryIds: z.array(z.string()).optional(),
+    targetSliceKeys: z.array(z.string()).optional(),
+    targetRequirementRevisionIds: z.array(z.string()).optional(),
+    targetScreenIds: z.array(z.string()).optional(),
+    targetPolicyRuleKeys: z.array(z.string()).optional(),
+    evidence: z.array(SemanticReviewFindingEvidenceSchema).optional()
+  })
+  .passthrough();
+
+const SemanticReviewResponseSchema = z
+  .object({
+    findings: z.array(SemanticReviewFindingSchema)
+  })
+  .passthrough();
+
+type SemanticReviewResponsePayload = z.infer<typeof SemanticReviewResponseSchema>;
 
 export class RunIndependentEpicReviewUseCase {
+  private readonly structuredRunner: StructuredGenerationRunner;
+
   constructor(
     private readonly epicCompilationRepo: IEpicCompilationRepository,
     private readonly requirementsRepo: IRequirementsRepository,
     private readonly generationGateway: IGenerationGateway,
     private readonly authz: IAuthorizationPolicy,
-    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
-  ) {}
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository,
+    private readonly operationalLogger?: IOperationalLogger
+  ) {
+    this.structuredRunner = new StructuredGenerationRunner(
+      this.generationGateway,
+      this.operationalLogger
+    );
+  }
 
   async execute(input: {
     readonly productId: ProductId;
@@ -596,72 +626,67 @@ export class RunIndependentEpicReviewUseCase {
       '  title, description, affectedSliceKeys[], affectedStoryIds[], evidence: [{artifactKind, artifactId, excerpt, visualInspectionRecordId?, confirmedObservationId?}]'
     ].join('\n');
 
-    const genResult = await this.generationGateway.generate({
-      prompt,
-      systemPrompt:
-        'You are an independent whole-epic reviewer. Do not rely on generator verdicts. Return JSON {"findings": [...]} distinguishing visual-observation (only with pinned visualInspectionRecordId/confirmedObservationId) from visual-inference and not-applicable.'
-    });
+    let semanticFindings: CreateEpicReviewFindingInput[] = [];
+    let provider: string | undefined;
+    let model: string | undefined;
 
-    const semanticFindings = this.parseSemanticFindings({
-      rawText: genResult.text,
-      storySetId: params.storySet.id,
-      attemptNumber: params.attemptNumber,
-      pinnedVisualInspectionRecordIds: params.pinnedVisualInspectionRecordIds,
-      pinnedConfirmedObservationIds: params.pinnedConfirmedObservationIds
-    });
+    try {
+      const runResult = await this.structuredRunner.run({
+        operation: 'epic-independent-review',
+        prompt,
+        systemPrompt:
+          'You are an independent whole-epic reviewer. Do not rely on generator verdicts. Return JSON {"findings": [...]} distinguishing visual-observation (only with pinned visualInspectionRecordId/confirmedObservationId) from visual-inference and not-applicable.',
+        maxRepairAttempts: 1,
+        repairHints: [
+          `Allowed category values: ${EPIC_REVIEW_FINDING_CATEGORIES.join(', ')}`,
+          `Allowed severity values: ${EPIC_REVIEW_FINDING_SEVERITIES.join(', ')}`,
+          `Allowed materiality values: ${EPIC_REVIEW_FINDING_MATERIALITIES.join(', ')}`,
+          `Allowed remediationEligibility values: ${EPIC_REMEDIATION_ELIGIBILITIES.join(', ')}`
+        ],
+        schema: SemanticReviewResponseSchema
+      });
+      if (runResult.status === 'ok') {
+        provider = runResult.metadata?.provider;
+        model = runResult.metadata?.model;
+        semanticFindings = this.buildSemanticFindings({
+          parsed: runResult.data,
+          storySetId: params.storySet.id,
+          attemptNumber: params.attemptNumber,
+          pinnedVisualInspectionRecordIds: params.pinnedVisualInspectionRecordIds,
+          pinnedConfirmedObservationIds: params.pinnedConfirmedObservationIds
+        });
+      }
+    } catch (err) {
+      if (err instanceof StructuredGenerationExhaustedError) {
+        // Degrade explicitly without fabricating blocking findings when semantic review
+        // output remains invalid after repair retry.
+        semanticFindings = [];
+      } else {
+        throw err;
+      }
+    }
 
     return {
       freshInvocationMarker,
-      provider: genResult.metadata?.provider,
-      model: genResult.metadata?.model,
+      provider,
+      model,
       findings: [...detResult.findings, ...semanticFindings]
     };
   }
 
-  private parseSemanticFindings(params: {
-    readonly rawText: string;
+  private buildSemanticFindings(params: {
+    readonly parsed: SemanticReviewResponsePayload;
     readonly storySetId: string;
     readonly attemptNumber: number;
     readonly pinnedVisualInspectionRecordIds: ReadonlySet<string>;
     readonly pinnedConfirmedObservationIds: ReadonlySet<string>;
   }): CreateEpicReviewFindingInput[] {
-    let parsed: { findings?: SemanticReviewRawFinding[] } | undefined;
-    try {
-      const jsonMatch = params.rawText.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        parsed = JSON.parse(jsonMatch[0]) as { findings?: SemanticReviewRawFinding[] };
-      }
-    } catch {
-      return [];
-    }
-    if (!parsed || !Array.isArray(parsed.findings)) {
-      return [];
-    }
-
-    const validCategories = new Set<string>(EPIC_REVIEW_FINDING_CATEGORIES);
-    const validSeverities = new Set<string>(EPIC_REVIEW_FINDING_SEVERITIES);
-    const validMaterialities = new Set<string>(EPIC_REVIEW_FINDING_MATERIALITIES);
-    const validEligibilities = new Set<string>(EPIC_REMEDIATION_ELIGIBILITIES);
-
     const out: CreateEpicReviewFindingInput[] = [];
-    for (const raw of parsed.findings) {
-      if (!raw || typeof raw.title !== 'string' || !raw.title.trim()) continue;
-      const category = (
-        raw.category && validCategories.has(raw.category) ? raw.category : 'contradictory-behavior'
-      ) as EpicReviewFindingCategory;
-      const severity = (
-        raw.severity && validSeverities.has(raw.severity) ? raw.severity : 'blocking'
-      ) as CreateEpicReviewFindingInput['severity'];
-      const materiality = (
-        raw.materiality && validMaterialities.has(raw.materiality) ? raw.materiality : 'material'
-      ) as CreateEpicReviewFindingInput['materiality'];
-      const remediationEligibility = (
-        raw.remediationEligibility && validEligibilities.has(raw.remediationEligibility)
-          ? raw.remediationEligibility
-          : materiality === 'material'
-            ? 'founder-decision-required'
-            : 'auto-remediable-in-scope'
-      ) as CreateEpicReviewFindingInput['remediationEligibility'];
+    for (const raw of params.parsed.findings) {
+      const category = raw.category;
+      const severity = raw.severity;
+      const materiality = raw.materiality;
+      const remediationEligibility = raw.remediationEligibility;
 
       const evidenceList: EpicReviewFindingEvidence[] = Array.isArray(raw.evidence)
         ? raw.evidence.map((ev) => ({

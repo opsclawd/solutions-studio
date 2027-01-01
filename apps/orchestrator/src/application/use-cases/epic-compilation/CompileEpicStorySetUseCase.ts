@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import {
   computeSliceInputDigest,
   computeStorySetInputDigest,
@@ -59,8 +60,13 @@ import {
 } from '@solutions-studio/domain';
 import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
 import type { IGenerationGateway } from '../../ports/generation/IGenerationGateway.js';
+import type { IOperationalLogger } from '../../ports/observability/index.js';
 import type { IArchitecturePolicyRepository } from '../../ports/persistence/IArchitecturePolicyRepository.js';
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
+import {
+  StructuredGenerationExhaustedError,
+  StructuredGenerationRunner
+} from '../../generation/index.js';
 import type {
   IRequirementsRepository,
   StoryRecord
@@ -84,23 +90,36 @@ export interface CompileEpicStorySetOutput {
   readonly reusedExisting: boolean;
 }
 
-function extractJsonObject(raw: string): Record<string, unknown> {
-  const trimmed = raw.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const body = fenced ? fenced[1]!.trim() : trimmed;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body) as unknown;
-  } catch (err) {
-    throw new EpicStorySetValidationError(
-      `Decomposition plan output is not valid JSON: ${err instanceof Error ? err.message : String(err)}`
-    );
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new EpicStorySetValidationError('Decomposition plan output must be a JSON object');
-  }
-  return parsed as Record<string, unknown>;
-}
+const DecompositionPlanGenerationSchema = z
+  .object({
+    strategy: z
+      .string()
+      .refine(
+        (val) => (STORY_SET_SLICING_STRATEGIES as readonly string[]).includes(val),
+        (val) => ({ message: `Invalid decomposition strategy '${val}'` })
+      )
+      .optional(),
+    slicingRationale: z.string().optional(),
+    slices: z
+      .array(z.record(z.unknown()))
+      .min(1, 'Decomposition plan JSON must contain at least one slice'),
+    uncoveredRequirements: z
+      .array(
+        z
+          .object({
+            requirementRevisionId: z.string().trim().min(1),
+            reason: z.string().trim().min(1),
+            blocking: z.boolean()
+          })
+          .passthrough()
+      )
+      .optional(),
+    excludedOperatorSeedTaskIds: z.array(z.unknown()).optional(),
+    splitDecisions: z.array(z.unknown()).optional()
+  })
+  .passthrough();
+
+type DecompositionPlanPayload = z.infer<typeof DecompositionPlanGenerationSchema>;
 
 function topologicallySortSlices(
   slices: readonly EpicStorySliceSpec[]
@@ -138,38 +157,24 @@ function coerceStringArray(val: unknown): string[] {
   return val.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
 }
 
-function parseDecompositionPlanJson(params: {
-  readonly rawText: string;
+function buildDecompositionPlanFromParsed(params: {
+  readonly payload: DecompositionPlanPayload;
   readonly candidateId: EpicCompilationCandidateId;
   readonly pinnedInputs: StorySetPinnedInputs;
   readonly architectureFoundation?: EpicArchitectureFoundationRevision;
   readonly sharedSolutionDesign?: EpicSharedSolutionDesignRevision;
   readonly visualIntentContract?: EpicVisualIntentContractRevision;
 }): EpicDecompositionPlan {
-  const obj = extractJsonObject(params.rawText);
-  let strategy: StorySetSlicingStrategy = 'greenfield-foundation-then-capabilities';
-  if (obj.strategy !== undefined) {
-    if (
-      typeof obj.strategy !== 'string' ||
-      !(STORY_SET_SLICING_STRATEGIES as readonly string[]).includes(obj.strategy)
-    ) {
-      throw new EpicStorySetValidationError(
-        `Invalid decomposition strategy '${String(obj.strategy)}'`
-      );
-    }
-    strategy = obj.strategy as StorySetSlicingStrategy;
-  }
+  const obj = params.payload;
+  const strategy: StorySetSlicingStrategy =
+    (obj.strategy as StorySetSlicingStrategy | undefined) ??
+    'greenfield-foundation-then-capabilities';
   const slicingRationale =
     typeof obj.slicingRationale === 'string' && obj.slicingRationale.trim().length > 0
       ? obj.slicingRationale.trim()
       : 'Coherent capability decomposition aligned with pinned architecture and requirements.';
 
-  const rawSlices = Array.isArray(obj.slices) ? obj.slices : [];
-  if (rawSlices.length === 0) {
-    throw new EpicStorySetValidationError(
-      'Decomposition plan JSON must contain at least one slice'
-    );
-  }
+  const rawSlices = obj.slices;
 
   const sliceKeyToStoryId = new Map<string, StoryId>();
   for (const raw of rawSlices) {
@@ -396,24 +401,11 @@ function parseDecompositionPlanJson(params: {
     };
   });
 
-  const uncoveredRequirements = (
-    Array.isArray(obj.uncoveredRequirements) ? obj.uncoveredRequirements : []
-  )
-    .map((u) => {
-      const item = (u && typeof u === 'object' ? u : {}) as Record<string, unknown>;
-      const reqId =
-        typeof item.requirementRevisionId === 'string' ? item.requirementRevisionId.trim() : '';
-      if (!reqId) return null;
-      return {
-        requirementRevisionId: createRequirementRevisionId(reqId),
-        reason:
-          typeof item.reason === 'string' && item.reason.trim().length > 0
-            ? item.reason.trim()
-            : 'Reported uncovered by decomposition plan',
-        blocking: item.blocking !== false
-      };
-    })
-    .filter((u): u is NonNullable<typeof u> => u !== null);
+  const uncoveredRequirements = (obj.uncoveredRequirements ?? []).map((item) => ({
+    requirementRevisionId: createRequirementRevisionId(item.requirementRevisionId.trim()),
+    reason: item.reason.trim(),
+    blocking: item.blocking === true
+  }));
 
   const excludedOperatorSeedTaskIds = coerceStringArray(obj.excludedOperatorSeedTaskIds);
   const splitDecisions = (Array.isArray(obj.splitDecisions) ? obj.splitDecisions : [])
@@ -574,14 +566,22 @@ function resolveConfiguredBoundaryCommand(
 }
 
 export class CompileEpicStorySetUseCase {
+  private readonly structuredRunner: StructuredGenerationRunner;
+
   constructor(
     private readonly epicCompilationRepo: IEpicCompilationRepository,
     private readonly requirementsRepo: IRequirementsRepository,
     private readonly generateStoriesProjectionUseCase: GenerateStoriesProjectionUseCase,
     private readonly generationGateway: IGenerationGateway,
     private readonly authz: IAuthorizationPolicy,
-    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository
-  ) {}
+    private readonly architecturePolicyRepo?: IArchitecturePolicyRepository,
+    private readonly operationalLogger?: IOperationalLogger
+  ) {
+    this.structuredRunner = new StructuredGenerationRunner(
+      this.generationGateway,
+      this.operationalLogger
+    );
+  }
 
   async execute(input: CompileEpicStorySetInput): Promise<CompileEpicStorySetOutput> {
     this.authz.authorize(input.actor, 'product:manage');
@@ -1106,43 +1106,56 @@ export class CompileEpicStorySetUseCase {
     readonly layoutGaps?: readonly TargetRepoLayoutGap[];
   }): Promise<EpicDecompositionPlan> {
     const prompt = this.buildDecompositionPrompt(params);
-    const initial = await this.generationGateway.generate({ prompt });
+    const validatePlanPayload = (payload: DecompositionPlanPayload) => {
+      try {
+        const built = buildDecompositionPlanFromParsed({
+          payload,
+          candidateId: params.candidate.id,
+          pinnedInputs: params.pinnedInputs,
+          architectureFoundation: params.architectureFoundation,
+          sharedSolutionDesign: params.sharedSolutionDesign,
+          visualIntentContract: params.visualIntentContract
+        });
+        return { ok: true as const, value: built };
+      } catch (err) {
+        return {
+          ok: false as const,
+          errors: [err instanceof Error ? err.message : String(err)],
+          retryable: true,
+          cause: err instanceof Error ? err : undefined
+        };
+      }
+    };
+
     let plan: EpicDecompositionPlan;
     try {
-      plan = parseDecompositionPlanJson({
-        rawText: initial.text,
-        candidateId: params.candidate.id,
-        pinnedInputs: params.pinnedInputs,
-        architectureFoundation: params.architectureFoundation,
-        sharedSolutionDesign: params.sharedSolutionDesign,
-        visualIntentContract: params.visualIntentContract
-      });
-    } catch (parseErr) {
-      if (!(parseErr instanceof EpicStorySetValidationError)) {
-        throw parseErr;
-      }
-      const syntaxRepairPrompt = [
+      const initialResult = await this.structuredRunner.run({
+        operation: 'epic-story-set-decomposition',
         prompt,
-        '',
-        `Previous response failed JSON/schema parsing: ${parseErr.message}`,
-        '',
-        'Previous output (truncated):',
-        initial.text.slice(0, 2000),
-        '',
-        `Allowed strategy values: ${STORY_SET_SLICING_STRATEGIES.join(', ')}`,
-        `Allowed sliceKind values: ${STORY_SLICE_KINDS.join(', ')}`,
-        `Allowed layerScope values: ${FOUNDATION_LAYER_KINDS.join(', ')}`,
-        'Return ONLY a single valid JSON object matching the exact schema.'
-      ].join('\n');
-      const repairedInitial = await this.generationGateway.generate({ prompt: syntaxRepairPrompt });
-      plan = parseDecompositionPlanJson({
-        rawText: repairedInitial.text,
-        candidateId: params.candidate.id,
-        pinnedInputs: params.pinnedInputs,
-        architectureFoundation: params.architectureFoundation,
-        sharedSolutionDesign: params.sharedSolutionDesign,
-        visualIntentContract: params.visualIntentContract
+        maxRepairAttempts: 1,
+        repairHints: [
+          `Allowed strategy values: ${STORY_SET_SLICING_STRATEGIES.join(', ')}`,
+          `Allowed sliceKind values: ${STORY_SLICE_KINDS.join(', ')}`,
+          `Allowed layerScope values: ${FOUNDATION_LAYER_KINDS.join(', ')}`,
+          'Each uncoveredRequirements entry must explicitly include requirementRevisionId, reason, and boolean blocking.'
+        ],
+        schema: DecompositionPlanGenerationSchema,
+        validateSemantic: validatePlanPayload
       });
+      if (initialResult.status !== 'ok') {
+        throw new EpicStorySetValidationError(
+          'Decomposition plan generation was unexpectedly bypassed'
+        );
+      }
+      plan = initialResult.data;
+    } catch (err) {
+      if (err instanceof StructuredGenerationExhaustedError) {
+        if (err.lastCause instanceof EpicStorySetValidationError) {
+          throw err.lastCause;
+        }
+        throw new EpicStorySetValidationError(err.message);
+      }
+      throw err;
     }
 
     const maxRefinements = 2;
@@ -1175,17 +1188,21 @@ export class CompileEpicStorySetUseCase {
         '',
         'Refine or split slices to resolve all errors. Return ONLY valid JSON.'
       ].join('\n');
-      const refined = await this.generationGateway.generate({ prompt: repairPrompt });
       try {
-        plan = parseDecompositionPlanJson({
-          rawText: refined.text,
-          candidateId: params.candidate.id,
-          pinnedInputs: params.pinnedInputs,
-          architectureFoundation: params.architectureFoundation,
-          sharedSolutionDesign: params.sharedSolutionDesign,
-          visualIntentContract: params.visualIntentContract
+        const refinedResult = await this.structuredRunner.run({
+          operation: 'epic-story-set-refinement',
+          prompt: repairPrompt,
+          maxRepairAttempts: 0,
+          schema: DecompositionPlanGenerationSchema,
+          validateSemantic: validatePlanPayload
         });
-      } catch {
+        if (refinedResult.status === 'ok') {
+          plan = refinedResult.data;
+        }
+      } catch (err) {
+        if (!(err instanceof StructuredGenerationExhaustedError)) {
+          throw err;
+        }
         // Keep last parseable plan if refinement returned unparseable output
       }
     }

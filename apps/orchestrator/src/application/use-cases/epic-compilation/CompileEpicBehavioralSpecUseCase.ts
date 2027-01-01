@@ -29,7 +29,6 @@ import {
   type BehavioralSpecBaselineResolution,
   type BehavioralSpecPinnedInputs,
   type BehavioralSpecSection,
-  type BehavioralSpecSectionKey,
   type BehavioralSpecTargetContext,
   type BehavioralSpecUiContext,
   type ConfirmedDesignObservation,
@@ -43,12 +42,18 @@ import {
   type SpecDesignEvidenceRef,
   type UiBehavioralGapKind
 } from '@solutions-studio/domain';
+import { z } from 'zod';
 import type { ConfirmedDesignObservationInputDto } from '@solutions-studio/contracts';
 import type { IGenerationGateway } from '../../ports/generation/IGenerationGateway.js';
 import type { IAuthorizationPolicy } from '../../ports/identity/IAuthorizationPolicy.js';
+import type { IOperationalLogger } from '../../ports/observability/index.js';
 import type { IBackgroundJobRepository } from '../../ports/persistence/IBackgroundJobRepository.js';
 import type { IEpicCompilationRepository } from '../../ports/persistence/IEpicCompilationRepository.js';
 import type { IRequirementsRepository } from '../../ports/persistence/IRequirementsRepository.js';
+import {
+  StructuredGenerationExhaustedError,
+  StructuredGenerationRunner
+} from '../../generation/index.js';
 import type { GenerateClarificationProposalsUseCase } from '../GenerateClarificationProposalsUseCase.js';
 import type { GetAuthorityBundleUseCase } from '../GetAuthorityBundleUseCase.js';
 import {
@@ -75,85 +80,7 @@ export interface CompileEpicBehavioralSpecOutput {
   readonly newProposalsCount: number;
 }
 
-interface RawGeneratedSpecPayload {
-  readonly sections?: readonly {
-    readonly sectionKey?: BehavioralSpecSectionKey | string;
-    readonly applicability?: 'applicable' | 'not-applicable' | string;
-    readonly notApplicableRationale?: unknown;
-    readonly summary?: unknown;
-    readonly clauses?: readonly {
-      readonly clauseId?: unknown;
-      readonly statement?: unknown;
-      readonly description?: unknown;
-      readonly text?: unknown;
-      readonly behaviorChangeKind?: unknown;
-      readonly authorityStatus?: unknown;
-      readonly observedBehaviorSummary?: unknown;
-      readonly requirementRevisionIds?: unknown;
-      readonly policyConstraintRevisionIds?: unknown;
-      readonly sourceRefs?: readonly {
-        readonly sourceRevisionId?: unknown;
-        readonly locator?: unknown;
-      }[];
-      readonly observedRepoRefs?: readonly {
-        readonly snapshotId?: unknown;
-        readonly commitSha?: unknown;
-        readonly filePath?: unknown;
-        readonly contentHash?: unknown;
-        readonly locator?: unknown;
-      }[];
-      readonly designRefs?: readonly {
-        readonly designArtifactId?: unknown;
-        readonly designRevisionId?: unknown;
-        readonly screenId?: unknown;
-        readonly regionRef?: unknown;
-        readonly assetPath?: unknown;
-      }[];
-      readonly actors?: unknown;
-      readonly failureAndRecoveryPaths?: unknown;
-      readonly isExplicitExclusion?: unknown;
-    }[];
-  }[];
-  readonly uiContext?: {
-    readonly uiApplicability?: 'applicable' | 'not-applicable' | string;
-    readonly notApplicableRationale?: unknown;
-    readonly knownInteractions?: readonly {
-      readonly interactionId?: unknown;
-      readonly screenId?: unknown;
-      readonly regionRef?: unknown;
-      readonly trigger?: unknown;
-      readonly action?: unknown;
-      readonly expectedBehavior?: unknown;
-      readonly behavior?: unknown;
-      readonly description?: unknown;
-      readonly stateRequirements?: unknown;
-      readonly authorityStatus?: unknown;
-      readonly confirmedObservationId?: unknown;
-      readonly requirementRevisionIds?: unknown;
-    }[];
-    readonly unresolvedBehavioralGaps?: readonly {
-      readonly gapId?: unknown;
-      readonly kind?: unknown;
-      readonly screenId?: unknown;
-      readonly description?: unknown;
-      readonly statement?: unknown;
-      readonly message?: unknown;
-    }[];
-  };
-  readonly assumptions?: readonly (
-    | string
-    | {
-        readonly assumptionId?: unknown;
-        readonly statement?: unknown;
-        readonly description?: unknown;
-        readonly assumption?: unknown;
-        readonly text?: unknown;
-      }
-  )[];
-}
-
 const VALID_BEHAVIOR_CHANGE_KINDS = new Set<string>(BEHAVIOR_CHANGE_KINDS);
-const VALID_UI_GAP_KINDS = new Set<string>(UI_BEHAVIORAL_GAP_KINDS);
 
 function asTrimmedString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -171,37 +98,75 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function extractJsonObject(raw: string): RawGeneratedSpecPayload {
-  const trimmed = asTrimmedString(raw);
-  let candidate = trimmed;
-  if (trimmed.startsWith('```')) {
-    const firstNewline = trimmed.indexOf('\n');
-    const lastFence = trimmed.lastIndexOf('```');
-    if (firstNewline !== -1 && lastFence > firstNewline) {
-      candidate = trimmed.slice(firstNewline + 1, lastFence).trim();
+const UnresolvedBehavioralGapSchema = z
+  .object({
+    gapId: z.unknown().optional(),
+    kind: z.enum(UI_BEHAVIORAL_GAP_KINDS),
+    screenId: z.unknown().optional(),
+    description: z.unknown().optional(),
+    statement: z.unknown().optional(),
+    message: z.unknown().optional()
+  })
+  .passthrough()
+  .refine(
+    (g) =>
+      asTrimmedString(g.description).length > 0 ||
+      asTrimmedString(g.statement).length > 0 ||
+      asTrimmedString(g.message).length > 0,
+    {
+      message:
+        'unresolvedBehavioralGaps entry must include non-empty description, statement, or message'
     }
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(candidate);
-  } catch (err) {
-    const firstBrace = trimmed.indexOf('{');
-    const lastBrace = trimmed.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      parsed = JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
-    } else {
-      throw err;
-    }
-  }
-  if (!isRecord(parsed)) {
-    throw new EpicBehavioralSpecValidationError(
-      'Generated behavioral spec output must be a JSON object'
-    );
-  }
-  return parsed as RawGeneratedSpecPayload;
-}
+  );
+
+const BehavioralSpecGenerationPayloadSchema = z
+  .object({
+    sections: z
+      .array(
+        z
+          .object({
+            sectionKey: z.string(),
+            applicability: z.string().optional(),
+            notApplicableRationale: z.unknown().optional(),
+            summary: z.unknown().optional(),
+            clauses: z.array(z.record(z.unknown())).optional()
+          })
+          .passthrough()
+      )
+      .optional(),
+    uiContext: z
+      .object({
+        uiApplicability: z.string().optional(),
+        notApplicableRationale: z.unknown().optional(),
+        knownInteractions: z.array(z.record(z.unknown())).optional(),
+        unresolvedBehavioralGaps: z.array(UnresolvedBehavioralGapSchema).optional()
+      })
+      .passthrough()
+      .optional(),
+    assumptions: z
+      .array(
+        z.union([
+          z.string(),
+          z
+            .object({
+              assumptionId: z.unknown().optional(),
+              statement: z.unknown().optional(),
+              description: z.unknown().optional(),
+              assumption: z.unknown().optional(),
+              text: z.unknown().optional()
+            })
+            .passthrough()
+        ])
+      )
+      .optional()
+  })
+  .passthrough();
+
+type BehavioralSpecGenerationPayload = z.infer<typeof BehavioralSpecGenerationPayloadSchema>;
 
 export class CompileEpicBehavioralSpecUseCase {
+  private readonly structuredRunner: StructuredGenerationRunner;
+
   constructor(
     private readonly epicCompilationRepo: IEpicCompilationRepository,
     private readonly requirementsRepo: IRequirementsRepository,
@@ -209,8 +174,14 @@ export class CompileEpicBehavioralSpecUseCase {
     private readonly generationGateway: IGenerationGateway,
     private readonly getAuthorityBundleUseCase: GetAuthorityBundleUseCase,
     private readonly authz: IAuthorizationPolicy,
-    private readonly generateClarificationProposalsUseCase?: GenerateClarificationProposalsUseCase
-  ) {}
+    private readonly generateClarificationProposalsUseCase?: GenerateClarificationProposalsUseCase,
+    private readonly operationalLogger?: IOperationalLogger
+  ) {
+    this.structuredRunner = new StructuredGenerationRunner(
+      this.generationGateway,
+      this.operationalLogger
+    );
+  }
 
   async execute(input: CompileEpicBehavioralSpecInput): Promise<CompileEpicBehavioralSpecOutput> {
     const productId = createProductId(input.productId);
@@ -495,10 +466,6 @@ export class CompileEpicBehavioralSpecUseCase {
       confirmedObservations
     });
 
-    const genResult = await this.generationGateway.generate({
-      prompt
-    });
-
     const specId = existingLatest?.specId ?? createEpicBehavioralSpecId(`ebspec-${candidateId}`);
     const revisionNumber = (existingLatest?.revisionNumber ?? 0) + 1;
     const revisionId = createEpicBehavioralSpecRevisionId(`ebsrev-${randomUUID()}`);
@@ -511,57 +478,61 @@ export class CompileEpicBehavioralSpecUseCase {
     };
 
     try {
-      built = this.parseAndBuildDraftSpec({
-        rawText: genResult.text,
-        specId,
-        revisionId,
-        revisionNumber,
-        existingLatest,
-        productId,
-        initiativeId,
-        candidateId,
-        planningMode,
-        targetContext,
-        uiApplicability,
-        baselineResolution,
-        pinnedInputs,
-        live,
-        designRefMap,
-        actorId: input.actor.id,
-        now
-      });
-    } catch (firstErr) {
-      const errorDetail = firstErr instanceof Error ? firstErr.message : String(firstErr);
-      const repairPrompt = [
+      const runResult = await this.structuredRunner.run({
+        operation: 'epic-behavioral-spec',
         prompt,
-        '',
-        '--- REPAIR REQUIRED ---',
-        `Your previous response failed validation with error: ${errorDetail}`,
-        'Return ONLY a single valid raw JSON object matching the exact schema above (no markdown fences, no commentary, no fenced code blocks inside string values, non-empty required strings, valid enum values).',
-        `Previous invalid response (truncated): ${genResult.text.slice(0, 2000)}`
-      ].join('\n');
-      const repairResult = await this.generationGateway.generate({
-        prompt: repairPrompt
+        maxRepairAttempts: 1,
+        repairHints: [
+          `Valid UI behavioral gap kinds: ${UI_BEHAVIORAL_GAP_KINDS.join(', ')}`,
+          'Never include fenced code blocks inside string values; use non-empty required strings and valid enum values.'
+        ],
+        schema: BehavioralSpecGenerationPayloadSchema,
+        validateSemantic: (rawPayload) => {
+          try {
+            const draft = this.buildDraftSpecFromParsed({
+              rawPayload,
+              specId,
+              revisionId,
+              revisionNumber,
+              existingLatest,
+              productId,
+              initiativeId,
+              candidateId,
+              planningMode,
+              targetContext,
+              uiApplicability,
+              baselineResolution,
+              pinnedInputs,
+              live,
+              designRefMap,
+              actorId: input.actor.id,
+              now
+            });
+            return { ok: true, value: draft };
+          } catch (err) {
+            return {
+              ok: false,
+              errors: [err instanceof Error ? err.message : String(err)],
+              retryable: true,
+              cause: err instanceof Error ? err : undefined
+            };
+          }
+        }
       });
-      built = this.parseAndBuildDraftSpec({
-        rawText: repairResult.text,
-        specId,
-        revisionId,
-        revisionNumber,
-        existingLatest,
-        productId,
-        initiativeId,
-        candidateId,
-        planningMode,
-        targetContext,
-        uiApplicability,
-        baselineResolution,
-        pinnedInputs,
-        live,
-        designRefMap,
-        actorId: input.actor.id,
-        now
-      });
+      if (runResult.status !== 'ok') {
+        throw new EpicBehavioralSpecValidationError(
+          'Behavioral spec generation was unexpectedly bypassed'
+        );
+      }
+      built = runResult.data;
+    } catch (err) {
+      if (err instanceof StructuredGenerationExhaustedError) {
+        if (err.lastCause instanceof EpicBehavioralSpecValidationError) {
+          throw err.lastCause;
+        }
+        throw new EpicBehavioralSpecValidationError(err.message);
+      }
+      throw err;
     }
 
     const { sections, uiContext, assumptions, draftSpec } = built;
@@ -680,8 +651,8 @@ export class CompileEpicBehavioralSpecUseCase {
     };
   }
 
-  private parseAndBuildDraftSpec(input: {
-    readonly rawText: string;
+  private buildDraftSpecFromParsed(input: {
+    readonly rawPayload: BehavioralSpecGenerationPayload;
     readonly specId: ReturnType<typeof createEpicBehavioralSpecId>;
     readonly revisionId: ReturnType<typeof createEpicBehavioralSpecRevisionId>;
     readonly revisionNumber: number;
@@ -704,7 +675,7 @@ export class CompileEpicBehavioralSpecUseCase {
     readonly assumptions: BehavioralSpecAssumption[];
     readonly draftSpec: EpicBehavioralSpecRevision;
   } {
-    const rawPayload = extractJsonObject(input.rawText);
+    const rawPayload = input.rawPayload;
 
     const pinnedReqIds = new Set<string>(input.live.acceptedRequirements.map((r) => r.id));
     const pinnedPolIds = new Set<string>(input.live.acceptedPolicies.map((p) => p.id));
@@ -905,16 +876,13 @@ export class CompileEpicBehavioralSpecUseCase {
       [];
     for (let idx = 0; idx < rawGaps.length; idx++) {
       const g = rawGaps[idx];
-      if (!isRecord(g)) continue;
+      if (!g) continue;
       const description =
         asTrimmedString(g.description) ||
         asTrimmedString(g.statement) ||
         asTrimmedString(g.message);
       if (!description) continue;
-      const rawKind = asTrimmedString(g.kind);
-      const kind: UiBehavioralGapKind = VALID_UI_GAP_KINDS.has(rawKind)
-        ? (rawKind as UiBehavioralGapKind)
-        : 'ungrounded-design-behavior';
+      const kind: UiBehavioralGapKind = g.kind;
       const screenId = asTrimmedString(g.screenId);
       unresolvedBehavioralGaps.push({
         gapId: asTrimmedString(g.gapId) || `ui-gap-${idx + 1}`,

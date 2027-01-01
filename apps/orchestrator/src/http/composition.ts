@@ -1055,7 +1055,8 @@ export function composeOrchestratorHttpServer(
   );
   const generateClarificationProposalsUseCase = new GenerateClarificationProposalsUseCase(
     repository,
-    generationGateway
+    generationGateway,
+    operationalLogger
   );
 
   const evaluateDiscoveryStalenessUseCase = new EvaluateDiscoveryStalenessUseCase({
@@ -1125,7 +1126,8 @@ export function composeOrchestratorHttpServer(
     generationGateway,
     getAuthorityBundleUseCase,
     authorizer,
-    generateClarificationProposalsUseCase
+    generateClarificationProposalsUseCase,
+    operationalLogger
   );
   const getEpicBehavioralSpecUseCase = new GetEpicBehavioralSpecUseCase(
     epicCompilationRepository,
@@ -1177,7 +1179,8 @@ export function composeOrchestratorHttpServer(
     getAuthorityBundleUseCase,
     authorizer,
     architecturePolicyRepository,
-    generationGateway
+    generationGateway,
+    operationalLogger
   );
   const getEpicSharedSolutionDesignUseCase = new GetEpicSharedSolutionDesignUseCase(
     repository,
@@ -1265,7 +1268,8 @@ export function composeOrchestratorHttpServer(
     generateStoriesProjectionUseCase,
     generationGateway,
     authorizer,
-    architecturePolicyRepository
+    architecturePolicyRepository,
+    operationalLogger
   );
   const getEpicStorySetUseCase = new GetEpicStorySetUseCase(
     epicCompilationRepository,
@@ -1284,7 +1288,8 @@ export function composeOrchestratorHttpServer(
     repository,
     generationGateway,
     authorizer,
-    architecturePolicyRepository
+    architecturePolicyRepository,
+    operationalLogger
   );
   const getIndependentEpicReviewUseCase = new GetIndependentEpicReviewUseCase(
     epicCompilationRepository,

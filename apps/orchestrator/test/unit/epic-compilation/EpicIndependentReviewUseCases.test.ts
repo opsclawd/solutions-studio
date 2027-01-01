@@ -498,4 +498,38 @@ describe('Independent Epic Review Use Cases (#145)', () => {
       await fs.rm(h.tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('retries malformed semantic review output and degrades without fabricating blocking findings when retries are exhausted (#237)', async () => {
+    let generateCalls = 0;
+    const gateway: IGenerationGateway = {
+      async generate() {
+        generateCalls += 1;
+        return {
+          text: JSON.stringify({
+            findings: [
+              {
+                title: 'Missing severity and materiality'
+              }
+            ]
+          }),
+          metadata: { provider: 'fake', model: 'fake-1' }
+        };
+      }
+    };
+
+    const h = await setupHarness(gateway, false);
+    try {
+      const res = await h.runUseCase.execute({
+        productId: PRODUCT_ID,
+        initiativeId: INITIATIVE_ID,
+        candidateId: CANDIDATE_ID,
+        actor: HUMAN_ACTOR
+      });
+
+      expect(generateCalls).toBe(2);
+      expect(res.review.findings.filter((f) => f.origin === 'semantic-review')).toHaveLength(0);
+    } finally {
+      await fs.rm(h.tmpDir, { recursive: true, force: true });
+    }
+  });
 });
