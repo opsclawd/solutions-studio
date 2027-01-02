@@ -49,6 +49,9 @@ export type EpicStageFilter =
   'all' | 'spec' | 'architecture' | 'design' | 'stories' | 'approval' | 'delivery';
 
 function parseEpicStageFilter(raw?: string): EpicStageFilter {
+  if (raw === 'export') {
+    return 'delivery';
+  }
   if (
     raw === 'spec' ||
     raw === 'architecture' ||

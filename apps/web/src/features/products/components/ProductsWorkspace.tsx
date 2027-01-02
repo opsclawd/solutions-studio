@@ -30,6 +30,7 @@ import { ApiError, setActiveRequestScope } from '../../review/api/client';
 import { FounderWorkflowShell } from '../../workflow/components/FounderWorkflowShell';
 import { buildScopedWorkflowUrl } from '../../workflow/routes';
 import { loadPersistedFounderScope, savePersistedFounderScope } from '../../workflow/sessionState';
+import { useUiMode } from '../../workflow/UiModeContext';
 import { RepositorySnapshotPanel } from './RepositorySnapshotPanel';
 import { ArchitecturePolicyPanel } from './ArchitecturePolicyPanel';
 
@@ -51,6 +52,7 @@ export function ProductsWorkspace({
   initialInitiativeId
 }: ProductsWorkspaceProps = {}) {
   const router = useRouter();
+  const { setUiMode } = useUiMode();
   const [products, setProducts] = useState<readonly ProductDto[]>([]);
   const [showDirectEpicModal, setShowDirectEpicModal] = useState(false);
   const [selectedDetail, setSelectedDetail] = useState<ProductDetailDto | undefined>(undefined);
@@ -332,12 +334,38 @@ export function ProductsWorkspace({
   const isProductReadOnly =
     selectedProduct?.lifecycleState === 'ARCHIVED' || selectedProduct?.isLegacy === true;
 
+  const guidedHref = buildScopedWorkflowUrl('/guided', {
+    productId: selectedProduct?.id,
+    initiativeId: initialInitiativeId
+  });
+
   return (
     <FounderWorkflowShell
       currentView="overview"
       productId={selectedProduct?.id}
       initiativeId={initialInitiativeId}
     >
+      <div
+        data-testid="continue-guided-mode-banner"
+        className="bg-indigo-50 border-b border-indigo-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3"
+      >
+        <div className="text-xs text-indigo-950">
+          <span className="font-semibold">Prefer a simpler step-by-step flow?</span>{' '}
+          <span className="text-indigo-800">
+            Use Guided Mode to walk through setup, requirements, stories, and GitHub export without
+            technical clutter.
+          </span>
+        </div>
+        <Link
+          href={guidedHref}
+          data-testid="continue-guided-mode-link"
+          onClick={() => setUiMode('basic')}
+          className="inline-flex items-center px-3 py-1.5 rounded-md bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 shrink-0"
+        >
+          Continue in Guided Mode (Basic)
+        </Link>
+      </div>
+
       <div className="bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-gray-900">Product Workspaces</h1>

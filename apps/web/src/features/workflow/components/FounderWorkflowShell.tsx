@@ -11,13 +11,19 @@ import type {
 import { getProductDetail, listProducts } from '../../products/api/productsApi';
 import { ActorIdentity } from '../../review/components/ActorIdentity';
 import { getFounderWorkflowStatus } from '../api/workflowStatusApi';
-import { buildScopedWorkflowUrl, type WorkflowRoutePath } from '../routes';
+import {
+  buildGuidedUrlFromAdvancedView,
+  buildScopedWorkflowUrl,
+  type AdvancedWorkflowView,
+  type WorkflowRoutePath
+} from '../routes';
 import { clearPersistedFounderScope, savePersistedFounderScope } from '../sessionState';
+import { useUiMode, type UiMode } from '../UiModeContext';
+import { UiModeToggle } from './UiModeToggle';
 import { WorkflowStatusBanner } from './WorkflowStatusBanner';
 import { JobRecoveryDrawer } from './JobRecoveryDrawer';
 
-export type FounderWorkflowView =
-  'overview' | 'knowledge' | 'discovery' | 'roadmap' | 'epic' | 'review' | 'handoff';
+export type FounderWorkflowView = AdvancedWorkflowView;
 
 export interface FounderWorkflowShellProps {
   readonly currentView: FounderWorkflowView;
@@ -55,6 +61,7 @@ export function FounderWorkflowShell({
   children
 }: FounderWorkflowShellProps) {
   const router = useRouter();
+  const { setUiMode } = useUiMode();
   const [products, setProducts] = useState<readonly ProductDto[]>([]);
   const [product, setProduct] = useState<ProductDto | undefined>(undefined);
   const [initiatives, setInitiatives] = useState<readonly InitiativeDto[]>([]);
@@ -171,6 +178,13 @@ export function FounderWorkflowShell({
   function handleSelectJobId(nextJobId: string) {
     savePersistedFounderScope({ ...scopedParams, jobId: nextJobId });
     router.replace(buildScopedWorkflowUrl(currentRoute, { ...scopedParams, jobId: nextJobId }));
+  }
+
+  function handleUiModeSelect(nextMode: UiMode) {
+    setUiMode(nextMode);
+    if (nextMode === 'basic') {
+      router.push(buildGuidedUrlFromAdvancedView(currentView, scopedParams));
+    }
   }
 
   const primaryNavItems: readonly {
@@ -342,6 +356,7 @@ export function FounderWorkflowShell({
               })}
             </nav>
 
+            <UiModeToggle activeMode="advanced" onSelectMode={handleUiModeSelect} tone="dark" />
             <ActorIdentity actorId={actorId} />
           </div>
         </div>
