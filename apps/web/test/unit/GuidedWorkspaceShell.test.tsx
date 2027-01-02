@@ -43,6 +43,19 @@ describe('GuidedWorkspaceShell & FounderWorkflowShell mode toggle', () => {
     expect(html).toContain('/epic?productId=prod-1&amp;initiativeId=init-1');
   });
 
+  it('renders GuidedStep1UploadSetup when initialStep is 1', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(GuidedWorkspaceShell, {
+        productId: 'prod-1',
+        initiativeId: 'init-1',
+        initialStep: '1'
+      })
+    );
+
+    expect(html).toContain('data-testid="guided-step-1-upload-setup"');
+    expect(html).not.toContain('data-testid="guided-step-panel-1"');
+  });
+
   it('renders Step 5 advanced deep-link to /epic?stage=export', () => {
     const html = renderToStaticMarkup(
       React.createElement(GuidedWorkspaceShell, {
