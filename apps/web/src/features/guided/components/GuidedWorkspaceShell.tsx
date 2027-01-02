@@ -28,6 +28,7 @@ import { useUiMode, type UiMode } from '../../workflow/UiModeContext';
 import { deriveGuidedStepState } from '../state/guidedSteps';
 import { GuidedStep1UploadSetup } from './GuidedStep1UploadSetup';
 import { GuidedStep2ClarifyApprove } from './GuidedStep2ClarifyApprove';
+import { GuidedStep3ScopeDesign } from './GuidedStep3ScopeDesign';
 import { GuidedStepper } from './GuidedStepper';
 import { GuidedStepPlaceholder } from './GuidedStepPlaceholder';
 
@@ -206,40 +207,46 @@ export function GuidedWorkspaceShell({
     );
   }
 
-  function handleAdvanceToStep2(nextSessionId: string, nextJobId?: string) {
-    setSelectedStep('2');
+  function navigateGuidedStep(
+    step: GuidedStepParam,
+    overrides: Partial<ScopedWorkflowParams> = {},
+    clearPreviousScope = false
+  ) {
+    setSelectedStep(step);
+    const base = clearPreviousScope ? { productId: activeProductId } : scopedParams;
+    const nextScope: ScopedWorkflowParams = { ...base, ...overrides };
     savePersistedFounderScope({
-      productId: activeProductId,
-      initiativeId: scopedParams.initiativeId,
-      sessionId: nextSessionId,
-      jobId: nextJobId
+      productId: nextScope.productId,
+      initiativeId: nextScope.initiativeId,
+      candidateId: nextScope.candidateId,
+      sessionId: nextScope.sessionId,
+      jobId: nextScope.jobId
     });
-    router.push(
-      buildScopedWorkflowUrl('/guided', {
-        ...scopedParams,
-        sessionId: nextSessionId,
-        jobId: nextJobId,
-        step: '2'
-      })
-    );
+    router.push(buildScopedWorkflowUrl('/guided', { ...nextScope, step }));
+  }
+
+  function handleAdvanceToStep2(nextSessionId: string, nextJobId?: string) {
+    navigateGuidedStep('2', { sessionId: nextSessionId, jobId: nextJobId });
   }
 
   function handleAdvanceToStep3(nextBaselineId?: string) {
-    setSelectedStep('3');
-    savePersistedFounderScope({
-      productId: activeProductId,
-      initiativeId: scopedParams.initiativeId,
-      sessionId: scopedParams.sessionId,
-      candidateId: scopedParams.candidateId,
-      jobId: scopedParams.jobId
-    });
-    router.push(
-      buildScopedWorkflowUrl('/guided', {
-        ...scopedParams,
-        ...(nextBaselineId ? { baselineId: nextBaselineId } : {}),
-        step: '3'
-      })
+    navigateGuidedStep('3', nextBaselineId ? { baselineId: nextBaselineId } : {});
+  }
+
+  function handleStep3ScopeSelected(nextInitiativeId: string, nextCandidateId?: string) {
+    const switched = nextInitiativeId !== scopedParams.initiativeId;
+    navigateGuidedStep(
+      '3',
+      { initiativeId: nextInitiativeId, candidateId: nextCandidateId },
+      switched
     );
+  }
+
+  function handleAdvanceToStep4(nextCandidateId: string, nextInitiativeId?: string) {
+    navigateGuidedStep('4', {
+      initiativeId: nextInitiativeId ?? scopedParams.initiativeId,
+      candidateId: nextCandidateId
+    });
   }
 
   function handleUiModeSelect(nextMode: UiMode) {
@@ -430,6 +437,22 @@ export function GuidedWorkspaceShell({
             workflowStatus={workflowStatus}
             onStateChanged={loadGuidedData}
             onAdvanceToStep3={handleAdvanceToStep3}
+            onSwitchToAdvanced={() => setUiMode('advanced')}
+          />
+        ) : effectiveStep === '3' ? (
+          <GuidedStep3ScopeDesign
+            key={`${activeProductId ?? 'none'}:${scopedParams.initiativeId ?? 'none'}:${scopedParams.candidateId ?? 'none'}`}
+            productId={activeProductId}
+            initiativeId={scopedParams.initiativeId}
+            sessionId={scopedParams.sessionId}
+            candidateId={scopedParams.candidateId}
+            baselineId={scopedParams.baselineId}
+            products={products}
+            initiatives={initiatives}
+            workflowStatus={workflowStatus}
+            onStateChanged={loadGuidedData}
+            onScopeSelected={handleStep3ScopeSelected}
+            onAdvanceToStep4={handleAdvanceToStep4}
             onSwitchToAdvanced={() => setUiMode('advanced')}
           />
         ) : (
