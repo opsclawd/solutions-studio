@@ -1,5 +1,6 @@
 #!/usr/bin/env tsx
 import path from 'node:path';
+import os from 'node:os';
 import fs from 'node:fs/promises';
 import cp from 'node:child_process';
 import {
@@ -386,8 +387,17 @@ async function main() {
   const totalDurationMs = Date.now() - startTime;
 
   let governanceContext: GovernanceReportContext | undefined;
+  let tempGovernanceStoreDir: string | undefined;
   try {
-    const storeBase = args.storeDir ?? path.resolve(process.cwd(), '.data/requirements');
+    let storeBase: string;
+    if (args.storeDir) {
+      storeBase = args.storeDir;
+    } else if (!args.cleanup) {
+      storeBase = path.resolve(process.cwd(), '.data/requirements');
+    } else {
+      tempGovernanceStoreDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ss-phase3-governance-'));
+      storeBase = tempGovernanceStoreDir;
+    }
     const repo = new FilesystemRequirementsRepository({ baseDir: storeBase });
     const effectiveSha = args.candidateSha ?? gitHeadSha;
     if (!effectiveSha) {
@@ -473,6 +483,10 @@ async function main() {
     };
     if (!args.silent) {
       console.error('Governance run recording failed:', msg);
+    }
+  } finally {
+    if (tempGovernanceStoreDir) {
+      await fs.rm(tempGovernanceStoreDir, { recursive: true, force: true }).catch(() => {});
     }
   }
 
