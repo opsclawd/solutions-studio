@@ -97,10 +97,14 @@ module.exports = {
       comment:
         'apps/orchestrator/src/http (routes, server, errorMapper) must NOT depend on ' +
         'apps/orchestrator/src/infrastructure adapters. Only the composition root ' +
-        '(apps/orchestrator/src/http/composition.ts) may assemble infrastructure components.',
+        '(apps/orchestrator/src/http/composition.ts and apps/orchestrator/src/http/composition/) ' +
+        'may assemble infrastructure components.',
       from: {
         path: '^apps/orchestrator/src/http',
-        pathNot: ['^apps/orchestrator/src/http/composition\\.ts']
+        pathNot: [
+          '^apps/orchestrator/src/http/composition\\.ts$',
+          '^apps/orchestrator/src/http/composition/'
+        ]
       },
       to: {
         path: '^apps/orchestrator/src/infrastructure'
