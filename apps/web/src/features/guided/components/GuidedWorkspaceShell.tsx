@@ -26,6 +26,7 @@ import {
 } from '../../workflow/sessionState';
 import { useUiMode, type UiMode } from '../../workflow/UiModeContext';
 import { deriveGuidedStepState } from '../state/guidedSteps';
+import { GuidedStep1UploadSetup } from './GuidedStep1UploadSetup';
 import { GuidedStepper } from './GuidedStepper';
 import { GuidedStepPlaceholder } from './GuidedStepPlaceholder';
 
@@ -187,6 +188,39 @@ export function GuidedWorkspaceShell({
       initiativeId: nextInitiativeId || undefined
     });
     router.push(buildScopedWorkflowUrl('/guided', nextParams));
+  }
+
+  function handleQuickStartSelect(nextProductId: string, nextInitiativeId?: string) {
+    savePersistedFounderScope({
+      productId: nextProductId,
+      initiativeId: nextInitiativeId
+    });
+    setActiveProductId(nextProductId);
+    router.push(
+      buildScopedWorkflowUrl('/guided', {
+        productId: nextProductId,
+        initiativeId: nextInitiativeId,
+        step: '1'
+      })
+    );
+  }
+
+  function handleAdvanceToStep2(nextSessionId: string, nextJobId?: string) {
+    setSelectedStep('2');
+    savePersistedFounderScope({
+      productId: activeProductId,
+      initiativeId: scopedParams.initiativeId,
+      sessionId: nextSessionId,
+      jobId: nextJobId
+    });
+    router.push(
+      buildScopedWorkflowUrl('/guided', {
+        ...scopedParams,
+        sessionId: nextSessionId,
+        jobId: nextJobId,
+        step: '2'
+      })
+    );
   }
 
   function handleUiModeSelect(nextMode: UiMode) {
@@ -352,11 +386,26 @@ export function GuidedWorkspaceShell({
           )}
         </section>
 
-        <GuidedStepPlaceholder
-          stepState={activeStepState}
-          scope={scopedParams}
-          onSwitchToAdvanced={() => setUiMode('advanced')}
-        />
+        {effectiveStep === '1' ? (
+          <GuidedStep1UploadSetup
+            key={`${activeProductId ?? 'none'}:${scopedParams.initiativeId ?? 'none'}`}
+            productId={activeProductId}
+            initiativeId={scopedParams.initiativeId}
+            products={products}
+            initiatives={initiatives}
+            workflowStatus={workflowStatus}
+            onProjectSelected={handleQuickStartSelect}
+            onSetupChanged={loadGuidedData}
+            onAdvanceToStep2={handleAdvanceToStep2}
+            onSwitchToAdvanced={() => setUiMode('advanced')}
+          />
+        ) : (
+          <GuidedStepPlaceholder
+            stepState={activeStepState}
+            scope={scopedParams}
+            onSwitchToAdvanced={() => setUiMode('advanced')}
+          />
+        )}
       </main>
     </div>
   );
