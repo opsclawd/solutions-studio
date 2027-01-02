@@ -19,7 +19,7 @@ describe('GuidedWorkspaceShell & FounderWorkflowShell mode toggle', () => {
       React.createElement(GuidedWorkspaceShell, {
         productId: 'prod-1',
         initiativeId: 'init-1',
-        initialStep: '3'
+        initialStep: '4'
       })
     );
 
@@ -38,9 +38,22 @@ describe('GuidedWorkspaceShell & FounderWorkflowShell mode toggle', () => {
     expect(html).toContain('Review Stories');
     expect(html).toContain('Export &amp; Build');
     expect(html).toContain('data-testid="guided-next-action-card"');
-    expect(html).toContain('data-testid="guided-step-panel-3"');
+    expect(html).toContain('data-testid="guided-step-panel-4"');
     expect(html).toContain('data-testid="guided-step-advanced-link"');
     expect(html).toContain('/epic?productId=prod-1&amp;initiativeId=init-1');
+  });
+
+  it('renders GuidedStep3ScopeDesign when initialStep is 3', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(GuidedWorkspaceShell, {
+        productId: 'prod-1',
+        initiativeId: 'init-1',
+        initialStep: '3'
+      })
+    );
+
+    expect(html).toContain('data-testid="guided-step-3-scope-design"');
+    expect(html).not.toContain('data-testid="guided-step-panel-3"');
   });
 
   it('renders GuidedStep1UploadSetup when initialStep is 1', () => {
