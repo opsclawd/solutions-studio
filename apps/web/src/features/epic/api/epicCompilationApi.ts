@@ -26,6 +26,9 @@ import type {
   StartEpicCompilationResponseDto,
   TransitionSharedSolutionDesignDecisionRequestDto,
   TransitionSharedSolutionDesignDecisionResponseDto,
+  ResolveSharedSolutionDesignAssumptionRequestDto,
+  ResolveSharedSolutionDesignConflictRequestDto,
+  ResolveSharedSolutionDesignBlockerResponseDto,
   GenerateDesignBriefRequestDto,
   GenerateDesignBriefResponseDto,
   GetEpicDesignBriefResponseDto,
@@ -370,6 +373,42 @@ export async function transitionSharedSolutionDesignDecision(
 ): Promise<TransitionSharedSolutionDesignDecisionResponseDto> {
   return apiClient<TransitionSharedSolutionDesignDecisionResponseDto>(
     `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/shared-solution-design/revisions/${encodeURIComponent(revisionId)}/decisions/${encodeURIComponent(decisionKey)}/transition`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function resolveSharedSolutionDesignAssumption(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  revisionId: string,
+  assumptionKey: string,
+  input: ResolveSharedSolutionDesignAssumptionRequestDto
+): Promise<ResolveSharedSolutionDesignBlockerResponseDto> {
+  return apiClient<ResolveSharedSolutionDesignBlockerResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/shared-solution-design/revisions/${encodeURIComponent(revisionId)}/assumptions/${encodeURIComponent(assumptionKey)}/resolve`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+      scope: { productId }
+    }
+  );
+}
+
+export async function resolveSharedSolutionDesignConflict(
+  productId: string,
+  initiativeId: string,
+  candidateId: string,
+  revisionId: string,
+  conflictKey: string,
+  input: ResolveSharedSolutionDesignConflictRequestDto
+): Promise<ResolveSharedSolutionDesignBlockerResponseDto> {
+  return apiClient<ResolveSharedSolutionDesignBlockerResponseDto>(
+    `/api/products/${encodeURIComponent(productId)}/initiatives/${encodeURIComponent(initiativeId)}/epic-compilation/candidates/${encodeURIComponent(candidateId)}/shared-solution-design/revisions/${encodeURIComponent(revisionId)}/conflicts/${encodeURIComponent(conflictKey)}/resolve`,
     {
       method: 'POST',
       body: JSON.stringify(input),

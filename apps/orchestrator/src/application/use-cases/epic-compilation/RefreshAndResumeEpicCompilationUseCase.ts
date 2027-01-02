@@ -153,7 +153,12 @@ export class RefreshAndResumeEpicCompilationUseCase {
           attestedAt: latestSeedEvidence.operatorAttestation.attestedAt,
           verificationSummary:
             input.seedVerificationSummary ??
-            `Seeded greenfield repository '${repo.repositorySlug}' at commit ${latestSnapshot.commitSha}`
+            `Seeded greenfield repository '${repo.repositorySlug}' at commit ${latestSnapshot.commitSha}${
+              latestSeedEvidence.operatorAttestation.branchProtectionAttestationMode ===
+              'private-repo-free-tier-unavailable'
+                ? ' (branch protection attested as private-repo-free-tier-unavailable)'
+                : ''
+            }`
         })
       });
     };
@@ -227,7 +232,12 @@ export class RefreshAndResumeEpicCompilationUseCase {
               attestedAt: latestSeedEvidence.operatorAttestation.attestedAt,
               verificationSummary:
                 input.seedVerificationSummary ??
-                `Seeded repository '${repo.repositorySlug}' at commit ${latestSnapshot.commitSha}`
+                `Seeded repository '${repo.repositorySlug}' at commit ${latestSnapshot.commitSha}${
+                  latestSeedEvidence.operatorAttestation.branchProtectionAttestationMode ===
+                  'private-repo-free-tier-unavailable'
+                    ? ' (branch protection attested as private-repo-free-tier-unavailable)'
+                    : ''
+                }`
             })
           });
         } else {

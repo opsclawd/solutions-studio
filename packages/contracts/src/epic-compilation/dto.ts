@@ -75,6 +75,9 @@ import type {
   ApproveEpicSharedSolutionDesignResponseDtoSchema,
   TransitionSharedSolutionDesignDecisionRequestDtoSchema,
   TransitionSharedSolutionDesignDecisionResponseDtoSchema,
+  ResolveSharedSolutionDesignAssumptionRequestDtoSchema,
+  ResolveSharedSolutionDesignConflictRequestDtoSchema,
+  ResolveSharedSolutionDesignBlockerResponseDtoSchema,
   EpicSharedSolutionDesignRevisionDtoSchema,
   DownstreamStoryConstraintBundleDtoSchema,
   SharedSolutionDesignReadinessReportDtoSchema,
@@ -408,6 +411,15 @@ export type TransitionSharedSolutionDesignDecisionRequestDto = z.infer<
 >;
 export type TransitionSharedSolutionDesignDecisionResponseDto = z.infer<
   typeof TransitionSharedSolutionDesignDecisionResponseDtoSchema
+>;
+export type ResolveSharedSolutionDesignAssumptionRequestDto = z.infer<
+  typeof ResolveSharedSolutionDesignAssumptionRequestDtoSchema
+>;
+export type ResolveSharedSolutionDesignConflictRequestDto = z.infer<
+  typeof ResolveSharedSolutionDesignConflictRequestDtoSchema
+>;
+export type ResolveSharedSolutionDesignBlockerResponseDto = z.infer<
+  typeof ResolveSharedSolutionDesignBlockerResponseDtoSchema
 >;
 export type VisualTransmissionConsentInputDto = z.infer<
   typeof VisualTransmissionConsentInputDtoSchema

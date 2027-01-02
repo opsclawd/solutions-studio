@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   BaselineExportStalenessReportDto,
   EpicCompilationCandidateDto,
@@ -7,6 +7,7 @@ import type {
 } from '@solutions-studio/contracts';
 import {
   executeEpicExport,
+  generateSdlcBatchManifest,
   getEpicExportStaleness,
   listEpicExportRuns,
   previewEpicExport
@@ -16,14 +17,18 @@ interface EpicGitHubExportPanelProps {
   readonly productId: string;
   readonly initiativeId: string;
   readonly candidate: EpicCompilationCandidateDto;
+  readonly refreshVersion?: number;
   readonly onUpdated?: () => void;
+  readonly onExportCompleted?: () => void;
 }
 
 export function EpicGitHubExportPanel({
   productId,
   initiativeId,
   candidate,
-  onUpdated
+  refreshVersion = 0,
+  onUpdated,
+  onExportCompleted
 }: EpicGitHubExportPanelProps) {
   const [preview, setPreview] = useState<PreviewEpicExportResponseDto | null>(null);
   const [runs, setRuns] = useState<readonly EpicExportRunDto[]>([]);
@@ -32,6 +37,11 @@ export function EpicGitHubExportPanel({
   const [updateRationale, setUpdateRationale] = useState('');
   const [acknowledgeConflicts, setAcknowledgeConflicts] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [generatedManifestResult, setGeneratedManifestResult] = useState<{
+    readonly version: number;
+    readonly command: string;
+    readonly copied: boolean;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadRuns = useCallback(async () => {
@@ -43,12 +53,42 @@ export function EpicGitHubExportPanel({
     }
   }, [productId, initiativeId, candidate.id]);
 
+  const hasLoadedPreviewRef = useRef(false);
+  useEffect(() => {
+    hasLoadedPreviewRef.current = preview !== null;
+  }, [preview]);
+
   useEffect(() => {
     setPreview(null);
     setStaleness(null);
+    setGeneratedManifestResult(null);
     setError(null);
     void loadRuns();
   }, [candidate.id, loadRuns]);
+
+  useEffect(() => {
+    if (refreshVersion === 0) return;
+    let cancelled = false;
+    void loadRuns();
+    if (hasLoadedPreviewRef.current || candidate.approvalStatus === 'approved') {
+      void previewEpicExport(productId, initiativeId, candidate.id, {})
+        .then((res) => {
+          if (cancelled) return;
+          setPreview(res);
+          if (res.stalenessReport) {
+            setStaleness(res.stalenessReport);
+          }
+          setError(null);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setPreview(null);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshVersion, productId, initiativeId, candidate.id, candidate.approvalStatus, loadRuns]);
 
   const handlePreview = async () => {
     setBusyAction('preview');
@@ -116,9 +156,43 @@ export function EpicGitHubExportPanel({
         setStaleness(refreshedPreview.stalenessReport);
       }
       onUpdated?.();
+      if (run.status === 'completed' && run.allRequiredMappingsVerified) {
+        onExportCompleted?.();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Epic export execution failed');
       await loadRuns();
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleGenerateAndCopyManifest = async () => {
+    setBusyAction('generate-manifest');
+    setError(null);
+    try {
+      const res = await generateSdlcBatchManifest(productId, initiativeId, candidate.id, {
+        inspectRemote: true
+      });
+      const command = res.record.manifest.command.command;
+      let copied = false;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(command);
+          copied = true;
+        }
+      } catch {
+        copied = false;
+      }
+      setGeneratedManifestResult({
+        version: res.record.manifestVersion,
+        command,
+        copied
+      });
+      onUpdated?.();
+      onExportCompleted?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate v1 batch manifest');
     } finally {
       setBusyAction(null);
     }
@@ -219,6 +293,47 @@ export function EpicGitHubExportPanel({
             {latestRun.skippedCount} · Blocked: {latestRun.blockedCount} · Failed:{' '}
             {latestRun.failedCount}
           </div>
+          {latestRun.status === 'completed' && latestRun.allRequiredMappingsVerified && (
+            <div
+              data-testid="post-export-batch-manifest-cta"
+              className="p-3 rounded border border-emerald-200 bg-emerald-50 space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-emerald-900">
+                  <strong>Export Verified:</strong> All GitHub issues are mapped. Generate the
+                  versioned SDLC batch manifest and copy its CLI command to continue execution.
+                </div>
+                <button
+                  type="button"
+                  data-testid="post-export-generate-copy-manifest-btn"
+                  onClick={() => void handleGenerateAndCopyManifest()}
+                  disabled={busyAction !== null}
+                  className="px-3 py-1.5 rounded bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  {busyAction === 'generate-manifest'
+                    ? 'Generating Manifest…'
+                    : generatedManifestResult
+                      ? `Generated v${generatedManifestResult.version} & ${generatedManifestResult.copied ? 'Copied CLI Command' : 'Ready Below'}`
+                      : 'Generate v1 Batch Manifest & Copy CLI Command'}
+                </button>
+              </div>
+              {generatedManifestResult && (
+                <div
+                  data-testid="post-export-generated-manifest-command"
+                  className="space-y-1 text-[11px] text-emerald-900"
+                >
+                  <div>
+                    {generatedManifestResult.copied
+                      ? `Generated v${generatedManifestResult.version} and copied CLI command to clipboard:`
+                      : `Generated v${generatedManifestResult.version} (clipboard unavailable — copy command below):`}
+                  </div>
+                  <pre className="p-2 rounded bg-slate-900 text-slate-100 overflow-x-auto">
+                    {generatedManifestResult.command}
+                  </pre>
+                </div>
+              )}
+            </div>
+          )}
           {latestRun.items.length > 0 && (
             <ul className="space-y-1 pt-1">
               {latestRun.items.map((item) => (

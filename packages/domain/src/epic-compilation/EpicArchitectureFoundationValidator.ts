@@ -377,8 +377,20 @@ export function validateGreenfieldSeedEvidence(
   if (!att.ciWorkflowConfigured || !att.ciRequiredCheckName.trim()) {
     errors.push('Operator attestation must confirm CI workflow and required check name');
   }
-  if (!att.branchProtectionConfigured) {
-    errors.push('Operator attestation must confirm branch protection configuration');
+  if (
+    att.branchProtectionConfigured &&
+    att.branchProtectionAttestationMode === 'private-repo-free-tier-unavailable'
+  ) {
+    errors.push(
+      'Operator attestation cannot mark branchProtectionConfigured=true alongside private-repo-free-tier-unavailable mode'
+    );
+  } else if (
+    !att.branchProtectionConfigured &&
+    att.branchProtectionAttestationMode !== 'private-repo-free-tier-unavailable'
+  ) {
+    errors.push(
+      'Operator attestation must confirm branch protection configuration or explicitly attest private-repo-free-tier-unavailable'
+    );
   }
   if (!att.requiredSdlcLabelsPresent) {
     errors.push('Operator attestation must confirm required SDLC labels exist');

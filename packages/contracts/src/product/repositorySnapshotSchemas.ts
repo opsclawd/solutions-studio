@@ -109,7 +109,10 @@ export const SnapshotModelMetadataDtoSchema = z.object({
 export const ObservedCiWorkflowSummaryDtoSchema = z.object({
   path: z.string().min(1),
   provisionsPostgres: z.boolean(),
-  provisionsPlaywright: z.boolean()
+  provisionsPlaywright: z.boolean(),
+  workflowName: z.string().min(1).optional(),
+  jobNames: z.array(z.string().min(1)).optional(),
+  suggestedCheckNames: z.array(z.string().min(1)).optional()
 });
 
 export const RepositoryWorkspaceProfileDtoSchema = z.object({

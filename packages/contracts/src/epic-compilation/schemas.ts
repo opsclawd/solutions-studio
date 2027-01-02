@@ -1054,6 +1054,11 @@ export const GreenfieldSeedGateOutcomeDtoSchema = z.object({
   summary: z.string().trim().min(1).max(1000)
 });
 
+export const BranchProtectionAttestationModeSchema = z.enum([
+  'configured',
+  'private-repo-free-tier-unavailable'
+]);
+
 export const GreenfieldSeedEvidenceDtoSchema = z.object({
   id: NonEmptyIdSchema,
   productId: NonEmptyIdSchema,
@@ -1092,6 +1097,7 @@ export const GreenfieldSeedEvidenceDtoSchema = z.object({
     ciWorkflowConfigured: z.boolean(),
     ciRequiredCheckName: z.string().min(1).max(200),
     branchProtectionConfigured: z.boolean(),
+    branchProtectionAttestationMode: BranchProtectionAttestationModeSchema.optional(),
     requiredSdlcLabelsPresent: z.boolean(),
     cleanWorkingTreeVerified: z.boolean(),
     repositoryRegisteredInSdlc: z.boolean(),
@@ -1151,6 +1157,7 @@ export const RecordGreenfieldSeedEvidenceRequestDtoSchema = z.object({
   ciWorkflowConfigured: z.boolean(),
   ciRequiredCheckName: z.string().trim().min(1).max(200),
   branchProtectionConfigured: z.boolean(),
+  branchProtectionAttestationMode: BranchProtectionAttestationModeSchema.optional(),
   requiredSdlcLabelsPresent: z.boolean(),
   cleanWorkingTreeVerified: z.boolean(),
   repositoryRegisteredInSdlc: z.boolean(),
@@ -1683,6 +1690,23 @@ export const TransitionSharedSolutionDesignDecisionRequestDtoSchema = z.object({
 });
 
 export const TransitionSharedSolutionDesignDecisionResponseDtoSchema = z.object({
+  designRevision: EpicSharedSolutionDesignRevisionDtoSchema,
+  readiness: SharedSolutionDesignReadinessReportDtoSchema,
+  staleness: SharedSolutionDesignStalenessReportDtoSchema,
+  engineeringDecisionId: NonEmptyIdSchema
+});
+
+export const ResolveSharedSolutionDesignAssumptionRequestDtoSchema = z.object({
+  action: z.enum(['verify', 'accept', 'dismiss']),
+  rationale: z.string().trim().min(1).max(2000)
+});
+
+export const ResolveSharedSolutionDesignConflictRequestDtoSchema = z.object({
+  action: z.enum(['verify', 'accept', 'dismiss']),
+  rationale: z.string().trim().min(1).max(2000)
+});
+
+export const ResolveSharedSolutionDesignBlockerResponseDtoSchema = z.object({
   designRevision: EpicSharedSolutionDesignRevisionDtoSchema,
   readiness: SharedSolutionDesignReadinessReportDtoSchema,
   staleness: SharedSolutionDesignStalenessReportDtoSchema,

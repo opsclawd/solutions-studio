@@ -18,6 +18,7 @@ export interface BehavioralSpecPanelProps {
   readonly readiness?: EpicBehavioralSpecReadinessReportDto;
   readonly staleness?: EpicBehavioralSpecStalenessReportDto;
   readonly onUpdated: () => Promise<void>;
+  readonly onOpenDecisionQueue?: () => void;
 }
 
 export function BehavioralSpecPanel({
@@ -27,7 +28,8 @@ export function BehavioralSpecPanel({
   latestSpec,
   readiness,
   staleness,
-  onUpdated
+  onUpdated,
+  onOpenDecisionQueue
 }: BehavioralSpecPanelProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -201,12 +203,22 @@ export function BehavioralSpecPanel({
             >
               <div className="flex items-center justify-between">
                 <strong>Approval Readiness Blockers:</strong>
-                <a
-                  href={`/discovery?productId=${encodeURIComponent(productId)}&initiativeId=${encodeURIComponent(initiativeId)}`}
-                  className="underline font-medium text-indigo-700"
-                >
-                  Open Founder Decision Queue
-                </a>
+                {onOpenDecisionQueue ? (
+                  <button
+                    type="button"
+                    onClick={onOpenDecisionQueue}
+                    className="underline font-medium text-indigo-700"
+                  >
+                    Open Founder Decision Queue
+                  </button>
+                ) : (
+                  <a
+                    href={`/discovery?productId=${encodeURIComponent(productId)}&initiativeId=${encodeURIComponent(initiativeId)}`}
+                    className="underline font-medium text-indigo-700"
+                  >
+                    Open Founder Decision Queue
+                  </a>
+                )}
               </div>
               <ul className="list-disc pl-4">
                 {readiness.blockers.map((b, i) => (

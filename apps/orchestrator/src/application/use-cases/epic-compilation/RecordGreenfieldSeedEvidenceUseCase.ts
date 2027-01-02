@@ -12,6 +12,7 @@ import {
   now as nowInstant,
   validateGreenfieldSeedEvidence,
   type AuthenticatedActor,
+  type BranchProtectionAttestationMode,
   type EpicCompilationCandidate,
   type GreenfieldSeedEvidence,
   type GreenfieldSeedGateRunEvidence
@@ -34,6 +35,7 @@ export interface RecordGreenfieldSeedEvidenceInput {
   readonly ciWorkflowConfigured: boolean;
   readonly ciRequiredCheckName: string;
   readonly branchProtectionConfigured: boolean;
+  readonly branchProtectionAttestationMode?: BranchProtectionAttestationMode;
   readonly requiredSdlcLabelsPresent: boolean;
   readonly cleanWorkingTreeVerified: boolean;
   readonly repositoryRegisteredInSdlc: boolean;
@@ -133,6 +135,9 @@ export class RecordGreenfieldSeedEvidenceUseCase {
         ciWorkflowConfigured: input.ciWorkflowConfigured,
         ciRequiredCheckName: input.ciRequiredCheckName,
         branchProtectionConfigured: input.branchProtectionConfigured,
+        ...(input.branchProtectionAttestationMode
+          ? { branchProtectionAttestationMode: input.branchProtectionAttestationMode }
+          : {}),
         requiredSdlcLabelsPresent: input.requiredSdlcLabelsPresent,
         cleanWorkingTreeVerified: input.cleanWorkingTreeVerified,
         repositoryRegisteredInSdlc: input.repositoryRegisteredInSdlc,
@@ -140,7 +145,9 @@ export class RecordGreenfieldSeedEvidenceUseCase {
       },
       evidenceLimitations:
         input.evidenceLimitations ??
-        'Read-only repository snapshot verifies committed files only; CI workflow execution, branch protection, and SDLC label setup are human-operator attested.',
+        (input.branchProtectionAttestationMode === 'private-repo-free-tier-unavailable'
+          ? 'Read-only repository snapshot verifies committed files only; CI workflow execution and SDLC label setup are human-operator attested. Branch protection is unavailable on GitHub Free private repositories (HTTP 403) and is operator-attested as manual merge-gate enforcement.'
+          : 'Read-only repository snapshot verifies committed files only; CI workflow execution, branch protection, and SDLC label setup are human-operator attested.'),
       recordedAt: now
     });
 

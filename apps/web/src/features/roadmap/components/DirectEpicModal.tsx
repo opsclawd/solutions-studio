@@ -171,6 +171,14 @@ export function DirectEpicModal({
               Greenfield Planning-Only (No Source Tree)
             </button>
           </div>
+          <p
+            data-testid="direct-epic-mode-helper"
+            className="text-[11px] text-gray-600 bg-gray-50 border border-gray-200 rounded px-2.5 py-1.5"
+          >
+            {targetMode === 'registered'
+              ? 'Registered Repository: targets an active repository with a verified snapshot for execution-ready compilation and GitHub export.'
+              : 'Greenfield Planning-Only: compiles planning-only architecture and stories without a source tree; record Greenfield Seed Evidence after external seeding to transition to Registered Execution.'}
+          </p>
 
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">

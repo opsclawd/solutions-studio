@@ -629,8 +629,7 @@ describe('EpicBehavioralSpec adversarial fixtures (#140)', () => {
                 }
               ],
               unresolvedBehavioralGaps: [
-                { kind: 'invented-kind', message: 'Clarify retry banner' },
-                { kind: 'missing-empty-state' }
+                { kind: 'missing-empty-state', message: 'Clarify retry banner' }
               ]
             },
             assumptions: ['Single-region deployment only', { description: 'USD default currency' }]
@@ -715,6 +714,92 @@ describe('EpicBehavioralSpec adversarial fixtures (#140)', () => {
 
       expect(attempts).toBe(2);
       expect(compiled.specRevision.sections).toHaveLength(BEHAVIORAL_SPEC_SECTION_KEYS.length);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it('triggers repair retry on invalid unresolvedBehavioralGaps.kind instead of fabricating ungrounded-design-behavior (#237)', async () => {
+    let attempts = 0;
+    const gateway: IGenerationGateway = {
+      async generate(req) {
+        attempts += 1;
+        if (attempts === 1) {
+          return {
+            text: JSON.stringify({
+              sections: [
+                {
+                  sectionKey: 'objective',
+                  applicability: 'applicable',
+                  summary: 'Objective',
+                  clauses: [
+                    {
+                      clauseId: 'obj-1',
+                      statement: 'Deliver order creation.',
+                      behaviorChangeKind: 'new-planned',
+                      requirementRevisionIds: ['reqrev-1']
+                    }
+                  ]
+                }
+              ],
+              uiContext: {
+                uiApplicability: 'applicable',
+                unresolvedBehavioralGaps: [
+                  { kind: 'invented-kind', description: 'Clarify retry banner' }
+                ]
+              },
+              assumptions: []
+            }),
+            provider: 'test',
+            model: 'test'
+          };
+        }
+        expect(req.prompt).toContain('--- REPAIR REQUIRED ---');
+        return {
+          text: JSON.stringify({
+            sections: [
+              {
+                sectionKey: 'objective',
+                applicability: 'applicable',
+                summary: 'Objective',
+                clauses: [
+                  {
+                    clauseId: 'obj-1',
+                    statement: 'Deliver order creation.',
+                    behaviorChangeKind: 'new-planned',
+                    requirementRevisionIds: ['reqrev-1']
+                  }
+                ]
+              }
+            ],
+            uiContext: {
+              uiApplicability: 'applicable',
+              unresolvedBehavioralGaps: [
+                { kind: 'missing-error-state', description: 'Clarify retry banner' }
+              ]
+            },
+            assumptions: []
+          }),
+          provider: 'test',
+          model: 'test'
+        };
+      }
+    };
+
+    const { db, compileUseCase } = await setupHarness(gateway);
+    try {
+      const compiled = await compileUseCase.execute({
+        productId: 'prod-1',
+        initiativeId: 'init-1',
+        candidateId: 'cand-1',
+        actor: FOUNDER
+      });
+
+      expect(attempts).toBe(2);
+      expect(compiled.specRevision.uiContext.unresolvedBehavioralGaps).toHaveLength(1);
+      expect(compiled.specRevision.uiContext.unresolvedBehavioralGaps[0]?.kind).toBe(
+        'missing-error-state'
+      );
     } finally {
       await db.close();
     }

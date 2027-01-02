@@ -245,6 +245,26 @@ export function deriveSharedSolutionDesignEngineeringDecisionId(
   return createEngineeringDecisionId(`ssd-eng-${hash.slice(0, 24)}`);
 }
 
+export function deriveSharedSolutionDesignAssumptionDecisionId(
+  candidateId: EpicCompilationCandidateId | string,
+  assumptionKey: string
+): EngineeringDecisionId {
+  const validCandidate = assertValidEpicCompilationId(candidateId, 'EpicCompilationCandidateId');
+  const validKey = assertValidEpicCompilationId(assumptionKey, 'assumptionKey');
+  const hash = sha256Hex(`shared-solution-design-assumption:${validCandidate}:${validKey}`);
+  return createEngineeringDecisionId(`ssd-asm-${hash.slice(0, 24)}`);
+}
+
+export function deriveSharedSolutionDesignConflictDecisionId(
+  candidateId: EpicCompilationCandidateId | string,
+  conflictKey: string
+): EngineeringDecisionId {
+  const validCandidate = assertValidEpicCompilationId(candidateId, 'EpicCompilationCandidateId');
+  const validKey = assertValidEpicCompilationId(conflictKey, 'conflictKey');
+  const hash = sha256Hex(`shared-solution-design-conflict:${validCandidate}:${validKey}`);
+  return createEngineeringDecisionId(`ssd-cnf-${hash.slice(0, 24)}`);
+}
+
 export function createEpicStorySetId(value: string): EpicStorySetId {
   return assertValidEpicCompilationId(value, 'EpicStorySetId') as EpicStorySetId;
 }

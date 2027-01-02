@@ -869,4 +869,62 @@ describe('EpicSharedSolutionDesign (#141)', () => {
       withUiTokensValidation.issues.some((i) => i.code === 'UI_MISSING_OBSERVED_EVIDENCE')
     ).toBe(true);
   });
+
+  it('requires resolvedByRef for verified assumptions and unblocks readiness when provenance is verified', () => {
+    const missingRefRev = createEpicSharedSolutionDesignRevision(
+      makeBaseParams({
+        assumptions: [
+          {
+            assumptionKey: 'asm-1',
+            statement: 'Redis is available in production',
+            groundedInEvidence: true,
+            materiality: 'material',
+            status: 'verified',
+            rationale: 'Checked infra manifest'
+          }
+        ]
+      })
+    );
+    const missingRefValidation = validateEpicSharedSolutionDesign(missingRefRev);
+    expect(missingRefValidation.valid).toBe(false);
+    expect(
+      missingRefValidation.issues.some((i) => i.code === 'MISSING_PROVENANCE_RESOLUTION_REF')
+    ).toBe(true);
+
+    const verifiedRev = createEpicSharedSolutionDesignRevision(
+      makeBaseParams({
+        assumptions: [
+          {
+            assumptionKey: 'asm-1',
+            statement: 'Redis is available in production',
+            groundedInEvidence: true,
+            materiality: 'material',
+            status: 'verified',
+            resolvedByRef: {
+              kind: 'engineering-decision',
+              id: 'ssd-asm-123',
+              digest: SHA256_A
+            },
+            rationale: 'Verified against production infra manifest'
+          }
+        ]
+      })
+    );
+    const validReport = validateEpicSharedSolutionDesign(verifiedRev);
+    expect(validReport.valid).toBe(true);
+
+    const blockedReadiness = evaluateSharedSolutionDesignReadiness({
+      revision: verifiedRev,
+      liveAcceptedEngineeringDecisionIds: new Set()
+    });
+    expect(blockedReadiness.isReadyForApproval).toBe(false);
+    expect(blockedReadiness.unverifiedAssumptionCount).toBe(1);
+
+    const readyReport = evaluateSharedSolutionDesignReadiness({
+      revision: verifiedRev,
+      liveAcceptedEngineeringDecisionIds: new Set(['ssd-asm-123'])
+    });
+    expect(readyReport.isReadyForApproval).toBe(true);
+    expect(readyReport.unverifiedAssumptionCount).toBe(0);
+  });
 });

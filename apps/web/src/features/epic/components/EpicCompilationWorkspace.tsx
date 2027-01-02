@@ -1,18 +1,30 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type {
   EpicCompilationCandidateDetailResponseDto,
   EpicCompilationCandidateDto,
   EpicDesignBranchModeDto,
+  ListClarificationProposalsResponseDto,
   RegisteredRepositoryDto
 } from '@solutions-studio/contracts';
 import { listRepositories } from '../../products/api/repositoriesApi';
+import {
+  generateDiscoveryProposals,
+  listDiscoveryProposals,
+  listDiscoverySessions
+} from '../../discovery/api/discoveryApi';
+import { FounderDecisionQueue } from '../../discovery/components/FounderDecisionQueue';
 import { FounderWorkflowShell } from '../../workflow/components/FounderWorkflowShell';
 import { buildScopedWorkflowUrl } from '../../workflow/routes';
 import { useNonOverlappingPolling } from '../../shared/useNonOverlappingPolling';
+import {
+  deriveEpicPipelineStepperState,
+  resolveEpicBlockerAction
+} from '../state/epicPipelineStepper';
+import { EpicPipelineStepperBar } from './EpicPipelineStepperBar';
 import {
   cancelEpicCompilation,
   getEpicCompilationCandidateDetail,
@@ -91,6 +103,16 @@ export function EpicCompilationWorkspace({
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [exportCompletedVersion, setExportCompletedVersion] = useState(0);
+  const [pendingScrollAnchor, setPendingScrollAnchor] = useState<string | null>(null);
+  const [activeDecisionSessionId, setActiveDecisionSessionId] = useState<string | undefined>(
+    undefined
+  );
+  const [decisionQueueData, setDecisionQueueData] = useState<
+    ListClarificationProposalsResponseDto | undefined
+  >(undefined);
+  const [generatingProposals, setGeneratingProposals] = useState(false);
 
   // Start form state
   const [targetMode, setTargetMode] = useState<'registered-execution' | 'greenfield-planning-only'>(
@@ -149,8 +171,11 @@ export function EpicCompilationWorkspace({
   );
 
   const refreshList = useCallback(
-    async (overrideSelectedId?: string, options?: { readonly silent?: boolean }) => {
-      if (!productId || !initiativeId) return;
+    async (
+      overrideSelectedId?: string,
+      options?: { readonly silent?: boolean }
+    ): Promise<EpicCompilationCandidateDetailResponseDto | undefined> => {
+      if (!productId || !initiativeId) return undefined;
       if (!options?.silent) {
         setLoading(true);
         setError(undefined);
@@ -163,11 +188,14 @@ export function EpicCompilationWorkspace({
           setSelectedId(targetId);
           const det = await getEpicCompilationCandidateDetail(productId, initiativeId, targetId);
           setDetail(det);
+          return det;
         } else {
           setDetail(undefined);
+          return undefined;
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load epic compilation candidates');
+        return undefined;
       } finally {
         if (!options?.silent) {
           setLoading(false);
@@ -189,6 +217,30 @@ export function EpicCompilationWorkspace({
     }
   }, [detail?.candidate.id, detail?.candidate.inputManifest.designBranch.mode]);
 
+  const getCandidateRefreshSignature = useCallback(
+    (det: EpicCompilationCandidateDetailResponseDto | undefined): string => {
+      if (!det) return '';
+      const stageSig = det.candidate.stages.map((s) => `${s.stageKey}:${s.status}`).join(',');
+      return [
+        det.candidate.id,
+        det.candidate.version,
+        det.candidate.updatedAt,
+        det.candidate.lifecycleStatus,
+        det.candidate.approvalStatus,
+        det.job.status,
+        det.job.attemptCount,
+        det.job.currentAttemptId ?? '',
+        stageSig
+      ].join('|');
+    },
+    []
+  );
+
+  const lastRefreshSignatureRef = useRef<string>('');
+  useEffect(() => {
+    lastRefreshSignatureRef.current = getCandidateRefreshSignature(detail);
+  }, [detail, getCandidateRefreshSignature]);
+
   const isInFlight =
     detail?.candidate.lifecycleStatus === 'queued' ||
     detail?.candidate.lifecycleStatus === 'running' ||
@@ -199,9 +251,139 @@ export function EpicCompilationWorkspace({
     enabled: Boolean(isInFlight),
     intervalMs: 2000,
     poll: async () => {
-      await refreshList(selectedId, { silent: true });
+      const prevSig = lastRefreshSignatureRef.current;
+      const nextDetail = await refreshList(selectedId, { silent: true });
+      if (!nextDetail) return;
+      const nextSig = getCandidateRefreshSignature(nextDetail);
+      if (nextSig !== prevSig) {
+        lastRefreshSignatureRef.current = nextSig;
+        setRefreshVersion((v) => v + 1);
+      }
     }
   });
+
+  const handleCandidateMutated = useCallback(
+    async (overrideSelectedId?: string) => {
+      await refreshList(overrideSelectedId ?? detail?.candidate.id);
+      setRefreshVersion((v) => v + 1);
+    },
+    [detail?.candidate.id, refreshList]
+  );
+
+  const loadDecisionQueue = useCallback(
+    async (preferredSessionId?: string) => {
+      if (!productId || !initiativeId) {
+        setActiveDecisionSessionId(undefined);
+        setDecisionQueueData(undefined);
+        return;
+      }
+      try {
+        let sessionId = preferredSessionId ?? detail?.candidate.inputManifest.sessionId;
+        if (!sessionId) {
+          const sessionsRes = await listDiscoverySessions(productId, { initiativeId });
+          const active =
+            sessionsRes.sessions.find((s) => s.status !== 'archived') ?? sessionsRes.sessions[0];
+          sessionId = active?.id;
+        }
+        setActiveDecisionSessionId(sessionId);
+        if (!sessionId) {
+          setDecisionQueueData(undefined);
+          return;
+        }
+        const proposalsRes = await listDiscoveryProposals(productId, sessionId, initiativeId);
+        setDecisionQueueData(proposalsRes);
+      } catch {
+        setDecisionQueueData(undefined);
+      }
+    },
+    [productId, initiativeId, detail?.candidate.inputManifest.sessionId]
+  );
+
+  useEffect(() => {
+    void loadDecisionQueue();
+  }, [loadDecisionQueue, refreshVersion]);
+
+  const navigateToAnchor = useCallback(
+    (anchorId: string, targetStage: EpicStageFilter) => {
+      if (targetStage !== 'all' && stageFilter !== 'all' && stageFilter !== targetStage) {
+        handleSelectStageFilter(targetStage);
+      }
+      setPendingScrollAnchor(anchorId);
+    },
+    [handleSelectStageFilter, stageFilter]
+  );
+
+  useEffect(() => {
+    if (!pendingScrollAnchor) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const el = document.getElementById(pendingScrollAnchor);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      setPendingScrollAnchor(null);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [pendingScrollAnchor, stageFilter]);
+
+  const actionableDecisionCount = useMemo(
+    () =>
+      (decisionQueueData?.proposals ?? []).filter(
+        (p) => p.status === 'OPEN' || p.status === 'DEFERRED' || p.status === 'REJECTED'
+      ).length,
+    [decisionQueueData]
+  );
+
+  const isInlineDecisionQueueRendered = Boolean(
+    productId &&
+    initiativeId &&
+    detail &&
+    (actionableDecisionCount > 0 ||
+      detail.candidate.lifecycleStatus === 'waiting-for-decision' ||
+      (decisionQueueData && decisionQueueData.proposals.length > 0))
+  );
+
+  const stepperState = useMemo(() => {
+    if (!detail) return undefined;
+    return deriveEpicPipelineStepperState(
+      detail,
+      {
+        sessionId: activeDecisionSessionId,
+        actionableCount: actionableDecisionCount,
+        totalCount: decisionQueueData?.proposals.length ?? 0,
+        isDecisionQueueClear: Boolean(
+          decisionQueueData?.decisionReadiness?.isDecisionQueueClear ??
+          (activeDecisionSessionId && actionableDecisionCount === 0)
+        )
+      },
+      { productId, initiativeId }
+    );
+  }, [
+    detail,
+    activeDecisionSessionId,
+    actionableDecisionCount,
+    decisionQueueData,
+    productId,
+    initiativeId
+  ]);
+
+  const handleGenerateInlineProposals = useCallback(async () => {
+    if (!productId || !initiativeId || !activeDecisionSessionId) return;
+    setGeneratingProposals(true);
+    try {
+      await generateDiscoveryProposals(productId, activeDecisionSessionId, initiativeId);
+      await loadDecisionQueue(activeDecisionSessionId);
+      await handleCandidateMutated(detail?.candidate.id);
+    } finally {
+      setGeneratingProposals(false);
+    }
+  }, [
+    productId,
+    initiativeId,
+    activeDecisionSessionId,
+    loadDecisionQueue,
+    handleCandidateMutated,
+    detail?.candidate.id
+  ]);
 
   async function handleStart(e: React.FormEvent) {
     e.preventDefault();
@@ -218,7 +400,7 @@ export function EpicCompilationWorkspace({
       });
       setSelectedId(res.candidate.id);
       syncEpicUrl(res.candidate.id, res.candidate.jobId);
-      await refreshList(res.candidate.id);
+      await handleCandidateMutated(res.candidate.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start epic compilation');
     } finally {
@@ -244,7 +426,7 @@ export function EpicCompilationWorkspace({
       setDesignBranchModeDirty(false);
       setSelectedId(res.candidate.id);
       syncEpicUrl(res.candidate.id, res.candidate.jobId);
-      await refreshList(res.candidate.id);
+      await handleCandidateMutated(res.candidate.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to refresh and resume');
     } finally {
@@ -262,7 +444,7 @@ export function EpicCompilationWorkspace({
       });
       setSelectedId(res.candidate.id);
       syncEpicUrl(res.candidate.id, res.candidate.jobId);
-      await refreshList(res.candidate.id);
+      await handleCandidateMutated(res.candidate.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to retry');
     } finally {
@@ -278,7 +460,7 @@ export function EpicCompilationWorkspace({
       await cancelEpicCompilation(productId, initiativeId, detail.candidate.id, {
         reason: 'Cancelled by operator'
       });
-      await refreshList();
+      await handleCandidateMutated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to cancel');
     } finally {
@@ -305,7 +487,7 @@ export function EpicCompilationWorkspace({
           </div>
           <button
             type="button"
-            onClick={() => void refreshList()}
+            onClick={() => void handleCandidateMutated()}
             disabled={loading || !productId || !initiativeId}
             className="px-3 py-1.5 rounded border border-slate-300 bg-white text-sm font-medium hover:bg-slate-100 disabled:opacity-50"
           >
@@ -424,7 +606,42 @@ export function EpicCompilationWorkspace({
                 </button>
               </div>
             </div>
+            <p
+              data-testid="epic-target-mode-helper"
+              className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded px-3 py-2"
+            >
+              {targetMode === 'registered-execution' ? (
+                <>
+                  <strong>Registered Execution:</strong> Compiles execution-ready stories and GitHub
+                  export against an active registered repository with a verified snapshot.
+                  {repositories.filter((r) => r.status === 'ACTIVE').length === 0 && (
+                    <>
+                      {' '}
+                      No active repositories registered yet —{' '}
+                      <Link
+                        href={`/products?productId=${encodeURIComponent(productId)}`}
+                        className="underline text-indigo-700 hover:text-indigo-900"
+                      >
+                        register a repository on /products
+                      </Link>{' '}
+                      or switch to Greenfield Planning-Only.
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <strong>Greenfield Planning-Only:</strong> Uses a prospective repository slug (
+                  <code>owner/repo</code> or <code>new-service</code>) to compile planning-only
+                  architecture and stories before external seeding; once seeded and registered,
+                  record Greenfield Seed Evidence to transition to Registered Execution.
+                </>
+              )}
+            </p>
           </form>
+        )}
+
+        {detail && stepperState && (
+          <EpicPipelineStepperBar state={stepperState} onNavigateToAnchor={navigateToAnchor} />
         )}
 
         {detail && (
@@ -529,16 +746,148 @@ export function EpicCompilationWorkspace({
               <div className="space-y-1.5">
                 <h3 className="text-sm font-semibold text-slate-800">Readiness Blockers</h3>
                 <ul className="space-y-1 text-xs">
-                  {detail.candidate.readiness.blockers.map((b, idx) => (
-                    <li
-                      key={`${b.code}-${idx}`}
-                      className="p-2 rounded bg-amber-50 border border-amber-200 text-amber-900"
-                    >
-                      <strong>{b.code}:</strong> {b.message}
-                    </li>
-                  ))}
+                  {detail.candidate.readiness.blockers.map((b, idx) => {
+                    const action = resolveEpicBlockerAction(b, {
+                      productId,
+                      initiativeId,
+                      sessionId: activeDecisionSessionId,
+                      hasInlineDecisionQueue: Boolean(activeDecisionSessionId)
+                    });
+                    return (
+                      <li
+                        key={`${b.code}-${idx}`}
+                        className="p-2 rounded bg-amber-50 border border-amber-200 text-amber-900 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div>
+                          <strong>{b.code}:</strong> {b.message}
+                        </div>
+                        {action.kind === 'external' && action.externalUrl ? (
+                          <Link
+                            href={action.externalUrl}
+                            data-testid={`epic-blocker-action-${b.code}`}
+                            className="shrink-0 px-2 py-1 rounded bg-white border border-amber-300 text-indigo-700 font-medium hover:bg-amber-100"
+                          >
+                            {action.label} →
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid={`epic-blocker-action-${b.code}`}
+                            onClick={() => {
+                              if (action.targetAnchorId) {
+                                navigateToAnchor(
+                                  action.targetAnchorId,
+                                  action.targetStageFilter ?? 'all'
+                                );
+                              }
+                            }}
+                            className="shrink-0 px-2 py-1 rounded bg-white border border-amber-300 text-indigo-700 font-medium hover:bg-amber-100"
+                          >
+                            {action.label} →
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
+            )}
+
+            {productId && initiativeId && isInlineDecisionQueueRendered && (
+              <section
+                id="epic-inline-decision-queue"
+                data-testid="epic-inline-decision-queue"
+                className="rounded-lg border border-amber-300 bg-amber-50/40 p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Inline Founder Decision Queue
+                    </h3>
+                    <p className="text-xs text-slate-600">
+                      {actionableDecisionCount > 0
+                        ? `${actionableDecisionCount} open proposal(s) require founder decision before compilation can proceed.`
+                        : detail.candidate.lifecycleStatus === 'waiting-for-decision'
+                          ? 'All blocking founder proposals are answered. Resume compilation in-place.'
+                          : 'All initiative clarification proposals are answered.'}
+                    </p>
+                  </div>
+                  {detail.candidate.lifecycleStatus === 'waiting-for-decision' && (
+                    <button
+                      type="button"
+                      data-testid="epic-inline-resume-btn"
+                      disabled={loading}
+                      onClick={() => void handleRefreshResume()}
+                      className={`px-3 py-1.5 rounded text-xs font-semibold ${
+                        actionableDecisionCount === 0
+                          ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                          : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      } disabled:opacity-50`}
+                    >
+                      Refresh &amp; Resume Compilation
+                    </button>
+                  )}
+                </div>
+
+                {activeDecisionSessionId && decisionQueueData ? (
+                  actionableDecisionCount > 0 ||
+                  detail.candidate.lifecycleStatus === 'waiting-for-decision' ? (
+                    <FounderDecisionQueue
+                      productId={productId}
+                      initiativeId={initiativeId}
+                      sessionId={activeDecisionSessionId}
+                      proposals={decisionQueueData.proposals}
+                      historicalProposals={decisionQueueData.historicalProposals ?? []}
+                      remediationPaths={decisionQueueData.remediationPaths ?? []}
+                      decisionReadiness={decisionQueueData.decisionReadiness}
+                      founderDecisions={decisionQueueData.founderDecisions ?? []}
+                      generatingProposals={generatingProposals}
+                      onGenerateProposals={handleGenerateInlineProposals}
+                      onRefreshQueue={async () => {
+                        await loadDecisionQueue(activeDecisionSessionId);
+                        await handleCandidateMutated(detail.candidate.id);
+                      }}
+                    />
+                  ) : (
+                    <details className="rounded border border-slate-200 bg-white p-3 text-xs">
+                      <summary className="cursor-pointer font-medium text-slate-700">
+                        Show {decisionQueueData.proposals.length} answered proposal(s)
+                      </summary>
+                      <div className="mt-3">
+                        <FounderDecisionQueue
+                          productId={productId}
+                          initiativeId={initiativeId}
+                          sessionId={activeDecisionSessionId}
+                          proposals={decisionQueueData.proposals}
+                          historicalProposals={decisionQueueData.historicalProposals ?? []}
+                          remediationPaths={decisionQueueData.remediationPaths ?? []}
+                          decisionReadiness={decisionQueueData.decisionReadiness}
+                          founderDecisions={decisionQueueData.founderDecisions ?? []}
+                          generatingProposals={generatingProposals}
+                          onGenerateProposals={handleGenerateInlineProposals}
+                          onRefreshQueue={async () => {
+                            await loadDecisionQueue(activeDecisionSessionId);
+                            await handleCandidateMutated(detail.candidate.id);
+                          }}
+                        />
+                      </div>
+                    </details>
+                  )
+                ) : (
+                  <div className="p-3 rounded bg-white border border-amber-200 text-xs text-slate-700 flex items-center justify-between gap-2">
+                    <span>
+                      No discovery session found for this initiative yet. Open Discovery to create
+                      or inspect founder proposals.
+                    </span>
+                    <Link
+                      href={buildScopedWorkflowUrl('/discovery', { productId, initiativeId })}
+                      className="text-indigo-700 font-medium hover:underline"
+                    >
+                      Open Discovery →
+                    </Link>
+                  </div>
+                )}
+              </section>
             )}
 
             <div>
@@ -571,6 +920,7 @@ export function EpicCompilationWorkspace({
             {productId && initiativeId && (
               <>
                 <div
+                  id="epic-stage-navigator"
                   data-testid="epic-stage-navigator"
                   role="tablist"
                   aria-label="Epic compilation stage sections"
@@ -621,117 +971,154 @@ export function EpicCompilationWorkspace({
                 </div>
 
                 {(stageFilter === 'all' || stageFilter === 'spec') && (
-                  <BehavioralSpecPanel
-                    productId={productId}
-                    initiativeId={initiativeId}
-                    candidateId={detail.candidate.id}
-                    latestSpec={detail.latestBehavioralSpec}
-                    readiness={detail.behavioralSpecReadiness}
-                    staleness={detail.behavioralSpecStaleness}
-                    onUpdated={() => refreshList(detail.candidate.id)}
-                  />
+                  <div id="epic-panel-behavioral-spec">
+                    <BehavioralSpecPanel
+                      productId={productId}
+                      initiativeId={initiativeId}
+                      candidateId={detail.candidate.id}
+                      latestSpec={detail.latestBehavioralSpec}
+                      readiness={detail.behavioralSpecReadiness}
+                      staleness={detail.behavioralSpecStaleness}
+                      onUpdated={() => handleCandidateMutated(detail.candidate.id)}
+                      onOpenDecisionQueue={
+                        isInlineDecisionQueueRendered
+                          ? () => navigateToAnchor('epic-inline-decision-queue', 'all')
+                          : undefined
+                      }
+                    />
+                  </div>
                 )}
                 {(stageFilter === 'all' || stageFilter === 'architecture') && (
-                  <ArchitectureFoundationPanel
-                    productId={productId}
-                    initiativeId={initiativeId}
-                    candidateId={detail.candidate.id}
-                    candidateReadiness={detail.candidate.readiness}
-                    isGreenfieldPlanningOnly={
-                      detail.candidate.inputManifest.target.mode === 'greenfield-planning-only'
-                    }
-                    latestFoundation={detail.latestArchitectureFoundation}
-                    readiness={detail.architectureFoundationReadiness}
-                    staleness={detail.architectureFoundationStaleness}
-                    latestSeedEvidence={detail.latestSeedEvidence}
-                    repositories={repositories}
-                    onUpdated={() => refreshList(detail.candidate.id)}
-                  />
+                  <div id="epic-panel-architecture-foundation">
+                    <ArchitectureFoundationPanel
+                      productId={productId}
+                      initiativeId={initiativeId}
+                      candidateId={detail.candidate.id}
+                      candidateReadiness={detail.candidate.readiness}
+                      isGreenfieldPlanningOnly={
+                        detail.candidate.inputManifest.target.mode === 'greenfield-planning-only'
+                      }
+                      latestFoundation={detail.latestArchitectureFoundation}
+                      readiness={detail.architectureFoundationReadiness}
+                      staleness={detail.architectureFoundationStaleness}
+                      latestSeedEvidence={detail.latestSeedEvidence}
+                      repositories={repositories}
+                      onUpdated={() => handleCandidateMutated(detail.candidate.id)}
+                    />
+                  </div>
                 )}
                 {(stageFilter === 'all' || stageFilter === 'design') && (
                   <>
-                    <SharedSolutionDesignPanel
-                      productId={productId}
-                      initiativeId={initiativeId}
-                      candidateId={detail.candidate.id}
-                      latestDesign={detail.latestSharedSolutionDesign}
-                      readiness={detail.sharedSolutionDesignReadiness}
-                      staleness={detail.sharedSolutionDesignStaleness}
-                      onUpdated={() => refreshList(detail.candidate.id)}
-                    />
-                    <DesignReconciliationPanel
-                      productId={productId}
-                      initiativeId={initiativeId}
-                      candidateId={detail.candidate.id}
-                      designBranch={detail.candidate.inputManifest.designBranch}
-                      latestDesignBrief={detail.latestDesignBrief}
-                      latestVisualIntentContract={detail.latestVisualIntentContract}
-                      liveReport={detail.visualIntentContractLiveReport}
-                      onUpdated={() => refreshList(detail.candidate.id)}
-                    />
-                    <ConditionalArtifactsPanel
-                      productId={productId}
-                      initiativeId={initiativeId}
-                      candidateId={detail.candidate.id}
-                      latestPlan={detail.latestConditionalArtifactPlan}
-                      liveReport={detail.conditionalArtifactPlanLiveReport}
-                      onUpdated={() => refreshList(detail.candidate.id)}
-                    />
+                    <div id="epic-panel-shared-solution-design">
+                      <SharedSolutionDesignPanel
+                        productId={productId}
+                        initiativeId={initiativeId}
+                        candidateId={detail.candidate.id}
+                        latestDesign={detail.latestSharedSolutionDesign}
+                        readiness={detail.sharedSolutionDesignReadiness}
+                        staleness={detail.sharedSolutionDesignStaleness}
+                        onUpdated={() => handleCandidateMutated(detail.candidate.id)}
+                        onOpenDecisionQueue={
+                          isInlineDecisionQueueRendered
+                            ? () => navigateToAnchor('epic-inline-decision-queue', 'all')
+                            : undefined
+                        }
+                      />
+                    </div>
+                    <div id="epic-panel-design-reconciliation">
+                      <DesignReconciliationPanel
+                        productId={productId}
+                        initiativeId={initiativeId}
+                        candidateId={detail.candidate.id}
+                        designBranch={detail.candidate.inputManifest.designBranch}
+                        latestDesignBrief={detail.latestDesignBrief}
+                        latestVisualIntentContract={detail.latestVisualIntentContract}
+                        liveReport={detail.visualIntentContractLiveReport}
+                        onUpdated={() => handleCandidateMutated(detail.candidate.id)}
+                      />
+                    </div>
+                    <div id="epic-panel-conditional-artifacts">
+                      <ConditionalArtifactsPanel
+                        productId={productId}
+                        initiativeId={initiativeId}
+                        candidateId={detail.candidate.id}
+                        latestPlan={detail.latestConditionalArtifactPlan}
+                        liveReport={detail.conditionalArtifactPlanLiveReport}
+                        onUpdated={() => handleCandidateMutated(detail.candidate.id)}
+                      />
+                    </div>
                   </>
                 )}
                 {(stageFilter === 'all' || stageFilter === 'stories') && (
                   <>
-                    <StorySetPanel
-                      productId={productId}
-                      initiativeId={initiativeId}
-                      candidateId={detail.candidate.id}
-                      latestStorySet={detail.latestStorySet}
-                      liveReport={detail.storySetLiveReport}
-                      onUpdated={() => refreshList(detail.candidate.id)}
-                    />
-                    <IndependentReviewPanel
-                      productId={productId}
-                      initiativeId={initiativeId}
-                      candidateId={detail.candidate.id}
-                      latestReview={detail.latestIndependentReview}
-                      liveReport={detail.independentReviewLiveReport}
-                      onUpdated={() => refreshList(detail.candidate.id)}
-                    />
+                    <div id="epic-panel-story-set">
+                      <StorySetPanel
+                        productId={productId}
+                        initiativeId={initiativeId}
+                        candidateId={detail.candidate.id}
+                        latestStorySet={detail.latestStorySet}
+                        liveReport={detail.storySetLiveReport}
+                        onUpdated={() => handleCandidateMutated(detail.candidate.id)}
+                      />
+                    </div>
+                    <div id="epic-panel-independent-review">
+                      <IndependentReviewPanel
+                        productId={productId}
+                        initiativeId={initiativeId}
+                        candidateId={detail.candidate.id}
+                        latestReview={detail.latestIndependentReview}
+                        liveReport={detail.independentReviewLiveReport}
+                        onUpdated={() => handleCandidateMutated(detail.candidate.id)}
+                      />
+                    </div>
                   </>
                 )}
                 {(stageFilter === 'all' || stageFilter === 'approval') && (
-                  <EpicAcceptanceContractPanel
-                    productId={productId}
-                    initiativeId={initiativeId}
-                    candidate={detail.candidate}
-                    latestAcceptanceContract={detail.latestAcceptanceContract}
-                    liveReport={detail.acceptanceContractLiveReport}
-                    candidateDigestManifest={detail.candidateDigestManifest}
-                    approvalEvaluation={detail.approvalEvaluation}
-                    approvalHistory={detail.approvalHistory}
-                    onUpdated={() => refreshList(detail.candidate.id)}
-                  />
+                  <div id="epic-panel-acceptance-contract">
+                    <EpicAcceptanceContractPanel
+                      productId={productId}
+                      initiativeId={initiativeId}
+                      candidate={detail.candidate}
+                      latestAcceptanceContract={detail.latestAcceptanceContract}
+                      liveReport={detail.acceptanceContractLiveReport}
+                      candidateDigestManifest={detail.candidateDigestManifest}
+                      approvalEvaluation={detail.approvalEvaluation}
+                      approvalHistory={detail.approvalHistory}
+                      onUpdated={() => handleCandidateMutated(detail.candidate.id)}
+                    />
+                  </div>
                 )}
                 {(stageFilter === 'all' || stageFilter === 'delivery') && (
                   <>
-                    <EpicHandoffPackagePanel
-                      productId={productId}
-                      initiativeId={initiativeId}
-                      candidate={detail.candidate}
-                      onUpdated={() => refreshList(detail.candidate.id)}
-                    />
-                    <EpicGitHubExportPanel
-                      productId={productId}
-                      initiativeId={initiativeId}
-                      candidate={detail.candidate}
-                      onUpdated={() => refreshList(detail.candidate.id)}
-                    />
-                    <EpicSdlcBatchManifestPanel
-                      productId={productId}
-                      initiativeId={initiativeId}
-                      candidate={detail.candidate}
-                      onUpdated={() => refreshList(detail.candidate.id)}
-                    />
+                    <div id="epic-panel-handoff-package">
+                      <EpicHandoffPackagePanel
+                        productId={productId}
+                        initiativeId={initiativeId}
+                        candidate={detail.candidate}
+                        refreshVersion={refreshVersion}
+                        onUpdated={() => handleCandidateMutated(detail.candidate.id)}
+                      />
+                    </div>
+                    <div id="epic-panel-github-export">
+                      <EpicGitHubExportPanel
+                        productId={productId}
+                        initiativeId={initiativeId}
+                        candidate={detail.candidate}
+                        refreshVersion={refreshVersion}
+                        onUpdated={() => handleCandidateMutated(detail.candidate.id)}
+                        onExportCompleted={() => setExportCompletedVersion((v) => v + 1)}
+                      />
+                    </div>
+                    <div id="epic-panel-sdlc-batch-manifest">
+                      <EpicSdlcBatchManifestPanel
+                        productId={productId}
+                        initiativeId={initiativeId}
+                        candidate={detail.candidate}
+                        refreshVersion={refreshVersion}
+                        exportCompletedVersion={exportCompletedVersion}
+                        onUpdated={() => handleCandidateMutated(detail.candidate.id)}
+                      />
+                    </div>
                   </>
                 )}
 
