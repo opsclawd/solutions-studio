@@ -27,6 +27,7 @@ import {
 import { useUiMode, type UiMode } from '../../workflow/UiModeContext';
 import { deriveGuidedStepState } from '../state/guidedSteps';
 import { GuidedStep1UploadSetup } from './GuidedStep1UploadSetup';
+import { GuidedStep2ClarifyApprove } from './GuidedStep2ClarifyApprove';
 import { GuidedStepper } from './GuidedStepper';
 import { GuidedStepPlaceholder } from './GuidedStepPlaceholder';
 
@@ -223,6 +224,24 @@ export function GuidedWorkspaceShell({
     );
   }
 
+  function handleAdvanceToStep3(nextBaselineId?: string) {
+    setSelectedStep('3');
+    savePersistedFounderScope({
+      productId: activeProductId,
+      initiativeId: scopedParams.initiativeId,
+      sessionId: scopedParams.sessionId,
+      candidateId: scopedParams.candidateId,
+      jobId: scopedParams.jobId
+    });
+    router.push(
+      buildScopedWorkflowUrl('/guided', {
+        ...scopedParams,
+        ...(nextBaselineId ? { baselineId: nextBaselineId } : {}),
+        step: '3'
+      })
+    );
+  }
+
   function handleUiModeSelect(nextMode: UiMode) {
     setUiMode(nextMode);
     if (nextMode === 'advanced') {
@@ -397,6 +416,20 @@ export function GuidedWorkspaceShell({
             onProjectSelected={handleQuickStartSelect}
             onSetupChanged={loadGuidedData}
             onAdvanceToStep2={handleAdvanceToStep2}
+            onSwitchToAdvanced={() => setUiMode('advanced')}
+          />
+        ) : effectiveStep === '2' ? (
+          <GuidedStep2ClarifyApprove
+            key={`${activeProductId ?? 'none'}:${scopedParams.initiativeId ?? 'none'}:${scopedParams.sessionId ?? 'none'}`}
+            productId={activeProductId}
+            initiativeId={scopedParams.initiativeId}
+            sessionId={scopedParams.sessionId}
+            baselineId={scopedParams.baselineId}
+            actorId={actorId}
+            products={products}
+            workflowStatus={workflowStatus}
+            onStateChanged={loadGuidedData}
+            onAdvanceToStep3={handleAdvanceToStep3}
             onSwitchToAdvanced={() => setUiMode('advanced')}
           />
         ) : (
