@@ -22,8 +22,27 @@ vi.mock('@/features/handoff/components/EngineeringHandoffWorkspace', () => ({
     })
 }));
 
+vi.mock('@/features/guided/components/GuidedWorkspaceShell', () => ({
+  GuidedWorkspaceShell: ({
+    productId,
+    initiativeId,
+    initialStep
+  }: {
+    productId?: string;
+    initiativeId?: string;
+    initialStep?: string;
+  }) =>
+    React.createElement('div', {
+      'data-testid': 'guided-workspace-shell',
+      'data-product': productId,
+      'data-initiative': initiativeId,
+      'data-step': initialStep
+    })
+}));
+
 import ReviewPage from '@/app/review/page';
 import HandoffPage from '@/app/handoff/page';
+import GuidedPage from '@/app/guided/page';
 
 describe('Next.js 15 async searchParams pages', () => {
   it('resolves Promise searchParams in ReviewPage and passes baselineId', async () => {
@@ -45,5 +64,21 @@ describe('Next.js 15 async searchParams pages', () => {
     expect(html).toContain('data-testid="handoff-workspace"');
     expect(html).toContain('data-baseline="BASE-456"');
     expect(html).toContain('data-sha="abc1234"');
+  });
+
+  it('resolves Promise searchParams in GuidedPage and passes scope and step', async () => {
+    const element = await GuidedPage({
+      searchParams: Promise.resolve({
+        productId: 'prod-9',
+        initiativeId: 'init-2',
+        step: '4'
+      })
+    });
+    const html = renderToStaticMarkup(element);
+
+    expect(html).toContain('data-testid="guided-workspace-shell"');
+    expect(html).toContain('data-product="prod-9"');
+    expect(html).toContain('data-initiative="init-2"');
+    expect(html).toContain('data-step="4"');
   });
 });
